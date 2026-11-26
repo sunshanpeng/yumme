@@ -1,6 +1,6 @@
 ---
 name: db-modeling
-description: 本工程数据库建模与迁移规范。设计或修改数据库表结构、编写/评审 goose 迁移、新建或调整 GORM 模型、做 schema 评审时必须加载本规范后再动手。
+description: 本工程数据库建模与迁移规范。设计或修改表结构、评审 schema、编写或评审 goose 迁移、调整 GORM 模型、修改数据访问或评审 SQL 方言时使用。
 ---
 
 # 数据库建模规范
@@ -56,6 +56,7 @@ description: 本工程数据库建模与迁移规范。设计或修改数据库�
 
 ## 6. 方言限制（PostgreSQL / MySQL）
 
+- 常规 CRUD 使用 GORM 和生成的 DAO。复杂 SQL 集中在所属领域的数据访问文件。
 - 默认只用两方言通用的 SQL：标准 DML、JOIN、`IN`、`EXISTS`、`CONCAT`、`RENAME COLUMN`、窗口函数（两者 8.0+ 均支持）。
 - 确需 PG 特有能力（advisory lock、RETURNING、JSONB 操作符 `@>`/`||`、`make_interval`、`::cast`、数据修改 CTE）时：
   - 收口到领域的数据访问文件，不散落业务代码；
