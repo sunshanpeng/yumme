@@ -51,7 +51,7 @@ func (s *Service) RegisterClient(ctx context.Context, p authorization.Principal,
 		if err := s.access.RequireInstance(current); err != nil {
 			return err
 		}
-		client := clientRecord{ID: input.ID, Name: input.Name, Source: "pre-registered", RedirectURIs: input.RedirectURIs, Scopes: input.Scopes, Resources: input.Resources, Active: true}
+		client := clientRecord{ClientID: input.ID, Name: input.Name, Source: "pre-registered", RedirectURIs: input.RedirectURIs, Scopes: input.Scopes, Resources: input.Resources, Active: true}
 		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&client).Error; err != nil {
 			return err
 		}
@@ -64,7 +64,7 @@ func validRedirect(raw string) bool {
 }
 func (s *Service) ensureClient(ctx context.Context, id, resource string) error {
 	var client clientRecord
-	err := s.db.WithContext(ctx).First(&client, "id = ?", id).Error
+	err := s.db.WithContext(ctx).First(&client, "client_id = ?", id).Error
 	if err == nil {
 		if !client.Active {
 			return ErrClient
@@ -89,7 +89,7 @@ func (s *Service) ensureClient(ctx context.Context, id, resource string) error {
 	if _, err := s.resourceApplications(resource); err != nil {
 		return ErrClient
 	}
-	record := clientRecord{ID: id, Name: input.Name, Source: "cimd-unverified-publisher", RedirectURIs: input.RedirectURIs, Scopes: input.Scopes, Resources: []string{resource}, Active: true}
+	record := clientRecord{ClientID: id, Name: input.Name, Source: "cimd-unverified-publisher", RedirectURIs: input.RedirectURIs, Scopes: input.Scopes, Resources: []string{resource}, Active: true}
 	return s.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&record).Error
 }
 

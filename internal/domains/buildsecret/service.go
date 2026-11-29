@@ -71,18 +71,14 @@ func (s *Service) Create(ctx context.Context, p authorization.Principal, space, 
 		if err := s.authorized(tx, current, space, app); err != nil {
 			return err
 		}
-		id, err := security.NewID("bsec")
-		if err != nil {
-			return err
-		}
-		value := secretRecord{ID: id, WorkspaceID: space, ApplicationID: app, Name: input.Name, Purpose: strings.TrimSpace(input.Purpose), Status: "ACTIVE", CurrentVersion: 1}
+		value := secretRecord{WorkspaceID: space, ApplicationID: app, Name: input.Name, Purpose: strings.TrimSpace(input.Purpose), Status: "ACTIVE", CurrentVersion: 1}
 		if err := tx.Create(&value).Error; err != nil {
 			return mapError(err)
 		}
-		if err := store.WithFieldEncryption(tx, s.box).Create(&versionRecord{SecretID: id, Version: 1, WorkspaceID: space, ApplicationID: app, Value: []byte(input.Value)}).Error; err != nil {
+		if err := store.WithFieldEncryption(tx, s.box).Create(&versionRecord{SecretID: value.ID, Version: 1, WorkspaceID: space, ApplicationID: app, Value: []byte(input.Value)}).Error; err != nil {
 			return err
 		}
-		if err := audit.Record(tx, current.UserID, "application.build-secret.create", "build-secret", id, &space, &app); err != nil {
+		if err := audit.Record(tx, current.UserID, "application.build-secret.create", "build-secret", value.ID, &space, &app); err != nil {
 			return err
 		}
 		result = view(value)
@@ -149,7 +145,7 @@ func (s *Service) Get(ctx context.Context, p authorization.Principal, space, app
 func (s *Service) List(ctx context.Context, p authorization.Principal, space, app string, limit int, cursor string) (Page, error) {
 	result := Page{Items: make([]View, 0)}
 	scope := "build-secrets:" + space + ":" + app + ":" + p.UserID
-	limit, after, err := store.ParsePage(limit, cursor, scope)
+	limit, after, err := store.ParseIDPage(limit, cursor, scope)
 	if err != nil {
 		return result, authorization.ErrInvalid
 	}

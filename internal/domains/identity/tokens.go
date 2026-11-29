@@ -40,10 +40,6 @@ func (s *Service) CreateToken(ctx context.Context, supplied authorization.Princi
 	if err != nil {
 		return NewToken{}, err
 	}
-	id, err := security.NewID("pat")
-	if err != nil {
-		return NewToken{}, err
-	}
 	var token model.AccessToken
 	err = s.Access.Do(ctx, supplied, true, func(tx *gorm.DB, p authorization.Principal) error {
 		links := make([]model.AccessTokenApplication, 0, len(input.ApplicationIDs))
@@ -57,16 +53,19 @@ func (s *Service) CreateToken(ctx context.Context, supplied authorization.Princi
 					return authorization.ErrDenied
 				}
 			}
-			links = append(links, model.AccessTokenApplication{TokenID: id, WorkspaceID: app.WorkspaceID, ApplicationID: app.ID})
+			links = append(links, model.AccessTokenApplication{WorkspaceID: app.WorkspaceID, ApplicationID: app.ID})
 		}
-		token = model.AccessToken{ID: id, UserID: p.UserID, Name: input.Name, TokenHash: security.Digest(plain), Scopes: input.Scopes, AuthVersion: p.AuthVersion, ExpiresAt: input.ExpiresAt}
+		token = model.AccessToken{UserID: p.UserID, Name: input.Name, TokenHash: security.Digest(plain), Scopes: input.Scopes, AuthVersion: p.AuthVersion, ExpiresAt: input.ExpiresAt}
 		if err := tx.Create(&token).Error; err != nil {
 			return err
+		}
+		for i := range links {
+			links[i].TokenID = token.ID
 		}
 		if err := tx.Create(&links).Error; err != nil {
 			return err
 		}
-		return audit.Record(tx, p.UserID, "account.token.create", "access_token", id, nil, nil)
+		return audit.Record(tx, p.UserID, "account.token.create", "access_token", token.ID, nil, nil)
 	})
 	if err != nil {
 		return NewToken{}, err

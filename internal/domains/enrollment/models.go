@@ -13,10 +13,10 @@ type nodeRecord struct {
 func (nodeRecord) TableName() string { return "execution_nodes" }
 
 type registrationRecord struct {
-	ID         string `gorm:"column:id"`
+	ID         string `gorm:"column:id;primaryKey;autoIncrement"`
 	NodeID     string
 	TokenHash  string
-	CreatedBy  string
+	CreatedBy  string `gorm:"column:created_by;default:null"`
 	CreatedAt  time.Time
 	ExpiresAt  time.Time
 	ConsumedAt *time.Time
@@ -26,7 +26,7 @@ type registrationRecord struct {
 func (registrationRecord) TableName() string { return "worker_registration_tokens" }
 
 type certificateRecord struct {
-	ID                string `gorm:"column:id;primaryKey"`
+	ID                string `gorm:"column:id;primaryKey;autoIncrement"`
 	Serial            string `gorm:"column:serial"`
 	NodeID            string
 	WorkerID          string
@@ -39,15 +39,14 @@ type certificateRecord struct {
 	RotatedFrom       *string
 	CreatedAt         time.Time `gorm:"column:created_at"`
 	UpdatedAt         time.Time `gorm:"column:updated_at"`
-	CreatedBy         string    `gorm:"column:created_by"`
-	UpdatedBy         string    `gorm:"column:updated_by"`
+	CreatedBy         string    `gorm:"column:created_by;default:null"`
+	UpdatedBy         string    `gorm:"column:updated_by;default:null"`
 }
 
-func (certificateRecord) IDPrefix() string  { return "wct" }
 func (certificateRecord) TableName() string { return "worker_certificates" }
 
 type credentialEvent struct {
-	ID        string `gorm:"column:id"`
+	ID        string `gorm:"column:id;primaryKey;autoIncrement"`
 	NodeID    string
 	WorkerID  string
 	Serial    string

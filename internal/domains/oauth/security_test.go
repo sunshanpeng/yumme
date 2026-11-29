@@ -51,7 +51,7 @@ func TestCIMDMetadataValidationWithoutCustomResourceExtension(t *testing.T) {
 }
 func TestMCPResourceGrantCannotCrossAppOrAPI(t *testing.T) {
 	e := setup(t)
-	resource := baseURL + "/mcp/apps/app"
+	resource := baseURL + "/mcp/apps/" + appID
 	if err := e.service.RegisterClient(context.Background(), e.root, ClientInput{ID: "mcp-client", Name: "受控MCP", RedirectURIs: []string{callbackURL}, Scopes: []string{"application:read", "build:read", "offline_access"}, Resources: []string{resource}}); err != nil {
 		t.Fatal(err)
 	}
@@ -72,13 +72,13 @@ func TestMCPResourceGrantCannotCrossAppOrAPI(t *testing.T) {
 	}
 	form := url.Values{"request_id": {view.RequestID}, "csrf_token": {view.CSRFToken}, "decision": {"allow"}, "offline_access": {"true"}}
 	// 企图在同意页扩应用必须拒绝，且不得消费合法请求。
-	form.Set("application_id", "other")
+	form.Set("application_id", otherAppID)
 	denied := httptest.NewRecorder()
 	e.service.Consent(denied, request(e.p, "POST", baseURL+"/oauth/consent", form))
 	if denied.Code == 302 && strings.Contains(denied.Header().Get("Location"), "code=") {
 		t.Fatal("扩MCP应用成功")
 	}
-	form.Set("application_id", "app")
+	form.Set("application_id", appID)
 	approved := httptest.NewRecorder()
 	e.service.Consent(approved, request(e.p, "POST", baseURL+"/oauth/consent", form))
 	callback, _ := url.Parse(approved.Header().Get("Location"))
@@ -95,7 +95,7 @@ func TestMCPResourceGrantCannotCrossAppOrAPI(t *testing.T) {
 	if _, err := e.service.Authenticate(context.Background(), tokens.AccessToken, resource); err != nil {
 		t.Fatal(err)
 	}
-	for _, wrong := range []string{baseURL + "/api", baseURL + "/mcp/apps/other"} {
+	for _, wrong := range []string{baseURL + "/api", baseURL + "/mcp/apps/" + otherAppID} {
 		if _, err := e.service.Authenticate(context.Background(), tokens.AccessToken, wrong); !errors.Is(err, authorization.ErrUnauthenticated) {
 			t.Fatalf("跨资源成功:%s %v", wrong, err)
 		}
@@ -113,7 +113,7 @@ func TestConsentCSRFOwnerAndTamperedParameters(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &view); err != nil {
 		t.Fatal(err)
 	}
-	form := url.Values{"request_id": {view.RequestID}, "csrf_token": {"wrong"}, "decision": {"allow"}, "application_id": {"app"}}
+	form := url.Values{"request_id": {view.RequestID}, "csrf_token": {"wrong"}, "decision": {"allow"}, "application_id": {appID}}
 	denied := httptest.NewRecorder()
 	e.service.Consent(denied, request(e.p, "POST", baseURL+"/oauth/consent", form))
 	if denied.Code != 403 {
@@ -126,7 +126,7 @@ func TestConsentCSRFOwnerAndTamperedParameters(t *testing.T) {
 		t.Fatalf("其他owner同意:%d", denied.Code)
 	}
 	form.Set("client_id", "attacker")
-	form.Set("resource", baseURL+"/mcp/apps/other")
+	form.Set("resource", baseURL+"/mcp/apps/"+otherAppID)
 	form.Set("scope", "config:write")
 	form.Set("redirect_uri", "https://attacker.example/callback")
 	approved := httptest.NewRecorder()

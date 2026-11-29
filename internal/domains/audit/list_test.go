@@ -15,20 +15,20 @@ import (
 func TestListAuditEventsScopeAndPagination(t *testing.T) {
 	db := testkit.OpenDatabase(t)
 	at := time.Now().UTC().Truncate(time.Second)
-	space, other := "space-a", "space-b"
+	space, other := "201", "202"
 	fixtures := []any{
-		&model.User{ID: "root", Username: "root", PasswordHash: "hash", InstanceAdmin: true},
-		&model.User{ID: "admin", Username: "admin", PasswordHash: "hash"},
-		&model.User{ID: "member", Username: "member", PasswordHash: "hash"},
-		&model.Workspace{ID: space, Slug: space, Name: space},
-		&model.Workspace{ID: other, Slug: other, Name: other},
-		&model.WorkspaceMember{WorkspaceID: space, UserID: "admin", Role: model.WorkspaceAdmin},
-		&model.WorkspaceMember{WorkspaceID: space, UserID: "member", Role: "member"},
-		&model.AuditEvent{ID: "evt-1", WorkspaceID: &space, Action: "workspace.update", ActorID: "root", CreatedAt: at},
-		&model.AuditEvent{ID: "evt-2", WorkspaceID: &space, Action: "workspace.update", ActorID: "root", CreatedAt: at},
-		&model.AuditEvent{ID: "evt-3", WorkspaceID: &other, Action: "workspace.update", ActorID: "root", CreatedAt: at},
-		&model.AuditEvent{ID: "evt-4", Action: "instance.registry.verify", ActorID: "root", CreatedAt: at},
-		&model.AuditEvent{ID: "evt-5", WorkspaceID: &space, Action: "instance.allocation.set", ActorID: "root", CreatedAt: at},
+		&model.User{ID: "101", Username: "root", PasswordHash: "hash", InstanceAdmin: true},
+		&model.User{ID: "102", Username: "admin", PasswordHash: "hash"},
+		&model.User{ID: "103", Username: "member", PasswordHash: "hash"},
+		&model.Workspace{ID: space, Slug: "space-a", Name: "space-a"},
+		&model.Workspace{ID: other, Slug: "space-b", Name: "space-b"},
+		&model.WorkspaceMember{WorkspaceID: space, UserID: "102", Role: model.WorkspaceAdmin},
+		&model.WorkspaceMember{WorkspaceID: space, UserID: "103", Role: "member"},
+		&model.AuditEvent{ID: "601", WorkspaceID: &space, Action: "workspace.update", ActorID: "101", CreatedAt: at},
+		&model.AuditEvent{ID: "602", WorkspaceID: &space, Action: "workspace.update", ActorID: "101", CreatedAt: at},
+		&model.AuditEvent{ID: "603", WorkspaceID: &other, Action: "workspace.update", ActorID: "101", CreatedAt: at},
+		&model.AuditEvent{ID: "604", Action: "instance.registry.verify", ActorID: "101", CreatedAt: at},
+		&model.AuditEvent{ID: "605", WorkspaceID: &space, Action: "instance.allocation.set", ActorID: "101", CreatedAt: at},
 	}
 	for _, row := range fixtures {
 		if err := db.Create(row).Error; err != nil {
@@ -41,15 +41,15 @@ func TestListAuditEventsScopeAndPagination(t *testing.T) {
 	}
 	service := audit.NewService(access)
 	ctx := context.Background()
-	root := authorization.Principal{UserID: "root", AuthVersion: 1}
-	admin := authorization.Principal{UserID: "admin", AuthVersion: 1}
-	member := authorization.Principal{UserID: "member", AuthVersion: 1}
+	root := authorization.Principal{UserID: "101", AuthVersion: 1}
+	admin := authorization.Principal{UserID: "102", AuthVersion: 1}
+	member := authorization.Principal{UserID: "103", AuthVersion: 1}
 	first, err := service.List(ctx, admin, space, 1, "")
-	if err != nil || len(first.Events) != 1 || first.Events[0].ID != "evt-1" || first.NextCursor == "" {
+	if err != nil || len(first.Events) != 1 || first.Events[0].ID != "601" || first.NextCursor == "" {
 		t.Fatalf("空间第一页 = %#v, %v", first, err)
 	}
 	next, err := service.List(ctx, admin, space, 1, first.NextCursor)
-	if err != nil || len(next.Events) != 1 || next.Events[0].ID != "evt-2" || next.NextCursor != "" {
+	if err != nil || len(next.Events) != 1 || next.Events[0].ID != "602" || next.NextCursor != "" {
 		t.Fatalf("空间末页 = %#v, %v", next, err)
 	}
 	global, err := service.List(ctx, root, "", 10, "")
@@ -64,7 +64,9 @@ func TestListAuditEventsScopeAndPagination(t *testing.T) {
 			t.Fatalf("审计越权，身份 %s，空间 %q，错误 %v", forbidden.principal.UserID, forbidden.workspace, err)
 		}
 	}
-	if _, err := service.List(ctx, admin, space, 10, "evt-3"); !errors.Is(err, authorization.ErrInvalid) {
-		t.Fatalf("跨空间游标错误 = %v", err)
+	for _, cursor := range []string{"603", "evt_old"} {
+		if _, err := service.List(ctx, admin, space, 10, cursor); !errors.Is(err, authorization.ErrInvalid) {
+			t.Errorf("游标 %q 应被拒绝: %v", cursor, err)
+		}
 	}
 }

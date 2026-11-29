@@ -17,10 +17,10 @@ const (
 )
 
 type uploadRecord struct {
-	ID             string `gorm:"primaryKey"`
+	ID             string `gorm:"column:id;primaryKey;autoIncrement"`
 	WorkspaceID    string
 	ApplicationID  string
-	CreatedBy      string
+	CreatedBy      string `gorm:"column:created_by;default:null"`
 	ExpectedSize   int64
 	ExpectedSHA256 string
 	Dockerfile     string
@@ -36,11 +36,11 @@ type uploadRecord struct {
 func (uploadRecord) TableName() string { return "source_uploads" }
 
 type snapshotRecord struct {
-	ID              string `gorm:"primaryKey"`
+	ID              string `gorm:"column:id;primaryKey;autoIncrement"`
 	WorkspaceID     string
 	ApplicationID   string
 	UploadID        string
-	CreatedBy       string
+	CreatedBy       string `gorm:"column:created_by;default:null"`
 	State           string
 	StorageKey      string
 	SHA256          string

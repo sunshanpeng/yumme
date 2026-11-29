@@ -134,7 +134,7 @@ func (s *Service) checkContent(ctx context.Context, key string, upload uploadRec
 
 // Complete 仅校验归档，不解包或执行源码。Inspect 与落盘改名在数据库事务外：
 // 归档校验是本入口最重的一步，不应占用连接池连接与会话行锁。落盘与目录 fsync
-// 先于 READY 数据库提交；重试使用由随机 upload ID 派生的同一快照路径，因此能
+// 先于 READY 数据库提交；重试使用由上传存储键派生的同一快照路径，因此能
 // 恢复 rename 已成功而事务未提交（预读直接校验快照文件并以其为键）。
 func (s *Service) Complete(ctx context.Context, principal authorization.Principal, workspaceID, applicationID, uploadID string) (result Snapshot, err error) {
 	ctx, cancel := context.WithTimeout(ctx, UploadLifetime)
@@ -160,7 +160,7 @@ func (s *Service) Complete(ctx context.Context, principal authorization.Principa
 	if upload.State != StateUploaded {
 		return result, ErrNotReady
 	}
-	snapshotID, target := snapshotIdentity(upload)
+	target := snapshotKey(upload)
 	key := upload.StorageKey
 	if _, err := s.root.Lstat(target); err == nil {
 		key = target
@@ -217,14 +217,14 @@ func (s *Service) Complete(ctx context.Context, principal authorization.Principa
 		}
 	}
 	now := time.Now().UTC()
-	snapshot := snapshotRecord{ID: snapshotID, WorkspaceID: workspaceID, ApplicationID: applicationID, UploadID: upload.ID, CreatedBy: principal.UserID, State: StateReady, StorageKey: target, SHA256: inspected.SHA256, CompressedBytes: inspected.CompressedBytes, ExpandedBytes: inspected.ExpandedBytes, FileBytes: inspected.FileBytes, EntryCount: int64(len(inspected.Entries)), Dockerfile: inspected.Dockerfile, Entries: inspected.Entries, CreatedAt: now, ExpiresAt: now.Add(SnapshotRetention)}
+	snapshot := snapshotRecord{WorkspaceID: workspaceID, ApplicationID: applicationID, UploadID: upload.ID, CreatedBy: principal.UserID, State: StateReady, StorageKey: target, SHA256: inspected.SHA256, CompressedBytes: inspected.CompressedBytes, ExpandedBytes: inspected.ExpandedBytes, FileBytes: inspected.FileBytes, EntryCount: int64(len(inspected.Entries)), Dockerfile: inspected.Dockerfile, Entries: inspected.Entries, CreatedAt: now, ExpiresAt: now.Add(SnapshotRetention)}
 	if err := tx.Create(&snapshot).Error; err != nil {
 		return result, err
 	}
-	if err := tx.Model(&upload).Updates(map[string]any{"state": StateComplete, "snapshot_id": snapshotID, "completed_at": now}).Error; err != nil {
+	if err := tx.Model(&upload).Updates(map[string]any{"state": StateComplete, "snapshot_id": snapshot.ID, "completed_at": now}).Error; err != nil {
 		return result, err
 	}
-	if err := audit.Record(tx, principal.UserID, "source.snapshot.complete", "source_snapshot", snapshotID, &workspaceID, &applicationID); err != nil {
+	if err := audit.Record(tx, principal.UserID, "source.snapshot.complete", "source_snapshot", snapshot.ID, &workspaceID, &applicationID); err != nil {
 		return result, err
 	}
 	if err := s.commitAuthorized(ctx, principal, workspaceID, applicationID, tx); err != nil {

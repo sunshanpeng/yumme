@@ -59,7 +59,7 @@ func (s *Service) List(ctx context.Context, p authorization.Principal, ws, app s
 	if limit > 100 {
 		return out, authorization.ErrInvalid
 	}
-	limit, afterID, err := store.ParsePage(limit, cursor, ws+":"+app+":builds")
+	limit, afterID, err := store.ParseIDPage(limit, cursor, ws+":"+app+":builds")
 	if err != nil {
 		return out, err
 	}

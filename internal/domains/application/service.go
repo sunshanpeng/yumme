@@ -19,7 +19,6 @@ import (
 	"github.com/sunshanpeng/yummy/internal/infra/store"
 	"github.com/sunshanpeng/yummy/internal/infra/store/model"
 	"github.com/sunshanpeng/yummy/internal/lib/naming"
-	"github.com/sunshanpeng/yummy/internal/lib/security"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -70,7 +69,7 @@ func conflict(err error) error {
 func (s *Service) List(ctx context.Context, p authorization.Principal, workspaceID string, limit int, cursor string) (Page, error) {
 	result := Page{Items: make([]View, 0)}
 	scope := "applications:" + workspaceID + ":" + p.UserID + ":" + p.TokenID
-	limit, after, err := store.ParsePage(limit, cursor, scope)
+	limit, after, err := store.ParseIDPage(limit, cursor, scope)
 	if err != nil {
 		return result, authorization.ErrInvalid
 	}
@@ -176,10 +175,6 @@ func (s *Service) Create(ctx context.Context, p authorization.Principal, workspa
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
-		id, err := security.NewID("app")
-		if err != nil {
-			return err
-		}
 		// 默认地址后缀：创建时生成且不变（小写字母开头的6位小写字母数字）。
 		suffixBytes := make([]byte, 6)
 		if _, err := rand.Read(suffixBytes); err != nil {
@@ -190,15 +185,15 @@ func (s *Service) Create(ctx context.Context, p authorization.Principal, workspa
 		for _, b := range suffixBytes[1:] {
 			suffix += string(alphabet[int(b)%len(alphabet)])
 		}
-		value := model.Application{ID: id, WorkspaceID: workspaceID, Name: name, AddressSuffix: suffix, Status: model.ResourceActive, Revision: 1}
+		value := model.Application{WorkspaceID: workspaceID, Name: name, AddressSuffix: suffix, Status: model.ResourceActive, Revision: 1}
 		if err := tx.Create(&value).Error; err != nil {
 			return conflict(err)
 		}
-		key = model.IdempotencyKey{WorkspaceID: workspaceID, ActorID: current.UserID, Action: action, Key: input.IdempotencyKey, Fingerprint: fingerprint, ResultID: id}
+		key = model.IdempotencyKey{WorkspaceID: workspaceID, ActorID: current.UserID, Action: action, Key: input.IdempotencyKey, Fingerprint: fingerprint, ResultID: value.ID}
 		if err := tx.Create(&key).Error; err != nil {
 			return err
 		}
-		if err := audit.Record(tx, current.UserID, action, "application", id, &workspaceID, &id); err != nil {
+		if err := audit.Record(tx, current.UserID, action, "application", value.ID, &workspaceID, &value.ID); err != nil {
 			return err
 		}
 		role, err := s.Access.WorkspaceRole(tx, current, workspaceID)

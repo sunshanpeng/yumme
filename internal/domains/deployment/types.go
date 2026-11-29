@@ -81,7 +81,7 @@ type RollbackInput struct {
 }
 
 type Placement struct {
-	ID             string    `gorm:"column:id;primaryKey"`
+	ID             string    `gorm:"column:id;primaryKey;autoIncrement"`
 	WorkspaceID    string    `json:"workspaceId"`
 	ApplicationID  string    `json:"applicationId"`
 	InstanceID     string    `json:"instanceId"`
@@ -93,11 +93,10 @@ type Placement struct {
 	DefaultDomain  string    `json:"defaultDomain"`
 	CreatedAt      time.Time `json:"createdAt"`
 	UpdatedAt      time.Time `gorm:"column:updated_at"`
-	CreatedBy      string    `gorm:"column:created_by"`
-	UpdatedBy      string    `gorm:"column:updated_by"`
+	CreatedBy      string    `gorm:"column:created_by;default:null"`
+	UpdatedBy      string    `gorm:"column:updated_by;default:null"`
 }
 
-func (Placement) IDPrefix() string  { return "plc" }
 func (Placement) TableName() string { return "application_placements" }
 
 type ArtifactSnapshot struct {

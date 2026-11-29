@@ -13,7 +13,6 @@ import (
 	"github.com/sunshanpeng/yummy/internal/domains/authorization"
 	"github.com/sunshanpeng/yummy/internal/infra/store"
 	"github.com/sunshanpeng/yummy/internal/lib/naming"
-	"github.com/sunshanpeng/yummy/internal/lib/security"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -73,6 +72,9 @@ func (s *Service) RegisterQualification(ctx context.Context, p authorization.Pri
 		if err := s.access.RequireInstance(current); err != nil {
 			return err
 		}
+		if !store.ValidID(input.NodeID) {
+			return authorization.ErrNotFound
+		}
 		var node nodeRecord
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&node, "id = ?", input.NodeID).Error; err != nil {
 			return missing(err)
@@ -93,19 +95,15 @@ func (s *Service) RegisterQualification(ctx context.Context, p authorization.Pri
 		} else {
 			return fmt.Errorf("%w: 节点已存在活动资格，请先撤销 %s", authorization.ErrConflict, active.ID)
 		}
-		id, err := security.NewID("nqf")
-		if err != nil {
-			return err
-		}
 		evidence := make(map[string]any, len(input.Evidence))
 		for key, value := range input.Evidence {
 			evidence[key] = value
 		}
-		value := qualificationRecord{ID: id, NodeID: node.ID, WorkerID: node.WorkerID, ClusterNodeUID: input.ClusterNodeUID, OS: input.OS, Arch: input.Arch, BuildReady: input.Build, RuntimeReady: input.Runtime, IngressReady: input.Ingress, MetricsReady: input.Metrics, QualificationID: input.QualificationID, Evidence: evidence, Status: "ACTIVE", CreatedBy: current.UserID}
+		value := qualificationRecord{NodeID: node.ID, WorkerID: node.WorkerID, ClusterNodeUID: input.ClusterNodeUID, OS: input.OS, Arch: input.Arch, BuildReady: input.Build, RuntimeReady: input.Runtime, IngressReady: input.Ingress, MetricsReady: input.Metrics, QualificationID: input.QualificationID, Evidence: evidence, Status: "ACTIVE", CreatedBy: current.UserID}
 		if err := tx.Create(&value).Error; err != nil {
 			return conflicting(err)
 		}
-		if err := audit.Record(tx, current.UserID, "instance.node.qualification.register", "node_qualification", id, nil, nil); err != nil {
+		if err := audit.Record(tx, current.UserID, "instance.node.qualification.register", "node_qualification", value.ID, nil, nil); err != nil {
 			return err
 		}
 		result = qualificationView(value)
@@ -121,6 +119,9 @@ func (s *Service) RevokeQualification(ctx context.Context, p authorization.Princ
 	err := s.access.Do(ctx, p, true, func(tx *gorm.DB, current authorization.Principal) error {
 		if err := s.access.RequireInstance(current); err != nil {
 			return err
+		}
+		if !store.ValidID(id) {
+			return authorization.ErrNotFound
 		}
 		var value qualificationRecord
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&value, "id = ?", id).Error; err != nil {
@@ -155,7 +156,7 @@ func (s *Service) RevokeQualification(ctx context.Context, p authorization.Princ
 func (s *Service) ListQualifications(ctx context.Context, p authorization.Principal, limit int, cursor string) (QualificationPage, error) {
 	result := QualificationPage{Items: make([]QualificationView, 0)}
 	scope := "instance-node-qualifications:" + p.UserID
-	limit, after, err := store.ParsePage(limit, cursor, scope)
+	limit, after, err := store.ParseIDPage(limit, cursor, scope)
 	if err != nil {
 		return result, authorization.ErrInvalid
 	}

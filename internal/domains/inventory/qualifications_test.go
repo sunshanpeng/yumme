@@ -51,11 +51,11 @@ func TestQualificationManagementIsInstanceAdminOnly(t *testing.T) {
 	if _, err := env.service.ListQualifications(ctx, env.viewer, 20, ""); !errors.Is(err, authorization.ErrDenied) {
 		t.Fatalf("普通成员列出资格=%v", err)
 	}
-	token := model.AccessToken{ID: "pat", UserID: "root", Name: "限定凭证", TokenHash: "token-digest", Scopes: []string{"application:read"}, AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
+	token := model.AccessToken{ID: "501", UserID: "101", Name: "限定凭证", TokenHash: "token-digest", Scopes: []string{"application:read"}, AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
 	if err := env.db.Create(&token).Error; err != nil {
 		t.Fatal(err)
 	}
-	bearer := authorization.Principal{UserID: "root", AuthVersion: 1, TokenID: "pat"}
+	bearer := authorization.Principal{UserID: "101", AuthVersion: 1, TokenID: "501"}
 	if _, err := env.service.RegisterQualification(ctx, bearer, input); !errors.Is(err, authorization.ErrDenied) {
 		t.Fatalf("PAT继承实例管理=%v", err)
 	}
@@ -97,12 +97,12 @@ func TestQualificationRegisterValidatesNodeIdentityAndConflicts(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, input := range []QualificationInput{
-		{NodeID: node.ID, WorkerID: "worker-1", ClusterNodeUID: "  ", QualificationID: "q1", Build: true},
+		{NodeID: node.ID, WorkerID: "worker-1", ClusterNodeUID: "  ", QualificationID: "601", Build: true},
 		{NodeID: node.ID, WorkerID: "worker-1", ClusterNodeUID: "uid-a", QualificationID: "带空格 的标识", Build: true},
-		{NodeID: node.ID, WorkerID: "worker-1", ClusterNodeUID: "uid-a", QualificationID: "q1", OS: "windows", Build: true},
-		{NodeID: node.ID, WorkerID: "worker-1", ClusterNodeUID: "uid-a", QualificationID: "q1", Arch: "arm64", Build: true},
-		{NodeID: node.ID, WorkerID: "worker-1", ClusterNodeUID: "uid-a", QualificationID: "q1"},
-		{NodeID: node.ID, WorkerID: "invalid/worker", ClusterNodeUID: "uid-a", QualificationID: "q1", Build: true},
+		{NodeID: node.ID, WorkerID: "worker-1", ClusterNodeUID: "uid-a", QualificationID: "601", OS: "windows", Build: true},
+		{NodeID: node.ID, WorkerID: "worker-1", ClusterNodeUID: "uid-a", QualificationID: "601", Arch: "arm64", Build: true},
+		{NodeID: node.ID, WorkerID: "worker-1", ClusterNodeUID: "uid-a", QualificationID: "601"},
+		{NodeID: node.ID, WorkerID: "invalid/worker", ClusterNodeUID: "uid-a", QualificationID: "601", Build: true},
 	} {
 		if _, err := env.service.RegisterQualification(ctx, env.root, input); !errors.Is(err, authorization.ErrInvalid) {
 			t.Fatalf("非法输入 %#v = %v", input, err)
@@ -113,7 +113,7 @@ func TestQualificationRegisterValidatesNodeIdentityAndConflicts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if view.ID == "" || view.Status != "ACTIVE" || view.OS != "linux" || view.Arch != "amd64" || view.CreatedBy != "root" || view.RevokedAt != nil {
+	if view.ID == "" || view.Status != "ACTIVE" || view.OS != "linux" || view.Arch != "amd64" || view.CreatedBy != "101" || view.RevokedAt != nil {
 		t.Fatalf("登记视图=%#v", view)
 	}
 	if !view.BuildReady || !view.RuntimeReady || view.IngressReady || view.MetricsReady {
@@ -141,7 +141,7 @@ func TestQualificationRegisterValidatesNodeIdentityAndConflicts(t *testing.T) {
 		t.Fatalf("跨节点复用上报标识=%v", err)
 	}
 	// 数据库约束兜底：绕过服务也不能写出第二条活动记录。
-	if err := env.db.Exec(`INSERT INTO node_qualifications (id, node_id, worker_id, cluster_node_uid, os, arch, build_ready, qualification_id, evidence, status, created_by) VALUES ('nqf_raw', ?, 'worker-1', 'uid-a', 'linux', 'amd64', TRUE, 'install-accept-1', '{}'::jsonb, 'ACTIVE', 'root')`, node.ID).Error; err == nil {
+	if err := env.db.Exec(`INSERT INTO node_qualifications (id, node_id, worker_id, cluster_node_uid, os, arch, build_ready, qualification_id, evidence, status, created_by) VALUES ('602', ?, 'worker-1', 'uid-a', 'linux', 'amd64', TRUE, 'install-accept-1', '{}'::jsonb, 'ACTIVE', '101')`, node.ID).Error; err == nil {
 		t.Fatal("数据库未约束活动qualification_id唯一")
 	}
 	actions := auditActions(env, view.ID)

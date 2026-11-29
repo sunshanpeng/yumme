@@ -30,7 +30,7 @@ type environment struct {
 func setup(t *testing.T) environment {
 	t.Helper()
 	db := testkit.OpenDatabase(t)
-	for _, value := range []any{&model.User{ID: "root", Username: "root", PasswordHash: "hash", InstanceAdmin: true}} {
+	for _, value := range []any{&model.User{ID: "101", Username: "root", PasswordHash: "hash", InstanceAdmin: true}} {
 		if err := db.Create(value).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -44,7 +44,7 @@ func setup(t *testing.T) environment {
 		t.Fatal(err)
 	}
 	service := inventory.NewService(db, access, box)
-	root := authorization.Principal{UserID: "root", AuthVersion: 1}
+	root := authorization.Principal{UserID: "101", AuthVersion: 1}
 	ctx := context.Background()
 	node, err := service.CreateNode(ctx, root, inventory.NodeInput{Name: "执行节点", WorkerID: "worker-1", Capacity: 1})
 	if err != nil {

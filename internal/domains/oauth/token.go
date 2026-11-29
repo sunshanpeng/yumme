@@ -115,7 +115,7 @@ func (s *Service) lockTokenGrant(ctx context.Context, r *http.Request) (grantRec
 	if err != nil {
 		return grant, fosite.ErrInvalidGrant
 	}
-	if r.Form.Get("client_id") != grant.ClientID {
+	if r.Form.Get("client_id") != req.GetClient().GetID() {
 		return grant, fosite.ErrInvalidClient
 	}
 	return grant, nil

@@ -175,7 +175,7 @@ func (s *Service) Get(ctx context.Context, p authorization.Principal, ws, app, o
 func (s *Service) List(ctx context.Context, p authorization.Principal, ws, app string, limit int, cursor string) (Page, error) {
 	result := Page{Items: []Result{}}
 	scope := "deployments:" + ws + ":" + app + ":" + p.UserID + ":" + p.TokenID
-	limit, after, err := store.ParsePage(limit, cursor, scope)
+	limit, after, err := store.ParseIDPage(limit, cursor, scope)
 	if err != nil {
 		return result, authorization.ErrInvalid
 	}

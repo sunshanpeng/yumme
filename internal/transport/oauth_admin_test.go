@@ -18,7 +18,9 @@ import (
 // 直连 handler 验证实例管理 OAuth RPC 的消息映射与错误码；会话层由 identity 测试覆盖。
 func TestOAuthAdminHandlers(t *testing.T) {
 	db := testkit.OpenDatabase(t)
-	for _, value := range []any{&model.User{ID: "root", Username: "root", PasswordHash: "hash", InstanceAdmin: true}, &model.User{ID: "admin", Username: "admin", PasswordHash: "hash"}} {
+	rootUser := &model.User{Username: "root", PasswordHash: "hash", InstanceAdmin: true}
+	regularUser := &model.User{Username: "admin", PasswordHash: "hash"}
+	for _, value := range []*model.User{rootUser, regularUser} {
 		if err := db.Create(value).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -36,7 +38,7 @@ func TestOAuthAdminHandlers(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := &OAuthAdminHandler{Service: service, Log: zap.NewNop()}
-	root := authorization.Principal{UserID: "root", AuthVersion: 1}
+	root := authorization.Principal{UserID: rootUser.ID, AuthVersion: 1}
 	ctx := authorization.WithPrincipal(context.Background(), root)
 	resource := "https://yummy.example/api"
 	registered, err := h.RegisterOAuthClient(ctx, connect.NewRequest(&platformv1.RegisterOAuthClientRequest{ClientId: "web-app", Name: "Web 应用", RedirectUris: []string{"https://web.example/callback"}, Scopes: []string{"application:read"}, Resources: []string{resource}}))
@@ -54,7 +56,7 @@ func TestOAuthAdminHandlers(t *testing.T) {
 	if _, err := h.RegisterOAuthClient(ctx, connect.NewRequest(&platformv1.RegisterOAuthClientRequest{ClientId: "bad-app", Name: "坏客户端", RedirectUris: []string{"http://web.example/callback"}, Resources: []string{resource}})); connect.CodeOf(err) != connect.CodeInvalidArgument {
 		t.Fatalf("非法回调=%v", err)
 	}
-	// 键集分页：fixture 自带 yummy-cli，全局顺序为 web-app, yummy-cli。
+	// 测试数据自带 yummy-cli，按协议标识排序为 web-app、yummy-cli。
 	first, err := h.ListOAuthClients(ctx, connect.NewRequest(&platformv1.ListOAuthClientsRequest{Limit: 1}))
 	if err != nil {
 		t.Fatal(err)
@@ -81,7 +83,7 @@ func TestOAuthAdminHandlers(t *testing.T) {
 		t.Fatalf("停用缺失=%v", err)
 	}
 	// 非全局管理员三入口全拒：PermissionDenied；未认证：Unauthenticated。
-	adminCtx := authorization.WithPrincipal(context.Background(), authorization.Principal{UserID: "admin", AuthVersion: 1})
+	adminCtx := authorization.WithPrincipal(context.Background(), authorization.Principal{UserID: regularUser.ID, AuthVersion: 1})
 	registerReq := connect.NewRequest(&platformv1.RegisterOAuthClientRequest{ClientId: "probe", Name: "probe", RedirectUris: []string{"https://probe.example/callback"}, Resources: []string{resource}})
 	if _, err := h.RegisterOAuthClient(adminCtx, registerReq); connect.CodeOf(err) != connect.CodePermissionDenied {
 		t.Fatalf("普通用户登记=%v", err)

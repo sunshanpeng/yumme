@@ -63,7 +63,7 @@ func TestRegisterClientViewSuccessRecordsAudit(t *testing.T) {
 		t.Fatalf("登记视图=%+v", view)
 	}
 	events := auditEvents(t, e.db, "partner-app")
-	if len(events) != 1 || events[0].Action != "instance.oauth.client.register" || events[0].ActorID != "root" || events[0].Result != "SUCCESS" {
+	if len(events) != 1 || events[0].Action != "instance.oauth.client.register" || events[0].ActorID != adminID || events[0].Result != "SUCCESS" {
 		t.Fatalf("审计记录=%+v", events)
 	}
 	// 元数据非法：ErrClient，且不产生登记审计。
@@ -81,12 +81,12 @@ func TestRegisterClientViewDuplicateConflict(t *testing.T) {
 	if _, err := e.service.RegisterClientView(ctx, e.root, adminInput("dup-app")); err != nil {
 		t.Fatal(err)
 	}
-	// 底层登记对重复主键静默幂等，管理入口必须显式冲突且不改动既有客户端。
+	// 底层登记对重复协议标识静默幂等，管理入口必须显式冲突且不改动既有客户端。
 	if _, err := e.service.RegisterClientView(ctx, e.root, adminInput("dup-app")); !errors.Is(err, authorization.ErrConflict) {
 		t.Fatalf("重复登记=%v", err)
 	}
 	var client clientRecord
-	if err := e.db.First(&client, "id = ?", "dup-app").Error; err != nil {
+	if err := e.db.First(&client, "client_id = ?", "dup-app").Error; err != nil {
 		t.Fatal(err)
 	}
 	if client.Name != "测试客户端" || client.Source != "pre-registered" {
@@ -100,7 +100,7 @@ func TestRegisterClientViewDuplicateConflict(t *testing.T) {
 func TestListClientsKeysetPaginationAndCursorScope(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	// 乱序登记；fixture 自带 yummy-cli，全局按 id ASC 应为 cli-a, cli-b, cli-c, yummy-cli。
+	// 测试数据自带 yummy-cli，按协议标识排序应为 cli-a、cli-b、cli-c、yummy-cli。
 	for _, id := range []string{"cli-b", "cli-a", "cli-c"} {
 		if _, err := e.service.RegisterClientView(ctx, e.root, adminInput(id)); err != nil {
 			t.Fatal(err)
@@ -159,7 +159,7 @@ func TestSetClientActiveViewRevokesGrantsAndLists(t *testing.T) {
 	}
 	// 停用即撤销既有授权并停用协议会话；令牌立即失效。
 	var grants []grantRecord
-	if err := e.db.Where("client_id = ?", CLIClientID).Find(&grants).Error; err != nil {
+	if err := e.db.Where("client_id = (SELECT id FROM oauth_clients WHERE client_id = ?)", CLIClientID).Find(&grants).Error; err != nil {
 		t.Fatal(err)
 	}
 	if len(grants) != 1 || grants[0].RevokedAt == nil {
@@ -182,7 +182,7 @@ func TestSetClientActiveViewRevokesGrantsAndLists(t *testing.T) {
 		t.Fatalf("列表未反映停用=%+v", page.Items)
 	}
 	events := auditEvents(t, e.db, CLIClientID)
-	if len(events) != 1 || events[0].Action != "instance.oauth.client.status" || events[0].ActorID != "root" {
+	if len(events) != 1 || events[0].Action != "instance.oauth.client.status" || events[0].ActorID != adminID {
 		t.Fatalf("停用审计=%+v", events)
 	}
 	// 重新启用后列表恢复 active，但已撤销授权不复活。
@@ -202,12 +202,12 @@ func TestSetClientActiveViewRevokesGrantsAndLists(t *testing.T) {
 func TestCleanupExpiredRequestsBoundsAndRemoves(t *testing.T) {
 	env := setup(t)
 	ctx := context.Background()
-	if err := env.db.Create(&clientRecord{ID: "cleanup-client", Name: "清理探针", Source: "pre-registered", RedirectURIs: []string{"https://127.0.0.1/callback"}, Scopes: []string{"application:read"}, Resources: []string{"http://127.0.0.1:8080/api"}, Active: true}).Error; err != nil {
+	if err := env.db.Create(&clientRecord{ClientID: "cleanup-client", Name: "清理探针", Source: "pre-registered", RedirectURIs: []string{"https://127.0.0.1/callback"}, Scopes: []string{"application:read"}, Resources: []string{"http://127.0.0.1:8080/api"}, Active: true}).Error; err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
-	expired := consentRecord{ID: "req_expired", Parameters: url.Values{"client_id": {"cleanup-client"}}, CSRFHash: "stale", ExpiresAt: now.Add(-time.Minute), CreatedAt: now.Add(-time.Hour)}
-	live := consentRecord{ID: "req_live", Parameters: url.Values{"client_id": {"cleanup-client"}}, CSRFHash: "stale", ExpiresAt: now.Add(5 * time.Minute), CreatedAt: now}
+	expired := consentRecord{Token: "req_expired", Parameters: url.Values{"client_id": {"cleanup-client"}}, CSRFHash: "stale", ExpiresAt: now.Add(-time.Minute), CreatedAt: now.Add(-time.Hour)}
+	live := consentRecord{Token: "req_live", Parameters: url.Values{"client_id": {"cleanup-client"}}, CSRFHash: "stale", ExpiresAt: now.Add(5 * time.Minute), CreatedAt: now}
 	for _, record := range []*consentRecord{&expired, &live} {
 		if err := env.db.Create(record).Error; err != nil {
 			t.Fatal(err)
@@ -218,7 +218,7 @@ func TestCleanupExpiredRequestsBoundsAndRemoves(t *testing.T) {
 		t.Fatalf("清理应删除且仅删除过期行: removed=%d err=%v", removed, err)
 	}
 	var count int64
-	if err := env.db.Model(&consentRecord{}).Where("id = ?", "req_live").Count(&count).Error; err != nil || count != 1 {
+	if err := env.db.Model(&consentRecord{}).Where("request_token = ?", "req_live").Count(&count).Error; err != nil || count != 1 {
 		t.Fatalf("未过期记录不应被删除: count=%d err=%v", count, err)
 	}
 	if _, err := env.service.CleanupExpiredRequests(ctx, 0); !errors.Is(err, authorization.ErrInvalid) {

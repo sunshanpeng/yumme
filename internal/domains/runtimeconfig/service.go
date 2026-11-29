@@ -23,13 +23,13 @@ import (
 func invalid(message string) error { return fmt.Errorf("%w: %s", authorization.ErrInvalid, message) }
 
 type record struct {
-	ID            string `gorm:"primaryKey"`
+	ID            string `gorm:"column:id;primaryKey;autoIncrement"`
 	WorkspaceID   string
 	ApplicationID string
 	Revision      int64
 	Confirmed     bool
 	Spec          []byte `gorm:"type:jsonb"`
-	CreatedBy     string
+	CreatedBy     string `gorm:"column:created_by;default:null"`
 	CreatedAt     time.Time
 }
 
@@ -275,11 +275,7 @@ func (s *Service) save(ctx context.Context, p authorization.Principal, workspace
 		if err != nil {
 			return err
 		}
-		id, err := security.NewID("cfg")
-		if err != nil {
-			return err
-		}
-		value := record{ID: id, WorkspaceID: workspaceID, ApplicationID: applicationID, Revision: revision, Confirmed: input.Confirmed, Spec: data, CreatedBy: current.UserID}
+		value := record{WorkspaceID: workspaceID, ApplicationID: applicationID, Revision: revision, Confirmed: input.Confirmed, Spec: data, CreatedBy: current.UserID}
 		if err := tx.Create(&value).Error; err != nil {
 			return err
 		}
@@ -289,7 +285,7 @@ func (s *Service) save(ctx context.Context, p authorization.Principal, workspace
 				return err
 			}
 		}
-		if err := audit.Record(tx, current.UserID, auditAction, "runtime_config", id, &workspaceID, &applicationID); err != nil {
+		if err := audit.Record(tx, current.UserID, auditAction, "runtime_config", value.ID, &workspaceID, &applicationID); err != nil {
 			return err
 		}
 		result = asView(value, spec)

@@ -8,13 +8,18 @@ import (
 	"time"
 
 	"github.com/sunshanpeng/yummy/internal/domains/authorization"
+	"github.com/sunshanpeng/yummy/internal/infra/store"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 func (s *Service) GetSnapshot(ctx context.Context, principal authorization.Principal, workspaceID, applicationID, snapshotID string) (result Snapshot, err error) {
 	err = s.access.Do(ctx, principal, false, func(tx *gorm.DB, current authorization.Principal) error {
 		if _, _, err := s.access.Application(tx, current, workspaceID, applicationID, authorization.SourceRead); err != nil {
 			return err
+		}
+		if !store.ValidID(snapshotID) {
+			return authorization.ErrNotFound
 		}
 		var snapshot snapshotRecord
 		if err := tx.First(&snapshot, "id = ? AND workspace_id = ? AND application_id = ?", snapshotID, workspaceID, applicationID).Error; err != nil {
@@ -37,8 +42,11 @@ func (s *Service) OpenSnapshot(ctx context.Context, principal authorization.Prin
 		if _, _, err := s.access.Application(tx, current, workspaceID, applicationID, authorization.SourceRead); err != nil {
 			return err
 		}
+		if !store.ValidID(snapshotID) {
+			return authorization.ErrNotFound
+		}
 		var snapshot snapshotRecord
-		if err := tx.First(&snapshot, "id = ? AND workspace_id = ? AND application_id = ?", snapshotID, workspaceID, applicationID).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).First(&snapshot, "id = ? AND workspace_id = ? AND application_id = ?", snapshotID, workspaceID, applicationID).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return authorization.ErrNotFound
 			}

@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ory/fosite"
 	"github.com/sunshanpeng/yummy/internal/domains/authorization"
 	"github.com/sunshanpeng/yummy/internal/domains/identity"
 	"github.com/sunshanpeng/yummy/internal/infra/store/model"
@@ -26,6 +27,35 @@ import (
 const baseURL = "https://yummy.example"
 const callbackURL = "http://127.0.0.1:45678/callback"
 const verifier = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHijklmn"
+
+const (
+	developerID = "11"
+	viewerID    = "12"
+	adminID     = "13"
+	workspaceID = "21"
+	appID       = "31"
+	otherAppID  = "32"
+)
+
+func TestFirstPartyOAuthClientHasIndependentNumericPrimaryKey(t *testing.T) {
+	e := setup(t)
+	var key int64
+	if err := e.db.Raw("SELECT id FROM oauth_clients WHERE client_id = ?", CLIClientID).Row().Scan(&key); err != nil || key < 1 {
+		t.Fatalf("客户端自增主键=%d err=%v", key, err)
+	}
+	client, err := e.service.store.GetClient(context.Background(), CLIClientID)
+	if err != nil || client.GetID() != CLIClientID {
+		t.Fatalf("按 OAuth 客户端标识读取=%v err=%v", client, err)
+	}
+}
+
+func TestOAuthSessionRejectsMissingGrant(t *testing.T) {
+	e := setup(t)
+	req := &fosite.Request{ID: "987654321", Client: &fosite.DefaultClient{ID: CLIClientID}, Session: &session{DefaultSession: fosite.DefaultSession{Subject: e.p.UserID}}}
+	if err := e.service.store.CreateAccessTokenSession(context.Background(), "missing-grant", req); !errors.Is(err, fosite.ErrNotFound) {
+		t.Fatalf("会话必须由应用检查授权归属: %v", err)
+	}
+}
 
 type environment struct {
 	db              *gorm.DB
@@ -39,9 +69,9 @@ func setup(t *testing.T) *environment {
 	t.Helper()
 	db := testkit.OpenDatabase(t)
 	for _, value := range []any{
-		&model.User{ID: "dev", Username: "dev", PasswordHash: "hash"}, &model.User{ID: "viewer", Username: "viewer", PasswordHash: "hash"}, &model.User{ID: "root", Username: "root", PasswordHash: "hash", InstanceAdmin: true},
-		&model.Workspace{ID: "space", Name: "空间", Slug: "space"}, &model.WorkspaceMember{WorkspaceID: "space", UserID: "dev", Role: "member"}, &model.WorkspaceMember{WorkspaceID: "space", UserID: "viewer", Role: "member"},
-		&model.Application{ID: "app", WorkspaceID: "space", Name: "app"}, &model.Application{ID: "other", WorkspaceID: "space", Name: "other"}, &model.ApplicationMember{WorkspaceID: "space", ApplicationID: "app", UserID: "dev", Role: "developer"}, &model.ApplicationMember{WorkspaceID: "space", ApplicationID: "app", UserID: "viewer", Role: "viewer"},
+		&model.User{ID: developerID, Username: "dev", PasswordHash: "hash"}, &model.User{ID: viewerID, Username: "viewer", PasswordHash: "hash"}, &model.User{ID: adminID, Username: "root", PasswordHash: "hash", InstanceAdmin: true},
+		&model.Workspace{ID: workspaceID, Name: "空间", Slug: "space"}, &model.WorkspaceMember{WorkspaceID: workspaceID, UserID: developerID, Role: "member"}, &model.WorkspaceMember{WorkspaceID: workspaceID, UserID: viewerID, Role: "member"},
+		&model.Application{ID: appID, WorkspaceID: workspaceID, Name: "app"}, &model.Application{ID: otherAppID, WorkspaceID: workspaceID, Name: "other"}, &model.ApplicationMember{WorkspaceID: workspaceID, ApplicationID: appID, UserID: developerID, Role: "developer"}, &model.ApplicationMember{WorkspaceID: workspaceID, ApplicationID: appID, UserID: viewerID, Role: "viewer"},
 	} {
 		if err := db.Create(value).Error; err != nil {
 			t.Fatal(err)
@@ -60,7 +90,7 @@ func setup(t *testing.T) *environment {
 		t.Fatal(err)
 	}
 	access.SetOAuthVerifier(service.VerifyPrincipal)
-	return &environment{db: db, service: service, access: access, identity: ids, p: authorization.Principal{UserID: "dev", AuthVersion: 1}, viewer: authorization.Principal{UserID: "viewer", AuthVersion: 1}, root: authorization.Principal{UserID: "root", AuthVersion: 1}}
+	return &environment{db: db, service: service, access: access, identity: ids, p: authorization.Principal{UserID: developerID, AuthVersion: 1}, viewer: authorization.Principal{UserID: viewerID, AuthVersion: 1}, root: authorization.Principal{UserID: adminID, AuthVersion: 1}}
 }
 func authorizeQuery(resource, scopes string) url.Values {
 	hash := sha256.Sum256([]byte(verifier))
@@ -100,7 +130,7 @@ func (e *environment) code(t *testing.T, p authorization.Principal, resource, sc
 	if err := json.Unmarshal(viewResponse.Body.Bytes(), &view); err != nil {
 		t.Fatal(err)
 	}
-	form := url.Values{"request_id": {view.RequestID}, "csrf_token": {view.CSRFToken}, "decision": {"allow"}, "application_id": {"app"}}
+	form := url.Values{"request_id": {view.RequestID}, "csrf_token": {view.CSRFToken}, "decision": {"allow"}, "application_id": {appID}}
 	if offline {
 		form.Set("offline_access", "true")
 	}
@@ -151,10 +181,10 @@ func TestPKCEAuthorizationPersistenceAndAudience(t *testing.T) {
 		t.Fatalf("token=%d %+v", status, tokens)
 	}
 	p, err := e.service.Authenticate(context.Background(), tokens.AccessToken, baseURL+"/api")
-	if err != nil || p.UserID != "dev" || p.AuthKind != "oauth" || len(p.ApplicationIDs) != 1 || p.ApplicationIDs[0] != "app" {
+	if err != nil || p.UserID != developerID || p.AuthKind != "oauth" || len(p.ApplicationIDs) != 1 || p.ApplicationIDs[0] != appID {
 		t.Fatalf("principal=%+v %v", p, err)
 	}
-	if _, err := e.service.Authenticate(context.Background(), tokens.AccessToken, baseURL+"/mcp/apps/app"); !errors.Is(err, authorization.ErrUnauthenticated) {
+	if _, err := e.service.Authenticate(context.Background(), tokens.AccessToken, baseURL+"/mcp/apps/"+appID); !errors.Is(err, authorization.ErrUnauthenticated) {
 		t.Fatalf("API token可用于MCP: %v", err)
 	}
 	restarted, err := NewService(e.db, e.access, e.identity, Config{PublicBaseURL: baseURL, HMACSecret: bytes.Repeat([]byte{7}, 32)})
@@ -194,7 +224,7 @@ func TestPKCEAndResourceNegativeCases(t *testing.T) {
 			case "错误verifier":
 				form.Set("code_verifier", strings.Repeat("z", 60))
 			case "resource":
-				form.Set("resource", baseURL+"/mcp/apps/app")
+				form.Set("resource", baseURL+"/mcp/apps/"+appID)
 			case "redirect":
 				form.Set("redirect_uri", "http://127.0.0.1:45678/other")
 			case "scope":
@@ -226,7 +256,7 @@ func TestRefreshReuseConcurrentFamilyAndNoExpansion(t *testing.T) {
 	if status, _ := e.token(t, expanded); status == 200 {
 		t.Fatal("refresh扩大scope")
 	}
-	if status, _ := e.token(t, refresh(first.RefreshToken, baseURL+"/mcp/apps/app")); status == 200 {
+	if status, _ := e.token(t, refresh(first.RefreshToken, baseURL+"/mcp/apps/"+appID)); status == 200 {
 		t.Fatal("refresh扩大resource")
 	}
 	status, second := e.token(t, refresh(first.RefreshToken, baseURL+"/api"))
@@ -275,11 +305,11 @@ func TestOwnershipRevocationAndCurrentRole(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := e.db.Model(&model.ApplicationMember{}).Where("application_id='app' AND user_id='dev'").Update("role", "viewer").Error; err != nil {
+	if err := e.db.Model(&model.ApplicationMember{}).Where("application_id = ? AND user_id = ?", appID, developerID).Update("role", "viewer").Error; err != nil {
 		t.Fatal(err)
 	}
 	err = e.access.Do(context.Background(), p, false, func(tx *gorm.DB, current authorization.Principal) error {
-		_, _, err := e.access.Application(tx, current, "space", "app", authorization.BuildWrite)
+		_, _, err := e.access.Application(tx, current, workspaceID, appID, authorization.BuildWrite)
 		return err
 	})
 	if !errors.Is(err, authorization.ErrNotFound) {

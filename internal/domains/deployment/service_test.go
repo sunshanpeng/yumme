@@ -49,7 +49,7 @@ func mustExec(t *testing.T, db *gorm.DB, query string, args ...any) {
 func setup(t *testing.T) environment {
 	t.Helper()
 	db := testkit.OpenDatabase(t)
-	for _, v := range []any{&model.User{ID: "root", Username: "root", PasswordHash: "hash", InstanceAdmin: true}, &model.User{ID: "viewer", Username: "viewer", PasswordHash: "hash"}, &model.Workspace{ID: "space", Name: "空间", Slug: "space"}, &model.WorkspaceMember{WorkspaceID: "space", UserID: "viewer", Role: "member"}, &model.Application{ID: "app_one", WorkspaceID: "space", Name: "one", AddressSuffix: "axk101"}, &model.Application{ID: "app_two", WorkspaceID: "space", Name: "two", AddressSuffix: "bxk202"}, &model.ApplicationMember{WorkspaceID: "space", ApplicationID: "app_one", UserID: "viewer", Role: "viewer"}} {
+	for _, v := range []any{&model.User{ID: "101", Username: "root", PasswordHash: "hash", InstanceAdmin: true}, &model.User{ID: "103", Username: "viewer", PasswordHash: "hash"}, &model.Workspace{ID: "201", Name: "空间", Slug: "space"}, &model.WorkspaceMember{WorkspaceID: "201", UserID: "103", Role: "member"}, &model.Application{ID: "301", WorkspaceID: "201", Name: "one", AddressSuffix: "axk101"}, &model.Application{ID: "302", WorkspaceID: "201", Name: "two", AddressSuffix: "bxk202"}, &model.ApplicationMember{WorkspaceID: "201", ApplicationID: "301", UserID: "103", Role: "viewer"}} {
 		if err := db.Create(v).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -62,7 +62,7 @@ func setup(t *testing.T) environment {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := environment{db: db, inventory: inventory.NewService(db, access, box), configs: runtimeconfigdomain.NewService(db, access, box), root: authorization.Principal{UserID: "root", AuthVersion: 1}}
+	e := environment{db: db, inventory: inventory.NewService(db, access, box), configs: runtimeconfigdomain.NewService(db, access, box), root: authorization.Principal{UserID: "101", AuthVersion: 1}}
 	e.builds = build.NewService(db, access, e.inventory, e.configs)
 	e.service = NewService(db, access, e.configs, e.builds, verifierFunc(func(context.Context, ArtifactSnapshot) error { return nil }))
 	ctx := context.Background()
@@ -78,42 +78,42 @@ func setup(t *testing.T) environment {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = e.inventory.SetAllocation(ctx, e.root, "space", inventory.AllocationInput{AllowedNodeIDs: []string{e.node.ID}, MaxApplications: 10, BuildConcurrency: 2, CPUMillis: 4000, MemoryMiB: 4096})
+	_, err = e.inventory.SetAllocation(ctx, e.root, "201", inventory.AllocationInput{AllowedNodeIDs: []string{e.node.ID}, MaxApplications: 10, BuildConcurrency: 2, CPUMillis: 4000, MemoryMiB: 4096})
 	if err != nil {
 		t.Fatal(err)
 	}
 	// 资格与产物均由测试显式注入，fake verifier 不构成任何真实 AMD64/k3s/仓库验收。
 	mustExec(t, db, "UPDATE execution_nodes SET cluster_node_uid='node-uid',os='linux',arch='amd64',last_seen=NOW(),build_ready=TRUE,runtime_ready=TRUE,ingress_ready=TRUE,metrics_ready=TRUE WHERE id=?", e.node.ID)
 	mustExec(t, db, "UPDATE registries SET verified_at=NOW(),verified_revision=revision WHERE id=?", e.registry.ID)
-	mustExec(t, db, "INSERT INTO worker_certificates(id,serial,node_id,worker_id,certificate_sha256,public_key_sha256,not_before,not_after) VALUES ('a1','a1',?,?,?, ?,NOW()-INTERVAL '1 minute',NOW()+INTERVAL '1 day')", e.node.ID, e.node.WorkerID, strings.Repeat("1", 64), strings.Repeat("2", 64))
+	mustExec(t, db, "INSERT INTO worker_certificates(id,serial,node_id,worker_id,certificate_sha256,public_key_sha256,not_before,not_after) VALUES (601,'a1',?,?,?, ?,NOW()-INTERVAL '1 minute',NOW()+INTERVAL '1 day')", e.node.ID, e.node.WorkerID, strings.Repeat("1", 64), strings.Repeat("2", 64))
 	e.worker = WorkerIdentity{NodeID: e.node.ID, WorkerID: e.node.WorkerID, CertificateSerial: "a1", CertificateSHA256: strings.Repeat("1", 64)}
-	for _, app := range []string{"app_one", "app_two"} {
+	for _, app := range []string{"301", "302"} {
 		input := runtimeconfig.DefaultInput()
 		input.Confirmed = true
 		input.Variables = []runtimeconfig.VariableInput{{Name: "SECRET", Value: "secret-v1", Sensitive: true}}
-		if _, err = e.configs.Save(ctx, e.root, "space", app, input); err != nil {
+		if _, err = e.configs.Save(ctx, e.root, "201", app, input); err != nil {
 			t.Fatal(err)
 		}
 		digest := strings.Repeat("a", 64)
-		mustExec(t, db, `INSERT INTO source_uploads(id,workspace_id,application_id,created_by,expected_size,expected_sha256,dockerfile,storage_key,expires_at) VALUES (?,'space',?,'root',1,?,'Dockerfile',?,NOW()+INTERVAL '1 hour')`, "upload_"+app, app, digest, "upload_"+fingerprint(app)[:32]+".tar.gz")
-		mustExec(t, db, `INSERT INTO source_snapshots(id,workspace_id,application_id,upload_id,created_by,state,storage_key,sha256,compressed_bytes,expanded_bytes,file_bytes,entry_count,dockerfile,entries,expires_at) VALUES (?,'space',?,?,'root','READY',?,?,1,1024,1,1,'Dockerfile','[{"Path":"Dockerfile","Size":1,"Directory":false}]',NOW()+INTERVAL '1 hour')`, "src_"+app, app, "upload_"+app, "snapshot_"+fingerprint(app)[:32]+".tar.gz", digest)
-		b, err := e.builds.CreateBuild(ctx, e.root, "space", app, build.CreateInput{SourceSnapshotID: "src_" + app, ExpectedPolicyRevision: 1, IdempotencyKey: "build-" + app})
+		mustExec(t, db, `INSERT INTO source_uploads(id,workspace_id,application_id,created_by,expected_size,expected_sha256,dockerfile,storage_key,expires_at) VALUES (?,'201',?,'101',1,?,'Dockerfile',?,NOW()+INTERVAL '1 hour')`, app, app, digest, "upload_"+fingerprint(app)[:32]+".tar.gz")
+		mustExec(t, db, `INSERT INTO source_snapshots(id,workspace_id,application_id,upload_id,created_by,state,storage_key,sha256,compressed_bytes,expanded_bytes,file_bytes,entry_count,dockerfile,entries,expires_at) VALUES (?,'201',?,?,'101','READY',?,?,1,1024,1,1,'Dockerfile','[{"Path":"Dockerfile","Size":1,"Directory":false}]',NOW()+INTERVAL '1 hour')`, app, app, app, "snapshot_"+fingerprint(app)[:32]+".tar.gz", digest)
+		b, err := e.builds.CreateBuild(ctx, e.root, "201", app, build.CreateInput{SourceSnapshotID: app, ExpectedPolicyRevision: 1, IdempotencyKey: "build-" + app})
 		if err != nil {
 			t.Fatal(err)
 		}
 		mustExec(t, db, "UPDATE builds SET state='SUCCEEDED',finished_at=NOW() WHERE id=?", b.ID)
-		mustExec(t, db, "INSERT INTO build_attempts(id,workspace_id,application_id,build_id,node_id,worker_id,job_name,occupied,stopped_at) VALUES (?,'space',?,?,?,?,?,FALSE,NOW())", "attempt_"+app, app, b.ID, e.node.ID, e.node.WorkerID, "job-"+app)
-		mustExec(t, db, "INSERT INTO build_artifacts(id,workspace_id,application_id,build_id,attempt_id,registry_id,credential_version,repository,tag,digest,platform,state,verified_at) VALUES (?,'space',?,?,?,?,1,?,?,?,'linux/amd64','VERIFIED',NOW())", "artifact_"+app, app, b.ID, "attempt_"+app, e.registry.ID, "registry.example.com/tenant/"+app, b.ID, "sha256:"+strings.Repeat("b", 64))
+		mustExec(t, db, "INSERT INTO build_attempts(id,workspace_id,application_id,build_id,node_id,worker_id,job_name,occupied,stopped_at) VALUES (?,'201',?,?,?,?,?,FALSE,NOW())", app, app, b.ID, e.node.ID, e.node.WorkerID, "job-"+app)
+		mustExec(t, db, "INSERT INTO build_artifacts(id,workspace_id,application_id,build_id,attempt_id,registry_id,credential_version,repository,tag,digest,platform,state,verified_at) VALUES (?,'201',?,?,?,?,1,?,?,?,'linux/amd64','VERIFIED',NOW())", app, app, b.ID, app, e.registry.ID, "registry.example.com/tenant/"+app, b.ID, "sha256:"+strings.Repeat("b", 64))
 	}
-	e.artifact = "artifact_app_one"
+	e.artifact = "301"
 	return e
 }
 func createInput(key string) CreateInput {
-	return CreateInput{ArtifactID: "artifact_app_one", RuntimeConfigRevision: 1, ExpectedPolicyRevision: 1, Expected: Expected{ConfigRevision: 1}, IdempotencyKey: key}
+	return CreateInput{ArtifactID: "301", RuntimeConfigRevision: 1, ExpectedPolicyRevision: 1, Expected: Expected{ConfigRevision: 1}, IdempotencyKey: key}
 }
 func create(t *testing.T, e environment, key string) Result {
 	t.Helper()
-	r, err := e.service.CreateDeployment(context.Background(), e.root, "space", "app_one", createInput(key))
+	r, err := e.service.CreateDeployment(context.Background(), e.root, "201", "301", createInput(key))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +121,7 @@ func create(t *testing.T, e environment, key string) Result {
 }
 func status(t *testing.T, e environment) Status {
 	t.Helper()
-	v, err := e.service.GetStatus(context.Background(), e.root, "space", "app_one")
+	v, err := e.service.GetStatus(context.Background(), e.root, "201", "301")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func expected(v Status, config int64) Expected {
 	return Expected{Generation: v.Generation, ServingReleaseID: v.ServingReleaseID, ConfigRevision: config}
 }
 func readyEvent(r Result, seq int64) Observation {
-	return Observation{WorkspaceID: "space", ApplicationID: "app_one", OperationID: r.Operation.ID, ReleaseID: r.Release.ID, Generation: r.Operation.Generation, Seq: seq, ClusterNodeUID: "node-uid", DeploymentUID: "deployment-uid", PodUID: "pod-" + r.Release.ID, Digest: r.Release.Artifact.Digest, CorrectGeneration: true, Replicas: 1, ReadyReplicas: 1, OldPodsGone: true, ServiceEndpoints: true, Kind: "OBSERVED", CollectedAt: time.Now().UTC()}
+	return Observation{WorkspaceID: "201", ApplicationID: "301", OperationID: r.Operation.ID, ReleaseID: r.Release.ID, Generation: r.Operation.Generation, Seq: seq, ClusterNodeUID: "node-uid", DeploymentUID: "deployment-uid", PodUID: "pod-" + r.Release.ID, Digest: r.Release.Artifact.Digest, CorrectGeneration: true, Replicas: 1, ReadyReplicas: 1, OldPodsGone: true, ServiceEndpoints: true, Kind: "OBSERVED", CollectedAt: time.Now().UTC()}
 }
 func finishHTTP(t *testing.T, e environment, r Result) {
 	t.Helper()
@@ -140,7 +140,7 @@ func finishHTTP(t *testing.T, e environment, r Result) {
 		t.Fatal(err)
 	}
 	for _, domain := range r.Release.Domains {
-		if err := e.service.ApplyProbe(context.Background(), ProbeEvidence{WorkspaceID: "space", ApplicationID: "app_one", OperationID: r.Operation.ID, Generation: r.Operation.Generation, Domain: domain, Path: "/health", PodUID: event.PodUID, TLSVerified: true, Healthy: true, ObservedAt: time.Now().UTC()}); err != nil {
+		if err := e.service.ApplyProbe(context.Background(), ProbeEvidence{WorkspaceID: "201", ApplicationID: "301", OperationID: r.Operation.ID, Generation: r.Operation.Generation, Domain: domain, Path: "/health", PodUID: event.PodUID, TLSVerified: true, Healthy: true, ObservedAt: time.Now().UTC()}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -157,7 +157,7 @@ func TestCreateConcurrentCASAndIdempotency(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			r, err := e.service.CreateDeployment(ctx, e.root, "space", "app_one", createInput("same"))
+			r, err := e.service.CreateDeployment(ctx, e.root, "201", "301", createInput("same"))
 			results <- r
 			errs <- err
 		}()
@@ -184,7 +184,7 @@ func TestCreateConcurrentCASAndIdempotency(t *testing.T) {
 	if count != 1 {
 		t.Fatal(count)
 	}
-	if _, err := e.service.CreateDeployment(ctx, e.root, "space", "app_one", createInput("other")); !errors.Is(err, authorization.ErrConflict) {
+	if _, err := e.service.CreateDeployment(ctx, e.root, "201", "301", createInput("other")); !errors.Is(err, authorization.ErrConflict) {
 		t.Fatalf("过期generation未冲突:%v", err)
 	}
 	if v := status(t, e); v.Generation != 1 || v.ServingReleaseID != "" || v.ObservedState != "PENDING" {
@@ -210,7 +210,7 @@ func TestHTTPSuccessRequiresAllKubernetesAndRegisteredProbeEvidence(t *testing.T
 	if v := status(t, e); v.ServingReleaseID != "" {
 		t.Fatal("仅Kubernetes就绪冒充HTTPS成功")
 	}
-	proof := ProbeEvidence{WorkspaceID: "space", ApplicationID: "app_one", OperationID: r.Operation.ID, Generation: 1, Domain: "evil.example.com", Path: "/health", PodUID: good.PodUID, Healthy: true, TLSVerified: true, ObservedAt: time.Now().UTC()}
+	proof := ProbeEvidence{WorkspaceID: "201", ApplicationID: "301", OperationID: r.Operation.ID, Generation: 1, Domain: "evil.example.com", Path: "/health", PodUID: good.PodUID, Healthy: true, TLSVerified: true, ObservedAt: time.Now().UTC()}
 	if err := e.service.ApplyProbe(ctx, proof); !errors.Is(err, authorization.ErrDenied) {
 		t.Fatalf("接受任意探测目标:%v", err)
 	}
@@ -235,7 +235,7 @@ func TestStopSupersedesDeploymentAndOldGenerationCannotRevive(t *testing.T) {
 	e := setup(t)
 	r := create(t, e, "one")
 	ctx := context.Background()
-	stopped, err := e.service.Stop(ctx, e.root, "space", "app_one", ChangeInput{Expected: expected(status(t, e), 1), IdempotencyKey: "stop"})
+	stopped, err := e.service.Stop(ctx, e.root, "201", "301", ChangeInput{Expected: expected(status(t, e), 1), IdempotencyKey: "stop"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,7 +259,7 @@ func TestStopSupersedesDeploymentAndOldGenerationCannotRevive(t *testing.T) {
 	if v = status(t, e); v.ObservedState != Stopped {
 		t.Fatalf("停止证据未收敛:%#v", v)
 	}
-	if err = e.service.CheckGeneration(ctx, e.worker, "space", "app_one", r.Operation.ID, r.Release.ID, 1, "node-uid"); !errors.Is(err, ErrStaleObservation) {
+	if err = e.service.CheckGeneration(ctx, e.worker, "201", "301", r.Operation.ID, r.Release.ID, 1, "node-uid"); !errors.Is(err, ErrStaleObservation) {
 		t.Fatalf("旧worker写命令未拒绝:%v", err)
 	}
 }
@@ -284,7 +284,7 @@ func TestFailedFirstPlacementAndDefaultDomainNeverMigrate(t *testing.T) {
 	in := createInput("retry")
 	in.ExpectedPolicyRevision = 2
 	in.Expected = expected(status(t, e), 1)
-	retry, err := e.service.CreateDeployment(ctx, e.root, "space", "app_one", in)
+	retry, err := e.service.CreateDeployment(ctx, e.root, "201", "301", in)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -306,30 +306,30 @@ func TestRollbackFrozenConfigAndDraftPreserved(t *testing.T) {
 	cfg.Confirmed = true
 	cfg.ExpectedRevision = 1
 	cfg.Variables = []runtimeconfig.VariableInput{{Name: "SECRET", Value: "secret-v2", Sensitive: true}}
-	if _, err := e.configs.Save(ctx, e.root, "space", "app_one", cfg); err != nil {
+	if _, err := e.configs.Save(ctx, e.root, "201", "301", cfg); err != nil {
 		t.Fatal(err)
 	}
 	in := createInput("two")
 	in.RuntimeConfigRevision = 2
 	in.Expected = expected(status(t, e), 2)
-	two, err := e.service.CreateDeployment(ctx, e.root, "space", "app_one", in)
+	two, err := e.service.CreateDeployment(ctx, e.root, "201", "301", in)
 	if err != nil {
 		t.Fatal(err)
 	}
 	finishHTTP(t, e, two)
 	cfg.ExpectedRevision = 2
 	cfg.Variables[0].Value = "draft-v3"
-	if _, err = e.configs.Save(ctx, e.root, "space", "app_one", cfg); err != nil {
+	if _, err = e.configs.Save(ctx, e.root, "201", "301", cfg); err != nil {
 		t.Fatal(err)
 	}
-	rolled, err := e.service.Rollback(ctx, e.root, "space", "app_one", RollbackInput{TargetReleaseID: one.Release.ID, ExpectedPolicyRevision: 1, Expected: expected(status(t, e), 3), IdempotencyKey: "rollback"})
+	rolled, err := e.service.Rollback(ctx, e.root, "201", "301", RollbackInput{TargetReleaseID: one.Release.ID, ExpectedPolicyRevision: 1, Expected: expected(status(t, e), 3), IdempotencyKey: "rollback"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if rolled.Release.ID == one.Release.ID || rolled.Release.RuntimeConfigRevision != 1 || rolled.Release.Artifact.ID != one.Release.Artifact.ID {
 		t.Fatal("回滚未创建绑定旧配置的新release")
 	}
-	latest, err := e.configs.Get(ctx, e.root, "space", "app_one")
+	latest, err := e.configs.Get(ctx, e.root, "201", "301")
 	if err != nil || latest.Revision != 3 {
 		t.Fatal("回滚覆盖最新配置草稿")
 	}
@@ -348,7 +348,7 @@ func TestCredentialVerificationFailureLeavesCurrentServiceUntouched(t *testing.T
 	e.service.verifier = verifierFunc(func(context.Context, ArtifactSnapshot) error { return errors.New("private registry internal error") })
 	in := createInput("two")
 	in.Expected = expected(status(t, e), 1)
-	if _, err := e.service.CreateDeployment(context.Background(), e.root, "space", "app_one", in); !errors.Is(err, ErrVerification) {
+	if _, err := e.service.CreateDeployment(context.Background(), e.root, "201", "301", in); !errors.Is(err, ErrVerification) {
 		t.Fatal(err)
 	}
 	if v := status(t, e); v.ServingReleaseID != one.Release.ID || v.Generation != 1 {
@@ -358,11 +358,11 @@ func TestCredentialVerificationFailureLeavesCurrentServiceUntouched(t *testing.T
 func TestPermissionsWorkerRevocationAndDuplicateObservations(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	viewer := authorization.Principal{UserID: "viewer", AuthVersion: 1}
-	if _, err := e.service.CreateDeployment(ctx, viewer, "space", "app_one", createInput("viewer")); !errors.Is(err, authorization.ErrNotFound) {
+	viewer := authorization.Principal{UserID: "103", AuthVersion: 1}
+	if _, err := e.service.CreateDeployment(ctx, viewer, "201", "301", createInput("103")); !errors.Is(err, authorization.ErrNotFound) {
 		t.Fatal("viewer可部署")
 	}
-	if _, err := e.service.CreateDeployment(ctx, e.root, "other-space", "app_one", createInput("cross")); !errors.Is(err, authorization.ErrNotFound) {
+	if _, err := e.service.CreateDeployment(ctx, e.root, "other-space", "301", createInput("cross")); !errors.Is(err, authorization.ErrNotFound) {
 		t.Fatal("跨空间可部署")
 	}
 	r := create(t, e, "one")
@@ -393,7 +393,7 @@ func TestSuccessfulOperationKeepsHistoryWhileRuntimeObservationContinues(t *test
 	ctx := context.Background()
 	r := create(t, e, "one")
 	finishHTTP(t, e, r)
-	if err := e.service.CheckGeneration(ctx, e.worker, "space", "app_one", r.Operation.ID, r.Release.ID, 1, "node-uid"); err != nil {
+	if err := e.service.CheckGeneration(ctx, e.worker, "201", "301", r.Operation.ID, r.Release.ID, 1, "node-uid"); err != nil {
 		t.Fatal(err)
 	}
 	lost := readyEvent(r, 2)
@@ -404,7 +404,7 @@ func TestSuccessfulOperationKeepsHistoryWhileRuntimeObservationContinues(t *test
 	if v := status(t, e); v.ObservedState != Unknown || v.ServingReleaseID != r.Release.ID {
 		t.Fatalf("失联抹除历史服务事实:%#v", v)
 	}
-	history, err := e.service.Get(ctx, e.root, "space", "app_one", r.Operation.ID)
+	history, err := e.service.Get(ctx, e.root, "201", "301", r.Operation.ID)
 	if err != nil || history.Operation.State != Succeeded || history.Operation.Active {
 		t.Fatalf("运行失联篡改历史发布结果:%#v %v", history, err)
 	}
@@ -416,7 +416,7 @@ func TestSuccessfulOperationKeepsHistoryWhileRuntimeObservationContinues(t *test
 	if v := status(t, e); v.ObservedState != Unknown {
 		t.Fatal("新Pod借用旧HTTP成功")
 	}
-	if err = e.service.ApplyProbe(ctx, ProbeEvidence{WorkspaceID: "space", ApplicationID: "app_one", OperationID: r.Operation.ID, Generation: 1, Domain: r.Release.Domains[0], Path: "/health", PodUID: healthy.PodUID, Healthy: true, TLSVerified: true, ObservedAt: time.Now().UTC()}); err != nil {
+	if err = e.service.ApplyProbe(ctx, ProbeEvidence{WorkspaceID: "201", ApplicationID: "301", OperationID: r.Operation.ID, Generation: 1, Domain: r.Release.Domains[0], Path: "/health", PodUID: healthy.PodUID, Healthy: true, TLSVerified: true, ObservedAt: time.Now().UTC()}); err != nil {
 		t.Fatal(err)
 	}
 	if v := status(t, e); v.ObservedState != "RUNNING" {
@@ -443,7 +443,7 @@ func TestAutomaticRecoveryIsOptInOnceAndKeepsServingHistory(t *testing.T) {
 			mustExec(t, e.db, "UPDATE instance_execution_policies SET auto_recovery_enabled=? WHERE revision=1", enabled)
 			in := createInput("two")
 			in.Expected = expected(status(t, e), 1)
-			two, err := e.service.CreateDeployment(ctx, e.root, "space", "app_one", in)
+			two, err := e.service.CreateDeployment(ctx, e.root, "201", "301", in)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -466,7 +466,7 @@ func TestAutomaticRecoveryIsOptInOnceAndKeepsServingHistory(t *testing.T) {
 			if v.Generation != 3 || v.ActiveOperationID == "" {
 				t.Fatalf("未创建一次恢复:%#v", v)
 			}
-			recovery, err := e.service.Get(ctx, e.root, "space", "app_one", v.ActiveOperationID)
+			recovery, err := e.service.Get(ctx, e.root, "201", "301", v.ActiveOperationID)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -491,7 +491,7 @@ func TestStopClaimDoesNotRequireRegistryOrSecretsAndRestartMarkerIsStable(t *tes
 	ctx := context.Background()
 	one := create(t, e, "one")
 	finishHTTP(t, e, one)
-	restart, err := e.service.Restart(ctx, e.root, "space", "app_one", ChangeInput{Expected: expected(status(t, e), 1), IdempotencyKey: "restart"})
+	restart, err := e.service.Restart(ctx, e.root, "201", "301", ChangeInput{Expected: expected(status(t, e), 1), IdempotencyKey: "restart"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -507,7 +507,7 @@ func TestStopClaimDoesNotRequireRegistryOrSecretsAndRestartMarkerIsStable(t *tes
 	if first.OperationID != second.OperationID || first.RestartMarker != restart.Operation.ID || first.RestartMarker != second.RestartMarker {
 		t.Fatal("重投改变restart marker")
 	}
-	stopped, err := e.service.Stop(ctx, e.root, "space", "app_one", ChangeInput{Expected: expected(status(t, e), 1), IdempotencyKey: "stop"})
+	stopped, err := e.service.Stop(ctx, e.root, "201", "301", ChangeInput{Expected: expected(status(t, e), 1), IdempotencyKey: "stop"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -530,9 +530,9 @@ func TestStopDoesNotWaitForBlockedNetworkVerification(t *testing.T) {
 	in := createInput("blocked")
 	in.Expected = expected(status(t, e), 1)
 	done := make(chan error, 1)
-	go func() { _, err := e.service.CreateDeployment(ctx, e.root, "space", "app_one", in); done <- err }()
+	go func() { _, err := e.service.CreateDeployment(ctx, e.root, "201", "301", in); done <- err }()
 	<-entered
-	_, err := e.service.Stop(ctx, e.root, "space", "app_one", ChangeInput{Expected: in.Expected, IdempotencyKey: "stop"})
+	_, err := e.service.Stop(ctx, e.root, "201", "301", ChangeInput{Expected: in.Expected, IdempotencyKey: "stop"})
 	close(release)
 	if err != nil {
 		t.Fatal(err)
@@ -553,14 +553,14 @@ func TestWorkerFirstDeploymentPersistsEmptyDomains(t *testing.T) {
 	cfg.Probe = runtimeconfig.Probe{}
 	cfg.ExpectedRevision = 1
 	cfg.Confirmed = true
-	if _, err := e.configs.Save(ctx, e.root, "space", "app_two", cfg); err != nil {
+	if _, err := e.configs.Save(ctx, e.root, "201", "302", cfg); err != nil {
 		t.Fatal(err)
 	}
 	in := createInput("worker-first")
 	in.RuntimeConfigRevision = 2
 	in.Expected.ConfigRevision = 2
-	in.ArtifactID = "artifact_app_two"
-	result, err := e.service.CreateDeployment(ctx, e.root, "space", "app_two", in)
+	in.ArtifactID = "302"
+	result, err := e.service.CreateDeployment(ctx, e.root, "201", "302", in)
 	if err != nil {
 		t.Fatalf("WORKER首次发布落库失败: %v", err)
 	}
@@ -578,7 +578,7 @@ func TestDeploymentPreviewChecksArtifactWithoutCreatingRuntimeResources(t *testi
 		checked = artifact.ID == e.artifact
 		return nil
 	})
-	preview, err := e.service.Preview(ctx, e.root, "space", "app_one", input, "")
+	preview, err := e.service.Preview(ctx, e.root, "201", "301", input, "")
 	if err != nil || !checked || preview.Artifact.Digest == "" || preview.RuntimeConfigRevision != 1 || preview.TLSStatus != "PENDING" {
 		t.Fatalf("预检结果 = %#v, %v", preview, err)
 	}
@@ -589,7 +589,7 @@ func TestDeploymentPreviewChecksArtifactWithoutCreatingRuntimeResources(t *testi
 		}
 	}
 	e.service.verifier = verifierFunc(func(context.Context, ArtifactSnapshot) error { return ErrArtifactInvalid })
-	if _, err := e.service.Preview(ctx, e.root, "space", "app_one", input, ""); !errors.Is(err, ErrArtifactInvalid) {
+	if _, err := e.service.Preview(ctx, e.root, "201", "301", input, ""); !errors.Is(err, ErrArtifactInvalid) {
 		t.Fatalf("镜像丢失应拒绝预检：%v", err)
 	}
 }

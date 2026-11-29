@@ -12,12 +12,12 @@ import (
 
 	"github.com/sunshanpeng/yummy/internal/domains/audit"
 	"github.com/sunshanpeng/yummy/internal/domains/authorization"
-	"github.com/sunshanpeng/yummy/internal/lib/security"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
 var digestRE = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
 // PLANNING 只出现在 Railpack 构建：识别源码并生成构建计划，位于准备源码与构建镜像之间。
 var stages = map[string]int{"PREPARING_SOURCE": 1, "PLANNING": 2, "BUILDING": 3, "PUSHING": 4, "VERIFYING_ARTIFACT": 5}
 
@@ -67,11 +67,7 @@ func (s *Service) recordArtifact(tx *gorm.DB, b buildRecord, a attemptRecord, di
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return err
 	}
-	id, err := security.NewID("art")
-	if err != nil {
-		return err
-	}
-	return tx.Create(&artifactRecord{ID: id, WorkspaceID: b.WorkspaceID, ApplicationID: b.ApplicationID, BuildID: b.ID, AttemptID: a.ID, RegistryID: b.RegistryID, CredentialVersion: b.CredentialVersion, Repository: b.Repository, Tag: b.Tag, Digest: digest, Platform: b.Platform, State: state}).Error
+	return tx.Create(&artifactRecord{WorkspaceID: b.WorkspaceID, ApplicationID: b.ApplicationID, BuildID: b.ID, AttemptID: a.ID, RegistryID: b.RegistryID, CredentialVersion: b.CredentialVersion, Repository: b.Repository, Tag: b.Tag, Digest: digest, Platform: b.Platform, State: state}).Error
 }
 
 // ApplyEvent 的 SUCCEEDED/FAILED/STOPPED 表示 worker 已核实原 Job 及 Pod 停止。

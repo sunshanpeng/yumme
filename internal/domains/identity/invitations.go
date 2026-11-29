@@ -30,11 +30,7 @@ func (s *Service) CreateInvitation(ctx context.Context, supplied authorization.P
 	if err != nil {
 		return NewInvitation{}, err
 	}
-	id, err := security.NewID("inv")
-	if err != nil {
-		return NewInvitation{}, err
-	}
-	value := model.Invitation{ID: id, WorkspaceID: workspaceID, Username: username, Role: role, TokenHash: security.Digest(plain), CreatedBy: supplied.UserID, ExpiresAt: time.Now().UTC().Add(24 * time.Hour)}
+	value := model.Invitation{WorkspaceID: workspaceID, Username: username, Role: role, TokenHash: security.Digest(plain), CreatedBy: supplied.UserID, ExpiresAt: time.Now().UTC().Add(24 * time.Hour)}
 	err = s.Access.Do(ctx, supplied, true, func(tx *gorm.DB, p authorization.Principal) error {
 		if err := s.Access.RequireWorkspaceAdmin(tx, p, workspaceID); err != nil {
 			return err
@@ -42,7 +38,7 @@ func (s *Service) CreateInvitation(ctx context.Context, supplied authorization.P
 		if err := tx.Create(&value).Error; err != nil {
 			return err
 		}
-		return audit.Record(tx, p.UserID, "workspace.invitation.create", "invitation", id, &workspaceID, nil)
+		return audit.Record(tx, p.UserID, "workspace.invitation.create", "invitation", value.ID, &workspaceID, nil)
 	})
 	if err != nil {
 		return NewInvitation{}, err
@@ -75,11 +71,7 @@ func (s *Service) AcceptInvitation(ctx context.Context, plaintext, password stri
 			if err != nil {
 				return err
 			}
-			id, err := security.NewID("usr")
-			if err != nil {
-				return err
-			}
-			accepted = model.User{ID: id, Username: invitation.Username, PasswordHash: hash, Status: model.UserActive, AuthVersion: 1}
+			accepted = model.User{Username: invitation.Username, PasswordHash: hash, Status: model.UserActive, AuthVersion: 1}
 			if err := tx.Create(&accepted).Error; err != nil {
 				return err
 			}

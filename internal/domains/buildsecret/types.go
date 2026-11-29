@@ -39,7 +39,7 @@ type Material struct {
 func (m *Material) Clear() { clear(m.Value); m.Value = nil }
 
 type secretRecord struct {
-	ID             string    `gorm:"column:id;primaryKey"`
+	ID             string    `gorm:"column:id;primaryKey;autoIncrement"`
 	WorkspaceID    string    `gorm:"column:workspace_id"`
 	ApplicationID  string    `gorm:"column:application_id"`
 	Name           string    `gorm:"column:name"`
@@ -48,14 +48,14 @@ type secretRecord struct {
 	CurrentVersion int64     `gorm:"column:current_version"`
 	CreatedAt      time.Time `gorm:"column:created_at"`
 	UpdatedAt      time.Time `gorm:"column:updated_at"`
-	CreatedBy      string    `gorm:"column:created_by"`
-	UpdatedBy      string    `gorm:"column:updated_by"`
+	CreatedBy      string    `gorm:"column:created_by;default:null"`
+	UpdatedBy      string    `gorm:"column:updated_by;default:null"`
 }
 
 func (secretRecord) TableName() string { return "application_build_secrets" }
 
 type versionRecord struct {
-	ID            string    `gorm:"column:id;primaryKey"`
+	ID            string    `gorm:"column:id;primaryKey;autoIncrement"`
 	SecretID      string    `gorm:"column:secret_id"`
 	Version       int64     `gorm:"column:version"`
 	WorkspaceID   string    `gorm:"column:workspace_id"`
@@ -63,11 +63,10 @@ type versionRecord struct {
 	Value         []byte    `gorm:"column:encrypted_value;type:text;serializer:encrypted" json:"-"`
 	CreatedAt     time.Time `gorm:"column:created_at"`
 	UpdatedAt     time.Time `gorm:"column:updated_at"`
-	CreatedBy     string    `gorm:"column:created_by"`
-	UpdatedBy     string    `gorm:"column:updated_by"`
+	CreatedBy     string    `gorm:"column:created_by;default:null"`
+	UpdatedBy     string    `gorm:"column:updated_by;default:null"`
 }
 
-func (versionRecord) IDPrefix() string  { return "bsv" }
 func (versionRecord) TableName() string { return "application_build_secret_versions" }
 
 func (v versionRecord) EncryptionIdentity(column string) string {

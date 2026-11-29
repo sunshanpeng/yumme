@@ -6,7 +6,6 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/sunshanpeng/yummy/internal/infra/store/model"
-	"github.com/sunshanpeng/yummy/internal/lib/security"
 	"gorm.io/gorm"
 )
 
@@ -22,12 +21,8 @@ func TraceID(ctx context.Context) string {
 
 // Record 与业务写入使用同一事务，不接收任意请求正文或秘密元数据。
 func Record(tx *gorm.DB, actorID, action, objectType, objectID string, workspaceID, applicationID *string) error {
-	id, err := security.NewID("evt")
-	if err != nil {
-		return err
-	}
 	return tx.Create(&model.AuditEvent{
-		ID: id, ActorID: actorID, Action: action, ObjectType: objectType, ObjectID: objectID,
+		ActorID: actorID, Action: action, ObjectType: objectType, ObjectID: objectID,
 		WorkspaceID: workspaceID, ApplicationID: applicationID, Result: "SUCCESS", TraceID: TraceID(tx.Statement.Context),
 	}).Error
 }

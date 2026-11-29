@@ -7,6 +7,6 @@ import "gorm.io/gorm"
 // 【数据库专有】JSONB @> 包含与 || 数组拼接为 PostgreSQL 专有；MySQL 用
 // JSON_CONTAINS / JSON_ARRAY_APPEND。收口在本文件，业务代码不出现表达式。
 func appendClientResources(db *gorm.DB, id, resource string) error {
-	return db.Model(&clientRecord{}).Where("id = ? AND active=TRUE", id).
+	return db.Model(&clientRecord{}).Where("client_id = ? AND active=TRUE", id).
 		Update("resources", gorm.Expr("CASE WHEN resources @> ?::jsonb THEN resources ELSE resources || ?::jsonb END", jsonArray(resource), jsonArray(resource))).Error
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/sunshanpeng/yummy/internal/domains/audit"
@@ -23,18 +24,24 @@ type Connection struct {
 	Revoked        bool      `json:"revoked"`
 }
 
+type connectionRecord struct {
+	Grant          grantRecord `gorm:"embedded"`
+	ClientProtocol string      `gorm:"column:client_protocol_id"`
+}
+
 func (s *Service) ListConnections(ctx context.Context, p authorization.Principal) ([]Connection, error) {
 	result := []Connection{}
 	if p.IsBearer() {
 		return nil, authorization.ErrDenied
 	}
 	err := s.access.Do(ctx, p, false, func(tx *gorm.DB, current authorization.Principal) error {
-		var grants []grantRecord
-		if err := tx.Where("user_id = ?", current.UserID).Order("created_at DESC,id").Limit(100).Find(&grants).Error; err != nil {
+		var grants []connectionRecord
+		if err := tx.Table("oauth_grants AS g").Select("g.*, c.client_id AS client_protocol_id").Joins("JOIN oauth_clients c ON c.id = g.client_id").Where("g.user_id = ?", current.UserID).Order("g.created_at DESC, g.id").Limit(100).Find(&grants).Error; err != nil {
 			return err
 		}
-		for _, value := range grants {
-			result = append(result, Connection{ID: value.ID, ClientID: value.ClientID, Resource: value.Resource, ApplicationIDs: value.ApplicationIDs, Scopes: value.Scopes, CreatedAt: value.CreatedAt, ExpiresAt: value.ExpiresAt, Revoked: value.RevokedAt != nil})
+		for _, row := range grants {
+			value := row.Grant
+			result = append(result, Connection{ID: strconv.FormatInt(value.ID, 10), ClientID: row.ClientProtocol, Resource: value.Resource, ApplicationIDs: applicationIDStrings(value.ApplicationIDs), Scopes: value.Scopes, CreatedAt: value.CreatedAt, ExpiresAt: value.ExpiresAt, Revoked: value.RevokedAt != nil})
 		}
 		return nil
 	})
@@ -45,15 +52,19 @@ func (s *Service) RevokeConnection(ctx context.Context, p authorization.Principa
 		return authorization.ErrDenied
 	}
 	return s.access.Do(ctx, p, true, func(tx *gorm.DB, current authorization.Principal) error {
+		grantID := parseResourceID(id)
+		if grantID == 0 {
+			return authorization.ErrNotFound
+		}
 		var grant grantRecord
-		if err := tx.First(&grant, "id = ? AND user_id = ?", id, current.UserID).Error; err != nil {
+		if err := tx.First(&grant, "id = ? AND user_id = ?", grantID, current.UserID).Error; err != nil {
 			return authorization.ErrNotFound
 		}
 		now := time.Now().UTC()
 		if err := tx.Model(&grant).Update("revoked_at", now).Error; err != nil {
 			return err
 		}
-		if err := tx.Model(&protocolRecord{}).Where("request_id = ?", id).Update("active", false).Error; err != nil {
+		if err := tx.Model(&protocolRecord{}).Where("request_id = ?", grantID).Update("active", false).Error; err != nil {
 			return err
 		}
 		return audit.Record(tx, current.UserID, "account.oauth.revoke", "oauth_grant", id, nil, nil)
@@ -65,7 +76,7 @@ func (s *Service) SetClientActive(ctx context.Context, p authorization.Principal
 			return err
 		}
 		var client clientRecord
-		if err := tx.First(&client, "id=?", id).Error; err != nil {
+		if err := tx.First(&client, "client_id = ?", id).Error; err != nil {
 			return authorization.ErrNotFound
 		}
 		if err := tx.Model(&client).Update("active", active).Error; err != nil {
@@ -73,10 +84,10 @@ func (s *Service) SetClientActive(ctx context.Context, p authorization.Principal
 		}
 		if !active {
 			now := time.Now().UTC()
-			if err := tx.Model(&grantRecord{}).Where("client_id=? AND revoked_at IS NULL", id).Update("revoked_at", now).Error; err != nil {
+			if err := tx.Model(&grantRecord{}).Where("client_id = ? AND revoked_at IS NULL", client.ID).Update("revoked_at", now).Error; err != nil {
 				return err
 			}
-			if err := tx.Model(&protocolRecord{}).Where("request_id IN (SELECT id FROM oauth_grants WHERE client_id=?)", id).Update("active", false).Error; err != nil {
+			if err := tx.Model(&protocolRecord{}).Where("request_id IN (SELECT id FROM oauth_grants WHERE client_id = ?)", client.ID).Update("active", false).Error; err != nil {
 				return err
 			}
 		}
@@ -106,7 +117,7 @@ func (s *Service) WWWAuthenticate(applicationID string) string {
 }
 
 // CleanupExpiredRequests 批量删除已过期的授权请求记录。授权端点允许匿名发起
-// （登录后回到同意流），记录若不清理会无界增长；授权消费本身按主键+FOR UPDATE
+// （登录后回到同意流），记录若不清理会无界增长；授权消费按请求令牌加 FOR UPDATE
 // +ConsumedAt 保护，删除过期行不影响任何在途流。供控制面后台清理循环调用。
 func (s *Service) CleanupExpiredRequests(ctx context.Context, limit int) (int64, error) {
 	if limit < 1 || limit > 1000 {

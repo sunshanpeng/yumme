@@ -8,7 +8,7 @@ import (
 )
 
 type releaseRecord struct {
-	ID                                     string `gorm:"column:id"`
+	ID                                     string `gorm:"column:id;primaryKey;autoIncrement"`
 	WorkspaceID, ApplicationID, ArtifactID string
 	RuntimeConfigRevision                  int64
 	RegistryID                             string
@@ -26,7 +26,7 @@ type releaseRecord struct {
 func (releaseRecord) TableName() string { return "application_releases" }
 
 type operationRecord struct {
-	ID                                              string `gorm:"column:id"`
+	ID                                              string `gorm:"column:id;primaryKey;autoIncrement"`
 	WorkspaceID, ApplicationID, ReleaseID           string
 	Generation                                      int64
 	Action, State                                   string
@@ -47,7 +47,7 @@ type operationRecord struct {
 func (operationRecord) TableName() string { return "deployment_operations" }
 
 type stateRecord struct {
-	ID                                                    string `gorm:"column:id;primaryKey"`
+	ID                                                    string `gorm:"column:id;primaryKey;autoIncrement"`
 	ApplicationID                                         string `gorm:"column:application_id"`
 	WorkspaceID                                           string
 	Generation                                            int64
@@ -58,15 +58,14 @@ type stateRecord struct {
 	LastObservedAt                                        *time.Time
 	UpdatedAt                                             time.Time
 	CreatedAt                                             time.Time `gorm:"column:created_at"`
-	CreatedBy                                             string    `gorm:"column:created_by"`
-	UpdatedBy                                             string    `gorm:"column:updated_by"`
+	CreatedBy                                             *string   `gorm:"column:created_by"`
+	UpdatedBy                                             *string   `gorm:"column:updated_by"`
 }
 
-func (stateRecord) IDPrefix() string  { return "ars" }
 func (stateRecord) TableName() string { return "application_runtime_states" }
 
 type domainRecord struct {
-	ID            string `gorm:"column:id;primaryKey"`
+	ID            string `gorm:"column:id;primaryKey;autoIncrement"`
 	Domain        string `gorm:"column:domain"`
 	WorkspaceID   string
 	ApplicationID string
@@ -77,11 +76,10 @@ type domainRecord struct {
 	CreatedAt     time.Time
 }
 
-func (domainRecord) IDPrefix() string  { return "dcl" }
 func (domainRecord) TableName() string { return "application_domain_claims" }
 
 type observationRecord struct {
-	ID                                               string `gorm:"column:id;primaryKey"`
+	ID                                               string `gorm:"column:id;primaryKey;autoIncrement"`
 	WorkspaceID, ApplicationID, OperationID          string
 	Seq                                              int64
 	NodeID, WorkerID, CertificateSerial, PayloadHash string
@@ -89,11 +87,10 @@ type observationRecord struct {
 	CollectedAt, CreatedAt                           time.Time
 }
 
-func (observationRecord) IDPrefix() string  { return "rob" }
 func (observationRecord) TableName() string { return "runtime_observations" }
 
 type probeRecord struct {
-	ID                                      string `gorm:"column:id"`
+	ID                                      string `gorm:"column:id;primaryKey;autoIncrement"`
 	WorkspaceID, ApplicationID, OperationID string
 	Generation                              int64
 	Domain, Path, PodUID                    string
@@ -106,7 +103,7 @@ func (probeRecord) TableName() string { return "deployment_probe_evidence" }
 // runtimeLogChunkRecord 是应用运行日志块的持久化记录；内容上限由数据库 CHECK 约束兜底。
 type runtimeLogChunkRecord struct {
 	ReleaseID                                     *string `gorm:"column:release_id"`
-	ID                                            string  `gorm:"column:id"`
+	ID                                            string  `gorm:"column:id;primaryKey;autoIncrement"`
 	WorkspaceID, ApplicationID, PodUID, Container string
 	RestartCount                                  int32
 	Seq                                           int64
@@ -120,7 +117,7 @@ func (runtimeLogChunkRecord) TableName() string { return "runtime_log_chunks" }
 
 // runtimeMetricSampleRecord 是 CPU/内存采样的持久化记录；collected_at 来自 worker 上报。
 type runtimeMetricSampleRecord struct {
-	ID                                                   string `gorm:"column:id"`
+	ID                                                   string `gorm:"column:id;primaryKey;autoIncrement"`
 	WorkspaceID, ApplicationID, ReleaseID, PodUID        string
 	Generation                                           int64
 	CPUNanoCores, CPUWindowMillis, MemoryWorkingSetBytes int64
@@ -139,7 +136,7 @@ type settingsRecord struct {
 func (settingsRecord) TableName() string { return "instance_settings" }
 
 type policyRecord struct {
-	ID                        string `gorm:"column:id;primaryKey"`
+	ID                        string `gorm:"column:id;primaryKey;autoIncrement"`
 	InstanceID                string
 	Revision                  int64
 	RuntimeNodeID, BaseDomain string
@@ -147,11 +144,10 @@ type policyRecord struct {
 	AutoRecoveryEnabled       bool
 	CreatedAt                 time.Time `gorm:"column:created_at"`
 	UpdatedAt                 time.Time `gorm:"column:updated_at"`
-	CreatedBy                 string    `gorm:"column:created_by"`
-	UpdatedBy                 string    `gorm:"column:updated_by"`
+	CreatedBy                 string    `gorm:"column:created_by;default:null"`
+	UpdatedBy                 string    `gorm:"column:updated_by;default:null"`
 }
 
-func (policyRecord) IDPrefix() string  { return "iep" }
 func (policyRecord) TableName() string { return "instance_execution_policies" }
 
 type nodeRecord struct {
@@ -163,7 +159,7 @@ type nodeRecord struct {
 func (nodeRecord) TableName() string { return "execution_nodes" }
 
 type allocationRecord struct {
-	ID          string    `gorm:"column:id;primaryKey"`
+	ID          string    `gorm:"column:id;primaryKey;autoIncrement"`
 	WorkspaceID string    `gorm:"column:workspace_id"`
 	InstanceID  string    `gorm:"column:instance_id"`
 	CPUMillis   int64     `gorm:"column:cpu_millis"`
@@ -171,25 +167,23 @@ type allocationRecord struct {
 	Revision    int64     `gorm:"column:revision"`
 	CreatedAt   time.Time `gorm:"column:created_at"`
 	UpdatedAt   time.Time `gorm:"column:updated_at"`
-	CreatedBy   string    `gorm:"column:created_by"`
-	UpdatedBy   string    `gorm:"column:updated_by"`
+	CreatedBy   string    `gorm:"column:created_by;default:null"`
+	UpdatedBy   string    `gorm:"column:updated_by;default:null"`
 }
 
-func (allocationRecord) IDPrefix() string  { return "wal" }
 func (allocationRecord) TableName() string { return "workspace_allocations" }
 
 type certificateRecord struct {
-	ID                                          string `gorm:"column:id;primaryKey"`
+	ID                                          string `gorm:"column:id;primaryKey;autoIncrement"`
 	Serial, NodeID, WorkerID, CertificateSHA256 string
 	NotBefore, NotAfter                         time.Time
 	RevokedAt                                   *time.Time
 	CreatedAt                                   time.Time `gorm:"column:created_at"`
 	UpdatedAt                                   time.Time `gorm:"column:updated_at"`
-	CreatedBy                                   string    `gorm:"column:created_by"`
-	UpdatedBy                                   string    `gorm:"column:updated_by"`
+	CreatedBy                                   string    `gorm:"column:created_by;default:null"`
+	UpdatedBy                                   string    `gorm:"column:updated_by;default:null"`
 }
 
-func (certificateRecord) IDPrefix() string  { return "wct" }
 func (certificateRecord) TableName() string { return "worker_certificates" }
 
 func optional(value string) *string {

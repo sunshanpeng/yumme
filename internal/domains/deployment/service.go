@@ -19,7 +19,6 @@ import (
 	"github.com/sunshanpeng/yummy/internal/domains/build"
 	"github.com/sunshanpeng/yummy/internal/infra/store/model"
 	"github.com/sunshanpeng/yummy/internal/lib/runtimeconfig"
-	"github.com/sunshanpeng/yummy/internal/lib/security"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -206,11 +205,7 @@ func (s *Service) create(ctx context.Context, p authorization.Principal, ws, app
 		if err = claimDomains(tx, ws, app, placement.DefaultDomain, domains); err != nil {
 			return err
 		}
-		id, err := security.NewID("rel")
-		if err != nil {
-			return err
-		}
-		release := releaseRecord{ID: id, WorkspaceID: ws, ApplicationID: app, ArtifactID: artifact.ID, RuntimeConfigRevision: in.RuntimeConfigRevision, RegistryID: artifact.RegistryID, CredentialVersion: artifact.CredentialVersion, Repository: artifact.Repository, Digest: artifact.Digest, Platform: artifact.Platform, PlacementSnapshot: placement, Domains: domains, PreviousServingID: state.ServingReleaseID, RollbackOf: optional(target), Source: action, AutoRecoveryEnabled: policy.AutoRecoveryEnabled, ActorID: current.UserID}
+		release := releaseRecord{WorkspaceID: ws, ApplicationID: app, ArtifactID: artifact.ID, RuntimeConfigRevision: in.RuntimeConfigRevision, RegistryID: artifact.RegistryID, CredentialVersion: artifact.CredentialVersion, Repository: artifact.Repository, Digest: artifact.Digest, Platform: artifact.Platform, PlacementSnapshot: placement, Domains: domains, PreviousServingID: state.ServingReleaseID, RollbackOf: optional(target), Source: action, AutoRecoveryEnabled: policy.AutoRecoveryEnabled, ActorID: current.UserID}
 		if err = tx.Create(&release).Error; err != nil {
 			return err
 		}
@@ -328,21 +323,17 @@ func claimDomains(tx *gorm.DB, ws, app, defaultDomain string, domains []string) 
 	return nil
 }
 func newOperation(tx *gorm.DB, state *stateRecord, release releaseRecord, actor, action, key, hash string, recoveryOf *string) (operationRecord, error) {
-	id, err := security.NewID("dop")
-	if err != nil {
-		return operationRecord{}, err
-	}
 	// next_dispatch_at 用数据库时钟写入：领取侧以 NOW() 比较，混合宿主机时钟会在
 	// 时钟偏差（如 Docker Desktop 虚拟机漂移）下让到期任务永远不可领取。
-	op := operationRecord{ID: id, WorkspaceID: release.WorkspaceID, ApplicationID: release.ApplicationID, ReleaseID: release.ID, Generation: state.Generation + 1, Action: action, State: Queued, Active: true, ActorID: actor, IdempotencyKey: key, Fingerprint: hash, RecoveryOf: recoveryOf}
-	if err = tx.Create(&op).Error; err != nil {
+	op := operationRecord{WorkspaceID: release.WorkspaceID, ApplicationID: release.ApplicationID, ReleaseID: release.ID, Generation: state.Generation + 1, Action: action, State: Queued, Active: true, ActorID: actor, IdempotencyKey: key, Fingerprint: hash, RecoveryOf: recoveryOf}
+	if err := tx.Create(&op).Error; err != nil {
 		var pg *pgconn.PgError
 		if errors.As(err, &pg) && pg.Code == "23505" {
 			return op, authorization.ErrConflict
 		}
 		return op, err
 	}
-	if err = tx.Model(&op).Updates(map[string]any{"next_dispatch_at": gorm.Expr("NOW()"), "next_observation_at": gorm.Expr("NOW()")}).Error; err != nil {
+	if err := tx.Model(&op).Updates(map[string]any{"next_dispatch_at": gorm.Expr("NOW()"), "next_observation_at": gorm.Expr("NOW()")}).Error; err != nil {
 		return op, err
 	}
 	state.Generation = op.Generation

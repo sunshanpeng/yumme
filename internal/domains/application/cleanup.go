@@ -23,7 +23,7 @@ const (
 )
 
 type cleanupJob struct {
-	ID              string    `gorm:"column:id;primaryKey"`
+	ID              string    `gorm:"column:id;primaryKey;autoIncrement"`
 	WorkspaceID     string    `gorm:"column:workspace_id"`
 	ApplicationID   string    `gorm:"column:application_id"`
 	NodeID          string    `gorm:"column:node_id"`
@@ -37,12 +37,11 @@ type cleanupJob struct {
 	LeaseUntil      time.Time `gorm:"column:lease_until;default:CURRENT_TIMESTAMP"`
 	CreatedAt       time.Time `gorm:"column:created_at"`
 	UpdatedAt       time.Time `gorm:"column:updated_at"`
-	CreatedBy       string    `gorm:"column:created_by"`
-	UpdatedBy       string    `gorm:"column:updated_by"`
+	CreatedBy       string    `gorm:"column:created_by;default:null"`
+	UpdatedBy       string    `gorm:"column:updated_by;default:null"`
 }
 
 func (cleanupJob) TableName() string { return "application_cleanup_jobs" }
-func (cleanupJob) IDPrefix() string  { return "cln" }
 
 type CleanupWorker struct {
 	NodeID, ClusterUID string

@@ -15,7 +15,6 @@ import (
 	"github.com/sunshanpeng/yummy/internal/infra/store"
 	"github.com/sunshanpeng/yummy/internal/infra/store/model"
 	"github.com/sunshanpeng/yummy/internal/lib/naming"
-	"github.com/sunshanpeng/yummy/internal/lib/security"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -88,7 +87,7 @@ func conflict(err error) error {
 func (s *Service) List(ctx context.Context, supplied authorization.Principal, limit int, cursor string) (Page, error) {
 	result := Page{Items: make([]View, 0)}
 	scope := "workspaces:" + supplied.UserID + ":" + supplied.TokenID
-	limit, after, err := store.ParsePage(limit, cursor, scope)
+	limit, after, err := store.ParseIDPage(limit, cursor, scope)
 	if err != nil {
 		return result, authorization.ErrInvalid
 	}
@@ -173,10 +172,6 @@ func (s *Service) Create(ctx context.Context, p authorization.Principal, input C
 	if err != nil {
 		return View{}, err
 	}
-	id, err := security.NewID("wsp")
-	if err != nil {
-		return View{}, err
-	}
 	var result View
 	err = s.Access.Do(ctx, p, true, func(tx *gorm.DB, current authorization.Principal) error {
 		// 授权：全局管理员恒可；非全局管理员仅当实例开启"自由建空间"且为会话
@@ -194,14 +189,14 @@ func (s *Service) Create(ctx context.Context, p authorization.Principal, input C
 		if !selfCreate {
 			return authorization.ErrDenied
 		}
-		value := model.Workspace{ID: id, Name: input.Name, Slug: input.Slug, Description: input.Description, Status: model.ResourceActive, Revision: 1}
+		value := model.Workspace{Name: input.Name, Slug: input.Slug, Description: input.Description, Status: model.ResourceActive, Revision: 1}
 		if err := tx.Create(&value).Error; err != nil {
 			return conflict(err)
 		}
-		if err := tx.Create(&model.WorkspaceMember{WorkspaceID: id, UserID: current.UserID, Role: model.WorkspaceAdmin}).Error; err != nil {
+		if err := tx.Create(&model.WorkspaceMember{WorkspaceID: value.ID, UserID: current.UserID, Role: model.WorkspaceAdmin}).Error; err != nil {
 			return err
 		}
-		if err := audit.Record(tx, current.UserID, "workspace.create", "workspace", id, &id, nil); err != nil {
+		if err := audit.Record(tx, current.UserID, "workspace.create", "workspace", value.ID, &value.ID, nil); err != nil {
 			return err
 		}
 		// 视图角色如实反映创建者身份：全局管理员保留其角色；非全局管理员经

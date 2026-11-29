@@ -15,13 +15,13 @@ func claimTLSRelease(t *testing.T, e environment) Result {
 	cfg.Confirmed = true
 	cfg.ExpectedRevision = 1
 	cfg.Domains = []string{"app.example.com", "extra.example.com"}
-	if _, err := e.configs.Save(context.Background(), e.root, "space", "app_one", cfg); err != nil {
+	if _, err := e.configs.Save(context.Background(), e.root, "201", "301", cfg); err != nil {
 		t.Fatal(err)
 	}
 	in := createInput("tls")
 	in.RuntimeConfigRevision = 2
 	in.Expected = Expected{ConfigRevision: 2}
-	r, err := e.service.CreateDeployment(context.Background(), e.root, "space", "app_one", in)
+	r, err := e.service.CreateDeployment(context.Background(), e.root, "201", "301", in)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +33,7 @@ func claimTLSRelease(t *testing.T, e environment) Result {
 
 func bindAll(t *testing.T, e environment, secret string) {
 	t.Helper()
-	if err := e.db.Exec("UPDATE application_domain_claims SET tls_secret_name=? WHERE workspace_id='space' AND application_id='app_one'", secret).Error; err != nil {
+	if err := e.db.Exec("UPDATE application_domain_claims SET tls_secret_name=? WHERE workspace_id='201' AND application_id='301'", secret).Error; err != nil {
 		t.Fatal(err)
 	}
 }
@@ -63,7 +63,7 @@ func TestClaimPendingMissingBindingDropsTLS(t *testing.T) {
 	r := claimTLSRelease(t, e)
 	bindAll(t, e, "wildcard-example")
 	// 只保留一条绑定，其余域名（含默认域名）保持未绑定。
-	if err := e.db.Exec("UPDATE application_domain_claims SET tls_secret_name='' WHERE workspace_id='space' AND application_id='app_one' AND domain <> ?", r.Release.Domains[0]).Error; err != nil {
+	if err := e.db.Exec("UPDATE application_domain_claims SET tls_secret_name='' WHERE workspace_id='201' AND application_id='301' AND domain <> ?", r.Release.Domains[0]).Error; err != nil {
 		t.Fatal(err)
 	}
 	dispatch, err := e.service.ClaimPending(context.Background(), e.worker)

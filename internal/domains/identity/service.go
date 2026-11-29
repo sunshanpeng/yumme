@@ -60,11 +60,7 @@ func (s *Service) InitializeAdmin(ctx context.Context, username, password string
 	if err != nil {
 		return UserView{}, err
 	}
-	id, err := security.NewID("usr")
-	if err != nil {
-		return UserView{}, err
-	}
-	user := model.User{ID: id, Username: username, PasswordHash: hash, Status: model.UserActive, AuthVersion: 1, InstanceAdmin: true}
+	user := model.User{Username: username, PasswordHash: hash, Status: model.UserActive, AuthVersion: 1, InstanceAdmin: true}
 	err = s.Access.PublicMutation(ctx, func(tx *gorm.DB) error {
 		// 所有初始化/全局管理员变更共用事务锁，不能靠先查询后插入保证唯一。
 		if err := lockAdminMutation(tx); err != nil {
@@ -227,10 +223,6 @@ func (s *Service) CreatePasswordReset(ctx context.Context, supplied authorizatio
 	if err != nil {
 		return "", err
 	}
-	id, err := security.NewID("rst")
-	if err != nil {
-		return "", err
-	}
 	err = s.Access.Do(ctx, supplied, true, func(tx *gorm.DB, p authorization.Principal) error {
 		if err := s.Access.RequireInstance(p); err != nil {
 			return err
@@ -245,7 +237,7 @@ func (s *Service) CreatePasswordReset(ctx context.Context, supplied authorizatio
 		if err := tx.Model(&model.PasswordReset{}).Where("user_id = ? AND consumed_at IS NULL", userID).Update("consumed_at", time.Now().UTC()).Error; err != nil {
 			return err
 		}
-		if err := tx.Create(&model.PasswordReset{ID: id, UserID: userID, TokenHash: security.Digest(plain), ExpiresAt: time.Now().UTC().Add(30 * time.Minute)}).Error; err != nil {
+		if err := tx.Create(&model.PasswordReset{UserID: userID, TokenHash: security.Digest(plain), ExpiresAt: time.Now().UTC().Add(30 * time.Minute)}).Error; err != nil {
 			return err
 		}
 		// 发起重设立即使既有会话与凭证失效，管理员仍无法读取旧密码。

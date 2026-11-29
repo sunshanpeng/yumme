@@ -16,7 +16,7 @@ import (
 func (s *Service) ListArchived(ctx context.Context, p authorization.Principal, ws string, limit int, cursor string) (Page, error) {
 	result := Page{Items: []View{}}
 	scope := "archived-applications:" + ws + ":" + p.UserID
-	limit, after, err := store.ParsePage(limit, cursor, scope)
+	limit, after, err := store.ParseIDPage(limit, cursor, scope)
 	if err != nil {
 		return result, authorization.ErrInvalid
 	}

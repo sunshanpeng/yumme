@@ -35,15 +35,15 @@ func setup(t *testing.T) environment {
 	t.Helper()
 	db := testkit.OpenDatabase(t)
 	for _, v := range []any{
-		&model.User{ID: "root", Username: "root", PasswordHash: "hash", InstanceAdmin: true},
-		&model.User{ID: "admin", Username: "admin", PasswordHash: "hash"},
-		&model.User{ID: "viewer", Username: "viewer", PasswordHash: "hash"},
-		&model.Workspace{ID: "space", Name: "空间", Slug: "space"},
-		&model.WorkspaceMember{WorkspaceID: "space", UserID: "admin", Role: "admin"},
-		&model.WorkspaceMember{WorkspaceID: "space", UserID: "viewer", Role: "member"},
-		&model.Application{ID: "app_one", WorkspaceID: "space", Name: "one"},
-		&model.Application{ID: "app_two", WorkspaceID: "space", Name: "two"},
-		&model.ApplicationMember{WorkspaceID: "space", ApplicationID: "app_one", UserID: "viewer", Role: "viewer"},
+		&model.User{ID: "101", Username: "root", PasswordHash: "hash", InstanceAdmin: true},
+		&model.User{ID: "102", Username: "admin", PasswordHash: "hash"},
+		&model.User{ID: "103", Username: "viewer", PasswordHash: "hash"},
+		&model.Workspace{ID: "201", Name: "空间", Slug: "space"},
+		&model.WorkspaceMember{WorkspaceID: "201", UserID: "102", Role: "admin"},
+		&model.WorkspaceMember{WorkspaceID: "201", UserID: "103", Role: "member"},
+		&model.Application{ID: "301", WorkspaceID: "201", Name: "one"},
+		&model.Application{ID: "302", WorkspaceID: "201", Name: "two"},
+		&model.ApplicationMember{WorkspaceID: "201", ApplicationID: "301", UserID: "103", Role: "viewer"},
 	} {
 		if err := db.Create(v).Error; err != nil {
 			t.Fatal(err)
@@ -59,7 +59,7 @@ func setup(t *testing.T) environment {
 	}
 	inv := inventory.NewService(db, access, box)
 	configs := runtimeconfig.NewService(db, access, box)
-	e := environment{db: db, service: NewService(db, access, inv, configs), inv: inv, root: authorization.Principal{UserID: "root", AuthVersion: 1}, admin: authorization.Principal{UserID: "admin", AuthVersion: 1}, viewer: authorization.Principal{UserID: "viewer", AuthVersion: 1}}
+	e := environment{db: db, service: NewService(db, access, inv, configs), inv: inv, root: authorization.Principal{UserID: "101", AuthVersion: 1}, admin: authorization.Principal{UserID: "102", AuthVersion: 1}, viewer: authorization.Principal{UserID: "103", AuthVersion: 1}}
 	ctx := context.Background()
 	e.node, err = inv.CreateNode(ctx, e.root, inventory.NodeInput{Name: "节点", WorkerID: "worker-one", Capacity: 2})
 	if err != nil {
@@ -73,17 +73,17 @@ func setup(t *testing.T) environment {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = inv.SetAllocation(ctx, e.root, "space", inventory.AllocationInput{AllowedNodeIDs: []string{e.node.ID}, MaxApplications: 10, BuildConcurrency: 2, CPUMillis: 2000, MemoryMiB: 2048})
+	_, err = inv.SetAllocation(ctx, e.root, "201", inventory.AllocationInput{AllowedNodeIDs: []string{e.node.ID}, MaxApplications: 10, BuildConcurrency: 2, CPUMillis: 2000, MemoryMiB: 2048})
 	if err != nil {
 		t.Fatal(err)
 	}
 	// 只有测试显式写入 ready/verified 事实；不声称本机执行了 Linux BuildKit 或仓库验证。
 	mustExec(t, db, "UPDATE execution_nodes SET cluster_node_uid='node-uid', os='linux',arch='amd64',last_seen=NOW(),build_ready=TRUE WHERE id=?", e.node.ID)
 	mustExec(t, db, "UPDATE registries SET verified_at=NOW(),verified_revision=revision WHERE id=?", e.registry.ID)
-	mustExec(t, db, "INSERT INTO worker_certificates(id,serial,node_id,worker_id,certificate_sha256,public_key_sha256,not_before,not_after) VALUES ('a1','a1',?,?,?, ?,NOW()-INTERVAL '1 minute',NOW()+INTERVAL '1 day')", e.node.ID, e.node.WorkerID, strings.Repeat("1", 64), strings.Repeat("2", 64))
+	mustExec(t, db, "INSERT INTO worker_certificates(id,serial,node_id,worker_id,certificate_sha256,public_key_sha256,not_before,not_after) VALUES (601,'a1',?,?,?, ?,NOW()-INTERVAL '1 minute',NOW()+INTERVAL '1 day')", e.node.ID, e.node.WorkerID, strings.Repeat("1", 64), strings.Repeat("2", 64))
 	e.worker = WorkerIdentity{NodeID: e.node.ID, WorkerID: e.node.WorkerID, CertificateSerial: "a1"}
-	fixtureSource(t, e, "app_one", "source_one", time.Now().Add(time.Hour))
-	fixtureSource(t, e, "app_two", "source_two", time.Now().Add(time.Hour))
+	fixtureSource(t, e, "301", "401", time.Now().Add(time.Hour))
+	fixtureSource(t, e, "302", "402", time.Now().Add(time.Hour))
 	return e
 }
 func mustExec(t *testing.T, db *gorm.DB, sql string, args ...any) {
@@ -96,15 +96,15 @@ func fixtureSource(t *testing.T, e environment, app, id string, expiry time.Time
 	t.Helper()
 	key := hash([]byte(id))[:32]
 	digest := strings.Repeat("a", 64)
-	mustExec(t, e.db, `INSERT INTO source_uploads(id,workspace_id,application_id,created_by,expected_size,expected_sha256,dockerfile,storage_key,created_at,expires_at) VALUES (?, 'space',?,'admin',1,?,'Dockerfile',?,?,?)`, "upload_"+id, app, digest, "upload_"+key+".tar.gz", expiry.Add(-2*time.Hour), expiry)
-	mustExec(t, e.db, `INSERT INTO source_snapshots(id,workspace_id,application_id,upload_id,created_by,state,storage_key,sha256,compressed_bytes,expanded_bytes,file_bytes,entry_count,dockerfile,entries,created_at,expires_at) VALUES (?,'space',?,?,'admin','READY',?,?,1,1024,1,1,'Dockerfile','[{"Path":"Dockerfile","Size":1,"Directory":false}]',?,?)`, id, app, "upload_"+id, "snapshot_"+key+".tar.gz", digest, expiry.Add(-2*time.Hour), expiry)
+	mustExec(t, e.db, `INSERT INTO source_uploads(id,workspace_id,application_id,created_by,expected_size,expected_sha256,dockerfile,storage_key,created_at,expires_at) VALUES (?, '201',?,'102',1,?,'Dockerfile',?,?,?)`, id, app, digest, "upload_"+key+".tar.gz", expiry.Add(-2*time.Hour), expiry)
+	mustExec(t, e.db, `INSERT INTO source_snapshots(id,workspace_id,application_id,upload_id,created_by,state,storage_key,sha256,compressed_bytes,expanded_bytes,file_bytes,entry_count,dockerfile,entries,created_at,expires_at) VALUES (?,'201',?,?,'102','READY',?,?,1,1024,1,1,'Dockerfile','[{"Path":"Dockerfile","Size":1,"Directory":false}]',?,?)`, id, app, id, "snapshot_"+key+".tar.gz", digest, expiry.Add(-2*time.Hour), expiry)
 }
 func input(key string) CreateInput {
-	return CreateInput{SourceSnapshotID: "source_one", ExpectedPolicyRevision: 1, IdempotencyKey: key}
+	return CreateInput{SourceSnapshotID: "401", ExpectedPolicyRevision: 1, IdempotencyKey: key}
 }
 func create(t *testing.T, e environment, key string) View {
 	t.Helper()
-	b, err := e.service.CreateBuild(context.Background(), e.admin, "space", "app_one", input(key))
+	b, err := e.service.CreateBuild(context.Background(), e.admin, "201", "301", input(key))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,7 @@ func claim(t *testing.T, e environment) Dispatch {
 }
 func get(t *testing.T, e environment, id string) View {
 	t.Helper()
-	b, err := e.service.Get(context.Background(), e.admin, "space", "app_one", id)
+	b, err := e.service.Get(context.Background(), e.admin, "201", "301", id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +153,7 @@ func TestIdempotencyConcurrentAndFingerprintConflict(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			v, err := e.service.CreateBuild(ctx, e.admin, "space", "app_one", input("same"))
+			v, err := e.service.CreateBuild(ctx, e.admin, "201", "301", input("same"))
 			ids <- v.ID
 			errs <- err
 		}()
@@ -177,12 +177,12 @@ func TestIdempotencyConcurrentAndFingerprintConflict(t *testing.T) {
 	}
 	changed := input("same")
 	changed.AutoDeploy = true
-	if _, err := e.service.CreateBuild(ctx, e.admin, "space", "app_one", changed); !errors.Is(err, authorization.ErrConflict) {
+	if _, err := e.service.CreateBuild(ctx, e.admin, "201", "301", changed); !errors.Is(err, authorization.ErrConflict) {
 		t.Fatalf("不同fingerprint=%v", err)
 	}
 	cross := input("same")
-	cross.SourceSnapshotID = "source_two"
-	if _, err := e.service.CreateBuild(ctx, e.admin, "space", "app_two", cross); !errors.Is(err, authorization.ErrConflict) {
+	cross.SourceSnapshotID = "402"
+	if _, err := e.service.CreateBuild(ctx, e.admin, "201", "302", cross); !errors.Is(err, authorization.ErrConflict) {
 		t.Fatalf("actor key跨app=%v", err)
 	}
 	var count int64
@@ -337,7 +337,7 @@ func TestCancelBeforeAndDuringVerificationCannotBecomeSuccess(t *testing.T) {
 	ctx := context.Background()
 	b := create(t, e, "cancel-first")
 	d := claim(t, e)
-	if v, err := e.service.Cancel(ctx, e.admin, "space", "app_one", b.ID); err != nil || v.State != Canceling {
+	if v, err := e.service.Cancel(ctx, e.admin, "201", "301", b.ID); err != nil || v.State != Canceling {
 		t.Fatal(v, err)
 	}
 	success(t, e, d)
@@ -361,7 +361,7 @@ func TestCancelBeforeAndDuringVerificationCannotBecomeSuccess(t *testing.T) {
 		}))
 	}()
 	<-entered
-	if v, err := e.service.Cancel(ctx, e.admin, "space", "app_one", b.ID); err != nil || v.State != Canceled {
+	if v, err := e.service.Cancel(ctx, e.admin, "201", "301", b.ID); err != nil || v.State != Canceled {
 		t.Fatal(v, err)
 	}
 	close(resume)
@@ -377,7 +377,7 @@ func TestCancelBeforeAndDuringVerificationCannotBecomeSuccess(t *testing.T) {
 	if err := e.service.VerifyArtifact(ctx, b.ID, verifier(goodVerifier)); err != nil {
 		t.Fatal(err)
 	}
-	if v, err := e.service.Cancel(ctx, e.admin, "space", "app_one", b.ID); err != nil || v.State != Succeeded {
+	if v, err := e.service.Cancel(ctx, e.admin, "201", "301", b.ID); err != nil || v.State != Succeeded {
 		t.Fatal(v, err)
 	}
 }
@@ -431,27 +431,27 @@ func TestSourceScopeExpiryReadinessAndRevisionCAS(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
 	in := input("cross")
-	in.SourceSnapshotID = "source_two"
-	if _, err := e.service.CreateBuild(ctx, e.admin, "space", "app_one", in); !errors.Is(err, authorization.ErrNotFound) {
+	in.SourceSnapshotID = "402"
+	if _, err := e.service.CreateBuild(ctx, e.admin, "201", "301", in); !errors.Is(err, authorization.ErrNotFound) {
 		t.Fatal(err)
 	}
-	fixtureSource(t, e, "app_one", "expired", time.Now().Add(-time.Minute))
+	fixtureSource(t, e, "301", "403", time.Now().Add(-time.Minute))
 	in = input("expired")
-	in.SourceSnapshotID = "expired"
-	if _, err := e.service.CreateBuild(ctx, e.admin, "space", "app_one", in); !errors.Is(err, ErrSourceExpired) {
+	in.SourceSnapshotID = "403"
+	if _, err := e.service.CreateBuild(ctx, e.admin, "201", "301", in); !errors.Is(err, ErrSourceExpired) {
 		t.Fatal(err)
 	}
 	mustExec(t, e.db, "UPDATE registries SET verified_at=NULL,verified_revision=NULL")
-	if _, err := e.service.CreateBuild(ctx, e.admin, "space", "app_one", input("unverified")); !errors.Is(err, inventory.ErrNotReady) {
+	if _, err := e.service.CreateBuild(ctx, e.admin, "201", "301", input("unverified")); !errors.Is(err, inventory.ErrNotReady) {
 		t.Fatal(err)
 	}
 	mustExec(t, e.db, "UPDATE registries SET verified_at=NOW(),verified_revision=revision")
 	mustExec(t, e.db, "UPDATE execution_nodes SET build_ready=FALSE")
-	if _, err := e.service.CreateBuild(ctx, e.admin, "space", "app_one", input("unready")); !errors.Is(err, inventory.ErrNotReady) {
+	if _, err := e.service.CreateBuild(ctx, e.admin, "201", "301", input("unready")); !errors.Is(err, inventory.ErrNotReady) {
 		t.Fatal(err)
 	}
 	mustExec(t, e.db, "UPDATE execution_nodes SET build_ready=TRUE")
-	if _, err := e.service.CreatePreview(ctx, e.admin, "space", "app_one", input("preview")); err != nil {
+	if _, err := e.service.CreatePreview(ctx, e.admin, "201", "301", input("preview")); err != nil {
 		t.Fatal(err)
 	}
 	b := create(t, e, "frozen")
@@ -459,20 +459,20 @@ func TestSourceScopeExpiryReadinessAndRevisionCAS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.service.CreateBuild(ctx, e.admin, "space", "app_one", input("stale")); !errors.Is(err, authorization.ErrConflict) {
+	if _, err := e.service.CreateBuild(ctx, e.admin, "201", "301", input("stale")); !errors.Is(err, authorization.ErrConflict) {
 		t.Fatal(err)
 	}
-	if v := get(t, e, b.ID); v.PolicyRevision != 1 || v.Repository != "registry.example.com/tenant/apps/app_one" {
+	if v := get(t, e, b.ID); v.PolicyRevision != 1 || v.Repository != "registry.example.com/tenant/apps/301" {
 		t.Fatal(v)
 	}
 	claim(t, e)
-	revision, err := e.service.SaveConfig(ctx, e.admin, "space", "app_one", 0, Config{Dockerfile: "Dockerfile", Context: ".", Target: "test"})
+	revision, err := e.service.SaveConfig(ctx, e.admin, "201", "301", 0, Config{Dockerfile: "Dockerfile", Context: ".", Target: "test"})
 	if err != nil || revision != 1 {
 		t.Fatal(revision, err)
 	}
 	in = input("stale-config")
 	in.ExpectedPolicyRevision = 2
-	if _, err := e.service.CreateBuild(ctx, e.admin, "space", "app_one", in); !errors.Is(err, authorization.ErrConflict) {
+	if _, err := e.service.CreateBuild(ctx, e.admin, "201", "301", in); !errors.Is(err, authorization.ErrConflict) {
 		t.Fatal(err)
 	}
 }
@@ -483,28 +483,28 @@ func TestRuntimeBindingAndOnlyBuildDoesNotRequireConfirmation(t *testing.T) {
 	in := input("deploy")
 	in.AutoDeploy = true
 	in.RuntimeConfigRevision = 1
-	if _, err := e.service.CreateBuild(ctx, e.admin, "space", "app_one", in); err == nil {
+	if _, err := e.service.CreateBuild(ctx, e.admin, "201", "301", in); err == nil {
 		t.Fatal("缺失运行配置接受")
 	}
-	mustExec(t, e.db, "INSERT INTO runtime_config_revisions(id,workspace_id,application_id,revision,confirmed,spec,created_by) VALUES ('cfg1','space','app_one',1,FALSE,'{}','admin')")
-	if _, err := e.service.CreateBuild(ctx, e.admin, "space", "app_one", in); !errors.Is(err, authorization.ErrInvalid) {
+	mustExec(t, e.db, "INSERT INTO runtime_config_revisions(id,workspace_id,application_id,revision,confirmed,spec,created_by) VALUES ('601','201','301',1,FALSE,'{}','102')")
+	if _, err := e.service.CreateBuild(ctx, e.admin, "201", "301", in); !errors.Is(err, authorization.ErrInvalid) {
 		t.Fatal(err)
 	}
-	mustExec(t, e.db, "UPDATE runtime_config_revisions SET confirmed=TRUE WHERE id='cfg1'")
-	b, err := e.service.CreateBuild(ctx, e.admin, "space", "app_one", in)
+	mustExec(t, e.db, "UPDATE runtime_config_revisions SET confirmed=TRUE WHERE id='601'")
+	b, err := e.service.CreateBuild(ctx, e.admin, "201", "301", in)
 	if err != nil {
 		t.Fatal(err)
 	}
-	mustExec(t, e.db, "INSERT INTO runtime_config_revisions(id,workspace_id,application_id,revision,confirmed,spec,created_by) VALUES ('cfg2','space','app_one',2,TRUE,'{}','admin')")
+	mustExec(t, e.db, "INSERT INTO runtime_config_revisions(id,workspace_id,application_id,revision,confirmed,spec,created_by) VALUES ('602','201','301',2,TRUE,'{}','102')")
 	if v := get(t, e, b.ID); v.RuntimeConfigRevision == nil || *v.RuntimeConfigRevision != 1 {
 		t.Fatal(v)
 	}
 	in.IdempotencyKey = "stale-runtime"
-	if _, err := e.service.CreateBuild(ctx, e.admin, "space", "app_one", in); !errors.Is(err, authorization.ErrConflict) {
+	if _, err := e.service.CreateBuild(ctx, e.admin, "201", "301", in); !errors.Is(err, authorization.ErrConflict) {
 		t.Fatal(err)
 	}
 	in.RuntimeConfigRevision = 2
-	if _, err := e.service.CreateBuild(ctx, e.viewer, "space", "app_one", in); !errors.Is(err, authorization.ErrNotFound) {
+	if _, err := e.service.CreateBuild(ctx, e.viewer, "201", "301", in); !errors.Is(err, authorization.ErrNotFound) {
 		t.Fatal(err)
 	}
 }
@@ -547,11 +547,11 @@ func TestLogsLimitsDedupePaginationAndStateIndependence(t *testing.T) {
 	if err := e.service.VerifyArtifact(ctx, b.ID, verifier(goodVerifier)); err != nil {
 		t.Fatal(err)
 	}
-	logs, err := e.service.ReadLogs(ctx, e.viewer, "space", "app_one", b.ID, 0, 2)
+	logs, err := e.service.ReadLogs(ctx, e.viewer, "201", "301", b.ID, 0, 2)
 	if err != nil || len(logs.Items) != 2 || logs.Complete || !logs.Truncated || logs.Items[1].Content != "abc" {
 		t.Fatal(logs, err)
 	}
-	logs, err = e.service.ReadLogs(ctx, e.viewer, "space", "app_one", b.ID, logs.NextSeq, 2)
+	logs, err = e.service.ReadLogs(ctx, e.viewer, "201", "301", b.ID, logs.NextSeq, 2)
 	if err != nil || !logs.Complete || len(logs.Items) != 1 {
 		t.Fatal(logs, err)
 	}
@@ -560,31 +560,31 @@ func TestPATRefreshReadScopesCancelQueuedAndStopActor(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
 	b := create(t, e, "queued")
-	token := model.AccessToken{ID: "pat", UserID: "admin", Name: "token", TokenHash: "hash", Scopes: []string{"build:read"}, AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
+	token := model.AccessToken{ID: "501", UserID: "102", Name: "token", TokenHash: "hash", Scopes: []string{"build:read"}, AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
 	if err := e.db.Create(&token).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := e.db.Create(&model.AccessTokenApplication{TokenID: "pat", WorkspaceID: "space", ApplicationID: "app_one"}).Error; err != nil {
+	if err := e.db.Create(&model.AccessTokenApplication{TokenID: "501", WorkspaceID: "201", ApplicationID: "301"}).Error; err != nil {
 		t.Fatal(err)
 	}
-	p := authorization.Principal{UserID: "admin", AuthVersion: 1, TokenID: "pat"}
-	if _, err := e.service.Get(ctx, p, "space", "app_one", b.ID); err != nil {
+	p := authorization.Principal{UserID: "102", AuthVersion: 1, TokenID: "501"}
+	if _, err := e.service.Get(ctx, p, "201", "301", b.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.service.ReadLogs(ctx, p, "space", "app_one", b.ID, 0, 10); !errors.Is(err, authorization.ErrNotFound) {
+	if _, err := e.service.ReadLogs(ctx, p, "201", "301", b.ID, 0, 10); !errors.Is(err, authorization.ErrNotFound) {
 		t.Fatal(err)
 	}
-	mustExec(t, e.db, "UPDATE access_tokens SET revoked_at=NOW() WHERE id='pat'")
-	if _, err := e.service.Get(ctx, p, "space", "app_one", b.ID); !errors.Is(err, authorization.ErrUnauthenticated) {
+	mustExec(t, e.db, "UPDATE access_tokens SET revoked_at=NOW() WHERE id='501'")
+	if _, err := e.service.Get(ctx, p, "201", "301", b.ID); !errors.Is(err, authorization.ErrUnauthenticated) {
 		t.Fatal(err)
 	}
-	if v, err := e.service.Cancel(ctx, e.admin, "space", "app_one", b.ID); err != nil || v.State != Canceled {
+	if v, err := e.service.Cancel(ctx, e.admin, "201", "301", b.ID); err != nil || v.State != Canceled {
 		t.Fatal(v, err)
 	}
 	b = create(t, e, "running")
 	claim(t, e)
 	queued := create(t, e, "will-stop")
-	if err := e.service.StopActor(ctx, "admin"); err != nil {
+	if err := e.service.StopActor(ctx, "102"); err != nil {
 		t.Fatal(err)
 	}
 	if v := get(t, e, b.ID); v.State != Canceling {
@@ -602,7 +602,7 @@ func TestVerifyPendingContinuesAfterFailure(t *testing.T) {
 	create(t, e, "first")
 	first := claim(t, e)
 	success(t, e, first)
-	if _, err := e.service.CreateBuild(context.Background(), e.admin, "space", "app_two", CreateInput{SourceSnapshotID: "source_two", ExpectedPolicyRevision: 1, IdempotencyKey: "second"}); err != nil {
+	if _, err := e.service.CreateBuild(context.Background(), e.admin, "201", "302", CreateInput{SourceSnapshotID: "402", ExpectedPolicyRevision: 1, IdempotencyKey: "second"}); err != nil {
 		t.Fatal(err)
 	}
 	second := claim(t, e)

@@ -69,22 +69,18 @@ func (s *Service) CreateRegistration(ctx context.Context, principal authorizatio
 		if err := tx.Model(&registrationRecord{}).Where("node_id = ? AND consumed_at IS NULL AND revoked_at IS NULL", nodeID).Update("revoked_at", now).Error; err != nil {
 			return err
 		}
-		id, err := security.NewID("reg")
-		if err != nil {
-			return err
-		}
 		token, err := security.NewToken("wrk_")
 		if err != nil {
 			return err
 		}
-		value := registrationRecord{ID: id, NodeID: nodeID, TokenHash: security.Digest(token), CreatedBy: current.UserID, CreatedAt: now, ExpiresAt: now.Add(RegistrationLifetime)}
+		value := registrationRecord{NodeID: nodeID, TokenHash: security.Digest(token), CreatedBy: current.UserID, CreatedAt: now, ExpiresAt: now.Add(RegistrationLifetime)}
 		if err := tx.Create(&value).Error; err != nil {
 			return err
 		}
 		if err := audit.Record(tx, current.UserID, "instance.node.registration.create", "node", nodeID, nil, nil); err != nil {
 			return err
 		}
-		result = Registration{ID: id, NodeID: nodeID, Token: token, ExpiresAt: value.ExpiresAt}
+		result = Registration{ID: value.ID, NodeID: nodeID, Token: token, ExpiresAt: value.ExpiresAt}
 		return nil
 	})
 	return result, err
@@ -195,11 +191,7 @@ func lockedNode(tx *gorm.DB, id string) (nodeRecord, error) {
 	return node, err
 }
 func (s *Service) recordCredentialEvent(tx *gorm.DB, certificate certificateRecord, action string) error {
-	id, err := security.NewID("wce")
-	if err != nil {
-		return err
-	}
-	return tx.Create(&credentialEvent{ID: id, NodeID: certificate.NodeID, WorkerID: certificate.WorkerID, Serial: certificate.Serial, Action: action, TraceID: audit.TraceID(tx.Statement.Context), CreatedAt: s.now()}).Error
+	return tx.Create(&credentialEvent{NodeID: certificate.NodeID, WorkerID: certificate.WorkerID, Serial: certificate.Serial, Action: action, TraceID: audit.TraceID(tx.Statement.Context), CreatedAt: s.now()}).Error
 }
 
 func registrationError(err error) error {

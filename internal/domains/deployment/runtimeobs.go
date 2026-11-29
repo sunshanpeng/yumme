@@ -9,7 +9,6 @@ import (
 
 	"github.com/sunshanpeng/yummy/internal/domains/authorization"
 	"github.com/sunshanpeng/yummy/internal/infra/store"
-	"github.com/sunshanpeng/yummy/internal/lib/security"
 	"github.com/sunshanpeng/yummy/internal/lib/workerprotocol"
 	"gorm.io/gorm"
 )
@@ -34,7 +33,7 @@ func runtimeLogCursor(value runtimeLogChunkRecord) string {
 
 func splitRuntimeLogCursor(value string) (time.Time, string, bool) {
 	index := strings.IndexByte(value, '|')
-	if index <= 0 || index == len(value)-1 {
+	if index <= 0 || !store.ValidID(value[index+1:]) {
 		return time.Time{}, "", false
 	}
 	nanos, err := strconv.ParseInt(value[:index], 10, 64)
@@ -170,12 +169,8 @@ func (s *Service) ApplyRuntimeLog(ctx context.Context, worker WorkerIdentity, in
 			}
 			sourceRelease = &input.PodReleaseID
 		}
-		id, err := security.NewID("rlg")
-		if err != nil {
-			return err
-		}
 		// created_at 由数据库时钟默认值写入，不使用宿主机 time.Now()。
-		chunk := runtimeLogChunkRecord{ID: id, ReleaseID: sourceRelease, WorkspaceID: input.WorkspaceID, ApplicationID: input.ApplicationID, PodUID: input.PodUID, Container: input.Container, RestartCount: input.RestartCount, Seq: input.Seq, PayloadHash: hash, Content: append([]byte(nil), input.Content...), Truncated: input.Truncated}
+		chunk := runtimeLogChunkRecord{ReleaseID: sourceRelease, WorkspaceID: input.WorkspaceID, ApplicationID: input.ApplicationID, PodUID: input.PodUID, Container: input.Container, RestartCount: input.RestartCount, Seq: input.Seq, PayloadHash: hash, Content: append([]byte(nil), input.Content...), Truncated: input.Truncated}
 		if err = tx.Create(&chunk).Error; err != nil {
 			return err
 		}
@@ -231,11 +226,7 @@ func (s *Service) ApplyRuntimeMetric(ctx context.Context, worker WorkerIdentity,
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
-		id, err := security.NewID("rms")
-		if err != nil {
-			return err
-		}
-		sample := runtimeMetricSampleRecord{ID: id, WorkspaceID: input.WorkspaceID, ApplicationID: input.ApplicationID, ReleaseID: input.ReleaseID, Generation: input.Generation, PodUID: input.PodUID, CPUNanoCores: input.CPUNanoCores, CPUWindowMillis: input.CPUWindowMillis, MemoryWorkingSetBytes: input.MemoryWorkingSetBytes, PayloadHash: hash, CollectedAt: input.CollectedAt}
+		sample := runtimeMetricSampleRecord{WorkspaceID: input.WorkspaceID, ApplicationID: input.ApplicationID, ReleaseID: input.ReleaseID, Generation: input.Generation, PodUID: input.PodUID, CPUNanoCores: input.CPUNanoCores, CPUWindowMillis: input.CPUWindowMillis, MemoryWorkingSetBytes: input.MemoryWorkingSetBytes, PayloadHash: hash, CollectedAt: input.CollectedAt}
 		if err = tx.Create(&sample).Error; err != nil {
 			return err
 		}
@@ -250,7 +241,7 @@ func (s *Service) ApplyRuntimeMetric(ctx context.Context, worker WorkerIdentity,
 // 授权走 access.Do + logs:read；游标绑定查询作用域，跨应用或改参的游标无效。
 func (s *Service) ListRuntimeLogs(ctx context.Context, p authorization.Principal, ws, app string, filter RuntimeLogQuery) (RuntimeLogPage, error) {
 	result := RuntimeLogPage{Items: []RuntimeLog{}}
-	if len(filter.PodUID) > 64 || len(filter.Container) > 128 || len(filter.ReleaseID) > 128 || !filter.Since.IsZero() && !filter.Until.IsZero() && filter.Until.Before(filter.Since) {
+	if len(filter.PodUID) > 64 || len(filter.Container) > 128 || (filter.ReleaseID != "" && !store.ValidID(filter.ReleaseID)) || !filter.Since.IsZero() && !filter.Until.IsZero() && filter.Until.Before(filter.Since) {
 		return result, authorization.ErrInvalid
 	}
 	scope := "runtime-logs:" + ws + ":" + app + ":" + p.UserID + ":" + p.TokenID + ":" + filter.PodUID + ":" + filter.Container

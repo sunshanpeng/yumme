@@ -78,7 +78,7 @@ func (a *Access) PublicMutation(ctx context.Context, fn func(*gorm.DB) error) er
 }
 
 func (a *Access) Refresh(tx *gorm.DB, supplied Principal) (Principal, error) {
-	if supplied.UserID == "" {
+	if !store.ValidID(supplied.UserID) {
 		return Principal{}, ErrUnauthenticated
 	}
 	var user model.User
@@ -144,6 +144,9 @@ func (a *Access) RequireInstance(principal Principal) error {
 }
 
 func (a *Access) WorkspaceRole(tx *gorm.DB, principal Principal, workspaceID string) (string, error) {
+	if !store.ValidID(workspaceID) {
+		return "", ErrNotFound
+	}
 	var workspace model.Workspace
 	if err := tx.First(&workspace, "id = ? AND status = ?", workspaceID, model.ResourceActive).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -183,6 +186,9 @@ func (a *Access) RequireWorkspaceAdmin(tx *gorm.DB, principal Principal, workspa
 
 func (a *Access) Application(tx *gorm.DB, principal Principal, workspaceID, applicationID string, action Action) (model.Application, string, error) {
 	var application model.Application
+	if !store.ValidID(workspaceID) || !store.ValidID(applicationID) {
+		return application, "", ErrNotFound
+	}
 	if err := tx.First(&application, "id = ? AND workspace_id = ? AND status = ?", applicationID, workspaceID, model.ResourceActive).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return application, "", ErrNotFound

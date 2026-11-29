@@ -17,10 +17,19 @@ import (
 	"gorm.io/gorm"
 )
 
+const (
+	rootUserID     = "101"
+	aliceUserID    = "102"
+	bobUserID      = "103"
+	outsiderUserID = "104"
+	spaceAID       = "201"
+	spaceBID       = "202"
+)
+
 func fixture(t *testing.T) (*gorm.DB, *application.Service, authorization.Principal, authorization.Principal) {
 	t.Helper()
 	db := testkit.OpenDatabase(t)
-	values := []any{&model.User{ID: "root", Username: "root", PasswordHash: "hash", InstanceAdmin: true}, &model.User{ID: "alice", Username: "alice", PasswordHash: "hash"}, &model.User{ID: "bob", Username: "bob", PasswordHash: "hash"}, &model.User{ID: "outsider", Username: "outsider", PasswordHash: "hash"}, &model.Workspace{ID: "space-a", Name: "甲", Slug: "space-a"}, &model.Workspace{ID: "space-b", Name: "乙", Slug: "space-b"}, &model.WorkspaceMember{WorkspaceID: "space-a", UserID: "root", Role: "admin"}, &model.WorkspaceMember{WorkspaceID: "space-a", UserID: "alice", Role: "member"}, &model.WorkspaceMember{WorkspaceID: "space-a", UserID: "bob", Role: "member"}, &model.WorkspaceMember{WorkspaceID: "space-b", UserID: "outsider", Role: "admin"}}
+	values := []any{&model.User{ID: rootUserID, Username: "root", PasswordHash: "hash", InstanceAdmin: true}, &model.User{ID: aliceUserID, Username: "alice", PasswordHash: "hash"}, &model.User{ID: bobUserID, Username: "bob", PasswordHash: "hash"}, &model.User{ID: outsiderUserID, Username: "outsider", PasswordHash: "hash"}, &model.Workspace{ID: spaceAID, Name: "甲", Slug: "space-a"}, &model.Workspace{ID: spaceBID, Name: "乙", Slug: "space-b"}, &model.WorkspaceMember{WorkspaceID: spaceAID, UserID: rootUserID, Role: "admin"}, &model.WorkspaceMember{WorkspaceID: spaceAID, UserID: aliceUserID, Role: "member"}, &model.WorkspaceMember{WorkspaceID: spaceAID, UserID: bobUserID, Role: "member"}, &model.WorkspaceMember{WorkspaceID: spaceBID, UserID: outsiderUserID, Role: "admin"}}
 	for _, value := range values {
 		if err := db.Create(value).Error; err != nil {
 			t.Fatal(err)
@@ -32,47 +41,47 @@ func fixture(t *testing.T) (*gorm.DB, *application.Service, authorization.Princi
 	}
 	// 归档前置校验接真实部署域实现（StoppedForArchive 只读运行状态，不依赖
 	// 运行配置/校验器），与控制面装配一致。
-	return db, application.NewService(db, access, deployment.NewService(db, access, nil, nil, nil), build.NewService(db, access, nil, nil)), authorization.Principal{UserID: "root", AuthVersion: 1}, authorization.Principal{UserID: "alice", AuthVersion: 1}
+	return db, application.NewService(db, access, deployment.NewService(db, access, nil, nil, nil), build.NewService(db, access, nil, nil)), authorization.Principal{UserID: rootUserID, AuthVersion: 1}, authorization.Principal{UserID: aliceUserID, AuthVersion: 1}
 }
 
 func TestCreateApplicationIsNameOnlyIdempotentAndAuditedOnce(t *testing.T) {
 	db, service, root, alice := fixture(t)
 	ctx := context.Background()
-	if _, err := service.Create(ctx, alice, "space-a", application.CreateInput{Name: "gateway", IdempotencyKey: "one"}); !errors.Is(err, authorization.ErrDenied) {
+	if _, err := service.Create(ctx, alice, spaceAID, application.CreateInput{Name: "gateway", IdempotencyKey: "one"}); !errors.Is(err, authorization.ErrDenied) {
 		t.Fatalf("member create=%v", err)
 	}
-	if _, err := service.Create(ctx, root, "space-a", application.CreateInput{Name: "gateway"}); !errors.Is(err, authorization.ErrInvalid) {
+	if _, err := service.Create(ctx, root, spaceAID, application.CreateInput{Name: "gateway"}); !errors.Is(err, authorization.ErrInvalid) {
 		t.Fatalf("empty key=%v", err)
 	}
 	for _, name := range []string{"1gateway", "gateway-", "UPPER", "-bad"} {
-		if _, err := service.Create(ctx, root, "space-a", application.CreateInput{Name: name, IdempotencyKey: "bad"}); !errors.Is(err, authorization.ErrInvalid) {
+		if _, err := service.Create(ctx, root, spaceAID, application.CreateInput{Name: name, IdempotencyKey: "bad"}); !errors.Is(err, authorization.ErrInvalid) {
 			t.Fatalf("invalid name %q=%v", name, err)
 		}
 	}
-	value, err := service.Create(ctx, root, "space-a", application.CreateInput{Name: "gateway", IdempotencyKey: "one"})
+	value, err := service.Create(ctx, root, spaceAID, application.CreateInput{Name: "gateway", IdempotencyKey: "one"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	replayed, err := service.Create(ctx, root, "space-a", application.CreateInput{Name: "gateway", IdempotencyKey: "one"})
+	replayed, err := service.Create(ctx, root, spaceAID, application.CreateInput{Name: "gateway", IdempotencyKey: "one"})
 	if err != nil || replayed.ID != value.ID {
 		t.Fatalf("replay=%#v,%v", replayed, err)
 	}
-	if _, err := service.Create(ctx, root, "space-a", application.CreateInput{Name: "changed", IdempotencyKey: "one"}); !errors.Is(err, authorization.ErrConflict) {
+	if _, err := service.Create(ctx, root, spaceAID, application.CreateInput{Name: "changed", IdempotencyKey: "one"}); !errors.Is(err, authorization.ErrConflict) {
 		t.Fatalf("fingerprint conflict=%v", err)
 	}
-	if _, err := service.Create(ctx, root, "space-a", application.CreateInput{Name: "gateway", IdempotencyKey: "two"}); !errors.Is(err, authorization.ErrConflict) {
+	if _, err := service.Create(ctx, root, spaceAID, application.CreateInput{Name: "gateway", IdempotencyKey: "two"}); !errors.Is(err, authorization.ErrConflict) {
 		t.Fatalf("duplicate name=%v", err)
 	}
-	if _, err := service.Create(ctx, root, "space-b", application.CreateInput{Name: "gateway", IdempotencyKey: "one"}); err != nil {
+	if _, err := service.Create(ctx, root, spaceBID, application.CreateInput{Name: "gateway", IdempotencyKey: "one"}); err != nil {
 		t.Fatal(err)
 	}
 	var count int64
-	db.Model(&model.AuditEvent{}).Where("workspace_id = ? AND action = ?", "space-a", "application.create").Count(&count)
+	db.Model(&model.AuditEvent{}).Where("workspace_id = ? AND action = ?", spaceAID, "application.create").Count(&count)
 	if count != 1 {
 		t.Fatalf("创建审计=%d", count)
 	}
 	var keys int64
-	db.Model(&model.IdempotencyKey{}).Where("workspace_id = ?", "space-a").Count(&keys)
+	db.Model(&model.IdempotencyKey{}).Where("workspace_id = ?", spaceAID).Count(&keys)
 	if keys != 1 {
 		t.Fatalf("失败请求不应保留幂等键=%d", keys)
 	}
@@ -81,20 +90,20 @@ func TestCreateApplicationIsNameOnlyIdempotentAndAuditedOnce(t *testing.T) {
 func TestWorkspaceAdminCanCreateAndGrantWithoutInstancePermission(t *testing.T) {
 	db, service, _, alice := fixture(t)
 	ctx := context.Background()
-	if err := db.Model(&model.WorkspaceMember{}).Where("workspace_id = ? AND user_id = ?", "space-a", "alice").Update("role", "admin").Error; err != nil {
+	if err := db.Model(&model.WorkspaceMember{}).Where("workspace_id = ? AND user_id = ?", spaceAID, aliceUserID).Update("role", "admin").Error; err != nil {
 		t.Fatal(err)
 	}
-	value, err := service.Create(ctx, alice, "space-a", application.CreateInput{Name: "gateway", IdempotencyKey: "space-admin"})
+	value, err := service.Create(ctx, alice, spaceAID, application.CreateInput{Name: "gateway", IdempotencyKey: "space-admin"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Contains(value.Capabilities, "member:write") {
 		t.Fatal("空间管理员缺少应用授权能力")
 	}
-	if err := service.SetMember(ctx, alice, "space-a", value.ID, "bob", "developer"); err != nil {
+	if err := service.SetMember(ctx, alice, spaceAID, value.ID, bobUserID, "developer"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.Create(ctx, alice, "space-b", application.CreateInput{Name: "blocked", IdempotencyKey: "cross-space"}); !errors.Is(err, authorization.ErrNotFound) {
+	if _, err := service.Create(ctx, alice, spaceBID, application.CreateInput{Name: "blocked", IdempotencyKey: "cross-space"}); !errors.Is(err, authorization.ErrNotFound) {
 		t.Fatalf("跨空间创建 = %v", err)
 	}
 }
@@ -116,7 +125,7 @@ func TestConcurrentIdempotentCreateUsesDatabaseLock(t *testing.T) {
 		go func(current *application.Service) {
 			defer workers.Done()
 			<-start
-			value, err := current.Create(ctx, root, "space-a", application.CreateInput{Name: "gateway", IdempotencyKey: "same"})
+			value, err := current.Create(ctx, root, spaceAID, application.CreateInput{Name: "gateway", IdempotencyKey: "same"})
 			if err != nil {
 				failures <- err
 			} else {
@@ -154,61 +163,61 @@ func TestConcurrentIdempotentCreateUsesDatabaseLock(t *testing.T) {
 func TestApplicationListsAndCapabilitiesRespectMembershipAndTokenScope(t *testing.T) {
 	db, service, root, alice := fixture(t)
 	ctx := context.Background()
-	one, err := service.Create(ctx, root, "space-a", application.CreateInput{Name: "one", IdempotencyKey: "one"})
+	one, err := service.Create(ctx, root, spaceAID, application.CreateInput{Name: "one", IdempotencyKey: "one"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	two, err := service.Create(ctx, root, "space-a", application.CreateInput{Name: "two", IdempotencyKey: "two"})
+	two, err := service.Create(ctx, root, spaceAID, application.CreateInput{Name: "two", IdempotencyKey: "two"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := service.SetMember(ctx, root, "space-a", one.ID, "alice", "viewer"); err != nil {
+	if err := service.SetMember(ctx, root, spaceAID, one.ID, aliceUserID, "viewer"); err != nil {
 		t.Fatal(err)
 	}
-	page, err := service.List(ctx, alice, "space-a", 20, "")
+	page, err := service.List(ctx, alice, spaceAID, 20, "")
 	if err != nil || len(page.Items) != 1 || page.Items[0].ID != one.ID {
 		t.Fatalf("authorized list=%#v,%v", page, err)
 	}
 	if slices.Contains(page.Items[0].Capabilities, "build:write") {
 		t.Fatal("viewer不能有写权限")
 	}
-	if _, err := service.Get(ctx, alice, "space-a", two.ID, ""); !errors.Is(err, authorization.ErrNotFound) {
+	if _, err := service.Get(ctx, alice, spaceAID, two.ID, ""); !errors.Is(err, authorization.ErrNotFound) {
 		t.Fatalf("unauthorized get=%v", err)
 	}
-	if _, err := service.Get(ctx, root, "space-b", one.ID, ""); !errors.Is(err, authorization.ErrNotFound) {
+	if _, err := service.Get(ctx, root, spaceBID, one.ID, ""); !errors.Is(err, authorization.ErrNotFound) {
 		t.Fatalf("cross workspace=%v", err)
 	}
-	page, err = service.List(ctx, root, "space-a", 1, "")
+	page, err = service.List(ctx, root, spaceAID, 1, "")
 	if err != nil || page.NextCursor == "" {
 		t.Fatalf("page one=%#v,%v", page, err)
 	}
-	next, err := service.List(ctx, root, "space-a", 1, page.NextCursor)
+	next, err := service.List(ctx, root, spaceAID, 1, page.NextCursor)
 	if err != nil || len(next.Items) != 1 || next.Items[0].ID == page.Items[0].ID {
 		t.Fatalf("page next=%#v,%v", next, err)
 	}
-	if _, err := service.List(ctx, root, "space-b", 1, page.NextCursor); !errors.Is(err, authorization.ErrInvalid) {
+	if _, err := service.List(ctx, root, spaceBID, 1, page.NextCursor); !errors.Is(err, authorization.ErrInvalid) {
 		t.Fatalf("cross scope cursor=%v", err)
 	}
-	token := model.AccessToken{ID: "token", UserID: "root", Name: "read", TokenHash: "digest", Scopes: []string{"application:read", "build:write"}, AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
+	token := model.AccessToken{UserID: rootUserID, Name: "read", TokenHash: "digest", Scopes: []string{"application:read", "build:write"}, AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
 	if err := db.Create(&token).Error; err != nil {
 		t.Fatal(err)
 	}
-	bearer := authorization.Principal{UserID: "root", AuthVersion: 1, TokenID: token.ID}
-	page, err = service.List(ctx, bearer, "space-a", 20, "")
+	bearer := authorization.Principal{UserID: rootUserID, AuthVersion: 1, TokenID: token.ID}
+	page, err = service.List(ctx, bearer, spaceAID, 20, "")
 	if err != nil || len(page.Items) != 0 {
 		t.Fatalf("empty token scope=%#v,%v", page, err)
 	}
-	if err := db.Create(&model.AccessTokenApplication{TokenID: token.ID, WorkspaceID: "space-a", ApplicationID: one.ID}).Error; err != nil {
+	if err := db.Create(&model.AccessTokenApplication{TokenID: token.ID, WorkspaceID: spaceAID, ApplicationID: one.ID}).Error; err != nil {
 		t.Fatal(err)
 	}
-	page, err = service.List(ctx, bearer, "space-a", 20, "")
+	page, err = service.List(ctx, bearer, spaceAID, 20, "")
 	if err != nil || len(page.Items) != 1 || page.Items[0].ID != one.ID {
 		t.Fatalf("token scope=%#v,%v", page, err)
 	}
 	if slices.Contains(page.Items[0].Capabilities, "member:write") || slices.Contains(page.Items[0].Capabilities, "config:write") {
 		t.Fatal("PAT不能继承管理员能力")
 	}
-	if _, err := service.Create(ctx, bearer, "space-a", application.CreateInput{Name: "blocked", IdempotencyKey: "blocked"}); !errors.Is(err, authorization.ErrDenied) {
+	if _, err := service.Create(ctx, bearer, spaceAID, application.CreateInput{Name: "blocked", IdempotencyKey: "blocked"}); !errors.Is(err, authorization.ErrDenied) {
 		t.Fatalf("PAT create=%v", err)
 	}
 }
@@ -216,39 +225,39 @@ func TestApplicationListsAndCapabilitiesRespectMembershipAndTokenScope(t *testin
 func TestMemberAuthorizationRequiresSpaceAdminAndActiveSameSpaceMember(t *testing.T) {
 	db, service, root, alice := fixture(t)
 	ctx := context.Background()
-	app, err := service.Create(ctx, root, "space-a", application.CreateInput{Name: "gateway", IdempotencyKey: "one"})
+	app, err := service.Create(ctx, root, spaceAID, application.CreateInput{Name: "gateway", IdempotencyKey: "one"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := service.SetMember(ctx, root, "space-a", app.ID, "alice", "maintainer"); err != nil {
+	if err := service.SetMember(ctx, root, spaceAID, app.ID, aliceUserID, "maintainer"); err != nil {
 		t.Fatal(err)
 	}
-	if err := service.SetMember(ctx, alice, "space-a", app.ID, "bob", "viewer"); !errors.Is(err, authorization.ErrDenied) {
+	if err := service.SetMember(ctx, alice, spaceAID, app.ID, bobUserID, "viewer"); !errors.Is(err, authorization.ErrDenied) {
 		t.Fatalf("maintainer grants=%v", err)
 	}
-	if err := service.SetMember(ctx, root, "space-a", app.ID, "outsider", "viewer"); !errors.Is(err, authorization.ErrNotFound) {
+	if err := service.SetMember(ctx, root, spaceAID, app.ID, outsiderUserID, "viewer"); !errors.Is(err, authorization.ErrNotFound) {
 		t.Fatalf("outsider grant=%v", err)
 	}
-	if err := service.SetMember(ctx, root, "space-a", app.ID, "root", "viewer"); !errors.Is(err, authorization.ErrInvalid) {
+	if err := service.SetMember(ctx, root, spaceAID, app.ID, rootUserID, "viewer"); !errors.Is(err, authorization.ErrInvalid) {
 		t.Fatalf("inherited admin grant=%v", err)
 	}
-	if err := service.RemoveMember(ctx, root, "space-a", app.ID, "root"); !errors.Is(err, authorization.ErrInvalid) {
+	if err := service.RemoveMember(ctx, root, spaceAID, app.ID, rootUserID); !errors.Is(err, authorization.ErrInvalid) {
 		t.Fatalf("inherited admin revoke=%v", err)
 	}
-	members, err := service.ListMembers(ctx, root, "space-a", app.ID, 20, "")
+	members, err := service.ListMembers(ctx, root, spaceAID, app.ID, 20, "")
 	if err != nil || len(members.Items) != 2 {
 		t.Fatalf("members=%#v,%v", members, err)
 	}
-	if err := db.Model(&model.User{}).Where("id = ?", "bob").Update("status", model.UserDisabled).Error; err != nil {
+	if err := db.Model(&model.User{}).Where("id = ?", bobUserID).Update("status", model.UserDisabled).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := service.SetMember(ctx, root, "space-a", app.ID, "bob", "viewer"); !errors.Is(err, authorization.ErrNotFound) {
+	if err := service.SetMember(ctx, root, spaceAID, app.ID, bobUserID, "viewer"); !errors.Is(err, authorization.ErrNotFound) {
 		t.Fatalf("disabled grant=%v", err)
 	}
-	if err := db.Model(&model.User{}).Where("id = ?", "alice").Update("status", model.UserDisabled).Error; err != nil {
+	if err := db.Model(&model.User{}).Where("id = ?", aliceUserID).Update("status", model.UserDisabled).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := service.RemoveMember(ctx, root, "space-a", app.ID, "alice"); err != nil {
+	if err := service.RemoveMember(ctx, root, spaceAID, app.ID, aliceUserID); err != nil {
 		t.Fatalf("disabled user's grant must remain removable: %v", err)
 	}
 }
@@ -260,7 +269,7 @@ func TestAuditFailureRollsBackApplicationAndIdempotencyKey(t *testing.T) {
 	if err := db.Exec(`ALTER TABLE audit_events ADD CONSTRAINT test_reject_application_create CHECK (action <> 'application.create')`).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.Create(ctx, root, "space-a", application.CreateInput{Name: "gateway", IdempotencyKey: "retry"}); err == nil {
+	if _, err := service.Create(ctx, root, spaceAID, application.CreateInput{Name: "gateway", IdempotencyKey: "retry"}); err == nil {
 		t.Fatal("审计失败时必须拒绝业务变更")
 	}
 	var applications, keys int64
@@ -276,7 +285,7 @@ func TestAuditFailureRollsBackApplicationAndIdempotencyKey(t *testing.T) {
 	if err := db.Exec(`ALTER TABLE audit_events DROP CONSTRAINT test_reject_application_create`).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.Create(ctx, root, "space-a", application.CreateInput{Name: "gateway", IdempotencyKey: "retry"}); err != nil {
+	if _, err := service.Create(ctx, root, spaceAID, application.CreateInput{Name: "gateway", IdempotencyKey: "retry"}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -284,34 +293,34 @@ func TestAuditFailureRollsBackApplicationAndIdempotencyKey(t *testing.T) {
 func TestUpdateRevisionAndArchiveBoundaries(t *testing.T) {
 	db, service, root, alice := fixture(t)
 	ctx := context.Background()
-	app, err := service.Create(ctx, root, "space-a", application.CreateInput{Name: "gateway", IdempotencyKey: "one"})
+	app, err := service.Create(ctx, root, spaceAID, application.CreateInput{Name: "gateway", IdempotencyKey: "one"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := service.SetMember(ctx, root, "space-a", app.ID, "alice", "maintainer"); err != nil {
+	if err := service.SetMember(ctx, root, spaceAID, app.ID, aliceUserID, "maintainer"); err != nil {
 		t.Fatal(err)
 	}
 	// 应用名创建后不可修改：改名请求被拒绝，且不消耗修订号。
-	if _, err := service.Update(ctx, alice, "space-a", app.ID, application.UpdateInput{Name: "renamed", ExpectedRevision: 1}); !errors.Is(err, authorization.ErrInvalid) {
+	if _, err := service.Update(ctx, alice, spaceAID, app.ID, application.UpdateInput{Name: "renamed", ExpectedRevision: 1}); !errors.Is(err, authorization.ErrInvalid) {
 		t.Fatalf("应用名不可修改=%v", err)
 	}
-	updated, err := service.Update(ctx, alice, "space-a", app.ID, application.UpdateInput{Name: "gateway", Description: "说明", ExpectedRevision: 1})
+	updated, err := service.Update(ctx, alice, spaceAID, app.ID, application.UpdateInput{Name: "gateway", Description: "说明", ExpectedRevision: 1})
 	if err != nil || updated.Revision != 2 {
 		t.Fatalf("update=%#v,%v", updated, err)
 	}
-	if _, err := service.Update(ctx, alice, "space-a", app.ID, application.UpdateInput{Name: "gateway", ExpectedRevision: 1}); !errors.Is(err, authorization.ErrConflict) {
+	if _, err := service.Update(ctx, alice, spaceAID, app.ID, application.UpdateInput{Name: "gateway", ExpectedRevision: 1}); !errors.Is(err, authorization.ErrConflict) {
 		t.Fatalf("stale update=%v", err)
 	}
-	if err := service.Archive(ctx, alice, "space-a", app.ID, 2); !errors.Is(err, authorization.ErrDenied) {
+	if err := service.Archive(ctx, alice, spaceAID, app.ID, 2); !errors.Is(err, authorization.ErrDenied) {
 		t.Fatalf("maintainer archive=%v", err)
 	}
-	if err := service.Archive(ctx, root, "space-a", app.ID, 1); !errors.Is(err, authorization.ErrConflict) {
+	if err := service.Archive(ctx, root, spaceAID, app.ID, 1); !errors.Is(err, authorization.ErrConflict) {
 		t.Fatalf("stale archive=%v", err)
 	}
-	if err := service.Archive(ctx, root, "space-a", app.ID, 2); err != nil {
+	if err := service.Archive(ctx, root, spaceAID, app.ID, 2); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.Get(ctx, root, "space-a", app.ID, ""); !errors.Is(err, authorization.ErrNotFound) {
+	if _, err := service.Get(ctx, root, spaceAID, app.ID, ""); !errors.Is(err, authorization.ErrNotFound) {
 		t.Fatalf("archived get=%v", err)
 	}
 	var events int64
@@ -327,7 +336,7 @@ func TestUpdateRevisionAndArchiveBoundaries(t *testing.T) {
 func TestArchiveRequiresStoppedRuntime(t *testing.T) {
 	db, service, root, _ := fixture(t)
 	ctx := context.Background()
-	app, err := service.Create(ctx, root, "space-a", application.CreateInput{Name: "gateway", IdempotencyKey: "one"})
+	app, err := service.Create(ctx, root, spaceAID, application.CreateInput{Name: "gateway", IdempotencyKey: "one"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,24 +344,24 @@ func TestArchiveRequiresStoppedRuntime(t *testing.T) {
 		t.Helper()
 		return db.Exec("UPDATE application_runtime_states SET "+query, args...).Error
 	}
-	insert := "INSERT INTO application_runtime_states(id, workspace_id, application_id, generation, desired_state, observed_state) VALUES (?, ?, ?, 1, 'RUN', 'PENDING')"
-	if err := db.Exec(insert, app.ID, "space-a", app.ID).Error; err != nil {
+	insert := "INSERT INTO application_runtime_states(workspace_id, application_id, generation, desired_state, observed_state) VALUES (?, ?, 1, 'RUN', 'PENDING')"
+	if err := db.Exec(insert, spaceAID, app.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := service.Archive(ctx, root, "space-a", app.ID, 1); !errors.Is(err, authorization.ErrConflict) {
+	if err := service.Archive(ctx, root, spaceAID, app.ID, 1); !errors.Is(err, authorization.ErrConflict) {
 		t.Fatalf("运行中的应用可归档=%v", err)
 	}
-	if err := state("desired_state='STOP', observed_state='UNKNOWN' WHERE id = ?", app.ID); err != nil {
+	if err := state("desired_state='STOP', observed_state='UNKNOWN' WHERE application_id = ?", app.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := service.Archive(ctx, root, "space-a", app.ID, 1); !errors.Is(err, authorization.ErrConflict) {
+	if err := service.Archive(ctx, root, spaceAID, app.ID, 1); !errors.Is(err, authorization.ErrConflict) {
 		t.Fatalf("停止失败且无在途操作的应用可归档=%v", err)
 	}
 	// 停止完成后（期望 STOP 且无在途操作）允许归档。
-	if err := state("desired_state='STOP', observed_state='STOPPED' WHERE id = ?", app.ID); err != nil {
+	if err := state("desired_state='STOP', observed_state='STOPPED' WHERE application_id = ?", app.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := service.Archive(ctx, root, "space-a", app.ID, 1); err != nil {
+	if err := service.Archive(ctx, root, spaceAID, app.ID, 1); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -360,7 +369,7 @@ func TestArchiveRequiresStoppedRuntime(t *testing.T) {
 func TestDeleteArchivedUnusedApplicationPreservesHistoryAndReleasesName(t *testing.T) {
 	db, service, root, alice := fixture(t)
 	ctx := context.Background()
-	const ws = "space-a"
+	const ws = spaceAID
 	input := application.CreateInput{Name: "gateway", IdempotencyKey: "original"}
 	app, err := service.Create(ctx, root, ws, input)
 	if err != nil {

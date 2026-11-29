@@ -10,10 +10,6 @@ import { expect, type Page, test } from "@playwright/test";
 
 const username = process.env.YUMMY_E2E_USERNAME;
 const password = process.env.YUMMY_E2E_PASSWORD;
-const baseURL = process.env.YUMMY_E2E_BASE_URL ?? "http://127.0.0.1:8080";
-// 控制面把源码传输入口独立监听在 --transfer-addr（默认 127.0.0.1:8081），
-// 生产部署由反向代理把同源 /transfer/ 转发到该入口；本地 e2e 实例没有反向代理。
-const transferOrigin = process.env.YUMMY_E2E_TRANSFER_ORIGIN ?? "http://127.0.0.1:8081";
 const run = Date.now().toString(36);
 const workspaceName = `e2e 源码空间 ${run}`;
 const slug = `e2e-src-${run}`;
@@ -77,18 +73,6 @@ async function login(page: Page) {
   await expect(page.getByRole("heading", { name: "你的工作空间" })).toBeVisible();
 }
 
-// 真实发现（详见测试报告）：前端 uploadSource 用同源相对路径 fetch /transfer/，
-// 而控制面将传输入口独立监听在 8081 且要求 Host 与 PublicBaseURL 一致；
-// 本地实例无反向代理，页面上传必然 404（8080 无该路由）。
-// 此处仅做与生产反代等价的最小网络寻址转发（协议、会话 Cookie、CSRF 头、
-// 请求体与服务端校验全部保持真实），不属于对被测行为的篡改。
-async function proxyTransfer(page: Page) {
-  await page.route("**/transfer/**", async (route) => {
-    const url = new URL(route.request().url());
-    await route.fulfill({ response: await route.fetch({ url: `${transferOrigin}${url.pathname}`, headers: { ...route.request().headers(), host: new URL(baseURL).host } }) });
-  });
-}
-
 // 工作空间列表随运行累积且分页每页 24 条；目标行可能落在后续页，逐页查找。
 async function findRow(page: Page, pattern: RegExp, label: string) {
   for (let index = 0; index < 12; index++) {
@@ -131,7 +115,6 @@ async function upload(page: Page, archive: { buffer: Buffer }, fileName: string,
 
 test("源码安全上传、快照核对与恶意包真实拒绝", async ({ page }) => {
   test.skip(!username || !password, "由父级提供真实实例的 E2E 用户环境变量");
-  await proxyTransfer(page);
   await login(page);
 
   // 自建专用空间与应用（跨 spec 不依赖其他用例的时间戳数据）。
@@ -156,9 +139,10 @@ test("源码安全上传、快照核对与恶意包真实拒绝", async ({ page 
   await page.getByRole("button", { name: "创建应用" }).click();
   await page.getByLabel("应用名称").fill(appName);
   await page.getByRole("button", { name: "创建并配置" }).click();
-  await page.waitForURL(/\/settings\/runtime$/, { timeout: 15000 });
+  await page.waitForURL(/\/deployments\/runtime-config$/, { timeout: 15000 });
 
   // 进入源码页：固定文案如实说明上传只准备快照，不触发构建或部署。
+  await page.getByRole("link", { name: "构建", exact: true }).click();
   await page.getByRole("link", { name: "源码", exact: true }).click();
   await expect(page.getByRole("heading", { name: "源码上传与校验" })).toBeVisible();
   await expect(page.getByText("上传完成只表示源码快照已准备好，不代表镜像产出或应用上线。请到应用构建页预览输入后明确创建构建。")).toBeVisible();
@@ -167,7 +151,7 @@ test("源码安全上传、快照核对与恶意包真实拒绝", async ({ page 
   await upload(page, legal, `e2e-src-${run}.tar.gz`, "Dockerfile");
   await expect(page.getByText("源码快照状态：READY")).toBeVisible({ timeout: 15000 });
   const snapshotId = (await metaValue(page, "快照 ID").locator("code").textContent())!.trim();
-  expect(snapshotId).toMatch(/^src_[0-9a-f]{32}$/);
+  expect(snapshotId).toMatch(/^[1-9][0-9]*$/);
   await expect(metaValue(page, "Dockerfile").locator("code")).toHaveText("Dockerfile");
   // 压缩/展开大小与 SHA-256 必须与服务端实际校验值一致（本地独立计算比对）。
   await expect(metaValue(page, "压缩 / 展开大小")).toHaveText(`${legal.buffer.length} / ${legal.expanded} 字节`);

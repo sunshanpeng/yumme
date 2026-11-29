@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sunshanpeng/yummy/internal/infra/store"
 	"path"
 	"regexp"
 	"strings"
@@ -17,7 +18,6 @@ import (
 	"github.com/sunshanpeng/yummy/internal/domains/authorization"
 	"github.com/sunshanpeng/yummy/internal/domains/inventory"
 	"github.com/sunshanpeng/yummy/internal/infra/store/model"
-	"github.com/sunshanpeng/yummy/internal/lib/security"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -177,11 +177,14 @@ func (s *Service) prepare(tx *gorm.DB, ws, app string, in CreateInput) (Preview,
 	fail := func(err error) (Preview, settingsRecord, policyRecord, registryRecord, error) {
 		return out, settings, policy, registry, err
 	}
-	if in.ExpectedPolicyRevision < 1 || in.ConfigRevision < 0 || (!in.AutoDeploy && (in.RuntimeConfigRevision != 0 || in.ExpectedServingRelease != "")) || len(in.SourceSnapshotID) > 128 || strings.ContainsRune(in.SourceSnapshotID, 0) || len(in.ExpectedServingRelease) > 128 || strings.ContainsRune(in.ExpectedServingRelease, 0) || !utf8.ValidString(in.SourceSnapshotID) || !utf8.ValidString(in.ExpectedServingRelease) {
+	if in.ExpectedPolicyRevision < 1 || in.ConfigRevision < 0 || (!in.AutoDeploy && (in.RuntimeConfigRevision != 0 || in.ExpectedServingRelease != "")) || len(in.SourceSnapshotID) > 128 || strings.ContainsRune(in.SourceSnapshotID, 0) || !utf8.ValidString(in.SourceSnapshotID) || (in.ExpectedServingRelease != "" && !store.ValidID(in.ExpectedServingRelease)) {
 		return fail(authorization.ErrInvalid)
 	}
 	if in.ExpectedRuntimeGeneration != nil && (!in.AutoDeploy || *in.ExpectedRuntimeGeneration < 0) {
 		return fail(authorization.ErrInvalid)
+	}
+	if !store.ValidID(in.SourceSnapshotID) {
+		return fail(authorization.ErrNotFound)
 	}
 	config, err := configAt(tx, ws, app, in.ConfigRevision)
 	if err != nil {
@@ -347,12 +350,15 @@ func (s *Service) create(ctx context.Context, p authorization.Principal, ws, app
 		if err != nil {
 			return err
 		}
-		id, err := security.NewID("bld")
+		id, err := store.NextID(tx, "builds")
 		if err != nil {
 			return err
 		}
 		now := time.Now().UTC()
-		record := buildRecord{ID: id, WorkspaceID: ws, ApplicationID: app, ActorID: current.UserID, ActorAuthVersion: current.AuthVersion, IdempotencyKey: in.IdempotencyKey, Fingerprint: fingerprint, SourceSnapshotID: preview.SourceSnapshotID, SourceSHA256: preview.SourceSHA256, ConfigRevision: in.ConfigRevision, ConfigSnapshot: preview.Config, InstanceID: settings.ID, PolicyRevision: policy.Revision, NodeID: policy.BuildNodeID, RegistryID: registry.ID, CredentialVersion: registry.CredentialVersion, Repository: preview.Execution.ImageRepository, Tag: id, Platform: Platform, ExecutionSnapshot: preview.Execution, AutoDeploy: in.AutoDeploy, RuntimeConfigRevision: preview.RuntimeConfigRevision, ExpectedServingRelease: in.ExpectedServingRelease, RetryOf: retry, State: Queued, DesiredState: "RUN", Version: 1, CreatedAt: now, UpdatedAt: now, DeadlineAt: now.Add(time.Hour)}
+		record := buildRecord{ID: id, WorkspaceID: ws, ApplicationID: app, ActorID: current.UserID, ActorAuthVersion: current.AuthVersion, IdempotencyKey: in.IdempotencyKey, Fingerprint: fingerprint, SourceSnapshotID: preview.SourceSnapshotID, SourceSHA256: preview.SourceSHA256, ConfigRevision: in.ConfigRevision, ConfigSnapshot: preview.Config, InstanceID: settings.ID, PolicyRevision: policy.Revision, NodeID: policy.BuildNodeID, RegistryID: registry.ID, CredentialVersion: registry.CredentialVersion, Repository: preview.Execution.ImageRepository, Tag: id, Platform: Platform, ExecutionSnapshot: preview.Execution, AutoDeploy: in.AutoDeploy, RuntimeConfigRevision: preview.RuntimeConfigRevision, RetryOf: retry, State: Queued, DesiredState: "RUN", Version: 1, CreatedAt: now, UpdatedAt: now, DeadlineAt: now.Add(time.Hour)}
+		if in.ExpectedServingRelease != "" {
+			record.ExpectedServingRelease = &in.ExpectedServingRelease
+		}
 		record.ExpectedRuntimeGeneration = in.ExpectedRuntimeGeneration
 		if current.TokenID != "" {
 			token := current.TokenID
@@ -375,7 +381,10 @@ func (s *Service) create(ctx context.Context, p authorization.Principal, ws, app
 	return out, err
 }
 func (s *Service) view(tx *gorm.DB, b buildRecord) (View, error) {
-	out := View{ID: b.ID, WorkspaceID: b.WorkspaceID, ApplicationID: b.ApplicationID, ActorID: b.ActorID, SourceSnapshotID: b.SourceSnapshotID, ConfigRevision: b.ConfigRevision, Config: b.ConfigSnapshot, PolicyRevision: b.PolicyRevision, NodeID: b.NodeID, Repository: b.Repository, Platform: b.Platform, State: b.State, Stage: b.Stage, DesiredState: b.DesiredState, ErrorCode: b.ErrorCode, QueueReason: b.QueueReason, Version: b.Version, AutoDeploy: b.AutoDeploy, RuntimeConfigRevision: b.RuntimeConfigRevision, ExpectedServingRelease: b.ExpectedServingRelease, RetryOf: b.RetryOf, LogsComplete: b.LogsComplete, LogsTruncated: b.LogsTruncated, CreatedAt: b.CreatedAt, FinishedAt: b.FinishedAt}
+	out := View{ID: b.ID, WorkspaceID: b.WorkspaceID, ApplicationID: b.ApplicationID, ActorID: b.ActorID, SourceSnapshotID: b.SourceSnapshotID, ConfigRevision: b.ConfigRevision, Config: b.ConfigSnapshot, PolicyRevision: b.PolicyRevision, NodeID: b.NodeID, Repository: b.Repository, Platform: b.Platform, State: b.State, Stage: b.Stage, DesiredState: b.DesiredState, ErrorCode: b.ErrorCode, QueueReason: b.QueueReason, Version: b.Version, AutoDeploy: b.AutoDeploy, RuntimeConfigRevision: b.RuntimeConfigRevision, RetryOf: b.RetryOf, LogsComplete: b.LogsComplete, LogsTruncated: b.LogsTruncated, CreatedAt: b.CreatedAt, FinishedAt: b.FinishedAt}
+	if b.ExpectedServingRelease != nil {
+		out.ExpectedServingRelease = *b.ExpectedServingRelease
+	}
 	var a artifactRecord
 	if err := tx.Where("build_id = ?", b.ID).Take(&a).Error; err == nil {
 		out.Artifact = &Artifact{ID: a.ID, RegistryID: a.RegistryID, CredentialVersion: a.CredentialVersion, Repository: a.Repository, Tag: a.Tag, Digest: a.Digest, Platform: a.Platform, State: a.State, VerifiedAt: a.VerifiedAt}

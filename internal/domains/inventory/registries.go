@@ -7,7 +7,6 @@ import (
 	"github.com/sunshanpeng/yummy/internal/domains/audit"
 	"github.com/sunshanpeng/yummy/internal/domains/authorization"
 	"github.com/sunshanpeng/yummy/internal/infra/store"
-	"github.com/sunshanpeng/yummy/internal/lib/security"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -29,7 +28,7 @@ func (s *Service) CreateRegistry(ctx context.Context, p authorization.Principal,
 		if err != nil {
 			return err
 		}
-		id, err := security.NewID("reg")
+		id, err := store.NextID(tx, "registries")
 		if err != nil {
 			return err
 		}
@@ -130,7 +129,7 @@ func (s *Service) GetRegistry(ctx context.Context, p authorization.Principal, id
 func (s *Service) ListRegistries(ctx context.Context, p authorization.Principal, limit int, cursor string) (RegistryPage, error) {
 	result := RegistryPage{Items: make([]RegistryView, 0)}
 	scope := "instance-registries:" + p.UserID
-	limit, after, err := store.ParsePage(limit, cursor, scope)
+	limit, after, err := store.ParseIDPage(limit, cursor, scope)
 	if err != nil {
 		return result, authorization.ErrInvalid
 	}

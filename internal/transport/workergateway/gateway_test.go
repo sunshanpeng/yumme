@@ -46,10 +46,10 @@ type tlsEnvironment struct {
 func setupTLS(t *testing.T, mutate func(*Config)) tlsEnvironment {
 	t.Helper()
 	db := testkit.OpenDatabase(t)
-	if err := db.Create(&model.User{ID: "root", Username: "root", PasswordHash: "hash", InstanceAdmin: true}).Error; err != nil {
+	if err := db.Create(&model.User{ID: "101", Username: "root", PasswordHash: "hash", InstanceAdmin: true}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Exec(`INSERT INTO instance_settings(singleton,id) VALUES(TRUE,'instance'); INSERT INTO execution_nodes(id,instance_id,name,worker_id) VALUES('node','instance','节点','worker-1')`).Error; err != nil {
+	if err := db.Exec(`INSERT INTO instance_settings(singleton,id) VALUES(TRUE,'201'); INSERT INTO execution_nodes(id,instance_id,name,worker_id) VALUES('301','201','节点','worker-1')`).Error; err != nil {
 		t.Fatal(err)
 	}
 	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -92,8 +92,8 @@ func setupTLS(t *testing.T, mutate func(*Config)) tlsEnvironment {
 	if err != nil {
 		t.Fatal(err)
 	}
-	principal := authorization.Principal{UserID: "root", AuthVersion: 1}
-	registration, err := enroll.CreateRegistration(context.Background(), principal, "node")
+	principal := authorization.Principal{UserID: "101", AuthVersion: 1}
+	registration, err := enroll.CreateRegistration(context.Background(), principal, "301")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +205,7 @@ func TestTLSBidiRejectsForgedHelloAndMissingVerifiedChain(t *testing.T) {
 }
 func TestGatewayCloseWaitsForStreamsAndClearsPresence(t *testing.T) {
 	env := setupTLS(t, nil)
-	stream, cancel := openStream(t, env, "node", "worker-1")
+	stream, cancel := openStream(t, env, "301", "worker-1")
 	defer cancel()
 	if _, err := stream.Receive(); err != nil {
 		t.Fatal(err)
@@ -219,7 +219,7 @@ func TestGatewayCloseWaitsForStreamsAndClearsPresence(t *testing.T) {
 		t.Fatal("关闭网关未等待流清理完成")
 	}
 	var state struct{ ConnectedAt *time.Time }
-	if err := env.db.Table("execution_nodes").Where("id='node'").Take(&state).Error; err != nil || state.ConnectedAt != nil {
+	if err := env.db.Table("execution_nodes").Where("id='301'").Take(&state).Error; err != nil || state.ConnectedAt != nil {
 		t.Fatalf("关闭后仍残留在线事实: %+v %v", state, err)
 	}
 	if _, err := stream.Receive(); err == nil {
@@ -288,13 +288,13 @@ func (v signalingPeerVerifier) VerifyPeer(ctx context.Context, certificate *x509
 
 func TestDuplicateConnectionEpochPreventsOldDisconnectOverwritingNewPresence(t *testing.T) {
 	env := setupTLS(t, nil)
-	first, cancelFirst := openStream(t, env, "node", "worker-1")
+	first, cancelFirst := openStream(t, env, "301", "worker-1")
 	defer cancelFirst()
 	welcome1, err := first.Receive()
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, cancelSecond := openStream(t, env, "node", "worker-1")
+	second, cancelSecond := openStream(t, env, "301", "worker-1")
 	defer cancelSecond()
 	welcome2, err := second.Receive()
 	if err != nil {
@@ -312,7 +312,7 @@ func TestDuplicateConnectionEpochPreventsOldDisconnectOverwritingNewPresence(t *
 			ConnectionOwner string
 			ConnectedAt     *time.Time
 		}
-		if err := env.db.Table("execution_nodes").Where("id='node'").Take(&state).Error; err != nil {
+		if err := env.db.Table("execution_nodes").Where("id='301'").Take(&state).Error; err != nil {
 			return false
 		}
 		return state.ConnectionEpoch == welcome2.GetWelcome().ConnectionEpoch && state.ConnectionOwner != "" && state.ConnectedAt != nil
@@ -332,7 +332,7 @@ func TestDuplicateConnectionEpochPreventsOldDisconnectOverwritingNewPresence(t *
 		ClusterNodeUID string
 		LastSeen       *time.Time
 	}
-	if err := env.db.Table("execution_nodes").Where("id='node'").Take(&state).Error; err != nil {
+	if err := env.db.Table("execution_nodes").Where("id='301'").Take(&state).Error; err != nil {
 		t.Fatal(err)
 	}
 	if state.BuildReady || state.ClusterNodeUID != "" || state.LastSeen == nil {
@@ -341,7 +341,7 @@ func TestDuplicateConnectionEpochPreventsOldDisconnectOverwritingNewPresence(t *
 }
 func TestRevocationClosesExistingBidiAndRejectsFurtherMessages(t *testing.T) {
 	env := setupTLS(t, nil)
-	stream, cancel := openStream(t, env, "node", "worker-1")
+	stream, cancel := openStream(t, env, "301", "worker-1")
 	defer cancel()
 	if _, err := stream.Receive(); err != nil {
 		t.Fatal(err)
@@ -352,7 +352,7 @@ func TestRevocationClosesExistingBidiAndRejectsFurtherMessages(t *testing.T) {
 	if _, err := stream.Receive(); err == nil {
 		t.Fatal("撤销未关闭流")
 	}
-	next, cancelNext := openStream(t, env, "node", "worker-1")
+	next, cancelNext := openStream(t, env, "301", "worker-1")
 	defer cancelNext()
 	if _, err := next.Receive(); connect.CodeOf(err) != connect.CodeUnauthenticated {
 		t.Fatalf("撤销证书重新连接=%v", err)
@@ -408,7 +408,7 @@ func (f *fakeBuild) AppendLogs(_ context.Context, _ build.WorkerIdentity, value 
 func TestBuildLogAcknowledgesIdenticalRetransmissionAndRejectsConflictingPayload(t *testing.T) {
 	backend := &fakeBuild{sent: true}
 	env := setupTLS(t, func(config *Config) { config.Builds = backend })
-	stream, cancel := openStream(t, env, "node", "worker-1")
+	stream, cancel := openStream(t, env, "301", "worker-1")
 	defer cancel()
 	if _, err := stream.Receive(); err != nil {
 		t.Fatal(err)

@@ -15,17 +15,16 @@ type SecretResolver interface {
 	Resolve(*gorm.DB, string, string, []buildsecret.Ref) ([]buildsecret.Ref, error)
 }
 type secretReferenceRecord struct {
-	ID                                            string `gorm:"column:id;primaryKey"`
+	ID                                            string `gorm:"column:id;primaryKey;autoIncrement"`
 	WorkspaceID, ApplicationID, BuildID, SecretID string
 	Version                                       int64
 	Name                                          string
 	CreatedAt                                     time.Time `gorm:"column:created_at"`
 	UpdatedAt                                     time.Time `gorm:"column:updated_at"`
-	CreatedBy                                     string    `gorm:"column:created_by"`
-	UpdatedBy                                     string    `gorm:"column:updated_by"`
+	CreatedBy                                     string    `gorm:"column:created_by;default:null"`
+	UpdatedBy                                     string    `gorm:"column:updated_by;default:null"`
 }
 
-func (secretReferenceRecord) IDPrefix() string  { return "bsr" }
 func (secretReferenceRecord) TableName() string { return "build_secret_references" }
 func (s *Service) resolveSecrets(tx *gorm.DB, ws, app string, refs []SecretRef) ([]SecretRef, error) {
 	if len(refs) == 0 {

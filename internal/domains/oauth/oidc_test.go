@@ -140,18 +140,18 @@ func TestOIDCIssuerSubjectBindingAndReplay(t *testing.T) {
 	e := setup(t)
 	idp := newFakeIdP(t)
 	service := e.oidcService(t, idp)
-	if err := service.BindExternalIdentity(context.Background(), e.p, "team", "subject-a", "dev"); !errors.Is(err, authorization.ErrDenied) {
+	if err := service.BindExternalIdentity(context.Background(), e.p, "team", "subject-a", developerID); !errors.Is(err, authorization.ErrDenied) {
 		t.Fatalf("普通人可绑定身份:%v", err)
 	}
-	if err := service.BindExternalIdentity(context.Background(), e.root, "team", "subject-a", "dev"); err != nil {
+	if err := service.BindExternalIdentity(context.Background(), e.root, "team", "subject-a", developerID); err != nil {
 		t.Fatal(err)
 	}
-	if err := service.BindExternalIdentity(context.Background(), e.root, "team", "subject-a", "viewer"); !errors.Is(err, authorization.ErrConflict) {
+	if err := service.BindExternalIdentity(context.Background(), e.root, "team", "subject-a", viewerID); !errors.Is(err, authorization.ErrConflict) {
 		t.Fatalf("绑定可转移:%v", err)
 	}
 	state, binding := startFake(t, service, idp, "")
 	p, err := service.CompleteOIDC(context.Background(), "team", state, "provider-code", binding)
-	if err != nil || p.UserID != "dev" || p.IsBearer() {
+	if err != nil || p.UserID != developerID || p.IsBearer() {
 		t.Fatalf("OIDC返回身份:%+v %v", p, err)
 	}
 	if _, err := service.CompleteOIDC(context.Background(), "team", state, "provider-code", binding); !errors.Is(err, ErrOIDC) {
@@ -172,7 +172,7 @@ func TestOIDCDiscoveryOutageDoesNotPreventServiceStartup(t *testing.T) {
 	idp.discoveryUnavailable.Store(true)
 	service := e.oidcService(t, idp)
 	ctx := context.Background()
-	if err := service.BindExternalIdentity(ctx, e.root, "team", "subject-a", "dev"); err != nil {
+	if err := service.BindExternalIdentity(ctx, e.root, "team", "subject-a", developerID); err != nil {
 		t.Fatalf("身份源不可用时无法绑定已知身份：%v", err)
 	}
 	if _, err := service.StartOIDC(ctx, "team", strings.Repeat("a", 32)); !errors.Is(err, ErrOIDC) {
@@ -181,7 +181,7 @@ func TestOIDCDiscoveryOutageDoesNotPreventServiceStartup(t *testing.T) {
 	idp.discoveryUnavailable.Store(false)
 	state, binding := startFake(t, service, idp, "")
 	p, err := service.CompleteOIDC(ctx, "team", state, "provider-code", binding)
-	if err != nil || p.UserID != "dev" {
+	if err != nil || p.UserID != developerID {
 		t.Fatalf("身份源恢复后未能登录：%+v，%v", p, err)
 	}
 }
@@ -194,7 +194,7 @@ func TestOIDCNegativeSignatureClaimsAndBrowserBinding(t *testing.T) {
 	e := setup(t)
 	idp := newFakeIdP(t)
 	service := e.oidcService(t, idp)
-	if err := service.BindExternalIdentity(context.Background(), e.root, "team", "subject-a", "dev"); err != nil {
+	if err := service.BindExternalIdentity(context.Background(), e.root, "team", "subject-a", developerID); err != nil {
 		t.Fatal(err)
 	}
 	for _, mode := range []string{"issuer", "audience", "nonce", "signature", "expired", "unbound"} {
@@ -222,7 +222,7 @@ func TestOIDCConcurrentSingleConsumption(t *testing.T) {
 	e := setup(t)
 	idp := newFakeIdP(t)
 	service := e.oidcService(t, idp)
-	if err := service.BindExternalIdentity(context.Background(), e.root, "team", "subject-a", "dev"); err != nil {
+	if err := service.BindExternalIdentity(context.Background(), e.root, "team", "subject-a", developerID); err != nil {
 		t.Fatal(err)
 	}
 	state, binding := startFake(t, service, idp, "")

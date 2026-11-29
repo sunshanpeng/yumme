@@ -41,12 +41,9 @@ func instance(tx *gorm.DB) (instanceRecord, error) {
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return value, err
 	}
-	id, err := security.NewID("ins")
-	if err != nil {
-		return value, err
-	}
-	value = instanceRecord{Singleton: true, ID: id}
-	return value, tx.Create(&value).Error
+	value = instanceRecord{Singleton: true}
+	err = tx.Create(&value).Error
+	return value, err
 }
 func (s *Service) InstanceID(ctx context.Context, p authorization.Principal) (string, error) {
 	var id string

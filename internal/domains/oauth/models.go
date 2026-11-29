@@ -3,13 +3,15 @@ package oauth
 
 import (
 	"net/url"
+	"strconv"
 	"time"
 
 	"github.com/ory/fosite"
 )
 
 type clientRecord struct {
-	ID           string `gorm:"column:id"`
+	ID           int64  `gorm:"column:id;primaryKey;autoIncrement"`
+	ClientID     string `gorm:"column:client_id"`
 	Name         string
 	Source       string
 	RedirectURIs []string `gorm:"serializer:json;type:jsonb"`
@@ -21,13 +23,14 @@ type clientRecord struct {
 
 func (clientRecord) TableName() string { return "oauth_clients" }
 func (c clientRecord) fositeClient() fosite.Client {
-	return &fosite.DefaultClient{ID: c.ID, RedirectURIs: c.RedirectURIs, Scopes: c.Scopes, Audience: c.Resources, Public: true, GrantTypes: []string{"authorization_code", "refresh_token"}, ResponseTypes: []string{"code"}}
+	return &fosite.DefaultClient{ID: c.ClientID, RedirectURIs: c.RedirectURIs, Scopes: c.Scopes, Audience: c.Resources, Public: true, GrantTypes: []string{"authorization_code", "refresh_token"}, ResponseTypes: []string{"code"}}
 }
 
 type consentRecord struct {
-	ID         string     `gorm:"column:id"`
+	ID         int64      `gorm:"column:id;primaryKey;autoIncrement"`
+	Token      string     `gorm:"column:request_token"`
 	Parameters url.Values `gorm:"serializer:json;type:jsonb"`
-	UserID     *string
+	UserID     *int64
 	CSRFHash   string
 	ExpiresAt  time.Time
 	ConsumedAt *time.Time
@@ -37,11 +40,11 @@ type consentRecord struct {
 func (consentRecord) TableName() string { return "oauth_requests" }
 
 type grantRecord struct {
-	ID             string `gorm:"column:id"`
-	UserID         string
-	ClientID       string
+	ID             int64 `gorm:"column:id;primaryKey;autoIncrement"`
+	UserID         int64
+	ClientID       int64
 	Resource       string
-	ApplicationIDs []string `gorm:"serializer:json;type:jsonb"`
+	ApplicationIDs []int64  `gorm:"serializer:json;type:jsonb"`
 	Scopes         []string `gorm:"serializer:json;type:jsonb"`
 	AuthVersion    int64
 	ExpiresAt      time.Time
@@ -52,41 +55,38 @@ type grantRecord struct {
 func (grantRecord) TableName() string { return "oauth_grants" }
 
 type protocolRecord struct {
-	ID        string `gorm:"column:id;primaryKey"`
+	ID        int64  `gorm:"column:id;primaryKey;autoIncrement"`
 	Kind      string `gorm:"column:kind"`
 	Signature string `gorm:"column:signature"`
-	RequestID string
+	RequestID int64
 	Payload   []byte `gorm:"type:jsonb"`
 	Active    bool
 	CreatedAt time.Time
 }
 
-func (protocolRecord) IDPrefix() string  { return "ses" }
 func (protocolRecord) TableName() string { return "oauth_sessions" }
 
 type assertionRecord struct {
-	ID        string `gorm:"column:id;primaryKey"`
-	JTIHash   string `gorm:"column:j_t_i_hash"`
+	ID        int64  `gorm:"column:id;primaryKey;autoIncrement"`
+	JTIHash   string `gorm:"column:jti_hash"`
 	ExpiresAt time.Time
 	CreatedAt time.Time `gorm:"column:created_at"`
 }
 
-func (assertionRecord) IDPrefix() string  { return "asn" }
 func (assertionRecord) TableName() string { return "oauth_client_assertions" }
 
 type oidcBindingRecord struct {
-	ID        string `gorm:"column:id;primaryKey"`
+	ID        int64  `gorm:"column:id;primaryKey;autoIncrement"`
 	Issuer    string `gorm:"column:issuer"`
 	Subject   string `gorm:"column:subject"`
-	UserID    string
+	UserID    int64
 	CreatedAt time.Time
 }
 
-func (oidcBindingRecord) IDPrefix() string  { return "oib" }
 func (oidcBindingRecord) TableName() string { return "oidc_identity_bindings" }
 
 type oidcLoginRecord struct {
-	ID                 string `gorm:"column:id"`
+	ID                 int64 `gorm:"column:id;primaryKey;autoIncrement"`
 	ProviderName       string
 	StateHash          string
 	BrowserBindingHash string
@@ -101,10 +101,30 @@ func (oidcLoginRecord) TableName() string { return "oidc_login_requests" }
 
 type session struct {
 	fosite.DefaultSession
-	GrantID           string    `json:"grant_id"`
+	GrantID           int64     `json:"grant_id"`
 	Resource          string    `json:"resource"`
 	AuthVersion       int64     `json:"auth_version"`
 	ExpiresAtAbsolute time.Time `json:"expires_at_absolute"`
+}
+
+// parseResourceID 校验协议携带的是正整数 ID 的规范十进制形式。
+func parseResourceID(value string) int64 {
+	id, err := strconv.ParseInt(value, 10, 64)
+	if err != nil || id <= 0 || strconv.FormatInt(id, 10) != value {
+		return 0
+	}
+	return id
+}
+
+func applicationIDStrings(ids []int64) []string {
+	if ids == nil {
+		return nil
+	}
+	result := make([]string, len(ids))
+	for i, id := range ids {
+		result[i] = strconv.FormatInt(id, 10)
+	}
+	return result
 }
 
 func (s *session) Clone() fosite.Session {

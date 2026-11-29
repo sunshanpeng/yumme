@@ -33,7 +33,7 @@ func healthyProber() Prober {
 // markAutoDeploy 直接把测试构建改成自动发布形态；CHECK 约束要求 auto_deploy 与 runtime_config_revision 同现。
 func markAutoDeploy(t *testing.T, e environment, app, expectedServing string) {
 	t.Helper()
-	mustExec(t, e.db, "UPDATE builds SET auto_deploy=TRUE, runtime_config_revision=1, expected_serving_release=? WHERE application_id=?", expectedServing, app)
+	mustExec(t, e.db, "UPDATE builds SET auto_deploy=TRUE, runtime_config_revision=1, expected_serving_release=NULLIF(?::text, '')::bigint WHERE application_id=?", expectedServing, app)
 }
 
 func countRows(t *testing.T, e environment, model any, query string, args ...any) int64 {
@@ -53,18 +53,18 @@ func TestAutoPublishSkipsUnverifiedOrManualBuilds(t *testing.T) {
 		t.Fatalf("auto_deploy=false 被发布:%d %v", published, err)
 	}
 	// 产物仍在 VERIFYING（真实流程中构建事件先于产物验证到达）：不发布。
-	markAutoDeploy(t, e, "app_two", "")
-	mustExec(t, e.db, "UPDATE build_artifacts SET state='VERIFYING', verified_at=NULL WHERE id='artifact_app_two'")
+	markAutoDeploy(t, e, "302", "")
+	mustExec(t, e.db, "UPDATE build_artifacts SET state='VERIFYING', verified_at=NULL WHERE id='302'")
 	if published, err := e.service.AutoPublish(ctx, 10); err != nil || published != 0 {
 		t.Fatalf("VERIFYING 产物被发布:%d %v", published, err)
 	}
 	// 构建未到 SUCCEEDED（RUNNING/VERIFYING_ARTIFACT 中间态）：即使产物已 VERIFIED 也不发布。
-	mustExec(t, e.db, "UPDATE build_artifacts SET state='VERIFIED', verified_at=NOW() WHERE id='artifact_app_two'")
-	mustExec(t, e.db, "UPDATE builds SET state='RUNNING', stage='VERIFYING_ARTIFACT' WHERE application_id='app_two'")
+	mustExec(t, e.db, "UPDATE build_artifacts SET state='VERIFIED', verified_at=NOW() WHERE id='302'")
+	mustExec(t, e.db, "UPDATE builds SET state='RUNNING', stage='VERIFYING_ARTIFACT' WHERE application_id='302'")
 	if published, err := e.service.AutoPublish(ctx, 10); err != nil || published != 0 {
 		t.Fatalf("未成功构建被发布:%d %v", published, err)
 	}
-	if count := countRows(t, e, &releaseRecord{}, "workspace_id = ?", "space"); count != 0 {
+	if count := countRows(t, e, &releaseRecord{}, "workspace_id = ?", "201"); count != 0 {
 		t.Fatal("不应产生任何 release")
 	}
 }
@@ -72,37 +72,37 @@ func TestAutoPublishSkipsUnverifiedOrManualBuilds(t *testing.T) {
 func TestAutoPublishCreatesReleaseAndOperationThenIdempotent(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	markAutoDeploy(t, e, "app_two", "")
+	markAutoDeploy(t, e, "302", "")
 	published, err := e.service.AutoPublish(ctx, 10)
 	if err != nil || published != 1 {
 		t.Fatalf("自动发布受理失败:%d %v", published, err)
 	}
 	var build struct{ ID string }
-	if err := e.db.Table("builds").Select("id").Where("application_id = 'app_two'").Take(&build).Error; err != nil {
+	if err := e.db.Table("builds").Select("id").Where("application_id = '302'").Take(&build).Error; err != nil {
 		t.Fatal(err)
 	}
 	var release releaseRecord
-	if err := e.db.First(&release, "application_id = 'app_two'").Error; err != nil {
+	if err := e.db.First(&release, "application_id = '302'").Error; err != nil {
 		t.Fatal(err)
 	}
-	if release.ArtifactID != "artifact_app_two" || release.RuntimeConfigRevision != 1 || release.Source != Deploy || release.ActorID != "root" {
+	if release.ArtifactID != "302" || release.RuntimeConfigRevision != 1 || release.Source != Deploy || release.ActorID != "101" {
 		t.Fatalf("release 绑定错误:%#v", release)
 	}
 	var op operationRecord
-	if err := e.db.First(&op, "application_id = 'app_two'").Error; err != nil {
+	if err := e.db.First(&op, "application_id = '302'").Error; err != nil {
 		t.Fatal(err)
 	}
-	if op.Action != Deploy || op.State != Queued || !op.Active || op.ActorID != "root" || op.IdempotencyKey != "autodeploy:"+build.ID {
+	if op.Action != Deploy || op.State != Queued || !op.Active || op.ActorID != "101" || op.IdempotencyKey != "autodeploy:"+build.ID {
 		t.Fatalf("operation 受理错误:%#v", op)
 	}
 	// 重复扫描幂等：不再产生第二个 release/operation，也不再计数。
 	if published, err := e.service.AutoPublish(ctx, 10); err != nil || published != 0 {
 		t.Fatalf("重复扫描非幂等:%d %v", published, err)
 	}
-	if count := countRows(t, e, &releaseRecord{}, "application_id = 'app_two'"); count != 1 {
+	if count := countRows(t, e, &releaseRecord{}, "application_id = '302'"); count != 1 {
 		t.Fatal("幂等扫描产生多个 release")
 	}
-	if count := countRows(t, e, &operationRecord{}, "application_id = 'app_two'"); count != 1 {
+	if count := countRows(t, e, &operationRecord{}, "application_id = '302'"); count != 1 {
 		t.Fatal("幂等扫描产生多个 operation")
 	}
 }
@@ -110,7 +110,7 @@ func TestAutoPublishCreatesReleaseAndOperationThenIdempotent(t *testing.T) {
 func TestAutoPublishConcurrentRunsProduceSingleRelease(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	markAutoDeploy(t, e, "app_two", "")
+	markAutoDeploy(t, e, "302", "")
 	const n = 4
 	var wg sync.WaitGroup
 	for range n {
@@ -124,10 +124,10 @@ func TestAutoPublishConcurrentRunsProduceSingleRelease(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	if count := countRows(t, e, &releaseRecord{}, "application_id = 'app_two'"); count != 1 {
+	if count := countRows(t, e, &releaseRecord{}, "application_id = '302'"); count != 1 {
 		t.Fatal("并发自动发布产生多个 release")
 	}
-	if count := countRows(t, e, &operationRecord{}, "application_id = 'app_two' AND idempotency_key LIKE 'autodeploy:%'"); count != 1 {
+	if count := countRows(t, e, &operationRecord{}, "application_id = '302' AND idempotency_key LIKE 'autodeploy:%'"); count != 1 {
 		t.Fatal("并发自动发布产生多个 operation")
 	}
 }
@@ -140,12 +140,12 @@ func insertAutoDeployBuild(t *testing.T, e environment, app, expectedServing str
 	if err := e.db.First(&settings, "singleton = TRUE").Error; err != nil {
 		t.Fatal(err)
 	}
-	buildID := "bld_extra_" + app
-	artifactID := "artifact_extra_" + app
-	mustExec(t, e.db, `INSERT INTO builds(id,workspace_id,application_id,actor_id,actor_auth_version,idempotency_key,fingerprint,source_snapshot_id,source_sha256,config_revision,config_snapshot,instance_id,policy_revision,node_id,registry_id,credential_version,repository,tag,platform,execution_snapshot,auto_deploy,runtime_config_revision,expected_serving_release,state,desired_state,deadline_at) VALUES (?,'space',?,'root',1,?,?,?, ?,0,'{}'::jsonb,?,1,?,?,1,?,?, 'linux/amd64','{}'::jsonb,TRUE,1,?,'SUCCEEDED','RUN',NOW()+INTERVAL '1 hour')`,
-		buildID, app, "extra-"+app, strings.Repeat("c", 64), "src_"+app, strings.Repeat("d", 64), settings.ID, e.node.ID, e.registry.ID, "registry.example.com/tenant/"+app+"-extra", buildID, expectedServing)
-	mustExec(t, e.db, `INSERT INTO build_attempts(id,workspace_id,application_id,build_id,node_id,worker_id,job_name,occupied,stopped_at) VALUES (?,'space',?,?,?,?,?,FALSE,NOW())`, "attempt_extra_"+app, app, buildID, e.node.ID, e.node.WorkerID, "job-extra-"+app)
-	mustExec(t, e.db, `INSERT INTO build_artifacts(id,workspace_id,application_id,build_id,attempt_id,registry_id,credential_version,repository,tag,digest,platform,state,verified_at) VALUES (?,'space',?,?,?,?,1,?,?,?,'linux/amd64','VERIFIED',NOW())`, artifactID, app, buildID, "attempt_extra_"+app, e.registry.ID, "registry.example.com/tenant/"+app+"-extra", buildID, "sha256:"+strings.Repeat("e", 64))
+	buildID := "1" + app
+	artifactID := "1" + app
+	mustExec(t, e.db, `INSERT INTO builds(id,workspace_id,application_id,actor_id,actor_auth_version,idempotency_key,fingerprint,source_snapshot_id,source_sha256,config_revision,config_snapshot,instance_id,policy_revision,node_id,registry_id,credential_version,repository,tag,platform,execution_snapshot,auto_deploy,runtime_config_revision,expected_serving_release,state,desired_state,deadline_at) VALUES (?,'201',?,'101',1,?,?,?, ?,0,'{}'::jsonb,?,1,?,?,1,?,?, 'linux/amd64','{}'::jsonb,TRUE,1,NULLIF(?::text, '')::bigint,'SUCCEEDED','RUN',NOW()+INTERVAL '1 hour')`,
+		buildID, app, "extra-"+app, strings.Repeat("c", 64), app, strings.Repeat("d", 64), settings.ID, e.node.ID, e.registry.ID, "registry.example.com/tenant/"+app+"-extra", buildID, expectedServing)
+	mustExec(t, e.db, `INSERT INTO build_attempts(id,workspace_id,application_id,build_id,node_id,worker_id,job_name,occupied,stopped_at) VALUES (?,'201',?,?,?,?,?,FALSE,NOW())`, "1"+app, app, buildID, e.node.ID, e.node.WorkerID, "job-extra-"+app)
+	mustExec(t, e.db, `INSERT INTO build_artifacts(id,workspace_id,application_id,build_id,attempt_id,registry_id,credential_version,repository,tag,digest,platform,state,verified_at) VALUES (?,'201',?,?,?,?,1,?,?,?,'linux/amd64','VERIFIED',NOW())`, artifactID, app, buildID, "1"+app, e.registry.ID, "registry.example.com/tenant/"+app+"-extra", buildID, "sha256:"+strings.Repeat("e", 64))
 	return artifactID
 }
 
@@ -155,7 +155,7 @@ func TestAutoPublishExpectedServingMismatchSkipsWithoutRollback(t *testing.T) {
 	serving := create(t, e, "one")
 	finishHTTP(t, e, serving)
 	// 另一个自动发布构建期望的 serving 与当前不一致：跳过并审计，绝不把应用回滚到该构建产物。
-	artifact := insertAutoDeployBuild(t, e, "app_one", "rel_not_current")
+	artifact := insertAutoDeployBuild(t, e, "301", "999")
 	if published, err := e.service.AutoPublish(ctx, 10); err != nil || published != 0 {
 		t.Fatalf("serving 期望不匹配仍发布:%d %v", published, err)
 	}
@@ -168,19 +168,19 @@ func TestAutoPublishExpectedServingMismatchSkipsWithoutRollback(t *testing.T) {
 	}
 	// serving 期望可经回滚/再发布恢复一致，候选保持重试不关停。
 	var deployed bool
-	if err := e.db.Table("builds").Select("auto_deploy").Where("id = 'bld_extra_app_one'").Take(&deployed).Error; err != nil {
+	if err := e.db.Table("builds").Select("auto_deploy").Where("id = '1301'").Take(&deployed).Error; err != nil {
 		t.Fatal(err)
 	}
 	if !deployed {
 		t.Fatal("serving 不匹配被当作永久失效关停")
 	}
 	// 期望修正为当前 serving 后正常发布，且记录前一个 serving。
-	mustExec(t, e.db, "UPDATE builds SET expected_serving_release=? WHERE id='bld_extra_app_one'", serving.Release.ID)
+	mustExec(t, e.db, "UPDATE builds SET expected_serving_release=? WHERE id='1301'", serving.Release.ID)
 	if published, err := e.service.AutoPublish(ctx, 10); err != nil || published != 1 {
 		t.Fatalf("serving 期望匹配未发布:%d %v", published, err)
 	}
 	var latest releaseRecord
-	if err := e.db.Order("created_at DESC").First(&latest, "application_id = 'app_one'").Error; err != nil {
+	if err := e.db.Order("created_at DESC").First(&latest, "application_id = '301'").Error; err != nil {
 		t.Fatal(err)
 	}
 	if latest.ArtifactID != artifact || text(latest.PreviousServingID) != serving.Release.ID {
@@ -196,9 +196,9 @@ func TestAutoPublishDoesNotRestartApplicationStoppedDuringBuild(t *testing.T) {
 	ctx := context.Background()
 	serving := create(t, e, "serving")
 	finishHTTP(t, e, serving)
-	insertAutoDeployBuild(t, e, "app_one", serving.Release.ID)
-	mustExec(t, e.db, "UPDATE builds SET expected_runtime_generation = ? WHERE id = ?", serving.Operation.Generation, "bld_extra_app_one")
-	stopped, err := e.service.Stop(ctx, e.root, "space", "app_one", ChangeInput{Expected: expected(status(t, e), 1), IdempotencyKey: "stop-during-build"})
+	insertAutoDeployBuild(t, e, "301", serving.Release.ID)
+	mustExec(t, e.db, "UPDATE builds SET expected_runtime_generation = ? WHERE id = ?", serving.Operation.Generation, "1301")
+	stopped, err := e.service.Stop(ctx, e.root, "201", "301", ChangeInput{Expected: expected(status(t, e), 1), IdempotencyKey: "stop-during-build"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,17 +221,17 @@ func TestAutoPublishDoesNotRestartApplicationStoppedDuringBuild(t *testing.T) {
 func TestAutoPublishSkipsWhenFrozenConfigSuperseded(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	markAutoDeploy(t, e, "app_two", "")
+	markAutoDeploy(t, e, "302", "")
 	cfg := runtimeconfig.DefaultInput()
 	cfg.Confirmed = true
 	cfg.ExpectedRevision = 1
-	if _, err := e.configs.Save(ctx, e.root, "space", "app_two", cfg); err != nil {
+	if _, err := e.configs.Save(ctx, e.root, "201", "302", cfg); err != nil {
 		t.Fatal(err)
 	}
 	if published, err := e.service.AutoPublish(ctx, 10); err != nil || published != 0 {
 		t.Fatalf("冻结配置被新版本取代仍发布:%d %v", published, err)
 	}
-	if count := countRows(t, e, &releaseRecord{}, "application_id = 'app_two'"); count != 0 {
+	if count := countRows(t, e, &releaseRecord{}, "application_id = '302'"); count != 0 {
 		t.Fatal("不应产生 release")
 	}
 	if count := countRows(t, e, &model.AuditEvent{}, "action = ?", "application.deployment.autodeploy.skip.stale_config"); count != 1 {
@@ -239,7 +239,7 @@ func TestAutoPublishSkipsWhenFrozenConfigSuperseded(t *testing.T) {
 	}
 	// 配置被取代是永久失效：候选关停 auto_deploy 移出重试队列，不再占满批次。
 	var deployed bool
-	if err := e.db.Table("builds").Select("auto_deploy").Where("application_id = 'app_two'").Take(&deployed).Error; err != nil {
+	if err := e.db.Table("builds").Select("auto_deploy").Where("application_id = '302'").Take(&deployed).Error; err != nil {
 		t.Fatal(err)
 	}
 	if deployed {
@@ -274,7 +274,7 @@ func TestProbeOnceDrivesVerifyingIngressToServing(t *testing.T) {
 	if v.ServingReleaseID != r.Release.ID || v.ObservedState != "RUNNING" {
 		t.Fatalf("完整探测证据未收敛:%#v", v)
 	}
-	history, err := e.service.Get(ctx, e.root, "space", "app_one", r.Operation.ID)
+	history, err := e.service.Get(ctx, e.root, "201", "301", r.Operation.ID)
 	if err != nil || history.Operation.State != Succeeded || history.Operation.Active {
 		t.Fatalf("入口探测未完成操作:%#v %v", history, err)
 	}
@@ -300,7 +300,7 @@ func TestProbeOnceUnverifiedTLSOrUnhealthyNeverSucceeds(t *testing.T) {
 		if v := status(t, e); v.ServingReleaseID != "" {
 			t.Fatalf("不完整证据冒充成功:%#v", broken)
 		}
-		history, err := e.service.Get(ctx, e.root, "space", "app_one", r.Operation.ID)
+		history, err := e.service.Get(ctx, e.root, "201", "301", r.Operation.ID)
 		if err != nil || history.Operation.State != VerifyingIngress {
 			t.Fatalf("不完整证据改变操作状态:%#v %v", history, err)
 		}
@@ -318,14 +318,14 @@ func TestProbeOnceContinuesAfterStaleTarget(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
 	first := create(t, e, "one")
-	second, err := e.service.CreateDeployment(ctx, e.root, "space", "app_two", CreateInput{ArtifactID: "artifact_app_two", RuntimeConfigRevision: 1, ExpectedPolicyRevision: 1, Expected: Expected{ConfigRevision: 1}, IdempotencyKey: "two"})
+	second, err := e.service.CreateDeployment(ctx, e.root, "201", "302", CreateInput{ArtifactID: "302", RuntimeConfigRevision: 1, ExpectedPolicyRevision: 1, Expected: Expected{ConfigRevision: 1}, IdempotencyKey: "two"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, item := range []struct {
 		app string
 		r   Result
-	}{{"app_one", first}, {"app_two", second}} {
+	}{{"301", first}, {"302", second}} {
 		event := readyEvent(item.r, 1)
 		event.ApplicationID = item.app
 		if _, err := e.service.ApplyObservation(ctx, e.worker, event); err != nil {
@@ -338,7 +338,7 @@ func TestProbeOnceContinuesAfterStaleTarget(t *testing.T) {
 	if !errors.Is(err, ErrStaleObservation) {
 		t.Fatalf("过期观察未按陈旧拒绝:%v", err)
 	}
-	other, err := e.service.GetStatus(ctx, e.root, "space", "app_two")
+	other, err := e.service.GetStatus(ctx, e.root, "201", "302")
 	if err != nil || other.ServingReleaseID != second.Release.ID {
 		t.Fatalf("单目标失败中断整轮:%#v %v", other, err)
 	}
@@ -354,12 +354,12 @@ func TestProbeTargetsPendingFirstAndMonitoringRotation(t *testing.T) {
 	first := create(t, e, "one")
 	finishHTTP(t, e, first)
 	// app_two Kubernetes 就绪但入口未验证：停在 VERIFYING_INGRESS。
-	second, err := e.service.CreateDeployment(ctx, e.root, "space", "app_two", CreateInput{ArtifactID: "artifact_app_two", RuntimeConfigRevision: 1, ExpectedPolicyRevision: 1, Expected: Expected{ConfigRevision: 1}, IdempotencyKey: "two"})
+	second, err := e.service.CreateDeployment(ctx, e.root, "201", "302", CreateInput{ArtifactID: "302", RuntimeConfigRevision: 1, ExpectedPolicyRevision: 1, Expected: Expected{ConfigRevision: 1}, IdempotencyKey: "two"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	event := readyEvent(second, 1)
-	event.ApplicationID = "app_two"
+	event.ApplicationID = "302"
 	if _, err := e.service.ApplyObservation(ctx, e.worker, event); err != nil {
 		t.Fatal(err)
 	}
@@ -370,7 +370,7 @@ func TestProbeTargetsPendingFirstAndMonitoringRotation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(targets) != 1 || targets[0].ApplicationID != "app_two" || targets[0].OperationID != second.Operation.ID {
+	if len(targets) != 1 || targets[0].ApplicationID != "302" || targets[0].OperationID != second.Operation.ID {
 		t.Fatalf("待验证发布未被优先:%#v", targets)
 	}
 	if targets[0].ConnectDomain == "" {
@@ -383,27 +383,27 @@ func TestProbeTargetsPendingFirstAndMonitoringRotation(t *testing.T) {
 		t.Helper()
 		time.Sleep(2 * time.Millisecond) // 证据时间戳须严格区分先后（timestamptz 微秒精度）
 		for _, domain := range domains {
-			if err := e.service.ApplyProbe(ctx, ProbeEvidence{WorkspaceID: "space", ApplicationID: app, OperationID: operationID, Generation: generation, Domain: domain, Path: "/health", PodUID: podUID, TLSVerified: true, Healthy: true, ObservedAt: time.Now().UTC()}); err != nil {
+			if err := e.service.ApplyProbe(ctx, ProbeEvidence{WorkspaceID: "201", ApplicationID: app, OperationID: operationID, Generation: generation, Domain: domain, Path: "/health", PodUID: podUID, TLSVerified: true, Healthy: true, ObservedAt: time.Now().UTC()}); err != nil {
 				t.Fatal(err)
 			}
 		}
 	}
-	probe("app_two", second.Operation.ID, second.Operation.Generation, event.PodUID, second.Release.Domains)
-	probe("app_one", first.Operation.ID, first.Operation.Generation, "pod-"+first.Release.ID, first.Release.Domains)
+	probe("302", second.Operation.ID, second.Operation.Generation, event.PodUID, second.Release.Domains)
+	probe("301", first.Operation.ID, first.Operation.Generation, "pod-"+first.Release.ID, first.Release.Domains)
 	targets, err = e.service.ProbeTargets(ctx, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(targets) != 1 || targets[0].ApplicationID != "app_two" {
+	if len(targets) != 1 || targets[0].ApplicationID != "302" {
 		t.Fatalf("巡检未按最近探测时间轮转:%#v", targets)
 	}
 	// 反向：app_two 刚探测过，下一轮轮转回 app_one。
-	probe("app_two", second.Operation.ID, second.Operation.Generation, event.PodUID, second.Release.Domains)
+	probe("302", second.Operation.ID, second.Operation.Generation, event.PodUID, second.Release.Domains)
 	targets, err = e.service.ProbeTargets(ctx, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(targets) != 1 || targets[0].ApplicationID != "app_one" {
+	if len(targets) != 1 || targets[0].ApplicationID != "301" {
 		t.Fatalf("巡检轮转未回到最久未探测目标:%#v", targets)
 	}
 }
@@ -417,7 +417,7 @@ func TestClaimPendingVerificationFailureBacksOffCandidate(t *testing.T) {
 		t.Fatalf("核验失败应返回 ErrVerification: %v", err)
 	}
 	var op operationRecord
-	if err := e.db.First(&op, "application_id = 'app_one'").Error; err != nil {
+	if err := e.db.First(&op, "application_id = '301'").Error; err != nil {
 		t.Fatal(err)
 	}
 	// 核验失败的操作单独退避：到期时间推后，不再每轮排在同一 worker 的队首。
@@ -435,18 +435,18 @@ func TestSweepMarksStaleObservationsUnknown(t *testing.T) {
 	r := create(t, e, "one")
 	finishHTTP(t, e, r)
 	var before stateRecord
-	if err := e.db.First(&before, "application_id = 'app_one'").Error; err != nil {
+	if err := e.db.First(&before, "application_id = '301'").Error; err != nil {
 		t.Fatal(err)
 	}
 	if before.ObservedState != "RUNNING" {
 		t.Fatalf("前置状态错误:%#v", before)
 	}
-	mustExec(t, e.db, "UPDATE application_runtime_states SET last_observed_at = NOW() - INTERVAL '10 minutes' WHERE application_id='app_one'")
+	mustExec(t, e.db, "UPDATE application_runtime_states SET last_observed_at = NOW() - INTERVAL '10 minutes' WHERE application_id='301'")
 	if err := e.service.Sweep(context.Background(), time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	var after stateRecord
-	if err := e.db.First(&after, "application_id = 'app_one'").Error; err != nil {
+	if err := e.db.First(&after, "application_id = '301'").Error; err != nil {
 		t.Fatal(err)
 	}
 	if after.ObservedState != Unknown {
@@ -532,7 +532,7 @@ func TestClaimPendingVerificationRecoversAfterMark(t *testing.T) {
 
 func TestAutoPublishDefersVerificationFailures(t *testing.T) {
 	e := setup(t)
-	markAutoDeploy(t, e, "app_two", "")
+	markAutoDeploy(t, e, "302", "")
 	calls := 0
 	e.service.verifier = verifierFunc(func(context.Context, ArtifactSnapshot) error {
 		calls++
@@ -568,7 +568,7 @@ func TestAutoPublishDefersVerificationFailures(t *testing.T) {
 func mustBuildID(t *testing.T, e environment) string {
 	t.Helper()
 	var value struct{ ID string }
-	if err := e.db.Table("builds").Select("id").Where("application_id = 'app_two'").Take(&value).Error; err != nil {
+	if err := e.db.Table("builds").Select("id").Where("application_id = '302'").Take(&value).Error; err != nil {
 		t.Fatal(err)
 	}
 	return value.ID
@@ -576,7 +576,7 @@ func mustBuildID(t *testing.T, e environment) string {
 
 func TestAutoPublishDisablesArtifactInvalidCandidates(t *testing.T) {
 	e := setup(t)
-	markAutoDeploy(t, e, "app_two", "")
+	markAutoDeploy(t, e, "302", "")
 	e.service.verifier = verifierFunc(func(context.Context, ArtifactSnapshot) error {
 		return ErrArtifactInvalid
 	})
@@ -587,7 +587,7 @@ func TestAutoPublishDisablesArtifactInvalidCandidates(t *testing.T) {
 		t.Fatal("未审计产物永久失效")
 	}
 	var deployed bool
-	if err := e.db.Table("builds").Select("auto_deploy").Where("application_id = 'app_two'").Take(&deployed).Error; err != nil || deployed {
+	if err := e.db.Table("builds").Select("auto_deploy").Where("application_id = '302'").Take(&deployed).Error; err != nil || deployed {
 		t.Fatalf("产物永久失效候选未关停: %v %v", deployed, err)
 	}
 }
@@ -596,12 +596,12 @@ func TestAutoPublishProcessesNewerCandidateBehindDeferredOldest(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
 	// 最老候选 app_two 核验失败进入退避；limit=1 的下一轮应处理新候选。
-	markAutoDeploy(t, e, "app_two", "")
-	artifact := insertAutoDeployBuild(t, e, "app_one", "")
+	markAutoDeploy(t, e, "302", "")
+	artifact := insertAutoDeployBuild(t, e, "301", "")
 	// 两个候选使用数据库时钟排序，避免 GORM 写入时间与数据库时钟偏差。
-	mustExec(t, e.db, "UPDATE builds SET created_at = NOW() - INTERVAL '1 minute' WHERE application_id = 'app_two'")
+	mustExec(t, e.db, "UPDATE builds SET created_at = NOW() - INTERVAL '1 minute' WHERE application_id = '302'")
 	e.service.verifier = verifierFunc(func(_ context.Context, in ArtifactSnapshot) error {
-		if in.ID == "artifact_app_two" {
+		if in.ID == "302" {
 			return errors.New("registry unavailable")
 		}
 		return nil
@@ -613,7 +613,7 @@ func TestAutoPublishProcessesNewerCandidateBehindDeferredOldest(t *testing.T) {
 		t.Fatalf("退避中的最老候选占满名额:%d %v", published, err)
 	}
 	var release releaseRecord
-	if err := e.db.Order("created_at DESC").First(&release, "application_id = 'app_one'").Error; err != nil || release.ArtifactID != artifact {
+	if err := e.db.Order("created_at DESC").First(&release, "application_id = '301'").Error; err != nil || release.ArtifactID != artifact {
 		t.Fatalf("未发布新候选: %+v %v", release, err)
 	}
 }

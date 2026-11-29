@@ -122,7 +122,7 @@ func RPCError(log *zap.Logger, err error) error {
 		if pgError.Code == "23505" {
 			return connect.NewError(connect.CodeAlreadyExists, errors.New("名称或记录已存在"))
 		}
-		if pgError.Code == "23503" || pgError.Code == "23514" {
+		if pgError.Code == "23514" || pgError.Code == "22P02" || pgError.Code == "22003" {
 			return connect.NewError(connect.CodeInvalidArgument, errors.New("输入不满足资源归属或格式要求"))
 		}
 		if log != nil {

@@ -1,6 +1,6 @@
 // cleanup.go 实现过期上传会话与源码快照的系统级回收。
 // 系统维护没有用户主体：不经过 authorization 授权，也不写 audit.Record
-// （audit_events.actor_id 外键要求真实用户，不能伪造 "system" 操作者），
+// （audit_events.actor_id 记录真实操作者），
 // 结果经返回值交由调用方记录与监控。
 package source
 
@@ -25,10 +25,7 @@ const terminalBuildStatesSQL = "'" + build.Succeeded + "','" + build.Failed + "'
 
 // cleanupTarget 是待回收条目的最小事实集。
 type cleanupTarget struct {
-	ID            string
-	WorkspaceID   string
-	ApplicationID string
-	StorageKey    string
+	ID string
 }
 
 // Cleanup 回收过期数据，每类最多处理 limit 行（<=0 返回 ErrInvalid），now 由
@@ -37,13 +34,12 @@ type cleanupTarget struct {
 // 决策表：
 //   - 上传 PENDING/UPLOADED 且过期：删 storage_key 文件，再删行；
 //   - 上传 COMPLETE：Complete 已把 upload_<id>.tar.gz 改名为快照文件，行自身无文件，
-//     且与快照行互相 ON DELETE RESTRICT（snapshot_id / upload_id），只能随快照成对
-//     回收，因此不单独选取；
+//     且与快照行互相引用（snapshot_id / upload_id），随快照成对回收；
 //   - 快照 READY 且过期、无任何 builds 引用：删文件，同事务解除 COMPLETE 上传行的
 //     引用（置 EXPIRED、清 snapshot_id/completed_at 以满足行 CHECK）、删快照行、
 //     删上传行，成对彻底回收；
 //   - 快照 READY 且过期、仅被终态构建引用：删文件，行置 state=EXPIRED 保留
-//     （行仍被 builds 与上传行 RESTRICT，保留行即满足全部外键）；
+//     供构建历史和已完成的上传会话引用；
 //   - 快照 READY 且过期、被非终态构建引用：本轮完全跳过；
 //   - 收包临时 part 文件寿命超限（进程崩溃遗留，正常路径由 defer 删除）：按修改
 //     时间有界删除。
@@ -105,7 +101,7 @@ func (s *Service) Cleanup(ctx context.Context, now time.Time, limit int) (remove
 func (s *Service) selectExpiredSnapshots(ctx context.Context, now time.Time, limit int) ([]cleanupTarget, error) {
 	var targets []cleanupTarget
 	err := s.db.WithContext(ctx).Table("source_snapshots").
-		Select("id, workspace_id, application_id, storage_key").
+		Select("id").
 		Where("state = ? AND expires_at <= ?", StateReady, now).
 		Where("NOT EXISTS (SELECT 1 FROM builds b WHERE b.workspace_id = source_snapshots.workspace_id AND b.application_id = source_snapshots.application_id AND b.source_snapshot_id = source_snapshots.id AND b.state NOT IN (" + terminalBuildStatesSQL + "))").
 		Order("expires_at, id").
@@ -118,7 +114,7 @@ func (s *Service) selectExpiredSnapshots(ctx context.Context, now time.Time, lim
 func (s *Service) selectExpiredUploads(ctx context.Context, now time.Time, limit int) ([]cleanupTarget, error) {
 	var targets []cleanupTarget
 	err := s.db.WithContext(ctx).Table("source_uploads").
-		Select("id, workspace_id, application_id, storage_key").
+		Select("id").
 		Where("state IN (?, ?) AND expires_at <= ?", StatePending, StateUploaded, now).
 		Order("expires_at, id").
 		Limit(limit).
@@ -141,9 +137,6 @@ func (s *Service) removeStored(key string) error {
 // cleanupSnapshot 处理单个过期快照。事务内持行锁重读并复核引用事实，防止
 // 选取与执行之间引用关系变化；单条失败由调用方记录后继续。
 func (s *Service) cleanupSnapshot(ctx context.Context, target cleanupTarget, now time.Time) (int, error) {
-	if err := s.removeStored(target.StorageKey); err != nil {
-		return 0, err
-	}
 	processed := false
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var snapshot snapshotRecord
@@ -169,8 +162,12 @@ func (s *Service) cleanupSnapshot(ctx context.Context, target cleanupTarget, now
 		if err := tx.Table("builds").Where(reference, referenceArgs...).Count(&referenced).Error; err != nil {
 			return err
 		}
+		// 构建受理和下载授权均持有快照共享锁。在锁内检查引用后才能删除文件。
+		if err := s.removeStored(snapshot.StorageKey); err != nil {
+			return err
+		}
 		if referenced > 0 {
-			// 仅终态构建引用：保留行满足 builds 与上传行的 RESTRICT，只回收文件。
+			// 仅终态构建引用：回收文件，保留可追溯的快照记录。
 			result := tx.Exec("UPDATE source_snapshots SET state = ? WHERE id = ? AND state = ?", StateExpired, snapshot.ID, StateReady)
 			if result.Error != nil {
 				return result.Error
@@ -183,9 +180,7 @@ func (s *Service) cleanupSnapshot(ctx context.Context, target cleanupTarget, now
 			return err
 		}
 		for _, parent := range parents {
-			// 上传行与快照行互相 ON DELETE RESTRICT：先解除 COMPLETE 引用并满足
-			// 行 CHECK（state 与 snapshot_id/completed_at 成对变化），删除快照行
-			// 之后再删除上传行，成对彻底回收。
+			// 解除 COMPLETE 上传对快照的引用，再在同一事务中成对回收两行。
 			if err := tx.Exec("UPDATE source_uploads SET state = ?, snapshot_id = NULL, completed_at = NULL WHERE id = ?", StateExpired, parent.ID).Error; err != nil {
 				return err
 			}
@@ -210,20 +205,32 @@ func (s *Service) cleanupSnapshot(ctx context.Context, target cleanupTarget, now
 	return 0, nil
 }
 
-// cleanupUpload 处理单个独立的过期上传会话；行删除带状态与有效期守卫，
-// 并发清理或状态变化时静默跳过。
+// cleanupUpload 与上传接收、完成共用会话行锁，在删除文件前复核状态与有效期。
 func (s *Service) cleanupUpload(ctx context.Context, target cleanupTarget, now time.Time) (int, error) {
-	if err := s.removeStored(target.StorageKey); err != nil {
+	removed := 0
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var upload uploadRecord
+		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&upload, "id = ? AND state IN (?, ?) AND expires_at <= ?", target.ID, StatePending, StateUploaded, now).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := s.removeStored(upload.StorageKey); err != nil {
+			return err
+		}
+		result := tx.Exec("DELETE FROM source_uploads WHERE id = ?", upload.ID)
+		if result.Error != nil {
+			return result.Error
+		}
+		removed = int(result.RowsAffected)
+		return nil
+	})
+	if err != nil {
 		return 0, err
 	}
-	result := s.db.WithContext(ctx).Exec("DELETE FROM source_uploads WHERE id = ? AND state IN (?, ?) AND expires_at <= ?", target.ID, StatePending, StateUploaded, now)
-	if result.Error != nil {
-		return 0, result.Error
-	}
-	if result.RowsAffected == 0 {
-		return 0, nil // 并发清理已处理或状态已变化
-	}
-	return 1, nil
+	return removed, nil
 }
 
 // partFilePattern 匹配收包临时文件（security.NewID("part") 派生），与

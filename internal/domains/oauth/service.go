@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -60,7 +61,7 @@ func NewService(db *gorm.DB, access *authorization.Access, identityService *iden
 	provider := compose.Compose(configuration, store, strategy, compose.OAuth2AuthorizeExplicitFactory, compose.OAuth2RefreshTokenGrantFactory, compose.OAuth2TokenIntrospectionFactory, compose.OAuth2TokenRevocationFactory, compose.OAuth2PKCEFactory)
 	service := &Service{db: db, access: access, identity: identityService, store: store, provider: provider, strategy: strategy, base: base, allowLoopback: config.AllowInsecureLoopback}
 	// 第一方 CLI 是 public client，不嵌入 client secret；loopback 端口由 Fosite 按 RFC8252 匹配。
-	client := clientRecord{ID: CLIClientID, Name: "Yummy CLI", Source: "first-party", RedirectURIs: []string{"http://127.0.0.1/callback", "http://[::1]/callback"}, Scopes: append(slices.Clone(authorization.TokenScopes), OfflineAccess), Resources: []string{base + "/api"}, Active: true}
+	client := clientRecord{ClientID: CLIClientID, Name: "Yummy CLI", Source: "first-party", RedirectURIs: []string{"http://127.0.0.1/callback", "http://[::1]/callback"}, Scopes: append(slices.Clone(authorization.TokenScopes), OfflineAccess), Resources: []string{base + "/api"}, Active: true}
 	if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&client).Error; err != nil {
 		return nil, err
 	}
@@ -86,7 +87,7 @@ func (s *Service) resourceApplications(resource string) ([]string, error) {
 		return nil, fosite.ErrInvalidRequest.WithHint("resource 必须是本实例 API 或应用 MCP 规范地址")
 	}
 	id := strings.TrimPrefix(resource, prefix)
-	if id == "" || strings.ContainsAny(id, "/?#%\\") || len(id) > 128 {
+	if parseResourceID(id) == 0 {
 		return nil, fosite.ErrInvalidRequest
 	}
 	return []string{id}, nil
@@ -121,7 +122,7 @@ func (s *Service) checkGrant(tx *gorm.DB, grant grantRecord) error {
 		if err := tx.First(&app, "id = ?", id).Error; err != nil {
 			return authorization.ErrUnauthenticated
 		}
-		if _, _, err := s.access.Application(tx, p, app.WorkspaceID, id, authorization.ApplicationRead); err != nil {
+		if _, _, err := s.access.Application(tx, p, app.WorkspaceID, app.ID, authorization.ApplicationRead); err != nil {
 			return authorization.ErrUnauthenticated
 		}
 	}
@@ -130,11 +131,12 @@ func (s *Service) checkGrant(tx *gorm.DB, grant grantRecord) error {
 
 // VerifyPrincipal 由父级显式注册到 Access.SetOAuthVerifier。返回范围来自数据库而非 supplied。
 func (s *Service) VerifyPrincipal(tx *gorm.DB, supplied authorization.Principal) (authorization.Principal, error) {
-	if supplied.AuthKind != "oauth" || supplied.OAuthGrantID == "" || supplied.OAuthTokenSignature == "" {
+	grantID := parseResourceID(supplied.OAuthGrantID)
+	if supplied.AuthKind != "oauth" || grantID == 0 || supplied.OAuthTokenSignature == "" {
 		return authorization.Principal{}, authorization.ErrUnauthenticated
 	}
 	var grant grantRecord
-	if err := tx.First(&grant, "id = ? AND user_id = ? AND resource = ?", supplied.OAuthGrantID, supplied.UserID, supplied.Audience).Error; err != nil {
+	if err := tx.First(&grant, "id = ? AND user_id = ? AND resource = ?", grantID, supplied.UserID, supplied.Audience).Error; err != nil {
 		return authorization.Principal{}, authorization.ErrUnauthenticated
 	}
 	if err := s.checkGrant(tx, grant); err != nil {
@@ -142,10 +144,10 @@ func (s *Service) VerifyPrincipal(tx *gorm.DB, supplied authorization.Principal)
 	}
 	ctx := context.WithValue(tx.Statement.Context, txKey{}, &transaction{db: tx})
 	req, err := s.store.GetAccessTokenSession(ctx, supplied.OAuthTokenSignature, &session{})
-	if err != nil || req.GetID() != grant.ID || !req.GetSession().GetExpiresAt(fosite.AccessToken).After(time.Now()) {
+	if err != nil || parseResourceID(req.GetID()) != grant.ID || !req.GetSession().GetExpiresAt(fosite.AccessToken).After(time.Now()) {
 		return authorization.Principal{}, authorization.ErrUnauthenticated
 	}
-	return authorization.Principal{AuthKind: "oauth", UserID: grant.UserID, AuthVersion: grant.AuthVersion, Audience: grant.Resource, OAuthGrantID: grant.ID, OAuthTokenSignature: supplied.OAuthTokenSignature, Scopes: slices.Clone(grant.Scopes), ApplicationIDs: slices.Clone(grant.ApplicationIDs)}, nil
+	return authorization.Principal{AuthKind: "oauth", UserID: strconv.FormatInt(grant.UserID, 10), AuthVersion: grant.AuthVersion, Audience: grant.Resource, OAuthGrantID: strconv.FormatInt(grant.ID, 10), OAuthTokenSignature: supplied.OAuthTokenSignature, Scopes: slices.Clone(grant.Scopes), ApplicationIDs: applicationIDStrings(grant.ApplicationIDs)}, nil
 }
 func (s *Service) Authenticate(ctx context.Context, bearer, expectedResource string) (authorization.Principal, error) {
 	if len(bearer) > 4096 || bearer == "" {
@@ -159,7 +161,7 @@ func (s *Service) Authenticate(ctx context.Context, bearer, expectedResource str
 	if !ok || sess.Resource != expectedResource {
 		return authorization.Principal{}, authorization.ErrUnauthenticated
 	}
-	supplied := authorization.Principal{AuthKind: "oauth", UserID: sess.Subject, AuthVersion: sess.AuthVersion, OAuthGrantID: sess.GrantID, OAuthTokenSignature: s.strategy.AccessTokenSignature(ctx, bearer), Audience: expectedResource}
+	supplied := authorization.Principal{AuthKind: "oauth", UserID: sess.Subject, AuthVersion: sess.AuthVersion, OAuthGrantID: strconv.FormatInt(sess.GrantID, 10), OAuthTokenSignature: s.strategy.AccessTokenSignature(ctx, bearer), Audience: expectedResource}
 	var result authorization.Principal
 	err = s.access.Do(ctx, supplied, false, func(_ *gorm.DB, p authorization.Principal) error { result = p; return nil })
 	return result, err

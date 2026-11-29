@@ -43,7 +43,7 @@ func (f *fakeRuntimeBackend) ApplyRuntimeMetric(_ context.Context, _ deployment.
 func TestGatewayRoutesRuntimeLogAndMetric(t *testing.T) {
 	backend := &fakeRuntimeBackend{}
 	env := setupTLS(t, func(config *Config) { config.Deployments = backend })
-	stream, cancel := openStream(t, env, "node", "worker-1")
+	stream, cancel := openStream(t, env, "301", "worker-1")
 	defer cancel()
 	if _, err := stream.Receive(); err != nil {
 		t.Fatal(err)
@@ -86,7 +86,7 @@ func TestGatewayRoutesRuntimeLogAndMetric(t *testing.T) {
 func TestGatewayRejectsRuntimeLogSequenceConflict(t *testing.T) {
 	backend := &fakeRuntimeBackend{failSeq: true}
 	env := setupTLS(t, func(config *Config) { config.Deployments = backend })
-	stream, cancel := openStream(t, env, "node", "worker-1")
+	stream, cancel := openStream(t, env, "301", "worker-1")
 	defer cancel()
 	if _, err := stream.Receive(); err != nil {
 		t.Fatal(err)

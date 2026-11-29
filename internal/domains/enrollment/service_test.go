@@ -98,15 +98,15 @@ type environment struct {
 func setup(t *testing.T) *environment {
 	t.Helper()
 	db := testkit.OpenDatabase(t)
-	for _, value := range []any{&model.User{ID: "root", Username: "root", PasswordHash: "hash", InstanceAdmin: true}, &model.User{ID: "member", Username: "member", PasswordHash: "hash"}} {
+	for _, value := range []any{&model.User{ID: "101", Username: "root", PasswordHash: "hash", InstanceAdmin: true}, &model.User{ID: "102", Username: "member", PasswordHash: "hash"}} {
 		if err := db.Create(value).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := db.Exec("INSERT INTO instance_settings(singleton,id) VALUES(TRUE, 'instance')").Error; err != nil {
+	if err := db.Exec("INSERT INTO instance_settings(singleton,id) VALUES(TRUE, '201')").Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Exec("INSERT INTO execution_nodes(id, instance_id, name, worker_id) VALUES('node-a','instance','节点甲','worker-a'),('node-b','instance','节点乙','worker-b')").Error; err != nil {
+	if err := db.Exec("INSERT INTO execution_nodes(id, instance_id, name, worker_id) VALUES('301','201','节点甲','worker-a'),('302','201','节点乙','worker-b')").Error; err != nil {
 		t.Fatal(err)
 	}
 	access, err := authorization.NewAccess(db)
@@ -118,7 +118,7 @@ func setup(t *testing.T) *environment {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &environment{db: db, service: service, admin: authorization.Principal{UserID: "root", AuthVersion: 1}, member: authorization.Principal{UserID: "member", AuthVersion: 1}, config: config}
+	return &environment{db: db, service: service, admin: authorization.Principal{UserID: "101", AuthVersion: 1}, member: authorization.Principal{UserID: "102", AuthVersion: 1}, config: config}
 }
 func (e *environment) register(t *testing.T, nodeID string) IssuedCertificate {
 	t.Helper()
@@ -239,10 +239,10 @@ func TestCSRValidationAndFixedUsage(t *testing.T) {
 func TestRegisterSingleUseAndAuthoritativeNodeIdentity(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	if _, err := e.service.CreateRegistration(ctx, e.member, "node-a"); !errors.Is(err, authorization.ErrDenied) {
+	if _, err := e.service.CreateRegistration(ctx, e.member, "301"); !errors.Is(err, authorization.ErrDenied) {
 		t.Fatalf("普通成员获得注册码: %v", err)
 	}
-	token, err := e.service.CreateRegistration(ctx, e.admin, "node-a")
+	token, err := e.service.CreateRegistration(ctx, e.admin, "301")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -271,20 +271,20 @@ func TestRegisterSingleUseAndAuthoritativeNodeIdentity(t *testing.T) {
 		t.Fatal("worker证书可用作服务端")
 	}
 	identity, err := e.service.VerifyPeer(ctx, certificate)
-	if err != nil || identity.NodeID != "node-a" || identity.WorkerID != "worker-a" {
+	if err != nil || identity.NodeID != "301" || identity.WorkerID != "worker-a" {
 		t.Fatalf("验证身份: %+v %v", identity, err)
 	}
 	if _, err := e.service.Register(ctx, RegisterInput{Token: token.Token, CSRPEM: request, Transport: Transport{TLS: true}}); !errors.Is(err, ErrRegistration) {
 		t.Fatalf("重复使用token: %v", err)
 	}
-	if _, err := e.service.CreateRegistration(ctx, e.admin, "node-a"); !errors.Is(err, authorization.ErrConflict) {
+	if _, err := e.service.CreateRegistration(ctx, e.admin, "301"); !errors.Is(err, authorization.ErrConflict) {
 		t.Fatalf("已有证书重复登记: %v", err)
 	}
 }
 
 func TestConcurrentRegistrationOnlyOneConsumesToken(t *testing.T) {
 	e := setup(t)
-	token, err := e.service.CreateRegistration(context.Background(), e.admin, "node-a")
+	token, err := e.service.CreateRegistration(context.Background(), e.admin, "301")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -326,11 +326,11 @@ func TestConcurrentRegistrationOnlyOneConsumesToken(t *testing.T) {
 func TestTLSExpiryAndRegistrationReplacement(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	first, err := e.service.CreateRegistration(ctx, e.admin, "node-a")
+	first, err := e.service.CreateRegistration(ctx, e.admin, "301")
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := e.service.CreateRegistration(ctx, e.admin, "node-a")
+	second, err := e.service.CreateRegistration(ctx, e.admin, "301")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -345,7 +345,7 @@ func TestTLSExpiryAndRegistrationReplacement(t *testing.T) {
 	if _, err := e.service.Register(ctx, RegisterInput{Token: second.Token, CSRPEM: request, Transport: Transport{Loopback: true}}); err != nil {
 		t.Fatalf("显式本地测试被拒: %v", err)
 	}
-	third, err := e.service.CreateRegistration(ctx, e.admin, "node-b")
+	third, err := e.service.CreateRegistration(ctx, e.admin, "302")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -358,7 +358,7 @@ func TestTLSExpiryAndRegistrationReplacement(t *testing.T) {
 func TestRotateAtomicRevocationAndWindow(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	original := e.register(t, "node-a")
+	original := e.register(t, "301")
 	certificate := leaf(t, original)
 	if _, err := e.service.Rotate(ctx, certificate, edCSR(t)); !errors.Is(err, ErrRotationEarly) {
 		t.Fatalf("允许过早轮换: %v", err)
@@ -392,7 +392,7 @@ func TestRotateAtomicRevocationAndWindow(t *testing.T) {
 func TestRevokeDisableAndCrossIdentityRejection(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	issued := e.register(t, "node-a")
+	issued := e.register(t, "301")
 	certificate := leaf(t, issued)
 	for _, forged := range []*x509.Certificate{nil, {SerialNumber: certificate.SerialNumber}, func() *x509.Certificate { value := *certificate; value.Subject.CommonName = "worker-b"; return &value }(), func() *x509.Certificate {
 		value := *certificate
@@ -416,23 +416,23 @@ func TestRevokeDisableAndCrossIdentityRejection(t *testing.T) {
 	if err := e.service.RevokeCertificate(ctx, e.admin, issued.Identity.Serial); err != nil {
 		t.Fatalf("重复吊证失败: %v", err)
 	}
-	issued = e.register(t, "node-a")
-	if err := e.service.DisableNode(ctx, e.admin, "node-a"); err != nil {
+	issued = e.register(t, "301")
+	if err := e.service.DisableNode(ctx, e.admin, "301"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.service.VerifyPeer(ctx, leaf(t, issued)); !errors.Is(err, ErrPeer) {
 		t.Fatalf("停用节点仍有效: %v", err)
 	}
-	if _, err := e.service.CreateRegistration(ctx, e.admin, "node-a"); !errors.Is(err, ErrRegistration) {
+	if _, err := e.service.CreateRegistration(ctx, e.admin, "301"); !errors.Is(err, ErrRegistration) {
 		t.Fatalf("停用可登记: %v", err)
 	}
-	if err := e.service.EnableNode(ctx, e.member, "node-a"); !errors.Is(err, authorization.ErrDenied) {
+	if err := e.service.EnableNode(ctx, e.member, "301"); !errors.Is(err, authorization.ErrDenied) {
 		t.Fatalf("普通成员可启用: %v", err)
 	}
-	if err := e.service.EnableNode(ctx, e.admin, "node-a"); err != nil {
+	if err := e.service.EnableNode(ctx, e.admin, "301"); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.service.EnableNode(ctx, e.admin, "node-a"); !errors.Is(err, authorization.ErrConflict) {
+	if err := e.service.EnableNode(ctx, e.admin, "301"); !errors.Is(err, authorization.ErrConflict) {
 		t.Fatalf("非停用节点也启用: %v", err)
 	}
 	if _, err := e.service.VerifyPeer(ctx, leaf(t, issued)); !errors.Is(err, ErrPeer) {
@@ -443,14 +443,14 @@ func TestRevokeDisableAndCrossIdentityRejection(t *testing.T) {
 func TestEnablePreservesNodeIdentityAndRequiresFreshRegistration(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	if err := e.db.Table("execution_nodes").Where("id = ?", "node-a").Update("cluster_node_uid", "original-node-uid").Error; err != nil {
+	if err := e.db.Table("execution_nodes").Where("id = ?", "301").Update("cluster_node_uid", "original-node-uid").Error; err != nil {
 		t.Fatal(err)
 	}
-	issued := e.register(t, "node-a")
-	if err := e.service.DisableNode(ctx, e.admin, "node-a"); err != nil {
+	issued := e.register(t, "301")
+	if err := e.service.DisableNode(ctx, e.admin, "301"); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.service.EnableNode(ctx, e.admin, "node-a"); err != nil {
+	if err := e.service.EnableNode(ctx, e.admin, "301"); err != nil {
 		t.Fatal(err)
 	}
 	var stored struct {
@@ -458,7 +458,7 @@ func TestEnablePreservesNodeIdentityAndRequiresFreshRegistration(t *testing.T) {
 		BuildReady     bool
 		RuntimeReady   bool
 	}
-	if err := e.db.Table("execution_nodes").Where("id = ?", "node-a").First(&stored).Error; err != nil {
+	if err := e.db.Table("execution_nodes").Where("id = ?", "301").First(&stored).Error; err != nil {
 		t.Fatal(err)
 	}
 	if stored.ClusterNodeUID != "original-node-uid" || stored.BuildReady || stored.RuntimeReady {
@@ -467,7 +467,7 @@ func TestEnablePreservesNodeIdentityAndRequiresFreshRegistration(t *testing.T) {
 	if _, err := e.service.VerifyPeer(ctx, leaf(t, issued)); !errors.Is(err, ErrPeer) {
 		t.Fatalf("启用复活旧证: %v", err)
 	}
-	fresh := e.register(t, "node-a")
+	fresh := e.register(t, "301")
 	if _, err := e.service.VerifyPeer(ctx, leaf(t, fresh)); err != nil {
 		t.Fatalf("新登记无效: %v", err)
 	}
@@ -476,7 +476,7 @@ func TestEnablePreservesNodeIdentityAndRequiresFreshRegistration(t *testing.T) {
 func TestConcurrentRotationAndPostCommitHook(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	issued := e.register(t, "node-a")
+	issued := e.register(t, "301")
 	certificate := leaf(t, issued)
 	e.service.now = func() time.Time { return issued.Identity.NotAfter.Add(-RotationWindow) }
 	var hookMu sync.Mutex
@@ -528,20 +528,20 @@ func TestConcurrentRotationAndPostCommitHook(t *testing.T) {
 func TestExpiredCertificateAndUnusedTokenDisabled(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	issued := e.register(t, "node-a")
+	issued := e.register(t, "301")
 	e.service.now = func() time.Time { return issued.Identity.NotAfter.Add(time.Second) }
 	if _, err := e.service.VerifyPeer(ctx, leaf(t, issued)); !errors.Is(err, ErrPeer) {
 		t.Fatalf("过期证书有效: %v", err)
 	}
 	e.service.now = func() time.Time { return time.Now().UTC() }
-	token, err := e.service.CreateRegistration(ctx, e.admin, "node-b")
+	token, err := e.service.CreateRegistration(ctx, e.admin, "302")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := e.service.DisableNode(ctx, e.admin, "node-b"); err != nil {
+	if err := e.service.DisableNode(ctx, e.admin, "302"); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.db.Model(&nodeRecord{}).Where("id = ?", "node-b").Update("status", "ACTIVE").Error; err != nil {
+	if err := e.db.Model(&nodeRecord{}).Where("id = ?", "302").Update("status", "ACTIVE").Error; err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.service.Register(ctx, RegisterInput{Token: token.Token, CSRPEM: edCSR(t), Transport: Transport{TLS: true}}); !errors.Is(err, ErrRegistration) {
@@ -558,7 +558,7 @@ func TestSingleConnectionPoolEnrollment(t *testing.T) {
 	pool.SetMaxOpenConns(1)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	token, err := e.service.CreateRegistration(ctx, e.admin, "node-a")
+	token, err := e.service.CreateRegistration(ctx, e.admin, "301")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -577,14 +577,14 @@ func TestSingleConnectionPoolEnrollment(t *testing.T) {
 func TestDrainingVerifyRotateButCannotRegister(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	issued := e.register(t, "node-a")
-	if err := e.db.Model(&nodeRecord{}).Where("id IN ?", []string{"node-a", "node-b"}).Update("status", "DRAINING").Error; err != nil {
+	issued := e.register(t, "301")
+	if err := e.db.Model(&nodeRecord{}).Where("id IN ?", []string{"301", "302"}).Update("status", "DRAINING").Error; err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.service.VerifyPeer(ctx, leaf(t, issued)); err != nil {
 		t.Fatalf("排空断开有效证书: %v", err)
 	}
-	if _, err := e.service.CreateRegistration(ctx, e.admin, "node-b"); !errors.Is(err, ErrRegistration) {
+	if _, err := e.service.CreateRegistration(ctx, e.admin, "302"); !errors.Is(err, ErrRegistration) {
 		t.Fatalf("排空可新登记: %v", err)
 	}
 	e.service.now = func() time.Time { return issued.Identity.NotAfter.Add(-RotationWindow) }

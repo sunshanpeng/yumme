@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"strings"
 
 	"github.com/sunshanpeng/yummy/internal/domains/authorization"
 	"github.com/sunshanpeng/yummy/internal/domains/oauth"
+	"github.com/sunshanpeng/yummy/internal/infra/store"
 )
 
 // consentResponse 收集 OAuth 同意结果。授权回调由 Fosite 根据服务端保存、已校验的请求生成，
@@ -61,7 +61,7 @@ func connectionsHandler(service *oauth.Service) http.HandlerFunc {
 		var input struct {
 			ID string `json:"id"`
 		}
-		if err := decoder.Decode(&input); err != nil || !strings.HasPrefix(input.ID, "grt_") || len(input.ID) > 128 {
+		if err := decoder.Decode(&input); err != nil || !store.ValidID(input.ID) {
 			http.Error(w, "连接标识无效", http.StatusBadRequest)
 			return
 		}

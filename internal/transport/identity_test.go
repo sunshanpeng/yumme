@@ -1,8 +1,10 @@
 package transport
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/gob"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -14,6 +16,7 @@ import (
 	"testing"
 
 	"connectrpc.com/connect"
+	"github.com/gorilla/securecookie"
 	"github.com/redis/go-redis/v9"
 	platformv1 "github.com/sunshanpeng/yummy/gen/go/platform/v1"
 	"github.com/sunshanpeng/yummy/gen/go/platform/v1/platformv1connect"
@@ -43,7 +46,8 @@ func TestIdentityHTTPRealRedisCSRFAndSessionLifecycle(t *testing.T) {
 	}
 	server := httptest.NewUnstartedServer(nil)
 	base := "http://" + server.Listener.Addr().String()
-	cookieKey := base64.StdEncoding.EncodeToString([]byte("12345678901234567890123456789012"))
+	cookieSecret := []byte("12345678901234567890123456789012")
+	cookieKey := base64.StdEncoding.EncodeToString(cookieSecret)
 	csrfKey := base64.StdEncoding.EncodeToString([]byte("abcdefghijklmnopqrstuvwxzy123456"))
 	manager, err := session.New(session.Config{RedisAddress: address, PublicBaseURL: base, CookieKey: cookieKey, CSRFKey: csrfKey, AllowLocalHTTP: true}, service, access)
 	if err != nil {
@@ -111,9 +115,13 @@ func TestIdentityHTTPRealRedisCSRFAndSessionLifecycle(t *testing.T) {
 	if oldCookie == nil {
 		t.Fatal("缺少会话Cookie")
 	}
-	// Cookie不能保存用户名或身份JSON；服务端Redis记录才承载身份。
-	if strings.Contains(oldCookie.Value, "admin") || strings.Contains(oldCookie.Value, logged.Msg.User.Id) {
-		t.Fatal("Cookie泄露身份内容")
+	// 解码签名后的 Cookie，核对它只指向服务端会话。数字用户 ID 可能恰好出现在编码的随机字节里。
+	var sessionID string
+	if err := securecookie.DecodeMulti(oldCookie.Name, oldCookie.Value, &sessionID, securecookie.CodecsFromPairs(cookieSecret)...); err != nil {
+		t.Fatal(err)
+	}
+	if len(sessionID) < 32 || sessionID == logged.Msg.User.Id {
+		t.Fatal("Cookie 中应仅保存不透明的会话标识")
 	}
 	rawURL := address
 	if !strings.Contains(rawURL, "://") {
@@ -125,21 +133,15 @@ func TestIdentityHTTPRealRedisCSRFAndSessionLifecycle(t *testing.T) {
 	}
 	rdb := redis.NewClient(options)
 	t.Cleanup(func() { _ = rdb.Close() })
-	keys, err := rdb.Keys(ctx, "yummy:session:*").Result()
-	if err != nil || len(keys) == 0 {
-		t.Fatalf("Redis没有服务端会话: %v", err)
+	payload, err := rdb.Get(ctx, "yummy:session:"+sessionID).Bytes()
+	if err != nil {
+		t.Fatal(err)
 	}
-	found := false
-	for _, key := range keys {
-		payload, err := rdb.Get(ctx, key).Bytes()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if strings.Contains(string(payload), logged.Msg.User.Id) {
-			found = true
-		}
+	var values map[any]any
+	if err := gob.NewDecoder(bytes.NewReader(payload)).Decode(&values); err != nil {
+		t.Fatal(err)
 	}
-	if !found {
+	if values["user_id"] != logged.Msg.User.Id {
 		t.Fatal("服务端会话未保存用户身份")
 	}
 

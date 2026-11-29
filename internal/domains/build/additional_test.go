@@ -26,17 +26,17 @@ func TestSecretReferencesFreezeVersionAndRejectCrossApplication(t *testing.T) {
 	}
 	secrets := buildsecret.NewService(e.db, e.service.access, box)
 	e.service.SetSecretResolver(secrets)
-	ref, err := secrets.Create(ctx, e.admin, "space", "app_one", buildsecret.CreateInput{Name: "npm_token", Value: "secret-plain-never-snapshot"})
+	ref, err := secrets.Create(ctx, e.admin, "201", "301", buildsecret.CreateInput{Name: "npm_token", Value: "secret-plain-never-snapshot"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	foreign, err := secrets.Create(ctx, e.admin, "space", "app_two", buildsecret.CreateInput{Name: "private_token", Value: "other-app-secret"})
+	foreign, err := secrets.Create(ctx, e.admin, "201", "302", buildsecret.CreateInput{Name: "private_token", Value: "other-app-secret"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	in := input("secret-build")
 	in.Overrides.SecretRefs = []SecretRef{{SecretID: ref.ID}}
-	b, err := e.service.CreateBuild(ctx, e.admin, "space", "app_one", in)
+	b, err := e.service.CreateBuild(ctx, e.admin, "201", "301", in)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,14 +50,14 @@ func TestSecretReferencesFreezeVersionAndRejectCrossApplication(t *testing.T) {
 	if len(stored) != 1 || stored[0].SecretID != ref.ID || stored[0].Version != 1 {
 		t.Fatal(stored)
 	}
-	if _, err := secrets.Replace(ctx, e.admin, "space", "app_one", ref.ID, buildsecret.ReplaceInput{ExpectedVersion: 1, Value: "second-value"}); err != nil {
+	if _, err := secrets.Replace(ctx, e.admin, "201", "301", ref.ID, buildsecret.ReplaceInput{ExpectedVersion: 1, Value: "second-value"}); err != nil {
 		t.Fatal(err)
 	}
 	if old := get(t, e, b.ID); old.Config.SecretRefs[0].Version != 1 {
 		t.Fatal(old.Config)
 	}
 	in.IdempotencyKey = "secret-build-two"
-	next, err := e.service.CreateBuild(ctx, e.admin, "space", "app_one", in)
+	next, err := e.service.CreateBuild(ctx, e.admin, "201", "301", in)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,22 +66,18 @@ func TestSecretReferencesFreezeVersionAndRejectCrossApplication(t *testing.T) {
 	}
 	in.IdempotencyKey = "cross-secret"
 	in.Overrides.SecretRefs = []SecretRef{{SecretID: foreign.ID}}
-	if _, err := e.service.CreateBuild(ctx, e.admin, "space", "app_one", in); !errors.Is(err, authorization.ErrNotFound) {
+	if _, err := e.service.CreateBuild(ctx, e.admin, "201", "301", in); !errors.Is(err, authorization.ErrNotFound) {
 		t.Fatal(err)
 	}
-	// 数据库组合FK也拒绝绕开服务把其他应用密钥挂进同一build。
-	if err := e.db.Create(&secretReferenceRecord{WorkspaceID: "space", ApplicationID: "app_one", BuildID: b.ID, SecretID: foreign.ID, Version: 1, Name: "forged"}).Error; err == nil {
-		t.Fatal("组合FK未拒绝跨app引用")
-	}
-	if err := secrets.Deactivate(ctx, e.admin, "space", "app_one", ref.ID, 2); err != nil {
+	if err := secrets.Deactivate(ctx, e.admin, "201", "301", ref.ID, 2); err != nil {
 		t.Fatal(err)
 	}
 	in.IdempotencyKey = "inactive-secret"
 	in.Overrides.SecretRefs = []SecretRef{{SecretID: ref.ID, Version: 1}}
-	if _, err := e.service.CreateBuild(ctx, e.admin, "space", "app_one", in); !errors.Is(err, authorization.ErrNotFound) {
+	if _, err := e.service.CreateBuild(ctx, e.admin, "201", "301", in); !errors.Is(err, authorization.ErrNotFound) {
 		t.Fatal(err)
 	}
-	material, err := secrets.ReadVersion(e.db, "space", "app_one", buildsecret.Ref{SecretID: ref.ID, Version: 1, Name: "npm_token"})
+	material, err := secrets.ReadVersion(e.db, "201", "301", buildsecret.Ref{SecretID: ref.ID, Version: 1, Name: "npm_token"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -102,45 +98,45 @@ func TestSecretReferencesFreezeVersionAndRejectCrossApplication(t *testing.T) {
 func TestConfigVersionResponseAndPaginationRemainScoped(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	initial, err := e.service.GetConfig(ctx, e.admin, "space", "app_one")
+	initial, err := e.service.GetConfig(ctx, e.admin, "201", "301")
 	if err != nil || initial.Revision != 0 || initial.Config.Dockerfile != "" || initial.Config.Context != "." {
 		t.Fatal(initial, err)
 	}
-	first, err := e.service.SaveConfig(ctx, e.admin, "space", "app_one", 0, Config{Target: "first"})
+	first, err := e.service.SaveConfig(ctx, e.admin, "201", "301", 0, Config{Target: "first"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := e.service.SaveConfig(ctx, e.admin, "space", "app_one", first, Config{Target: "second"})
+	second, err := e.service.SaveConfig(ctx, e.admin, "201", "301", first, Config{Target: "second"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	immutable, err := e.service.GetConfigRevision(ctx, e.admin, "space", "app_one", first)
+	immutable, err := e.service.GetConfigRevision(ctx, e.admin, "201", "301", first)
 	if err != nil || immutable.Revision != first || immutable.Config.Target != "first" {
 		t.Fatal(immutable, err)
 	}
-	latest, err := e.service.GetConfig(ctx, e.admin, "space", "app_one")
+	latest, err := e.service.GetConfig(ctx, e.admin, "201", "301")
 	if err != nil || latest.Revision != second || latest.Config.Target != "second" {
 		t.Fatal(latest, err)
 	}
-	if _, err := e.service.SaveConfig(ctx, e.admin, "space", "app_one", first, Config{}); !errors.Is(err, authorization.ErrConflict) {
+	if _, err := e.service.SaveConfig(ctx, e.admin, "201", "301", first, Config{}); !errors.Is(err, authorization.ErrConflict) {
 		t.Fatal(err)
 	}
 	for i := 0; i < 3; i++ {
 		in := input(strings.Repeat("p", i+1))
 		in.ConfigRevision = second
-		if _, err := e.service.CreateBuild(ctx, e.admin, "space", "app_one", in); err != nil {
+		if _, err := e.service.CreateBuild(ctx, e.admin, "201", "301", in); err != nil {
 			t.Fatal(err)
 		}
 	}
-	page, err := e.service.List(ctx, e.viewer, "space", "app_one", 2, "")
+	page, err := e.service.List(ctx, e.viewer, "201", "301", 2, "")
 	if err != nil || len(page.Items) != 2 || page.NextCursor == "" {
 		t.Fatal(page, err)
 	}
-	tail, err := e.service.List(ctx, e.viewer, "space", "app_one", 2, page.NextCursor)
+	tail, err := e.service.List(ctx, e.viewer, "201", "301", 2, page.NextCursor)
 	if err != nil || len(tail.Items) != 1 || tail.Items[0].ID == page.Items[0].ID || tail.NextCursor != "" {
 		t.Fatal(tail, err)
 	}
-	if _, err := e.service.List(ctx, e.admin, "space", "app_two", 2, page.NextCursor); err == nil {
+	if _, err := e.service.List(ctx, e.admin, "201", "302", 2, page.NextCursor); err == nil {
 		t.Fatal("游标跨app使用")
 	}
 }
@@ -178,16 +174,16 @@ func TestTimeoutRequiresStopAndDisabledActorNeverStarts(t *testing.T) {
 		t.Fatal(got)
 	}
 	pending := create(t, e, "actor-disabled")
-	mustExec(t, e.db, "UPDATE users SET status='DISABLED',auth_version=auth_version+1 WHERE id='admin'")
+	mustExec(t, e.db, "UPDATE users SET status='DISABLED',auth_version=auth_version+1 WHERE id='102'")
 	if _, err := e.service.Claim(ctx, e.worker); !errors.Is(err, ErrNoCapacity) {
 		t.Fatal(err)
 	}
 	// 原用户已失效，用全局管理员观察系统取消结果。
-	got, err := e.service.Get(ctx, e.root, "space", "app_one", pending.ID)
+	got, err := e.service.Get(ctx, e.root, "201", "301", pending.ID)
 	if err != nil || got.State != Canceled {
 		t.Fatal(got, err)
 	}
-	if _, err := e.service.Get(ctx, e.admin, "space", "app_one", pending.ID); !errors.Is(err, authorization.ErrUnauthenticated) {
+	if _, err := e.service.Get(ctx, e.admin, "201", "301", pending.ID); !errors.Is(err, authorization.ErrUnauthenticated) {
 		t.Fatal(err)
 	}
 }
@@ -195,7 +191,7 @@ func TestTimeoutRequiresStopAndDisabledActorNeverStarts(t *testing.T) {
 func TestGetAttemptRecoversUIDAndRequestCancellationDoesNotCancelBuild(t *testing.T) {
 	e := setup(t)
 	ctx, cancel := context.WithCancel(context.Background())
-	b, err := e.service.CreateBuild(ctx, e.admin, "space", "app_one", input("ctx"))
+	b, err := e.service.CreateBuild(ctx, e.admin, "201", "301", input("ctx"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,14 +255,14 @@ func TestConcurrentEventAndLogReplaysAreIdempotent(t *testing.T) {
 	}
 }
 
-func TestRetryCreatesNewIdentityAndCrossAppBuildFKRejects(t *testing.T) {
+func TestRetryCreatesNewIdentityAndRejectsCrossAppSource(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
 	b := create(t, e, "original")
-	if _, err := e.service.Cancel(ctx, e.admin, "space", "app_one", b.ID); err != nil {
+	if _, err := e.service.Cancel(ctx, e.admin, "201", "301", b.ID); err != nil {
 		t.Fatal(err)
 	}
-	next, err := e.service.Retry(ctx, e.admin, "space", "app_one", b.ID, input("retry"))
+	next, err := e.service.Retry(ctx, e.admin, "201", "301", b.ID, input("retry"))
 	if err != nil || next.ID == b.ID || next.RetryOf == nil || *next.RetryOf != b.ID {
 		t.Fatal(next, err)
 	}
@@ -274,16 +270,10 @@ func TestRetryCreatesNewIdentityAndCrossAppBuildFKRejects(t *testing.T) {
 	if d.BuildID != next.ID || d.Tag != next.ID {
 		t.Fatal(d)
 	}
-	var original buildRecord
-	if err := e.db.First(&original, "id=?", b.ID).Error; err != nil {
-		t.Fatal(err)
-	}
-	original.ID = "forged"
-	original.Tag = "forged"
-	original.IdempotencyKey = "forged"
-	original.SourceSnapshotID = "source_two"
-	if err := e.db.Create(&original).Error; err == nil {
-		t.Fatal("source组合FK未拒绝跨app")
+	wrongSource := input("cross-source")
+	wrongSource.SourceSnapshotID = "402"
+	if _, err := e.service.CreateBuild(ctx, e.admin, "201", "301", wrongSource); !errors.Is(err, authorization.ErrNotFound) {
+		t.Fatalf("应用层应拒绝跨应用关联源码：%v", err)
 	}
 	var audits []model.AuditEvent
 	if err := e.db.Where("object_id = ?", b.ID).Find(&audits).Error; err != nil {

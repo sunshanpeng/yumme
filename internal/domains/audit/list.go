@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/sunshanpeng/yummy/internal/domains/authorization"
+	"github.com/sunshanpeng/yummy/internal/infra/store"
 	"github.com/sunshanpeng/yummy/internal/infra/store/model"
 	"gorm.io/gorm"
 )
@@ -27,7 +28,7 @@ func (s *Service) List(ctx context.Context, p authorization.Principal, workspace
 	if limit == 0 {
 		limit = 24
 	}
-	if limit < 1 || limit > 100 || len(cursor) > 128 || len(workspaceID) > 128 {
+	if limit < 1 || limit > 100 || (cursor != "" && !store.ValidID(cursor)) || len(workspaceID) > 128 {
 		return Page{}, authorization.ErrInvalid
 	}
 	var page Page

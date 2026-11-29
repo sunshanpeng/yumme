@@ -11,6 +11,7 @@ import (
 
 	"github.com/sunshanpeng/yummy/internal/domains/authorization"
 	"github.com/sunshanpeng/yummy/internal/domains/build"
+	"github.com/sunshanpeng/yummy/internal/infra/store"
 	"github.com/sunshanpeng/yummy/internal/lib/security"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -45,7 +46,7 @@ func buildGrantAAD(value buildGrantRecord) string {
 // Secret 引用），原子换绑到当前证书重新发放；JobUID 已存在的执行绝不换发，下载侧按
 // 节点当前有效证书放行（见 OpenBuildGrant），节点撤销全部证书才阻断在途构建。
 func (s *Service) GrantForBuild(tx *gorm.DB, box *security.SecretBox, identity build.WorkerIdentity, attemptID string) (BuildGrant, error) {
-	if tx == nil || box == nil || identity.NodeID == "" || identity.WorkerID == "" || identity.CertificateSerial == "" || attemptID == "" {
+	if tx == nil || box == nil || !store.ValidID(identity.NodeID) || identity.WorkerID == "" || identity.CertificateSerial == "" || !store.ValidID(attemptID) {
 		return BuildGrant{}, authorization.ErrInvalid
 	}
 	var frozen struct {
@@ -66,7 +67,7 @@ func (s *Service) GrantForBuild(tx *gorm.DB, box *security.SecretBox, identity b
 		NodeID, WorkerID, JobUID string
 		Occupied                 bool
 	}
-	if err := tx.Table("build_attempts").Clauses(clause.Locking{Strength: "UPDATE"}).Select("node_id,worker_id,job_uid,occupied").Where("id = ? AND build_id = ?", attemptID, frozen.BuildID).Take(&attempt).Error; err != nil {
+	if err := tx.Table("build_attempts").Clauses(clause.Locking{Strength: "UPDATE"}).Select("node_id,worker_id,job_uid,occupied").Where("id = ? AND build_id = ? AND workspace_id = ? AND application_id = ?", attemptID, frozen.BuildID, frozen.WorkspaceID, frozen.ApplicationID).Take(&attempt).Error; err != nil {
 		return BuildGrant{}, grantError(err)
 	}
 	if frozen.NodeID != identity.NodeID || attempt.NodeID != identity.NodeID || attempt.WorkerID != identity.WorkerID || !attempt.Occupied || attempt.JobUID != "" || frozen.State != build.Starting || frozen.DesiredState != "RUN" || !frozen.DeadlineAt.After(time.Now()) {
@@ -100,7 +101,7 @@ func (s *Service) GrantForBuild(tx *gorm.DB, box *security.SecretBox, identity b
 	if err != nil {
 		return BuildGrant{}, err
 	}
-	if value.NodeID != identity.NodeID || value.WorkerID != identity.WorkerID || value.SnapshotID != snapshot.ID || !value.ExpiresAt.After(time.Now()) {
+	if value.BuildID != frozen.BuildID || value.WorkspaceID != frozen.WorkspaceID || value.ApplicationID != frozen.ApplicationID || value.NodeID != identity.NodeID || value.WorkerID != identity.WorkerID || value.SnapshotID != snapshot.ID || !value.ExpiresAt.After(time.Now()) {
 		return BuildGrant{}, authorization.ErrDenied
 	}
 	if value.CertificateSerial != identity.CertificateSerial {
@@ -140,7 +141,7 @@ func (s *Service) issueBuildGrant(tx *gorm.DB, box *security.SecretBox, identity
 	Serial   string
 	NotAfter time.Time
 }, snapshot snapshotRecord, attemptID string) (BuildGrant, error) {
-	id, err := security.NewID("sgr")
+	id, err := store.NextID(tx, "source_build_grants")
 	if err != nil {
 		return BuildGrant{}, err
 	}
@@ -170,7 +171,7 @@ func (s *Service) issueBuildGrant(tx *gorm.DB, box *security.SecretBox, identity
 // 取决于该节点当前是否存在任一有效证书——证书轮换不断在途构建，节点全部证书被
 // 撤销才阻断；下载端是受限 Bearer，节点才是信任边界。
 func (s *Service) OpenBuildGrant(ctx context.Context, id, token string) (reader io.ReadCloser, result BuildGrant, err error) {
-	if !strings.HasPrefix(id, "sgr_") || len(id) != 36 || !strings.HasPrefix(token, "ym_sg_") || len(token) != 49 {
+	if !store.ValidID(id) || !strings.HasPrefix(token, "ym_sg_") || len(token) != 49 {
 		return nil, result, authorization.ErrUnauthenticated
 	}
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -189,7 +190,7 @@ func (s *Service) OpenBuildGrant(ctx context.Context, id, token string) (reader 
 			return authorization.ErrUnauthenticated
 		}
 		var snapshot snapshotRecord
-		if err := tx.First(&snapshot, "id = ? AND workspace_id = ? AND application_id = ? AND state = 'READY'", value.SnapshotID, value.WorkspaceID, value.ApplicationID).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).First(&snapshot, "id = ? AND workspace_id = ? AND application_id = ? AND state = 'READY'", value.SnapshotID, value.WorkspaceID, value.ApplicationID).Error; err != nil {
 			return grantError(err)
 		}
 		file, err := s.openStored(snapshot.StorageKey)

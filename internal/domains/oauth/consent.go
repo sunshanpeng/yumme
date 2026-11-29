@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -60,21 +61,21 @@ func (s *Service) Authorize(w http.ResponseWriter, r *http.Request) {
 		s.provider.WriteAuthorizeError(r.Context(), w, request, fosite.ErrInvalidRequest)
 		return
 	}
-	id, err := security.NewToken("req_")
+	token, err := security.NewToken("req_")
 	if err != nil {
 		http.Error(w, "授权服务不可用", 500)
 		return
 	}
-	record := consentRecord{ID: id, Parameters: values, ExpiresAt: time.Now().Add(5 * time.Minute)}
+	record := consentRecord{Token: token, Parameters: values, ExpiresAt: time.Now().Add(5 * time.Minute)}
 	if err := s.db.WithContext(r.Context()).Create(&record).Error; err != nil {
 		http.Error(w, "授权服务不可用", 500)
 		return
 	}
 	if _, err := browserPrincipal(r.Context()); err != nil {
-		http.Redirect(w, r, "/login?return_request="+url.QueryEscape(id), http.StatusSeeOther)
+		http.Redirect(w, r, "/login?return_request="+url.QueryEscape(token), http.StatusSeeOther)
 		return
 	}
-	http.Redirect(w, r, "/authorize?request_id="+url.QueryEscape(id), http.StatusSeeOther)
+	http.Redirect(w, r, "/authorize?request_id="+url.QueryEscape(token), http.StatusSeeOther)
 }
 func cloneURL(value *url.URL) *url.URL { copy := *value; return &copy }
 
@@ -156,13 +157,14 @@ func (s *Service) Consent(w http.ResponseWriter, r *http.Request) {
 	var response fosite.AuthorizeResponder
 	err = s.access.Do(r.Context(), p, false, func(tx *gorm.DB, current authorization.Principal) error {
 		var stored consentRecord
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&stored, "id = ?", r.Form.Get("request_id")).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&stored, "request_token = ?", r.Form.Get("request_id")).Error; err != nil {
 			return authorization.ErrNotFound
 		}
-		if stored.UserID == nil || *stored.UserID != current.UserID || stored.ConsumedAt != nil || !stored.ExpiresAt.After(time.Now()) || subtle.ConstantTimeCompare([]byte(stored.CSRFHash), []byte(security.Digest(r.Form.Get("csrf_token")))) != 1 {
+		userID := parseResourceID(current.UserID)
+		if userID == 0 || stored.UserID == nil || *stored.UserID != userID || stored.ConsumedAt != nil || !stored.ExpiresAt.After(time.Now()) || subtle.ConstantTimeCompare([]byte(stored.CSRFHash), []byte(security.Digest(r.Form.Get("csrf_token")))) != 1 {
 			return authorization.ErrDenied
 		}
-		ctx := context.WithValue(r.Context(), txKey{}, &transaction{db: tx})
+		ctx := context.WithValue(tx.Statement.Context, txKey{}, &transaction{db: tx})
 		req := &http.Request{Method: "GET", URL: &url.URL{Scheme: "https", Host: "placeholder", Path: "/oauth/authorize", RawQuery: stored.Parameters.Encode()}, Header: http.Header{}}
 		var err error
 		authorize, err = s.provider.NewAuthorizeRequest(ctx, req)
@@ -187,20 +189,21 @@ func (s *Service) Consent(w http.ResponseWriter, r *http.Request) {
 		if err := s.checkScopePermission(tx, current, appIDs, scopes); err != nil {
 			return err
 		}
-		id, err := security.NewID("grt")
-		if err != nil {
+		var client clientRecord
+		if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).First(&client, "client_id = ? AND active = TRUE", authorize.GetClient().GetID()).Error; err != nil {
 			return err
 		}
-		grant := grantRecord{ID: id, UserID: current.UserID, ClientID: authorize.GetClient().GetID(), Resource: stored.Parameters.Get("resource"), ApplicationIDs: appIDs, Scopes: scopes, AuthVersion: current.AuthVersion, CreatedAt: now, ExpiresAt: now.Add(30 * 24 * time.Hour)}
+		grant := grantRecord{UserID: userID, ClientID: client.ID, Resource: stored.Parameters.Get("resource"), ApplicationIDs: appIDs, Scopes: scopes, AuthVersion: current.AuthVersion, CreatedAt: now, ExpiresAt: now.Add(30 * 24 * time.Hour)}
 		if err := tx.Create(&grant).Error; err != nil {
 			return err
 		}
+		id := strconv.FormatInt(grant.ID, 10)
 		authorize.SetID(id)
 		for _, scope := range scopes {
 			authorize.GrantScope(scope)
 		}
 		authorize.GrantAudience(grant.Resource)
-		sess := &session{DefaultSession: fosite.DefaultSession{Subject: current.UserID}, GrantID: id, Resource: grant.Resource, AuthVersion: current.AuthVersion, ExpiresAtAbsolute: grant.ExpiresAt}
+		sess := &session{DefaultSession: fosite.DefaultSession{Subject: current.UserID}, GrantID: grant.ID, Resource: grant.Resource, AuthVersion: current.AuthVersion, ExpiresAtAbsolute: grant.ExpiresAt}
 		response, err = s.provider.NewAuthorizeResponse(ctx, authorize, sess)
 		if err != nil {
 			return err
@@ -230,28 +233,29 @@ func (s *Service) consentView(w http.ResponseWriter, r *http.Request, p authoriz
 	var view ConsentView
 	err := s.access.Do(r.Context(), p, false, func(tx *gorm.DB, current authorization.Principal) error {
 		var stored consentRecord
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&stored, "id = ?", r.URL.Query().Get("request_id")).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&stored, "request_token = ?", r.URL.Query().Get("request_id")).Error; err != nil {
 			return authorization.ErrNotFound
 		}
-		if stored.ConsumedAt != nil || !stored.ExpiresAt.After(time.Now()) || stored.UserID != nil && *stored.UserID != current.UserID {
+		userID := parseResourceID(current.UserID)
+		if userID == 0 || stored.ConsumedAt != nil || !stored.ExpiresAt.After(time.Now()) || stored.UserID != nil && *stored.UserID != userID {
 			return authorization.ErrDenied
 		}
 		csrf, err := security.NewToken("csrf_")
 		if err != nil {
 			return err
 		}
-		if err := tx.Model(&stored).Updates(map[string]any{"user_id": current.UserID, "csrf_hash": security.Digest(csrf)}).Error; err != nil {
+		if err := tx.Model(&stored).Updates(map[string]any{"user_id": userID, "csrf_hash": security.Digest(csrf)}).Error; err != nil {
 			return err
 		}
 		var client clientRecord
-		if err := tx.First(&client, "id = ? AND active = TRUE", stored.Parameters.Get("client_id")).Error; err != nil {
+		if err := tx.First(&client, "client_id = ? AND active = TRUE", stored.Parameters.Get("client_id")).Error; err != nil {
 			return err
 		}
 		apps, err := s.selectApplications(tx, current, stored.Parameters.Get("resource"), nil)
 		if err != nil && stored.Parameters.Get("resource") != s.base+"/api" {
 			return err
 		}
-		view = ConsentView{RequestID: stored.ID, CSRFToken: csrf, ClientID: client.ID, ClientName: client.Name, ClientSource: client.Source, Resource: stored.Parameters.Get("resource"), Scopes: splitScopes(stored.Parameters.Get("scope")), Applications: apps, OfflineAccess: slices.Contains(splitScopes(stored.Parameters.Get("scope")), OfflineAccess), FormCSRFToken: platformsession.CSRFToken(r.Context())}
+		view = ConsentView{RequestID: stored.Token, CSRFToken: csrf, ClientID: client.ClientID, ClientName: client.Name, ClientSource: client.Source, Resource: stored.Parameters.Get("resource"), Scopes: splitScopes(stored.Parameters.Get("scope")), Applications: applicationIDStrings(apps), OfflineAccess: slices.Contains(splitScopes(stored.Parameters.Get("scope")), OfflineAccess), FormCSRFToken: platformsession.CSRFToken(r.Context())}
 		if stored.Parameters.Get("resource") == s.base+"/api" {
 			query := tx.Model(&model.Application{}).Where("applications.status = ?", model.ResourceActive)
 			if !current.InstanceAdmin {
@@ -274,7 +278,7 @@ func (s *Service) consentView(w http.ResponseWriter, r *http.Request, p authoriz
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(view)
 }
-func (s *Service) selectApplications(tx *gorm.DB, p authorization.Principal, resource string, selected []string) ([]string, error) {
+func (s *Service) selectApplications(tx *gorm.DB, p authorization.Principal, resource string, selected []string) ([]int64, error) {
 	fixed, err := s.resourceApplications(resource)
 	if err != nil {
 		return nil, err
@@ -288,22 +292,26 @@ func (s *Service) selectApplications(tx *gorm.DB, p authorization.Principal, res
 	if len(selected) == 0 || len(selected) > 100 {
 		return nil, authorization.ErrInvalid
 	}
-	result := []string{}
+	result := []int64{}
 	for _, id := range selected {
+		applicationID := parseResourceID(id)
+		if applicationID == 0 {
+			return nil, authorization.ErrInvalid
+		}
 		var app model.Application
-		if err := tx.First(&app, "id = ?", id).Error; err != nil {
+		if err := tx.First(&app, "id = ?", applicationID).Error; err != nil {
 			return nil, authorization.ErrNotFound
 		}
 		if _, _, err := s.access.Application(tx, p, app.WorkspaceID, id, authorization.ApplicationRead); err != nil {
 			return nil, err
 		}
-		if !slices.Contains(result, id) {
-			result = append(result, id)
+		if !slices.Contains(result, applicationID) {
+			result = append(result, applicationID)
 		}
 	}
 	return result, nil
 }
-func (s *Service) checkScopePermission(tx *gorm.DB, p authorization.Principal, apps, scopes []string) error {
+func (s *Service) checkScopePermission(tx *gorm.DB, p authorization.Principal, apps []int64, scopes []string) error {
 	for _, scope := range scopes {
 		if scope == OfflineAccess {
 			continue
@@ -316,7 +324,7 @@ func (s *Service) checkScopePermission(tx *gorm.DB, p authorization.Principal, a
 			if err := tx.First(&app, "id = ?", id).Error; err != nil {
 				return err
 			}
-			if _, _, err := s.access.Application(tx, p, app.WorkspaceID, id, authorization.Action(scope)); err != nil {
+			if _, _, err := s.access.Application(tx, p, app.WorkspaceID, app.ID, authorization.Action(scope)); err != nil {
 				return err
 			}
 		}

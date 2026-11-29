@@ -22,6 +22,17 @@ import (
 	"gorm.io/gorm"
 )
 
+const (
+	sourceAdminID      = "101"
+	sourceDeveloperID  = "102"
+	sourceViewerID     = "103"
+	sourceSpaceID      = "201"
+	sourceOtherSpaceID = "202"
+	sourceAppID        = "301"
+	sourceSecondAppID  = "302"
+	sourceOtherAppID   = "303"
+)
+
 type environment struct {
 	db        *gorm.DB
 	service   *Service
@@ -38,18 +49,18 @@ func setup(t *testing.T) *environment {
 	t.Helper()
 	db := testkit.OpenDatabase(t)
 	values := []any{
-		&model.User{ID: "admin", Username: "admin", PasswordHash: "hash", InstanceAdmin: true},
-		&model.User{ID: "developer", Username: "developer", PasswordHash: "hash"},
-		&model.User{ID: "viewer", Username: "viewer", PasswordHash: "hash"},
-		&model.Workspace{ID: "space", Name: "空间", Slug: "space"},
-		&model.Workspace{ID: "other", Name: "其他", Slug: "other"},
-		&model.WorkspaceMember{WorkspaceID: "space", UserID: "developer", Role: "member"},
-		&model.WorkspaceMember{WorkspaceID: "space", UserID: "viewer", Role: "member"},
-		&model.Application{ID: "app", WorkspaceID: "space", Name: "app"},
-		&model.Application{ID: "app-two", WorkspaceID: "space", Name: "app-two"},
-		&model.Application{ID: "other-app", WorkspaceID: "other", Name: "other-app"},
-		&model.ApplicationMember{ApplicationID: "app", WorkspaceID: "space", UserID: "developer", Role: "developer"},
-		&model.ApplicationMember{ApplicationID: "app", WorkspaceID: "space", UserID: "viewer", Role: "viewer"},
+		&model.User{ID: sourceAdminID, Username: "admin", PasswordHash: "hash", InstanceAdmin: true},
+		&model.User{ID: sourceDeveloperID, Username: "developer", PasswordHash: "hash"},
+		&model.User{ID: sourceViewerID, Username: "viewer", PasswordHash: "hash"},
+		&model.Workspace{ID: sourceSpaceID, Name: "空间", Slug: "space"},
+		&model.Workspace{ID: sourceOtherSpaceID, Name: "其他", Slug: "other"},
+		&model.WorkspaceMember{WorkspaceID: sourceSpaceID, UserID: sourceDeveloperID, Role: "member"},
+		&model.WorkspaceMember{WorkspaceID: sourceSpaceID, UserID: sourceViewerID, Role: "member"},
+		&model.Application{ID: sourceAppID, WorkspaceID: sourceSpaceID, Name: "app"},
+		&model.Application{ID: sourceSecondAppID, WorkspaceID: sourceSpaceID, Name: "app-two"},
+		&model.Application{ID: sourceOtherAppID, WorkspaceID: sourceOtherSpaceID, Name: "other-app"},
+		&model.ApplicationMember{ApplicationID: sourceAppID, WorkspaceID: sourceSpaceID, UserID: sourceDeveloperID, Role: "developer"},
+		&model.ApplicationMember{ApplicationID: sourceAppID, WorkspaceID: sourceSpaceID, UserID: sourceViewerID, Role: "viewer"},
 	}
 	for _, value := range values {
 		if err := db.Create(value).Error; err != nil {
@@ -78,12 +89,12 @@ func setup(t *testing.T) *environment {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &environment{db: db, service: service, access: access, root: root, developer: authorization.Principal{UserID: "developer", AuthVersion: 1}, viewer: authorization.Principal{UserID: "viewer", AuthVersion: 1}, admin: authorization.Principal{UserID: "admin", AuthVersion: 1}, data: buffer.Bytes(), input: CreateInput{Size: result.CompressedBytes, SHA256: result.SHA256}}
+	return &environment{db: db, service: service, access: access, root: root, developer: authorization.Principal{UserID: sourceDeveloperID, AuthVersion: 1}, viewer: authorization.Principal{UserID: sourceViewerID, AuthVersion: 1}, admin: authorization.Principal{UserID: sourceAdminID, AuthVersion: 1}, data: buffer.Bytes(), input: CreateInput{Size: result.CompressedBytes, SHA256: result.SHA256}}
 }
 
 func (e *environment) create(t *testing.T) Upload {
 	t.Helper()
-	value, err := e.service.CreateUpload(context.Background(), e.developer, "space", "app", e.input)
+	value, err := e.service.CreateUpload(context.Background(), e.developer, sourceSpaceID, sourceAppID, e.input)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +104,7 @@ func (e *environment) create(t *testing.T) Upload {
 func (e *environment) received(t *testing.T) Upload {
 	t.Helper()
 	value := e.create(t)
-	value, err := e.service.Upload(context.Background(), e.developer, "space", "app", value.ID, bytes.NewReader(e.data))
+	value, err := e.service.Upload(context.Background(), e.developer, sourceSpaceID, sourceAppID, value.ID, bytes.NewReader(e.data))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,11 +114,23 @@ func (e *environment) received(t *testing.T) Upload {
 func (e *environment) ready(t *testing.T) Snapshot {
 	t.Helper()
 	upload := e.received(t)
-	value, err := e.service.Complete(context.Background(), e.developer, "space", "app", upload.ID)
+	value, err := e.service.Complete(context.Background(), e.developer, sourceSpaceID, sourceAppID, upload.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return value
+}
+
+func TestUploadAndCompleteRejectMalformedIDs(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	const malformed = "upl_old"
+	if _, err := e.service.Upload(ctx, e.developer, sourceSpaceID, sourceAppID, malformed, bytes.NewReader(e.data)); !errors.Is(err, authorization.ErrNotFound) {
+		t.Errorf("上传应将无效 ID 视为找不到: %v", err)
+	}
+	if _, err := e.service.Complete(ctx, e.developer, sourceSpaceID, sourceAppID, malformed); !errors.Is(err, authorization.ErrNotFound) {
+		t.Errorf("完成上传应将无效 ID 视为找不到: %v", err)
+	}
 }
 
 func TestUploadCompleteImmutableSnapshotAndAudit(t *testing.T) {
@@ -117,20 +140,20 @@ func TestUploadCompleteImmutableSnapshotAndAudit(t *testing.T) {
 	if upload.State != StatePending || upload.SnapshotID != "" || !upload.ExpiresAt.After(time.Now()) {
 		t.Fatalf("创建事实错误: %+v", upload)
 	}
-	if _, err := e.service.Complete(ctx, e.developer, "space", "app", upload.ID); !errors.Is(err, ErrNotReady) {
+	if _, err := e.service.Complete(ctx, e.developer, sourceSpaceID, sourceAppID, upload.ID); !errors.Is(err, ErrNotReady) {
 		t.Fatalf("未上传就完成: %v", err)
 	}
-	if _, err := e.service.GetSnapshot(ctx, e.developer, "space", "app", "src_"+strings.TrimPrefix(upload.ID, "upl_")); !errors.Is(err, authorization.ErrNotFound) {
+	if _, err := e.service.GetSnapshot(ctx, e.developer, sourceSpaceID, sourceAppID, "999999"); !errors.Is(err, authorization.ErrNotFound) {
 		t.Fatalf("未READY已可读取: %v", err)
 	}
-	received, err := e.service.Upload(ctx, e.developer, "space", "app", upload.ID, bytes.NewReader(e.data))
+	received, err := e.service.Upload(ctx, e.developer, sourceSpaceID, sourceAppID, upload.ID, bytes.NewReader(e.data))
 	if err != nil || received.State != StateUploaded {
 		t.Fatalf("接收状态: %+v %v", received, err)
 	}
-	if _, err := e.service.Upload(ctx, e.developer, "space", "app", upload.ID, bytes.NewReader(e.data)); !errors.Is(err, authorization.ErrConflict) {
+	if _, err := e.service.Upload(ctx, e.developer, sourceSpaceID, sourceAppID, upload.ID, bytes.NewReader(e.data)); !errors.Is(err, authorization.ErrConflict) {
 		t.Fatalf("允许覆盖已接收内容: %v", err)
 	}
-	completed, err := e.service.Complete(ctx, e.developer, "space", "app", upload.ID)
+	completed, err := e.service.Complete(ctx, e.developer, sourceSpaceID, sourceAppID, upload.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,11 +163,11 @@ func TestUploadCompleteImmutableSnapshotAndAudit(t *testing.T) {
 	if duration := completed.ExpiresAt.Sub(completed.CreatedAt); duration != SnapshotRetention {
 		t.Fatalf("保留期: %v", duration)
 	}
-	repeated, err := e.service.Complete(ctx, e.developer, "space", "app", upload.ID)
+	repeated, err := e.service.Complete(ctx, e.developer, sourceSpaceID, sourceAppID, upload.ID)
 	if err != nil || repeated.ID != completed.ID {
 		t.Fatalf("完成不幂等: %+v %v", repeated, err)
 	}
-	reader, actual, err := e.service.OpenSnapshot(ctx, e.developer, "space", "app", completed.ID)
+	reader, actual, err := e.service.OpenSnapshot(ctx, e.developer, sourceSpaceID, sourceAppID, completed.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +226,7 @@ func TestHashSizeMismatchAndInterruptedUploadCanRetry(t *testing.T) {
 				reader = &interruptedReader{content: e.data}
 				expected = io.ErrUnexpectedEOF
 			}
-			if _, err := e.service.Upload(context.Background(), e.developer, "space", "app", upload.ID, reader); !errors.Is(err, expected) {
+			if _, err := e.service.Upload(context.Background(), e.developer, sourceSpaceID, sourceAppID, upload.ID, reader); !errors.Is(err, expected) {
 				t.Fatalf("错误: %v", err)
 			}
 			var stored uploadRecord
@@ -214,7 +237,7 @@ func TestHashSizeMismatchAndInterruptedUploadCanRetry(t *testing.T) {
 			if err != nil || len(files) != 0 {
 				t.Fatalf("失败临时内容残留: %v %v", files, err)
 			}
-			if _, err := e.service.Upload(context.Background(), e.developer, "space", "app", upload.ID, bytes.NewReader(e.data)); err != nil {
+			if _, err := e.service.Upload(context.Background(), e.developer, sourceSpaceID, sourceAppID, upload.ID, bytes.NewReader(e.data)); err != nil {
 				t.Fatalf("重传失败: %v", err)
 			}
 		})
@@ -226,12 +249,24 @@ func TestCrossApplicationViewerAndTokenIsolation(t *testing.T) {
 	ctx := context.Background()
 	ready := e.ready(t)
 	for _, call := range []func() error{
-		func() error { _, err := e.service.CreateUpload(ctx, e.viewer, "space", "app", e.input); return err },
-		func() error { _, err := e.service.GetSnapshot(ctx, e.viewer, "space", "app", ready.ID); return err },
-		func() error { _, _, err := e.service.OpenSnapshot(ctx, e.viewer, "space", "app", ready.ID); return err },
-		func() error { _, err := e.service.GetSnapshot(ctx, e.admin, "space", "app-two", ready.ID); return err },
 		func() error {
-			_, err := e.service.GetSnapshot(ctx, e.admin, "other", "other-app", ready.ID)
+			_, err := e.service.CreateUpload(ctx, e.viewer, sourceSpaceID, sourceAppID, e.input)
+			return err
+		},
+		func() error {
+			_, err := e.service.GetSnapshot(ctx, e.viewer, sourceSpaceID, sourceAppID, ready.ID)
+			return err
+		},
+		func() error {
+			_, _, err := e.service.OpenSnapshot(ctx, e.viewer, sourceSpaceID, sourceAppID, ready.ID)
+			return err
+		},
+		func() error {
+			_, err := e.service.GetSnapshot(ctx, e.admin, sourceSpaceID, sourceSecondAppID, ready.ID)
+			return err
+		},
+		func() error {
+			_, err := e.service.GetSnapshot(ctx, e.admin, sourceOtherSpaceID, sourceOtherAppID, ready.ID)
 			return err
 		},
 	} {
@@ -239,24 +274,24 @@ func TestCrossApplicationViewerAndTokenIsolation(t *testing.T) {
 			t.Fatalf("越权未拒绝: %v", err)
 		}
 	}
-	token := model.AccessToken{ID: "pat", Name: "源码只读测试", UserID: e.developer.UserID, TokenHash: "hash", Scopes: []string{string(authorization.SourceRead)}, AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
+	token := model.AccessToken{Name: "源码只读测试", UserID: e.developer.UserID, TokenHash: "hash", Scopes: []string{string(authorization.SourceRead)}, AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
 	if err := e.db.Create(&token).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := e.db.Create(&model.AccessTokenApplication{TokenID: token.ID, WorkspaceID: "space", ApplicationID: "app"}).Error; err != nil {
+	if err := e.db.Create(&model.AccessTokenApplication{TokenID: token.ID, WorkspaceID: sourceSpaceID, ApplicationID: sourceAppID}).Error; err != nil {
 		t.Fatal(err)
 	}
 	principal := authorization.Principal{UserID: e.developer.UserID, AuthVersion: 1, TokenID: token.ID}
-	if _, err := e.service.GetSnapshot(ctx, principal, "space", "app", ready.ID); err != nil {
+	if _, err := e.service.GetSnapshot(ctx, principal, sourceSpaceID, sourceAppID, ready.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.service.CreateUpload(ctx, principal, "space", "app", e.input); !errors.Is(err, authorization.ErrNotFound) {
+	if _, err := e.service.CreateUpload(ctx, principal, sourceSpaceID, sourceAppID, e.input); !errors.Is(err, authorization.ErrNotFound) {
 		t.Fatalf("只读PAT可上传: %v", err)
 	}
 	if err := e.db.Model(&model.AccessToken{}).Where("id = ?", token.ID).Update("revoked_at", time.Now()).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.service.GetSnapshot(ctx, principal, "space", "app", ready.ID); !errors.Is(err, authorization.ErrUnauthenticated) {
+	if _, err := e.service.GetSnapshot(ctx, principal, sourceSpaceID, sourceAppID, ready.ID); !errors.Is(err, authorization.ErrUnauthenticated) {
 		t.Fatalf("撤销PAT仍可读: %v", err)
 	}
 }
@@ -266,14 +301,14 @@ func TestInvalidArchiveNeverBecomesReady(t *testing.T) {
 	data := []byte("not gzip but matches upload digest")
 	digest := sha256.Sum256(data)
 	input := CreateInput{Size: int64(len(data)), SHA256: hex.EncodeToString(digest[:])}
-	upload, err := e.service.CreateUpload(context.Background(), e.developer, "space", "app", input)
+	upload, err := e.service.CreateUpload(context.Background(), e.developer, sourceSpaceID, sourceAppID, input)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.service.Upload(context.Background(), e.developer, "space", "app", upload.ID, bytes.NewReader(data)); err != nil {
+	if _, err := e.service.Upload(context.Background(), e.developer, sourceSpaceID, sourceAppID, upload.ID, bytes.NewReader(data)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.service.Complete(context.Background(), e.developer, "space", "app", upload.ID); !errors.Is(err, sourcearchive.ErrInvalidArchive) {
+	if _, err := e.service.Complete(context.Background(), e.developer, sourceSpaceID, sourceAppID, upload.ID); !errors.Is(err, sourcearchive.ErrInvalidArchive) {
 		t.Fatalf("无效包已完成: %v", err)
 	}
 	var count int64
@@ -302,7 +337,7 @@ func TestConcurrentUploadAndComplete(t *testing.T) {
 		go func(service *Service) {
 			defer workers.Done()
 			<-start
-			_, err := service.Upload(context.Background(), e.developer, "space", "app", upload.ID, bytes.NewReader(e.data))
+			_, err := service.Upload(context.Background(), e.developer, sourceSpaceID, sourceAppID, upload.ID, bytes.NewReader(e.data))
 			results <- err
 		}(service)
 	}
@@ -330,7 +365,7 @@ func TestConcurrentUploadAndComplete(t *testing.T) {
 		go func(service *Service) {
 			defer workers.Done()
 			<-start
-			value, err := service.Complete(context.Background(), e.developer, "space", "app", upload.ID)
+			value, err := service.Complete(context.Background(), e.developer, sourceSpaceID, sourceAppID, upload.ID)
 			ids <- value.ID
 			results <- err
 		}(service)
@@ -368,7 +403,7 @@ func TestRevocationNotBlockedByTransferAndPreventsCommit(t *testing.T) {
 	reader := &gatedReader{reader: bytes.NewReader(e.data), entered: make(chan struct{}), release: make(chan struct{})}
 	result := make(chan error, 1)
 	go func() {
-		_, err := e.service.Upload(context.Background(), e.developer, "space", "app", upload.ID, reader)
+		_, err := e.service.Upload(context.Background(), e.developer, sourceSpaceID, sourceAppID, upload.ID, reader)
 		result <- err
 	}()
 	select {
@@ -394,7 +429,7 @@ func TestRevocationNotBlockedByTransferAndPreventsCommit(t *testing.T) {
 	}
 	// 快照不可用：撤权后归档入口先被身份复核拒绝，且不产生任何快照
 	//（未撤权时也会因会话仍 PENDING 被 ErrNotReady 拒绝）。
-	if _, err := e.service.Complete(context.Background(), e.developer, "space", "app", upload.ID); !errors.Is(err, authorization.ErrUnauthenticated) {
+	if _, err := e.service.Complete(context.Background(), e.developer, sourceSpaceID, sourceAppID, upload.ID); !errors.Is(err, authorization.ErrUnauthenticated) {
 		t.Fatalf("撤权后会话仍可归档: %v", err)
 	}
 	var snapshots int64
@@ -418,7 +453,7 @@ func TestSlowUploadDoesNotHoldDatabaseConnection(t *testing.T) {
 	reader := &gatedReader{reader: bytes.NewReader(e.data), entered: make(chan struct{}), release: make(chan struct{})}
 	result := make(chan error, 1)
 	go func() {
-		_, err := e.service.Upload(context.Background(), e.developer, "space", "app", upload.ID, reader)
+		_, err := e.service.Upload(context.Background(), e.developer, sourceSpaceID, sourceAppID, upload.ID, reader)
 		result <- err
 	}()
 	select {
@@ -475,8 +510,11 @@ func TestCleanupSweepsOrphanPartFiles(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(e.root, fresh)); err != nil {
 		t.Fatalf("误删活跃收包文件: %v", err)
 	}
-	target := "snapshot_" + strings.TrimPrefix(ready.ID, "src_") + ".tar.gz"
-	if _, err := os.Stat(filepath.Join(e.root, target)); err != nil {
+	var snapshot snapshotRecord
+	if err := e.db.First(&snapshot, "id = ?", ready.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(e.root, snapshot.StorageKey)); err != nil {
 		t.Fatalf("快照文件被误删: %v", err)
 	}
 }
@@ -489,29 +527,29 @@ func TestExpiryMetadataAndRenameCrashRecovery(t *testing.T) {
 	if err := e.db.First(&stored, "id = ?", upload.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	_, target := snapshotIdentity(stored)
+	target := snapshotKey(stored)
 	if err := e.service.root.Rename(stored.StorageKey, target); err != nil {
 		t.Fatal(err)
 	}
-	ready, err := e.service.Complete(ctx, e.developer, "space", "app", upload.ID)
+	ready, err := e.service.Complete(ctx, e.developer, sourceSpaceID, sourceAppID, upload.ID)
 	if err != nil {
 		t.Fatalf("rename后崩溃未恢复: %v", err)
 	}
 	if err := e.db.Model(&snapshotRecord{}).Where("id = ?", ready.ID).Updates(map[string]any{"created_at": time.Now().Add(-8 * 24 * time.Hour), "expires_at": time.Now().Add(-time.Hour)}).Error; err != nil {
 		t.Fatal(err)
 	}
-	metadata, err := e.service.GetSnapshot(ctx, e.developer, "space", "app", ready.ID)
+	metadata, err := e.service.GetSnapshot(ctx, e.developer, sourceSpaceID, sourceAppID, ready.ID)
 	if err != nil || metadata.State != StateExpired {
 		t.Fatalf("过期元数据丢失: %+v %v", metadata, err)
 	}
-	if _, _, err := e.service.OpenSnapshot(ctx, e.developer, "space", "app", ready.ID); !errors.Is(err, ErrExpired) {
+	if _, _, err := e.service.OpenSnapshot(ctx, e.developer, sourceSpaceID, sourceAppID, ready.ID); !errors.Is(err, ErrExpired) {
 		t.Fatalf("可下载过期内容: %v", err)
 	}
 	upload = e.create(t)
 	if err := e.db.Model(&uploadRecord{}).Where("id = ?", upload.ID).Updates(map[string]any{"created_at": time.Now().Add(-time.Hour), "expires_at": time.Now().Add(-time.Minute)}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.service.Upload(ctx, e.developer, "space", "app", upload.ID, bytes.NewReader(e.data)); !errors.Is(err, ErrExpired) {
+	if _, err := e.service.Upload(ctx, e.developer, sourceSpaceID, sourceAppID, upload.ID, bytes.NewReader(e.data)); !errors.Is(err, ErrExpired) {
 		t.Fatalf("过期会话可上传: %v", err)
 	}
 }
@@ -525,17 +563,17 @@ func TestUploadCommitWorksWithSingleConnection(t *testing.T) {
 	pool.SetMaxOpenConns(1)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	upload, err := e.service.CreateUpload(ctx, e.developer, "space", "app", e.input)
+	upload, err := e.service.CreateUpload(ctx, e.developer, sourceSpaceID, sourceAppID, e.input)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.service.Upload(ctx, e.developer, "space", "app", upload.ID, bytes.NewReader(e.data)); err != nil {
+	if _, err := e.service.Upload(ctx, e.developer, sourceSpaceID, sourceAppID, upload.ID, bytes.NewReader(e.data)); err != nil {
 		t.Fatalf("单连接上传提交死锁: %v", err)
 	}
-	if _, err := e.service.Complete(ctx, e.developer, "space", "app", upload.ID); err != nil {
+	if _, err := e.service.Complete(ctx, e.developer, sourceSpaceID, sourceAppID, upload.ID); err != nil {
 		t.Fatalf("单连接完成死锁: %v", err)
 	}
-	if _, err := e.service.Complete(ctx, e.developer, "space", "app", upload.ID); err != nil {
+	if _, err := e.service.Complete(ctx, e.developer, sourceSpaceID, sourceAppID, upload.ID); err != nil {
 		t.Fatalf("单连接幂等完成死锁: %v", err)
 	}
 }
@@ -550,13 +588,13 @@ func TestReceiveRenameCrashRecoveryAndOwnerIsolation(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(e.root, stored.StorageKey), e.data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.service.Upload(context.Background(), e.admin, "space", "app", upload.ID, bytes.NewReader(e.data)); !errors.Is(err, authorization.ErrNotFound) {
+	if _, err := e.service.Upload(context.Background(), e.admin, sourceSpaceID, sourceAppID, upload.ID, bytes.NewReader(e.data)); !errors.Is(err, authorization.ErrNotFound) {
 		t.Fatalf("其他用户接管上传会话: %v", err)
 	}
-	if _, err := e.service.Upload(context.Background(), e.developer, "space", "app", upload.ID, bytes.NewReader(e.data)); err != nil {
+	if _, err := e.service.Upload(context.Background(), e.developer, sourceSpaceID, sourceAppID, upload.ID, bytes.NewReader(e.data)); err != nil {
 		t.Fatalf("接收rename崩溃无法恢复: %v", err)
 	}
-	if _, err := e.service.Complete(context.Background(), e.developer, "space", "app", upload.ID); err != nil {
+	if _, err := e.service.Complete(context.Background(), e.developer, sourceSpaceID, sourceAppID, upload.ID); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -568,7 +606,10 @@ func TestCanceledReaderNeverCommitsUploadedState(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	result := make(chan error, 1)
-	go func() { _, err := e.service.Upload(ctx, e.developer, "space", "app", upload.ID, reader); result <- err }()
+	go func() {
+		_, err := e.service.Upload(ctx, e.developer, sourceSpaceID, sourceAppID, upload.ID, reader)
+		result <- err
+	}()
 	select {
 	case <-reader.entered:
 	case <-time.After(5 * time.Second):
@@ -588,7 +629,7 @@ func TestCanceledReaderNeverCommitsUploadedState(t *testing.T) {
 func TestInputValidationAndStorageUnavailable(t *testing.T) {
 	e := setup(t)
 	for _, input := range []CreateInput{{Size: -1, SHA256: e.input.SHA256}, {Size: 1, SHA256: "bad"}, {Size: 257 << 20, SHA256: e.input.SHA256}, {Size: 1, SHA256: e.input.SHA256, Dockerfile: "../Dockerfile"}, {Size: 1, SHA256: e.input.SHA256, Dockerfile: "/Dockerfile"}} {
-		if _, err := e.service.CreateUpload(context.Background(), e.developer, "space", "app", input); err == nil {
+		if _, err := e.service.CreateUpload(context.Background(), e.developer, sourceSpaceID, sourceAppID, input); err == nil {
 			t.Fatalf("接受无效输入: %+v", input)
 		}
 	}
@@ -603,7 +644,7 @@ func TestInputValidationAndStorageUnavailable(t *testing.T) {
 	if err := e.db.Model(&snapshotRecord{}).Where("id = ?", ready.ID).Update("storage_key", "snapshot_"+strings.Repeat("0", 32)+".tar.gz").Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := e.service.OpenSnapshot(context.Background(), e.developer, "space", "app", ready.ID); !errors.Is(err, ErrUnavailable) {
+	if _, _, err := e.service.OpenSnapshot(context.Background(), e.developer, sourceSpaceID, sourceAppID, ready.ID); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("丢失文件假装可读: %v", err)
 	}
 }

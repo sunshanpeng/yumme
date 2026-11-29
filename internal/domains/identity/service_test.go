@@ -37,18 +37,18 @@ func setup(t *testing.T) fixture {
 		t.Fatal(err)
 	}
 	for _, value := range []any{
-		&model.User{ID: "viewer", Username: "viewer", PasswordHash: "unused", Status: model.UserActive, AuthVersion: 1},
-		&model.Workspace{ID: "space", Name: "测试空间", Slug: "space", Status: model.ResourceActive, Revision: 1},
-		&model.WorkspaceMember{WorkspaceID: "space", UserID: admin.ID, Role: model.WorkspaceAdmin},
-		&model.WorkspaceMember{WorkspaceID: "space", UserID: "viewer", Role: model.WorkspaceMemberRole},
-		&model.Application{ID: "app", WorkspaceID: "space", Name: "gateway", Status: model.ResourceActive, Revision: 1},
-		&model.ApplicationMember{WorkspaceID: "space", ApplicationID: "app", UserID: "viewer", Role: model.ApplicationViewer},
+		&model.User{ID: "103", Username: "viewer", PasswordHash: "unused", Status: model.UserActive, AuthVersion: 1},
+		&model.Workspace{ID: "201", Name: "测试空间", Slug: "space", Status: model.ResourceActive, Revision: 1},
+		&model.WorkspaceMember{WorkspaceID: "201", UserID: admin.ID, Role: model.WorkspaceAdmin},
+		&model.WorkspaceMember{WorkspaceID: "201", UserID: "103", Role: model.WorkspaceMemberRole},
+		&model.Application{ID: "301", WorkspaceID: "201", Name: "gateway", Status: model.ResourceActive, Revision: 1},
+		&model.ApplicationMember{WorkspaceID: "201", ApplicationID: "301", UserID: "103", Role: model.ApplicationViewer},
 	} {
 		if err := db.Create(value).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
-	return fixture{db: db, service: service, access: access, admin: authorization.Principal{UserID: admin.ID, AuthVersion: 1, InstanceAdmin: true}, viewer: authorization.Principal{UserID: "viewer", AuthVersion: 1}}
+	return fixture{db: db, service: service, access: access, admin: authorization.Principal{UserID: admin.ID, AuthVersion: 1, InstanceAdmin: true}, viewer: authorization.Principal{UserID: "103", AuthVersion: 1}}
 }
 
 func TestInitializeAndAuthenticate(t *testing.T) {
@@ -75,13 +75,13 @@ func TestInitializeAndAuthenticate(t *testing.T) {
 func TestTokenIntersectionRevocationAndOwner(t *testing.T) {
 	f := setup(t)
 	ctx := context.Background()
-	if _, err := f.service.CreateToken(ctx, f.viewer, CreateTokenInput{Name: "too-powerful", Scopes: []string{"build:write"}, ApplicationIDs: []string{"app"}}); !errors.Is(err, authorization.ErrDenied) {
+	if _, err := f.service.CreateToken(ctx, f.viewer, CreateTokenInput{Name: "too-powerful", Scopes: []string{"build:write"}, ApplicationIDs: []string{"301"}}); !errors.Is(err, authorization.ErrDenied) {
 		t.Fatalf("查看者扩大scope: %v", err)
 	}
 	if _, err := f.service.CreateToken(ctx, f.admin, CreateTokenInput{Name: "wildcard", Scopes: []string{"build:read"}}); !errors.Is(err, authorization.ErrInvalid) {
 		t.Fatalf("空应用范围: %v", err)
 	}
-	created, err := f.service.CreateToken(ctx, f.viewer, CreateTokenInput{Name: "read-only", Scopes: []string{"build:read"}, ApplicationIDs: []string{"app"}})
+	created, err := f.service.CreateToken(ctx, f.viewer, CreateTokenInput{Name: "read-only", Scopes: []string{"build:read"}, ApplicationIDs: []string{"301"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,11 +89,11 @@ func TestTokenIntersectionRevocationAndOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !p.AllowsScope("app", authorization.BuildRead) || p.AllowsScope("app", authorization.BuildWrite) {
+	if !p.AllowsScope("301", authorization.BuildRead) || p.AllowsScope("301", authorization.BuildWrite) {
 		t.Fatal("scope交集错误")
 	}
 	if err := f.access.Do(ctx, p, false, func(tx *gorm.DB, current authorization.Principal) error {
-		_, _, err := f.access.Application(tx, current, "space", "app", authorization.BuildRead)
+		_, _, err := f.access.Application(tx, current, "201", "301", authorization.BuildRead)
 		return err
 	}); err != nil {
 		t.Fatal(err)
@@ -101,11 +101,11 @@ func TestTokenIntersectionRevocationAndOwner(t *testing.T) {
 	if err := f.service.RevokeToken(ctx, f.admin, created.Token.ID); !errors.Is(err, authorization.ErrNotFound) {
 		t.Fatalf("全局管理员能撤销他人凭证: %v", err)
 	}
-	if err := f.db.Where("application_id = ? AND user_id = ?", "app", f.viewer.UserID).Delete(&model.ApplicationMember{}).Error; err != nil {
+	if err := f.db.Where("application_id = ? AND user_id = ?", "301", f.viewer.UserID).Delete(&model.ApplicationMember{}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := f.access.Do(ctx, p, false, func(tx *gorm.DB, current authorization.Principal) error {
-		_, _, err := f.access.Application(tx, current, "space", "app", authorization.BuildRead)
+		_, _, err := f.access.Application(tx, current, "201", "301", authorization.BuildRead)
 		return err
 	}); !errors.Is(err, authorization.ErrNotFound) {
 		t.Fatalf("撤权后仍可读: %v", err)
@@ -121,7 +121,7 @@ func TestTokenIntersectionRevocationAndOwner(t *testing.T) {
 func TestUserDisableAndPasswordChangeInvalidateCredentials(t *testing.T) {
 	f := setup(t)
 	ctx := context.Background()
-	created, err := f.service.CreateToken(ctx, f.viewer, CreateTokenInput{Name: "read-only", Scopes: []string{"build:read"}, ApplicationIDs: []string{"app"}, ExpiresAt: time.Now().Add(time.Hour)})
+	created, err := f.service.CreateToken(ctx, f.viewer, CreateTokenInput{Name: "read-only", Scopes: []string{"build:read"}, ApplicationIDs: []string{"301"}, ExpiresAt: time.Now().Add(time.Hour)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +148,7 @@ func TestUserDisableAndPasswordChangeInvalidateCredentials(t *testing.T) {
 func TestInvitationIsSingleUseAndDoesNotTakeOverExistingAccount(t *testing.T) {
 	f := setup(t)
 	ctx := context.Background()
-	created, err := f.service.CreateInvitation(ctx, f.admin, "space", "new-person", model.WorkspaceMemberRole)
+	created, err := f.service.CreateInvitation(ctx, f.admin, "201", "new-person", model.WorkspaceMemberRole)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +177,7 @@ func TestInvitationIsSingleUseAndDoesNotTakeOverExistingAccount(t *testing.T) {
 	if err := f.db.Model(&model.User{}).Where("username = ?", "new-person").Count(&count).Error; err != nil || count != 1 {
 		t.Fatalf("用户数量%d %v", count, err)
 	}
-	other := model.Workspace{ID: "space-other", Name: "其他空间", Slug: "other"}
+	other := model.Workspace{ID: "202", Name: "其他空间", Slug: "other"}
 	if err := f.db.Create(&other).Error; err != nil {
 		t.Fatal(err)
 	}

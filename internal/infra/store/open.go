@@ -51,7 +51,7 @@ func Open(ctx context.Context, databaseURL string) (*gorm.DB, error) {
 		_ = sqlDB.Close()
 		return nil, fmt.Errorf("初始化数据库访问层: %w", err)
 	}
-	// 数据库设计规范：每张表必有单列 id 主键与审计列，Create/Update 时自动填充。
+	// 主键由数据库分配，Create/Update 回调负责填充操作者审计列。
 	RegisterModelHooks(db)
 	return db, nil
 }

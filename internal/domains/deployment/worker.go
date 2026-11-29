@@ -11,7 +11,6 @@ import (
 	"github.com/sunshanpeng/yummy/internal/infra/store"
 	"github.com/sunshanpeng/yummy/internal/infra/store/model"
 	"github.com/sunshanpeng/yummy/internal/lib/runtimeconfig"
-	"github.com/sunshanpeng/yummy/internal/lib/security"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -182,9 +181,9 @@ func (s *Service) claimResume(tx *gorm.DB, worker WorkerIdentity) (Dispatch, err
 		Select("p.workspace_id, p.application_id, st.serving_release_id").
 		Joins("JOIN application_runtime_states st ON st.workspace_id = p.workspace_id AND st.application_id = p.application_id").
 		Where("p.node_id = ? AND p.worker_id = ?", worker.NodeID, worker.WorkerID).
-		Where("st.serving_release_id IS NOT NULL AND st.serving_release_id <> ''").
+		Where("st.serving_release_id IS NOT NULL").
 		Where("st.desired_state = ?", Run).
-		Where("st.active_operation_id IS NULL OR st.active_operation_id = ''").
+		Where("st.active_operation_id IS NULL").
 		Where("st.last_observed_at IS NULL OR st.last_observed_at < NOW() - (? * INTERVAL '1 second')", resumeStaleAfterSeconds).
 		Order("st.last_observed_at ASC NULLS FIRST").
 		Limit(1).
@@ -496,12 +495,8 @@ func (s *Service) scheduleRecovery(tx *gorm.DB, state *stateRecord, failed opera
 	if err != nil {
 		return err
 	}
-	id, err := security.NewID("rel")
-	if err != nil {
-		return err
-	}
 	recovery := previous
-	recovery.ID = id
+	recovery.ID = ""
 	recovery.CreatedAt = time.Time{}
 	recovery.Source = Recovery
 	recovery.RollbackOf = &previous.ID
@@ -610,11 +605,7 @@ func (s *Service) ApplyProbe(ctx context.Context, e ProbeEvidence) error {
 		if err = tx.First(&claim, "domain = ? AND workspace_id = ? AND application_id = ?", e.Domain, e.WorkspaceID, e.ApplicationID).Error; err != nil {
 			return authorization.ErrDenied
 		}
-		id, err := security.NewID("prb")
-		if err != nil {
-			return err
-		}
-		if err = tx.Create(&probeRecord{ID: id, WorkspaceID: e.WorkspaceID, ApplicationID: e.ApplicationID, OperationID: e.OperationID, Generation: e.Generation, Domain: e.Domain, Path: e.Path, PodUID: e.PodUID, TLSVerified: e.TLSVerified, Healthy: e.Healthy, ObservedAt: e.ObservedAt}).Error; err != nil {
+		if err = tx.Create(&probeRecord{WorkspaceID: e.WorkspaceID, ApplicationID: e.ApplicationID, OperationID: e.OperationID, Generation: e.Generation, Domain: e.Domain, Path: e.Path, PodUID: e.PodUID, TLSVerified: e.TLSVerified, Healthy: e.Healthy, ObservedAt: e.ObservedAt}).Error; err != nil {
 			return err
 		}
 		if !e.Healthy || !e.TLSVerified {

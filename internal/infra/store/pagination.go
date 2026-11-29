@@ -13,7 +13,7 @@ type pageCursor struct {
 	After string `json:"a"`
 }
 
-// ParsePage 对游标绑定查询作用域，返回有界 keyset 页大小和最后资源 ID。
+// ParsePage 对游标绑定查询作用域，返回有界页大小和最后一项的排序键。
 func ParsePage(limit int, cursor, scope string) (int, string, error) {
 	if limit == 0 {
 		limit = 20
@@ -33,6 +33,15 @@ func ParsePage(limit int, cursor, scope string) (int, string, error) {
 		return 0, "", ErrInvalidPage
 	}
 	return limit, value.After, nil
+}
+
+// ParseIDPage 用于按 BIGINT 主键或引用列分页，避免无效游标进入 SQL。
+func ParseIDPage(limit int, cursor, scope string) (int, string, error) {
+	limit, after, err := ParsePage(limit, cursor, scope)
+	if err != nil || (after != "" && !ValidID(after)) {
+		return 0, "", ErrInvalidPage
+	}
+	return limit, after, nil
 }
 
 func NextCursor(scope, after string) string {

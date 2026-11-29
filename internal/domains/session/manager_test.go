@@ -50,7 +50,7 @@ func newSessionFixture(t *testing.T) *sessionFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	user := model.User{ID: "session-user", Username: "session-user", PasswordHash: "unused"}
+	user := model.User{ID: "101", Username: "session-user", PasswordHash: "unused"}
 	if err := db.Create(&user).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -405,16 +405,16 @@ func TestSessionRedisFailuresCloseAuthentication(t *testing.T) {
 
 func TestBearerDatabaseFailureIsUnavailableNotInvalidCredentials(t *testing.T) {
 	f := newSessionFixture(t)
-	if err := f.manager.access.DB.Create(&model.Workspace{ID: "pat-space", Name: "凭证空间", Slug: "pat-space"}).Error; err != nil {
+	if err := f.manager.access.DB.Create(&model.Workspace{ID: "201", Name: "凭证空间", Slug: "pat-space"}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := f.manager.access.DB.Create(&model.WorkspaceMember{WorkspaceID: "pat-space", UserID: f.user.UserID, Role: model.WorkspaceAdmin}).Error; err != nil {
+	if err := f.manager.access.DB.Create(&model.WorkspaceMember{WorkspaceID: "201", UserID: f.user.UserID, Role: model.WorkspaceAdmin}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := f.manager.access.DB.Create(&model.Application{ID: "pat-app", WorkspaceID: "pat-space", Name: "pat-app"}).Error; err != nil {
+	if err := f.manager.access.DB.Create(&model.Application{ID: "301", WorkspaceID: "201", Name: "pat-app"}).Error; err != nil {
 		t.Fatal(err)
 	}
-	token, err := f.manager.identity.CreateToken(context.Background(), f.user, identity.CreateTokenInput{Name: "test", Scopes: []string{"application:read"}, ApplicationIDs: []string{"pat-app"}})
+	token, err := f.manager.identity.CreateToken(context.Background(), f.user, identity.CreateTokenInput{Name: "test", Scopes: []string{"application:read"}, ApplicationIDs: []string{"301"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -515,7 +515,7 @@ func newTLSProxyFixture(t *testing.T, behindTLSProxy bool) (*Manager, *httptest.
 	if err != nil {
 		t.Fatal(err)
 	}
-	user := model.User{ID: "tls-proxy-user", Username: "tls-proxy-user", PasswordHash: "unused"}
+	user := model.User{ID: "102", Username: "tls-proxy-user", PasswordHash: "unused"}
 	if err := db.Create(&user).Error; err != nil {
 		t.Fatal(err)
 	}

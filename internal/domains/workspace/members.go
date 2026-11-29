@@ -16,7 +16,7 @@ import (
 func (s *Service) ListMembers(ctx context.Context, p authorization.Principal, workspaceID string, limit int, cursor string) (MemberPage, error) {
 	result := MemberPage{Items: make([]MemberView, 0)}
 	scope := "workspace-members:" + workspaceID + ":" + p.UserID
-	limit, after, err := store.ParsePage(limit, cursor, scope)
+	limit, after, err := store.ParseIDPage(limit, cursor, scope)
 	if err != nil {
 		return result, authorization.ErrInvalid
 	}

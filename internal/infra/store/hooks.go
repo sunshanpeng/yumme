@@ -3,24 +3,16 @@ package store
 import (
 	"context"
 	"reflect"
+	"strconv"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/schema"
-
-	"github.com/sunshanpeng/yummy/internal/lib/security"
 )
-
-// IDGenerator 是模型的可选接口：声明该表 id 主键的生成前缀。
-// 未实现时使用默认前缀 "id"。
-type IDGenerator interface {
-	IDPrefix() string
-}
 
 type actorKey struct{}
 
 // WithActor 把当前操作者（授权主体的用户标识）写入上下文；写入回调据此
 // 填充 created_by / updated_by。授权内核 Do/DoInTx 统一注入，内部任务与
-// 机器写入没有 actor，审计列保持空串。
+// 机器创建没有 actor，审计列使用数据库的 NULL。
 func WithActor(ctx context.Context, actorID string) context.Context {
 	return context.WithValue(ctx, actorKey{}, actorID)
 }
@@ -32,10 +24,9 @@ func ActorFromContext(ctx context.Context) string {
 }
 
 // RegisterModelHooks 注册数据库设计规范的统一落地点：
-//   - Create：主键 id 为空按 security.NewID(前缀) 生成；created_by / updated_by
-//     为空且上下文有 actor 时填充；created_at / updated_at 由 GORM 按字段名
-//     自动填充，无需回调。
-//   - Update：updated_by 为空且上下文有 actor 时填充。
+//   - Create：上下文有操作者时填充未设置的 created_by / updated_by。
+//   - Update：上下文有操作者时刷新 updated_by。
+//     主键由数据库生成，created_at / updated_at 由 GORM 维护。
 func RegisterModelHooks(db *gorm.DB) {
 	db.Callback().Create().Before("gorm:before_create").Register("yummy:fill_model", fillOnCreate)
 	db.Callback().Update().Before("gorm:before_update").Register("yummy:fill_updated_by", fillOnUpdate)
@@ -47,54 +38,49 @@ func fillOnCreate(tx *gorm.DB) {
 	if tx.Error != nil || tx.Statement == nil || tx.Statement.Schema == nil {
 		return
 	}
-	field := tx.Statement.Schema.PrioritizedPrimaryField
-	if field == nil || field.DBName != "id" || field.FieldType.Kind() != reflect.String {
-		return
-	}
-	prefix := "id"
 	value := reflect.ValueOf(tx.Statement.Dest)
 	for value.Kind() == reflect.Ptr {
 		value = value.Elem()
 	}
 	actor := ActorFromContext(tx.Statement.Context)
+	if actor == "" {
+		return
+	}
 	switch value.Kind() {
 	case reflect.Struct:
-		applyModelDefaults(tx, value, field, prefix, actor)
+		fillCreateActor(tx, value, actor)
 	case reflect.Slice, reflect.Array:
 		for i := 0; i < value.Len(); i++ {
-			applyModelDefaults(tx, value.Index(i), field, prefix, actor)
+			fillCreateActor(tx, value.Index(i), actor)
 		}
 	}
 }
 
-// applyModelDefaults 对单个模型实例填充 id 与 created_by/updated_by。
-func applyModelDefaults(tx *gorm.DB, value reflect.Value, field *schema.Field, prefix, actor string) {
+func fillCreateActor(tx *gorm.DB, value reflect.Value, actor string) {
 	if value.Kind() == reflect.Ptr {
 		value = value.Elem()
-	}
-	if generator, ok := value.Interface().(IDGenerator); ok {
-		prefix = generator.IDPrefix()
-	}
-	if _, zero := field.ValueOf(tx.Statement.Context, value); zero {
-		id, err := security.NewID(prefix)
-		if err != nil {
-			_ = tx.AddError(err)
-			return
-		}
-		_ = field.Set(tx.Statement.Context, value, id)
 	}
 	fillAuditField(tx, value, "created_by", actor)
 	fillAuditField(tx, value, "updated_by", actor)
 }
 
 func fillAuditField(tx *gorm.DB, value reflect.Value, dbName, actor string) {
-	if actor == "" {
-		return
-	}
-	if field, found := tx.Statement.Schema.FieldsByDBName[dbName]; found && field.FieldType.Kind() == reflect.String {
+	if field, found := tx.Statement.Schema.FieldsByDBName[dbName]; found {
 		if _, zero := field.ValueOf(tx.Statement.Context, value); zero {
-			_ = field.Set(tx.Statement.Context, value, actor)
+			_ = tx.AddError(field.Set(tx.Statement.Context, value, actorFieldValue(field.FieldType, actor)))
 		}
+	}
+}
+
+func actorFieldValue(fieldType reflect.Type, actor string) any {
+	switch fieldType {
+	case reflect.TypeFor[*string]():
+		return &actor
+	case reflect.TypeFor[*int64]():
+		id, _ := strconv.ParseInt(actor, 10, 64)
+		return &id
+	default:
+		return actor
 	}
 }
 
@@ -111,25 +97,7 @@ func fillOnUpdate(tx *gorm.DB) {
 	if actor == "" {
 		return
 	}
-	if field, found := tx.Statement.Schema.FieldsByDBName["updated_by"]; found && field.FieldType.Kind() == reflect.String {
-		tx.Statement.SetColumn("updated_by", actor, true)
+	if field, found := tx.Statement.Schema.FieldsByDBName["updated_by"]; found {
+		tx.Statement.SetColumn("updated_by", actorFieldValue(field.FieldType, actor), true)
 	}
-}
-
-func setID(tx *gorm.DB, value reflect.Value, field *schema.Field, prefix string) {
-	if value.Kind() == reflect.Ptr {
-		value = value.Elem()
-	}
-	if generator, ok := value.Interface().(IDGenerator); ok {
-		prefix = generator.IDPrefix()
-	}
-	if _, empty := field.ValueOf(tx.Statement.Context, value); !empty {
-		return
-	}
-	id, err := security.NewID(prefix)
-	if err != nil {
-		_ = tx.AddError(err)
-		return
-	}
-	_ = field.Set(tx.Statement.Context, value, id)
 }

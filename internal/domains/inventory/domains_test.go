@@ -20,11 +20,11 @@ func claimFixture(t *testing.T, env testEnvironment) {
 		t.Fatal(err)
 	}
 	node, _, _ := configure(t, env)
-	if err := env.db.Exec(`INSERT INTO application_placements (id, application_id, workspace_id, instance_id, node_id, worker_id, cluster_node_uid, policy_revision, runtime_type, default_domain) VALUES ('plc-app_123','app_123','space',?,?,'worker-1','uid-a',1,'HTTP','app.apps.example.com')`, instanceID, node.ID).Error; err != nil {
+	if err := env.db.Exec(`INSERT INTO application_placements (id, application_id, workspace_id, instance_id, node_id, worker_id, cluster_node_uid, policy_revision, runtime_type, default_domain) VALUES ('701','301','201',?,?,'worker-1','uid-a',1,'HTTP','app.apps.example.com')`, instanceID, node.ID).Error; err != nil {
 		t.Fatal(err)
 	}
 	for _, domain := range []string{"app.example.com", "extra.example.com"} {
-		if err := env.db.Exec(`INSERT INTO application_domain_claims (id, domain, workspace_id, application_id, is_default) VALUES (CONCAT('dcl-', ?::text), ?, 'space','app_123',FALSE)`, domain, domain).Error; err != nil {
+		if err := env.db.Exec(`INSERT INTO application_domain_claims (domain, workspace_id, application_id, is_default) VALUES (?, '201','301',FALSE)`, domain).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -44,11 +44,11 @@ func TestDomainTLSSetRequiresInstanceAdmin(t *testing.T) {
 	if _, err := env.service.GetDomainTLSSecret(ctx, env.viewer, "app.example.com"); !errors.Is(err, authorization.ErrDenied) {
 		t.Fatalf("普通成员读取绑定=%v", err)
 	}
-	token := model.AccessToken{ID: "pat", UserID: "root", Name: "限定凭证", TokenHash: "token-digest", Scopes: []string{"application:read"}, AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
+	token := model.AccessToken{ID: "501", UserID: "101", Name: "限定凭证", TokenHash: "token-digest", Scopes: []string{"application:read"}, AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
 	if err := env.db.Create(&token).Error; err != nil {
 		t.Fatal(err)
 	}
-	bearer := authorization.Principal{UserID: "root", AuthVersion: 1, TokenID: "pat"}
+	bearer := authorization.Principal{UserID: "101", AuthVersion: 1, TokenID: "501"}
 	if _, err := env.service.SetDomainTLSSecret(ctx, bearer, "app.example.com", ""); !errors.Is(err, authorization.ErrDenied) {
 		t.Fatalf("PAT继承实例证书管理=%v", err)
 	}
@@ -76,7 +76,7 @@ func TestDomainTLSSetValidatesClaimAndSecret(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bound.Domain != "app.example.com" || bound.SecretName != "wildcard-example" || bound.WorkspaceID != "space" {
+	if bound.Domain != "app.example.com" || bound.SecretName != "wildcard-example" || bound.WorkspaceID != "201" {
 		t.Fatalf("绑定视图=%#v", bound)
 	}
 	// 空格自动修剪，重复设置覆盖旧值。
@@ -120,7 +120,7 @@ func TestDomainTLSUnbindIsIdempotent(t *testing.T) {
 	if err := env.db.First(&stored, "domain = ?", "app.example.com").Error; err != nil {
 		t.Fatal(err)
 	}
-	if stored.TLSSecretName != "" || stored.WorkspaceID != "space" || stored.ApplicationID != "app_123" {
+	if stored.TLSSecretName != "" || stored.WorkspaceID != "201" || stored.ApplicationID != "301" {
 		t.Fatalf("解除后声明被破坏=%#v", stored)
 	}
 }

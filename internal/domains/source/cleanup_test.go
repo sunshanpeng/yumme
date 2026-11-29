@@ -45,7 +45,7 @@ func cleanupSetup(t *testing.T) *cleanupEnv {
 	if _, err := inv.SavePolicy(ctx, base.admin, inventory.PolicyInput{BuildNodeID: node.ID, RuntimeNodeID: node.ID, RegistryID: registry.ID, RepositoryPrefix: "apps", ResourceDefault: inventory.Resources{CPUMillis: 500, MemoryMiB: 512}, ResourceLimits: inventory.Resources{CPUMillis: 1000, MemoryMiB: 1024}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := inv.SetAllocation(ctx, base.admin, "space", inventory.AllocationInput{AllowedNodeIDs: []string{node.ID}, MaxApplications: 10, BuildConcurrency: 2, CPUMillis: 2000, MemoryMiB: 2048}); err != nil {
+	if _, err := inv.SetAllocation(ctx, base.admin, sourceSpaceID, inventory.AllocationInput{AllowedNodeIDs: []string{node.ID}, MaxApplications: 10, BuildConcurrency: 2, CPUMillis: 2000, MemoryMiB: 2048}); err != nil {
 		t.Fatal(err)
 	}
 	// 只有测试显式写入节点与仓库就绪事实；不声称本机执行过真实构建。
@@ -67,7 +67,7 @@ func cleanupSetup(t *testing.T) *cleanupEnv {
 // 测试显式写入目标状态（只构造引用事实，不模拟执行事件流）。
 func (e *cleanupEnv) fixtureBuild(t *testing.T, snapshotID, state string) string {
 	t.Helper()
-	created, err := e.builder.CreateBuild(context.Background(), e.admin, "space", "app", build.CreateInput{SourceSnapshotID: snapshotID, ExpectedPolicyRevision: 1, IdempotencyKey: "cleanup-" + state + "-" + snapshotID})
+	created, err := e.builder.CreateBuild(context.Background(), e.admin, sourceSpaceID, sourceAppID, build.CreateInput{SourceSnapshotID: snapshotID, ExpectedPolicyRevision: 1, IdempotencyKey: "cleanup-" + state + "-" + snapshotID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,6 +179,30 @@ func TestCleanupSnapshotReferencedByActiveBuildIsSkipped(t *testing.T) {
 	var builds int64
 	if err := e.db.Table("builds").Where("id = ?", buildID).Count(&builds).Error; err != nil || builds != 1 {
 		t.Fatalf("构建行应保留: %d %v", builds, err)
+	}
+}
+
+func TestCleanupSnapshotKeepsFileWhenSelectedBeforeBuildReference(t *testing.T) {
+	e := cleanupSetup(t)
+	ctx := context.Background()
+	ready := e.ready(t)
+	var snapshot snapshotRecord
+	if err := e.db.First(&snapshot, "id = ?", ready.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	// 先用清理截止时间取得候选，再模拟受理一条仍可读取该快照的构建。
+	now := ready.ExpiresAt.Add(time.Minute)
+	targets, err := e.service.selectExpiredSnapshots(ctx, now, 10)
+	if err != nil || len(targets) != 1 {
+		t.Fatalf("选取过期快照: %v, %v", targets, err)
+	}
+	e.fixtureBuild(t, ready.ID, build.Running)
+	removed, err := e.service.cleanupSnapshot(ctx, targets[0], now)
+	if err != nil || removed != 0 {
+		t.Fatalf("应跳过已被在途构建引用的候选: removed=%d err=%v", removed, err)
+	}
+	if !storedFileExists(e.environment, snapshot.StorageKey) {
+		t.Fatal("候选被选取后新增的构建引用仍需要快照文件")
 	}
 }
 
@@ -358,7 +382,7 @@ func TestCleanupFreshItemsUntouched(t *testing.T) {
 	if _, err := e.service.Cleanup(context.Background(), time.Now(), 0); !errors.Is(err, authorization.ErrInvalid) {
 		t.Fatalf("非法 limit: %v", err)
 	}
-	// 系统维护不写审计事件（actor_id 外键禁止伪造操作者）。
+	// 系统维护没有真实操作者，因此不写用户审计事件。
 	var audits int64
 	if err := e.db.Table("audit_events").Where("action LIKE 'source.cleanup%'").Count(&audits).Error; err != nil || audits != 0 {
 		t.Fatalf("不应产生清理审计: %d %v", audits, err)

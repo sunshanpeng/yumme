@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"github.com/sunshanpeng/yummy/internal/infra/store"
 	"io/fs"
 	"os"
 	"path"
@@ -20,7 +21,6 @@ import (
 )
 
 var storageKeyPattern = regexp.MustCompile(`^(upload|snapshot)_[0-9a-f]{32}\.tar\.gz$`)
-var uploadIDPattern = regexp.MustCompile(`^upl_[0-9a-f]{32}$`)
 
 type Service struct {
 	db     *gorm.DB
@@ -118,16 +118,16 @@ func (s *Service) CreateUpload(ctx context.Context, principal authorization.Prin
 		if _, _, err := s.access.Application(tx, current, workspaceID, applicationID, authorization.SourceUpload); err != nil {
 			return err
 		}
-		id, err := security.NewID("upl")
+		storageName, err := security.NewID("upload")
 		if err != nil {
 			return err
 		}
 		now := time.Now().UTC()
-		upload := uploadRecord{ID: id, WorkspaceID: workspaceID, ApplicationID: applicationID, CreatedBy: current.UserID, ExpectedSize: input.Size, ExpectedSHA256: strings.ToLower(input.SHA256), Dockerfile: dockerfile, State: StatePending, StorageKey: "upload_" + strings.TrimPrefix(id, "upl_") + ".tar.gz", CreatedAt: now, ExpiresAt: now.Add(UploadLifetime)}
+		upload := uploadRecord{WorkspaceID: workspaceID, ApplicationID: applicationID, CreatedBy: current.UserID, ExpectedSize: input.Size, ExpectedSHA256: strings.ToLower(input.SHA256), Dockerfile: dockerfile, State: StatePending, StorageKey: storageName + ".tar.gz", CreatedAt: now, ExpiresAt: now.Add(UploadLifetime)}
 		if err := tx.Create(&upload).Error; err != nil {
 			return err
 		}
-		if err := audit.Record(tx, current.UserID, "source.upload.create", "source_upload", id, &workspaceID, &applicationID); err != nil {
+		if err := audit.Record(tx, current.UserID, "source.upload.create", "source_upload", upload.ID, &workspaceID, &applicationID); err != nil {
 			return err
 		}
 		result = uploadDTO(upload)
@@ -151,6 +151,9 @@ func (s *Service) authorize(ctx context.Context, principal authorization.Princip
 }
 
 func (s *Service) lockUpload(tx *gorm.DB, principal authorization.Principal, workspaceID, applicationID, uploadID string) (uploadRecord, error) {
+	if !store.ValidID(uploadID) {
+		return uploadRecord{}, authorization.ErrNotFound
+	}
 	var value uploadRecord
 	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&value, "id = ? AND workspace_id = ? AND application_id = ? AND created_by = ?", uploadID, workspaceID, applicationID, principal.UserID).Error
 	return finishLoadUpload(value, err)
@@ -159,6 +162,9 @@ func (s *Service) lockUpload(tx *gorm.DB, principal authorization.Principal, wor
 // loadUpload 无锁读取上传会话：收包与归档校验在数据库事务外进行，只需要会话
 // 事实的当下快照；提交前的短事务用 lockUpload 重新锁定并复核全部状态。
 func (s *Service) loadUpload(db *gorm.DB, principal authorization.Principal, workspaceID, applicationID, uploadID string) (uploadRecord, error) {
+	if !store.ValidID(uploadID) {
+		return uploadRecord{}, authorization.ErrNotFound
+	}
 	var value uploadRecord
 	err := db.First(&value, "id = ? AND workspace_id = ? AND application_id = ? AND created_by = ?", uploadID, workspaceID, applicationID, principal.UserID).Error
 	return finishLoadUpload(value, err)
@@ -171,7 +177,7 @@ func finishLoadUpload(value uploadRecord, err error) (uploadRecord, error) {
 	if err != nil {
 		return value, err
 	}
-	if !storageKeyPattern.MatchString(value.StorageKey) || !uploadIDPattern.MatchString(value.ID) {
+	if !storageKeyPattern.MatchString(value.StorageKey) || !store.ValidID(value.ID) {
 		return value, ErrUnavailable
 	}
 	return value, nil
@@ -197,7 +203,6 @@ func (s *Service) syncDirectory() error {
 	return directory.Sync()
 }
 
-func snapshotIdentity(upload uploadRecord) (string, string) {
-	suffix := strings.TrimPrefix(upload.ID, "upl_")
-	return "src_" + suffix, "snapshot_" + suffix + ".tar.gz"
+func snapshotKey(upload uploadRecord) string {
+	return "snapshot_" + strings.TrimPrefix(upload.StorageKey, "upload_")
 }

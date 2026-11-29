@@ -105,12 +105,8 @@ func (s *Service) StartOIDC(ctx context.Context, name, browserBinding string) (O
 	if err != nil {
 		return OIDCStart{}, err
 	}
-	id, err := security.NewID("oidcr")
-	if err != nil {
-		return OIDCStart{}, err
-	}
 	now := time.Now().UTC()
-	record := oidcLoginRecord{ID: id, ProviderName: name, StateHash: security.Digest(state), BrowserBindingHash: security.Digest(browserBinding), NonceHash: security.Digest(nonce), PKCEVerifier: verifier, CreatedAt: now, ExpiresAt: now.Add(5 * time.Minute)}
+	record := oidcLoginRecord{ProviderName: name, StateHash: security.Digest(state), BrowserBindingHash: security.Digest(browserBinding), NonceHash: security.Digest(nonce), PKCEVerifier: verifier, CreatedAt: now, ExpiresAt: now.Add(5 * time.Minute)}
 	if err := s.db.WithContext(ctx).Create(&record).Error; err != nil {
 		return OIDCStart{}, err
 	}
@@ -182,7 +178,8 @@ func (s *Service) CompleteOIDC(ctx context.Context, name, state, code, browserBi
 // 不读取 email、不创建用户、不添加空间成员，已有绑定不能被静默转移。
 func (s *Service) BindExternalIdentity(ctx context.Context, p authorization.Principal, providerName, subject, userID string) error {
 	provider, exists := s.oidcProviders[providerName]
-	if !exists || subject == "" || len(subject) > 1024 {
+	boundUserID := parseResourceID(userID)
+	if !exists || subject == "" || len(subject) > 1024 || boundUserID == 0 {
 		return authorization.ErrInvalid
 	}
 	return s.access.Do(ctx, p, true, func(tx *gorm.DB, current authorization.Principal) error {
@@ -190,10 +187,10 @@ func (s *Service) BindExternalIdentity(ctx context.Context, p authorization.Prin
 			return err
 		}
 		var user model.User
-		if err := tx.First(&user, "id=? AND status=?", userID, model.UserActive).Error; err != nil {
+		if err := tx.First(&user, "id=? AND status=?", boundUserID, model.UserActive).Error; err != nil {
 			return authorization.ErrNotFound
 		}
-		value := oidcBindingRecord{Issuer: provider.config.Issuer, Subject: subject, UserID: userID}
+		value := oidcBindingRecord{Issuer: provider.config.Issuer, Subject: subject, UserID: boundUserID}
 		result := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&value)
 		if result.Error != nil {
 			return result.Error
@@ -203,7 +200,7 @@ func (s *Service) BindExternalIdentity(ctx context.Context, p authorization.Prin
 			if err := tx.First(&previous, "issuer=? AND subject=?", value.Issuer, subject).Error; err != nil {
 				return err
 			}
-			if previous.UserID != userID {
+			if previous.UserID != boundUserID {
 				return authorization.ErrConflict
 			}
 			return nil

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"strconv"
 	"time"
 
 	"github.com/ory/fosite"
@@ -51,7 +52,7 @@ func (s *storage) Rollback(ctx context.Context) error {
 
 func (s *storage) GetClient(ctx context.Context, id string) (fosite.Client, error) {
 	var client clientRecord
-	err := s.database(ctx).First(&client, "id = ? AND active = TRUE", id).Error
+	err := s.database(ctx).First(&client, "client_id = ? AND active = TRUE", id).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, fosite.ErrNotFound
 	}
@@ -75,7 +76,7 @@ func (s *storage) SetClientAssertionJWT(ctx context.Context, jti string, exp tim
 }
 
 type storedRequest struct {
-	ID                string     `json:"id"`
+	ID                int64      `json:"id"`
 	RequestedAt       time.Time  `json:"requested_at"`
 	ClientID          string     `json:"client_id"`
 	RequestedScopes   []string   `json:"requested_scopes"`
@@ -86,7 +87,7 @@ type storedRequest struct {
 	Session           *session   `json:"session"`
 }
 
-func encodeRequest(req fosite.Requester) ([]byte, error) {
+func encodeRequest(req fosite.Requester, grantID int64) ([]byte, error) {
 	sess, ok := req.GetSession().(*session)
 	if !ok {
 		return nil, fosite.ErrServerError
@@ -98,7 +99,7 @@ func encodeRequest(req fosite.Requester) ([]byte, error) {
 			form[key] = value
 		}
 	}
-	return json.Marshal(storedRequest{ID: req.GetID(), RequestedAt: req.GetRequestedAt(), ClientID: req.GetClient().GetID(), RequestedScopes: req.GetRequestedScopes(), GrantedScopes: req.GetGrantedScopes(), RequestedAudience: req.GetRequestedAudience(), GrantedAudience: req.GetGrantedAudience(), Form: form, Session: sess})
+	return json.Marshal(storedRequest{ID: grantID, RequestedAt: req.GetRequestedAt(), ClientID: req.GetClient().GetID(), RequestedScopes: req.GetRequestedScopes(), GrantedScopes: req.GetGrantedScopes(), RequestedAudience: req.GetRequestedAudience(), GrantedAudience: req.GetGrantedAudience(), Form: form, Session: sess})
 }
 func (s *storage) decode(ctx context.Context, raw []byte) (fosite.Requester, error) {
 	var value storedRequest
@@ -112,14 +113,29 @@ func (s *storage) decode(ctx context.Context, raw []byte) (fosite.Requester, err
 	if value.Session == nil {
 		return nil, fosite.ErrNotFound
 	}
-	return &fosite.Request{ID: value.ID, RequestedAt: value.RequestedAt, Client: client, RequestedScope: value.RequestedScopes, GrantedScope: value.GrantedScopes, RequestedAudience: value.RequestedAudience, GrantedAudience: value.GrantedAudience, Form: value.Form, Session: value.Session}, nil
+	return &fosite.Request{ID: strconv.FormatInt(value.ID, 10), RequestedAt: value.RequestedAt, Client: client, RequestedScope: value.RequestedScopes, GrantedScope: value.GrantedScopes, RequestedAudience: value.RequestedAudience, GrantedAudience: value.GrantedAudience, Form: value.Form, Session: value.Session}, nil
 }
 func (s *storage) create(ctx context.Context, kind, signature string, req fosite.Requester) error {
-	payload, err := encodeRequest(req)
+	grantID := parseResourceID(req.GetID())
+	payload, err := encodeRequest(req, grantID)
 	if err != nil {
 		return err
 	}
-	return s.database(ctx).Create(&protocolRecord{Kind: kind, Signature: signature, RequestID: req.GetID(), Payload: payload, Active: true}).Error
+	userID := parseResourceID(req.GetSession().GetSubject())
+	if grantID == 0 || userID == 0 {
+		return fosite.ErrNotFound
+	}
+	db := s.database(ctx)
+	var grant grantRecord
+	err = db.Select("oauth_grants.id").Joins("JOIN oauth_clients ON oauth_clients.id = oauth_grants.client_id").
+		Where("oauth_grants.id = ? AND oauth_grants.user_id = ? AND oauth_clients.client_id = ? AND oauth_grants.revoked_at IS NULL AND oauth_clients.active = TRUE", grantID, userID, req.GetClient().GetID()).Take(&grant).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return fosite.ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	return db.Create(&protocolRecord{Kind: kind, Signature: signature, RequestID: grantID, Payload: payload, Active: true}).Error
 }
 func (s *storage) get(ctx context.Context, kind, signature string) (fosite.Requester, error) {
 	var record protocolRecord

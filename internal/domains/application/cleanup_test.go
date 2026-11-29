@@ -20,14 +20,15 @@ func (n buildNode) CleanupBuildNode(*gorm.DB, string, string) (string, error) {
 func TestApplicationCleanupRequiresSeparateVolumeConfirmationAndCurrentLease(t *testing.T) {
 	db, svc, root, member := fixture(t)
 	ctx := context.Background()
-	const space = "space-a"
-	if err := db.Exec("INSERT INTO instance_settings (id, singleton) VALUES ('cleanup-instance', TRUE) ON CONFLICT DO NOTHING").Error; err != nil {
+	const space = spaceAID
+	const nodeID = "101"
+	if err := db.Exec("INSERT INTO instance_settings (singleton) VALUES (TRUE) ON CONFLICT DO NOTHING").Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Exec("INSERT INTO execution_nodes(id, instance_id, name, worker_id, cluster_node_uid) SELECT 'node-a', id, 'node', 'worker-a', 'uid-a' FROM instance_settings WHERE singleton = TRUE").Error; err != nil {
+	if err := db.Exec("INSERT INTO execution_nodes(id, instance_id, name, worker_id, cluster_node_uid) SELECT ?, id, 'node', 'worker-a', 'uid-a' FROM instance_settings WHERE singleton = TRUE", nodeID).Error; err != nil {
 		t.Fatal(err)
 	}
-	svc.Builds = buildNode("node-a")
+	svc.Builds = buildNode(nodeID)
 	app, err := svc.Create(ctx, root, space, application.CreateInput{Name: "gateway", IdempotencyKey: "first"})
 	if err != nil {
 		t.Fatal(err)
@@ -43,9 +44,9 @@ func TestApplicationCleanupRequiresSeparateVolumeConfirmationAndCurrentLease(t *
 	if err := spaces.Archive(ctx, root, space, 1); !errors.Is(err, authorization.ErrConflict) {
 		t.Fatalf("有待清理应用时允许归档空间：%v", err)
 	}
-	worker := application.CleanupWorker{NodeID: "node-a", ClusterUID: "uid-a", ConnectionEpoch: 1}
+	worker := application.CleanupWorker{NodeID: nodeID, ClusterUID: "uid-a", ConnectionEpoch: 1}
 	claim, err := svc.ClaimCleanup(ctx, worker)
-	if err != nil || claim.ApplicationID != app.ID || claim.SpaceSlug != space || claim.AppName != app.Name || claim.DeleteVolumes {
+	if err != nil || claim.ApplicationID != app.ID || claim.SpaceSlug != "space-a" || claim.AppName != app.Name || claim.DeleteVolumes {
 		t.Fatalf("首次领取清理：%+v %v", claim, err)
 	}
 	if _, err := svc.DeleteVolumes(ctx, root, space, app.ID, 2, app.Name); !errors.Is(err, authorization.ErrConflict) {

@@ -6,7 +6,6 @@ import (
 	"github.com/sunshanpeng/yummy/internal/domains/audit"
 	"github.com/sunshanpeng/yummy/internal/domains/authorization"
 	"github.com/sunshanpeng/yummy/internal/infra/store"
-	"github.com/sunshanpeng/yummy/internal/lib/security"
 	"gorm.io/gorm"
 )
 
@@ -27,15 +26,11 @@ func (s *Service) CreateNode(ctx context.Context, p authorization.Principal, inp
 		if err != nil {
 			return err
 		}
-		id, err := security.NewID("nod")
-		if err != nil {
-			return err
-		}
-		value := nodeRecord{ID: id, InstanceID: settings.ID, Name: input.Name, WorkerID: input.WorkerID, Status: "ACTIVE", Capacity: input.Capacity, Revision: 1, ReadinessReason: "等待真实节点资格检查"}
+		value := nodeRecord{InstanceID: settings.ID, Name: input.Name, WorkerID: input.WorkerID, Status: "ACTIVE", Capacity: input.Capacity, Revision: 1, ReadinessReason: "等待真实节点资格检查"}
 		if err := tx.Create(&value).Error; err != nil {
 			return conflicting(err)
 		}
-		if err := audit.Record(tx, current.UserID, "instance.node.create", "node", id, nil, nil); err != nil {
+		if err := audit.Record(tx, current.UserID, "instance.node.create", "node", value.ID, nil, nil); err != nil {
 			return err
 		}
 		result = nodeView(value)
@@ -101,7 +96,7 @@ func (s *Service) GetNode(ctx context.Context, p authorization.Principal, id str
 func (s *Service) ListNodes(ctx context.Context, p authorization.Principal, limit int, cursor string) (NodePage, error) {
 	result := NodePage{Items: make([]NodeView, 0)}
 	scope := "instance-nodes:" + p.UserID
-	limit, after, err := store.ParsePage(limit, cursor, scope)
+	limit, after, err := store.ParseIDPage(limit, cursor, scope)
 	if err != nil {
 		return result, authorization.ErrInvalid
 	}

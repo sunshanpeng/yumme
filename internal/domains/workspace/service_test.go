@@ -14,10 +14,18 @@ import (
 	"gorm.io/gorm"
 )
 
+const (
+	rootUserID  = "101"
+	aliceUserID = "102"
+	bobUserID   = "103"
+	firstAppID  = "201"
+	secondAppID = "202"
+)
+
 func fixture(t *testing.T) (*gorm.DB, *workspace.Service, authorization.Principal, authorization.Principal) {
 	t.Helper()
 	db := testkit.OpenDatabase(t)
-	for _, user := range []model.User{{ID: "root", Username: "root", PasswordHash: "hash", Status: model.UserActive, AuthVersion: 1, InstanceAdmin: true}, {ID: "alice", Username: "alice", PasswordHash: "hash", Status: model.UserActive, AuthVersion: 1}, {ID: "bob", Username: "bob", PasswordHash: "hash", Status: model.UserActive, AuthVersion: 1}} {
+	for _, user := range []model.User{{ID: rootUserID, Username: "root", PasswordHash: "hash", Status: model.UserActive, AuthVersion: 1, InstanceAdmin: true}, {ID: aliceUserID, Username: "alice", PasswordHash: "hash", Status: model.UserActive, AuthVersion: 1}, {ID: bobUserID, Username: "bob", PasswordHash: "hash", Status: model.UserActive, AuthVersion: 1}} {
 		if err := db.Create(&user).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -26,7 +34,7 @@ func fixture(t *testing.T) (*gorm.DB, *workspace.Service, authorization.Principa
 	if err != nil {
 		t.Fatal(err)
 	}
-	return db, workspace.NewService(db, access), authorization.Principal{UserID: "root", AuthVersion: 1}, authorization.Principal{UserID: "alice", AuthVersion: 1}
+	return db, workspace.NewService(db, access), authorization.Principal{UserID: rootUserID, AuthVersion: 1}, authorization.Principal{UserID: aliceUserID, AuthVersion: 1}
 }
 
 func TestCreateWorkspaceRequiresInstanceAdminAndUpdatesUseRevision(t *testing.T) {
@@ -92,13 +100,13 @@ func TestWorkspaceListsFilterMembershipBearerScopeAndPagination(t *testing.T) {
 	if err := db.Create(&model.WorkspaceMember{WorkspaceID: first.ID, UserID: alice.UserID, Role: "member"}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Create(&model.Application{ID: "app-one", WorkspaceID: first.ID, Name: "gateway"}).Error; err != nil {
+	if err := db.Create(&model.Application{ID: firstAppID, WorkspaceID: first.ID, Name: "gateway"}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Create(&model.Application{ID: "app-two", WorkspaceID: second.ID, Name: "gateway"}).Error; err != nil {
+	if err := db.Create(&model.Application{ID: secondAppID, WorkspaceID: second.ID, Name: "gateway"}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Create(&model.ApplicationMember{WorkspaceID: first.ID, ApplicationID: "app-one", UserID: alice.UserID, Role: "viewer"}).Error; err != nil {
+	if err := db.Create(&model.ApplicationMember{WorkspaceID: first.ID, ApplicationID: firstAppID, UserID: alice.UserID, Role: "viewer"}).Error; err != nil {
 		t.Fatal(err)
 	}
 	page, err := service.List(ctx, alice, 20, "")
@@ -116,7 +124,7 @@ func TestWorkspaceListsFilterMembershipBearerScopeAndPagination(t *testing.T) {
 	if _, err := service.List(ctx, alice, 1, page.NextCursor); !errors.Is(err, authorization.ErrInvalid) {
 		t.Fatalf("跨用户游标=%v", err)
 	}
-	token := model.AccessToken{ID: "token", UserID: root.UserID, Name: "只读", TokenHash: "digest", Scopes: []string{"application:read"}, AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
+	token := model.AccessToken{UserID: root.UserID, Name: "只读", TokenHash: "digest", Scopes: []string{"application:read"}, AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
 	if err := db.Create(&token).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +133,7 @@ func TestWorkspaceListsFilterMembershipBearerScopeAndPagination(t *testing.T) {
 	if err != nil || len(page.Items) != 0 {
 		t.Fatalf("空PAT范围=%#v,%v", page, err)
 	}
-	if err := db.Create(&model.AccessTokenApplication{TokenID: token.ID, WorkspaceID: first.ID, ApplicationID: "app-one"}).Error; err != nil {
+	if err := db.Create(&model.AccessTokenApplication{TokenID: token.ID, WorkspaceID: first.ID, ApplicationID: firstAppID}).Error; err != nil {
 		t.Fatal(err)
 	}
 	page, err = service.List(ctx, bearer, 20, "")
@@ -147,7 +155,7 @@ func TestMemberRemovalDropsApplicationGrantAndProtectsLastAdmin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, value := range []any{&model.WorkspaceMember{WorkspaceID: space.ID, UserID: "alice", Role: "member"}, &model.Application{ID: "app", WorkspaceID: space.ID, Name: "gateway"}, &model.ApplicationMember{WorkspaceID: space.ID, ApplicationID: "app", UserID: "alice", Role: "viewer"}} {
+	for _, value := range []any{&model.WorkspaceMember{WorkspaceID: space.ID, UserID: aliceUserID, Role: "member"}, &model.Application{ID: firstAppID, WorkspaceID: space.ID, Name: "gateway"}, &model.ApplicationMember{WorkspaceID: space.ID, ApplicationID: firstAppID, UserID: aliceUserID, Role: "viewer"}} {
 		if err := db.Create(value).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -166,22 +174,22 @@ func TestMemberRemovalDropsApplicationGrantAndProtectsLastAdmin(t *testing.T) {
 		t.Fatalf("成员列表=%#v,%v", members, err)
 	}
 	for _, member := range members.Items {
-		if member.UserID == "alice" && (len(member.Applications) != 1 || member.Applications[0].Role != "viewer") {
+		if member.UserID == alice.UserID && (len(member.Applications) != 1 || member.Applications[0].Role != "viewer") {
 			t.Fatal(member)
 		}
 	}
-	if err := service.RemoveMember(ctx, root, space.ID, "alice"); err != nil {
+	if err := service.RemoveMember(ctx, root, space.ID, alice.UserID); err != nil {
 		t.Fatal(err)
 	}
 	var grants int64
-	db.Model(&model.ApplicationMember{}).Where("user_id = ?", "alice").Count(&grants)
+	db.Model(&model.ApplicationMember{}).Where("user_id = ?", alice.UserID).Count(&grants)
 	if grants != 0 {
 		t.Fatal("空间移除未清除应用授权")
 	}
-	if err := db.Create(&model.WorkspaceMember{WorkspaceID: space.ID, UserID: "alice", Role: "member"}).Error; err != nil {
+	if err := db.Create(&model.WorkspaceMember{WorkspaceID: space.ID, UserID: aliceUserID, Role: "member"}).Error; err != nil {
 		t.Fatal(err)
 	}
-	db.Model(&model.ApplicationMember{}).Where("user_id = ?", "alice").Count(&grants)
+	db.Model(&model.ApplicationMember{}).Where("user_id = ?", alice.UserID).Count(&grants)
 	if grants != 0 {
 		t.Fatal("重加空间成员不应恢复旧授权")
 	}
@@ -199,7 +207,7 @@ func TestConcurrentDemotionsCannotRemoveBothAdmins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Create(&model.WorkspaceMember{WorkspaceID: space.ID, UserID: "alice", Role: "admin"}).Error; err != nil {
+	if err := db.Create(&model.WorkspaceMember{WorkspaceID: space.ID, UserID: aliceUserID, Role: "admin"}).Error; err != nil {
 		t.Fatal(err)
 	}
 	// 两个 Access 实例绕开进程锁，验证数据库 workspace 行锁仍保护不变量。
@@ -214,7 +222,7 @@ func TestConcurrentDemotionsCannotRemoveBothAdmins(t *testing.T) {
 	for _, entry := range []struct {
 		service *workspace.Service
 		user    string
-	}{{service, "root"}, {other, "alice"}} {
+	}{{service, rootUserID}, {other, aliceUserID}} {
 		workers.Add(1)
 		go func(entry struct {
 			service *workspace.Service
@@ -257,7 +265,7 @@ func TestWorkspaceSelfCreateToggleAndReservedNames(t *testing.T) {
 		t.Fatalf("默认关闭时应拒绝: %v", err)
 	}
 	// 开启开关：instance_settings 单例行由迁移建表后插入（fixture 无实例行）。
-	if err := db.Exec("INSERT INTO instance_settings (singleton, id, policy_revision, created_at, workspace_self_create) VALUES (TRUE, 'ins_test', 0, NOW(), TRUE)").Error; err != nil {
+	if err := db.Exec("INSERT INTO instance_settings (singleton, policy_revision, created_at, workspace_self_create) VALUES (TRUE, 0, NOW(), TRUE)").Error; err != nil {
 		t.Fatal(err)
 	}
 	created, err := service.Create(ctx, alice, workspace.CreateInput{Name: "演示空间", Slug: "self-create-2"})
@@ -319,7 +327,7 @@ func TestArchiveWorkspaceRequiresAllApplicationsArchived(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app := model.Application{ID: "app-1", WorkspaceID: value.ID, Name: "gateway", AddressSuffix: "axk101", Status: model.ResourceActive, Revision: 1}
+	app := model.Application{WorkspaceID: value.ID, Name: "gateway", AddressSuffix: "axk101", Status: model.ResourceActive, Revision: 1}
 	if err := db.Create(&app).Error; err != nil {
 		t.Fatal(err)
 	}
