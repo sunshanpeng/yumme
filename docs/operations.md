@@ -78,7 +78,7 @@ OAuth、worker TLS、可观测性），键名与命令行 flag 一致，完整�
 
 ## 6. 升级与备份
 
-- 升级顺序：备份数据库与 source-root 卷与三把密钥 → 按同一 Git 版本替换各端二进制与启动命令 → `yummy-server migrate` → 重启控制面 → 逐台滚动重启 worker（journal 保证事件不丢，重投幂等）。
+- 升级顺序为停止全部旧控制面、备份数据库和 `source-root` 卷及启动密钥、按同一 Git 版本替换各端二进制和启动命令。运行新版 `yummy-server migrate` 成功后启动新版控制面，再逐台滚动重启 worker。worker 依靠 journal 续传事件，重投保持幂等。迁移 029 会转换构建密钥的存储格式，因此需在旧控制面全部停止后执行，并沿用原 `master-key`。
 - worker 升级时沿用原 `--state-dir` 和自定义 `--journal-dir`，可直接复用登记身份并继续发送积压事件。
 - 迁移只前滚；`001_init.sql` 为历史基线不可改写。
 - 备份必须成套：PostgreSQL + source-root（归档文件）+ master-key。缺任何一个，源码授权/仓库凭据恢复即不完整。

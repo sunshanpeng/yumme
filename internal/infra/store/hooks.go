@@ -39,10 +39,12 @@ func ActorFromContext(ctx context.Context) string {
 func RegisterModelHooks(db *gorm.DB) {
 	db.Callback().Create().Before("gorm:before_create").Register("yummy:fill_model", fillOnCreate)
 	db.Callback().Update().Before("gorm:before_update").Register("yummy:fill_updated_by", fillOnUpdate)
+	db.Callback().Create().Before("yummy:fill_model").Register("yummy:guard_encrypted_fields", guardEncryptedFieldWrite)
+	db.Callback().Update().Before("yummy:fill_updated_by").Register("yummy:guard_encrypted_fields", guardEncryptedFieldWrite)
 }
 
 func fillOnCreate(tx *gorm.DB) {
-	if tx.Statement == nil || tx.Statement.Schema == nil {
+	if tx.Error != nil || tx.Statement == nil || tx.Statement.Schema == nil {
 		return
 	}
 	field := tx.Statement.Schema.PrioritizedPrimaryField
@@ -102,7 +104,7 @@ func fillAuditField(tx *gorm.DB, value reflect.Value, dbName, actor string) {
 // Updates(map) 的列集合不在结构体反射面内，经 Statement.SetColumn 注入列；
 // 调用方显式提供的 updated_by 同样被覆盖，本回调是更新写路径的统一裁决点。
 func fillOnUpdate(tx *gorm.DB) {
-	if tx.Statement == nil || tx.Statement.Schema == nil {
+	if tx.Error != nil || tx.Statement == nil || tx.Statement.Schema == nil {
 		return
 	}
 	actor := ActorFromContext(tx.Statement.Context)

@@ -15,6 +15,7 @@ import (
 	"github.com/sunshanpeng/yummy/internal/infra/store/model"
 	"github.com/sunshanpeng/yummy/internal/infra/testkit"
 	"github.com/sunshanpeng/yummy/internal/lib/security"
+	"github.com/sunshanpeng/yummy/migrations"
 	"gorm.io/gorm"
 )
 
@@ -22,6 +23,57 @@ type environment struct {
 	db                                  *gorm.DB
 	service                             *Service
 	root, maintainer, developer, viewer authorization.Principal
+}
+
+func TestLegacyBuildSecretRemainsReadableAfterMigration(t *testing.T) {
+	env := setup(t)
+	ctx := context.Background()
+	secret := secretRecord{ID: "old_secret", WorkspaceID: "space", ApplicationID: "app-a", Name: "OLD_TOKEN", Status: "ACTIVE", CurrentVersion: 1}
+	legacyValue := strings.Repeat("旧密钥", 20)
+	ciphertext, err := env.service.box.Encrypt([]byte(legacyValue), "workspace/space/application/app-a/build-secret/old_secret/version/1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := env.db.Transaction(func(tx *gorm.DB) error {
+		// 在空的隔离 schema 中恢复 028 的列定义，再写入符合旧版约束的记录。
+		if err := tx.Exec(`ALTER TABLE application_build_secret_versions
+            DROP CONSTRAINT application_build_secret_versions_encrypted_value_check,
+            ALTER COLUMN encrypted_value TYPE BYTEA USING CONVERT_TO(encrypted_value, 'UTF8'),
+            ADD CONSTRAINT application_build_secret_versions_encrypted_value_check
+                CHECK (OCTET_LENGTH(encrypted_value) BETWEEN 28 AND 65564)`).Error; err != nil {
+			return err
+		}
+		if err := tx.Exec(`DELETE FROM goose_db_version WHERE version_id = 29`).Error; err != nil {
+			return err
+		}
+		if err := tx.Create(&secret).Error; err != nil {
+			return err
+		}
+		return tx.Exec(`INSERT INTO application_build_secret_versions
+            (id, secret_id, version, workspace_id, application_id, encrypted_value)
+            VALUES (?, ?, ?, ?, ?, ?)`, "old_version", secret.ID, 1, secret.WorkspaceID, secret.ApplicationID, ciphertext).Error
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := env.db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := migrations.ApplySQL(ctx, sqlDB); err != nil {
+		t.Fatal(err)
+	}
+	var stored string
+	if err := env.db.Raw(`SELECT encrypted_value FROM application_build_secret_versions WHERE id = ?`, "old_version").Row().Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if want := "ENC(v1.master." + base64.StdEncoding.EncodeToString(ciphertext) + ")"; stored != want {
+		t.Fatal("迁移必须保留已有密文字节并去掉 Base64 换行")
+	}
+	material, err := env.service.ReadVersion(env.db, secret.WorkspaceID, secret.ApplicationID, Ref{SecretID: secret.ID, Version: 1})
+	defer material.Clear()
+	if err != nil || string(material.Value) != legacyValue {
+		t.Fatalf("旧构建密钥无法通过执行路径读取: %v", err)
+	}
 }
 
 func setup(t *testing.T) environment {
@@ -77,12 +129,12 @@ func TestMetadataPermissionsValueBoundsAndEncryption(t *testing.T) {
 	if strings.Contains(string(data), "never-print-me") || strings.Contains(string(data), "encrypted") {
 		t.Fatal("元数据泄漏秘密")
 	}
-	var encrypted versionRecord
-	if err := env.db.First(&encrypted, "secret_id = ? AND version = ?", value.ID, 1).Error; err != nil {
+	var encrypted string
+	if err := env.db.Raw(`SELECT encrypted_value FROM application_build_secret_versions WHERE secret_id = ? AND version = ?`, value.ID, 1).Row().Scan(&encrypted); err != nil {
 		t.Fatal(err)
 	}
-	if bytes.Contains(encrypted.EncryptedValue, []byte("never-print-me")) {
-		t.Fatal("数据库明文")
+	if !strings.HasPrefix(encrypted, "ENC(v1.master.") || !strings.HasSuffix(encrypted, ")") || strings.Contains(encrypted, "never-print-me") {
+		t.Fatal("数据库必须保存带版本的 ENC 文本")
 	}
 	var events []model.AuditEvent
 	if err := env.db.Find(&events).Error; err != nil {

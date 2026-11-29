@@ -75,15 +75,11 @@ func (s *Service) Create(ctx context.Context, p authorization.Principal, space, 
 		if err != nil {
 			return err
 		}
-		encrypted, err := s.box.Encrypt([]byte(input.Value), aad(space, app, id, 1))
-		if err != nil {
-			return fmt.Errorf("构建密钥加密失败")
-		}
 		value := secretRecord{ID: id, WorkspaceID: space, ApplicationID: app, Name: input.Name, Purpose: strings.TrimSpace(input.Purpose), Status: "ACTIVE", CurrentVersion: 1}
 		if err := tx.Create(&value).Error; err != nil {
 			return mapError(err)
 		}
-		if err := tx.Create(&versionRecord{SecretID: id, Version: 1, WorkspaceID: space, ApplicationID: app, EncryptedValue: encrypted}).Error; err != nil {
+		if err := store.WithFieldEncryption(tx, s.box).Create(&versionRecord{SecretID: id, Version: 1, WorkspaceID: space, ApplicationID: app, Value: []byte(input.Value)}).Error; err != nil {
 			return err
 		}
 		if err := audit.Record(tx, current.UserID, "application.build-secret.create", "build-secret", id, &space, &app); err != nil {
@@ -114,11 +110,7 @@ func (s *Service) Replace(ctx context.Context, p authorization.Principal, space,
 			return authorization.ErrConflict
 		}
 		version := value.CurrentVersion + 1
-		encrypted, err := s.box.Encrypt([]byte(input.Value), aad(space, app, id, version))
-		if err != nil {
-			return fmt.Errorf("构建密钥加密失败")
-		}
-		if err := tx.Create(&versionRecord{SecretID: id, Version: version, WorkspaceID: space, ApplicationID: app, EncryptedValue: encrypted}).Error; err != nil {
+		if err := store.WithFieldEncryption(tx, s.box).Create(&versionRecord{SecretID: id, Version: version, WorkspaceID: space, ApplicationID: app, Value: []byte(input.Value)}).Error; err != nil {
 			return err
 		}
 		updated := tx.Model(&secretRecord{}).Where("workspace_id = ? AND application_id = ? AND id = ? AND current_version = ? AND status = 'ACTIVE'", space, app, id, input.ExpectedVersion).Updates(map[string]any{"current_version": version})

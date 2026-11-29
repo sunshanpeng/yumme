@@ -55,17 +55,24 @@ type secretRecord struct {
 func (secretRecord) TableName() string { return "application_build_secrets" }
 
 type versionRecord struct {
-	ID             string    `gorm:"column:id;primaryKey"`
-	SecretID       string    `gorm:"column:secret_id"`
-	Version        int64     `gorm:"column:version"`
-	WorkspaceID    string    `gorm:"column:workspace_id"`
-	ApplicationID  string    `gorm:"column:application_id"`
-	EncryptedValue []byte    `gorm:"column:encrypted_value" json:"-"`
-	CreatedAt      time.Time `gorm:"column:created_at"`
-	UpdatedAt      time.Time `gorm:"column:updated_at"`
-	CreatedBy      string    `gorm:"column:created_by"`
-	UpdatedBy      string    `gorm:"column:updated_by"`
+	ID            string    `gorm:"column:id;primaryKey"`
+	SecretID      string    `gorm:"column:secret_id"`
+	Version       int64     `gorm:"column:version"`
+	WorkspaceID   string    `gorm:"column:workspace_id"`
+	ApplicationID string    `gorm:"column:application_id"`
+	Value         []byte    `gorm:"column:encrypted_value;type:text;serializer:encrypted" json:"-"`
+	CreatedAt     time.Time `gorm:"column:created_at"`
+	UpdatedAt     time.Time `gorm:"column:updated_at"`
+	CreatedBy     string    `gorm:"column:created_by"`
+	UpdatedBy     string    `gorm:"column:updated_by"`
 }
 
 func (versionRecord) IDPrefix() string  { return "bsv" }
 func (versionRecord) TableName() string { return "application_build_secret_versions" }
+
+func (v versionRecord) EncryptionIdentity(column string) string {
+	if column != "encrypted_value" || v.WorkspaceID == "" || v.ApplicationID == "" || v.SecretID == "" || v.Version < 1 {
+		return ""
+	}
+	return aad(v.WorkspaceID, v.ApplicationID, v.SecretID, v.Version)
+}

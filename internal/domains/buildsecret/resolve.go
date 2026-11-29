@@ -1,10 +1,10 @@
 package buildsecret
 
 import (
-	"fmt"
 	"sort"
 
 	"github.com/sunshanpeng/yummy/internal/domains/authorization"
+	"github.com/sunshanpeng/yummy/internal/infra/store"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -62,12 +62,10 @@ func (s *Service) ReadVersion(tx *gorm.DB, space, app string, ref Ref) (Material
 		return Material{}, authorization.ErrInvalid
 	}
 	var value versionRecord
-	if err := tx.First(&value, "workspace_id = ? AND application_id = ? AND secret_id = ? AND version = ?", space, app, ref.SecretID, ref.Version).Error; err != nil {
+	if err := store.WithFieldEncryption(tx, s.box).
+		Select("workspace_id", "application_id", "secret_id", "version", "encrypted_value").
+		First(&value, "workspace_id = ? AND application_id = ? AND secret_id = ? AND version = ?", space, app, ref.SecretID, ref.Version).Error; err != nil {
 		return Material{}, mapError(err)
 	}
-	plaintext, err := s.box.Decrypt(value.EncryptedValue, aad(space, app, ref.SecretID, ref.Version))
-	if err != nil {
-		return Material{}, fmt.Errorf("构建密钥解密失败")
-	}
-	return Material{Name: secret.Name, Value: plaintext}, nil
+	return Material{Name: secret.Name, Value: value.Value}, nil
 }

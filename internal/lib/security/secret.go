@@ -3,6 +3,7 @@ package security
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hkdf"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -34,7 +35,8 @@ func Digest(value string) string {
 }
 
 type SecretBox struct {
-	aead cipher.AEAD
+	aead     cipher.AEAD
+	indexKey []byte
 }
 
 // NewSecretBox 接收独立配置的 32 字节主密钥，不从数据库口令或开发证书派生。
@@ -51,7 +53,11 @@ func NewSecretBox(encodedKey string) (*SecretBox, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &SecretBox{aead: aead}, nil
+	indexKey, err := hkdf.Key(sha256.New, key, nil, "yummy/encrypted-field-index/v1", 32)
+	if err != nil {
+		return nil, err
+	}
+	return &SecretBox{aead: aead, indexKey: indexKey}, nil
 }
 
 // Encrypt 用资源身份和版本作为附加认证数据，防止密文跨应用或版本替换。
