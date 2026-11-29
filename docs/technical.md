@@ -78,6 +78,31 @@ CLI 解析用户授权的本地根路径、构建上下文与忽略规则，预�
 - **应用指标**由 worker 读取 Kubelet 资源指标，按平台归属标签关联 Pod，CPU 基于相同容器启动身份的 counter 差值，内存是 working set。控制面保存 24 小时采样，按时间窗口返回趋势及缺测状态。
 - **平台信号**通过 `internal/lib/observability` 统一。W3C trace context 贯穿 HTTP、Connect、后台与 worker；响应 `X-Trace-Id`、JSON 日志字段与审计关联使用同一 trace ID。管理监听提供 `/healthz`，启用后提供 Prometheus `/metrics`；OTLP push 可独立启用。采集配置与数据限制见 [运维手册](operations.md)。
 
+- **平台日志的敏感字段**通过日志专用结构体输出。HTTP 和 Connect 默认省略完整入参和出参。`YUMMY_GORM_DEBUG=1` 保留带占位符的 SQL 模板与 PostgreSQL 的 SQLSTATE，参数值和错误正文仅供调用方处理。敏感值通过绑定参数传入 SQL。
+
+### 日志字段标签
+
+需要记录部分入参或出参时，先按字段的日志规则选取必要信息并完成脱敏，再放入嵌入 `observability.LogFields` 的日志结构体，通过 `observability.LogObject` 生成 zap 字段。调用方传入已有的 `SecretBox`，JSON 和 OTLP 使用同一份处理结果。
+
+```go
+type diagnosticLog struct {
+    observability.LogFields
+    Status       string `json:"status"`
+    DiagnosticID string `json:"diagnosticId" log:"encrypt"`
+    Token        string `log:"-"`
+}
+
+logger.Info("诊断结果", observability.LogObject(box, "diagnostic.finished", "result", diagnosticLog{
+    Status:       status,
+    DiagnosticID: diagnosticID,
+}))
+```
+
+- 日志结构体中未标记的普通字段默认按 `log:"plain"` 处理，键名优先取 `json` 标签。嵌套日志结构体同样嵌入 `LogFields`，指针、切片和数组递归应用字段规则。
+- 普通字符串统一为有效 UTF-8。超出 `int64` 范围的无符号整数统一以十进制字符串输出。
+- `log:"encrypt"` 对字符串和字节切片使用 `SecretBox.EncryptField`，输出 `ENC(v1.master.<Base64 密文>)`。AAD 由 `log/`、日志事件名、对象键名和字段路径组成。路径各段进行 URL 路径转义，切片使用日志中的下标。缺少密钥、加密失败或类型不适用时省略该字段。
+- `log:"-"`、`json:"-"`、未嵌入 `LogFields` 的嵌套结构体和任意 map 会被省略。登录密码、认证令牌和私钥使用省略规则。
+
 ## 6. 客户端与接口
 
 | 接入 | 契约 |

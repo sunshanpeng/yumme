@@ -9,6 +9,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	_ "github.com/jackc/pgx/v5/stdlib"
 	"github.com/sunshanpeng/yummy/migrations"
 	"gorm.io/driver/postgres"
@@ -37,14 +38,14 @@ func Open(ctx context.Context, databaseURL string) (*gorm.DB, error) {
 		_ = sqlDB.Close()
 		return nil, err
 	}
-	// SQL 参数可能含密码散列或令牌摘要，默认不写入 ORM 日志；
-	// 设置 YUMMY_GORM_DEBUG=1 时输出全部 SQL，用于排障。
+	// SQL 调试仅记录模板和安全的错误信息。绑定参数可能含凭据，不进入日志。
 	logMode := logger.Silent
 	if os.Getenv("YUMMY_GORM_DEBUG") == "1" {
 		logMode = logger.Info
 	}
-	db, err := gorm.Open(postgres.New(postgres.Config{Conn: sqlDB}), &gorm.Config{
-		Logger: logger.Default.LogMode(logMode),
+	dialector := sqlDiagnosticDialector{postgres.Dialector{Config: &postgres.Config{Conn: sqlDB}}}
+	db, err := gorm.Open(dialector, &gorm.Config{
+		Logger: sqlDiagnosticLogger{Interface: logger.Default.LogMode(logMode)},
 	})
 	if err != nil {
 		_ = sqlDB.Close()
@@ -53,6 +54,46 @@ func Open(ctx context.Context, databaseURL string) (*gorm.DB, error) {
 	// 数据库设计规范：每张表必有单列 id 主键与审计列，Create/Update 时自动填充。
 	RegisterModelHooks(db)
 	return db, nil
+}
+
+type sqlDiagnosticDialector struct{ postgres.Dialector }
+
+func (d sqlDiagnosticDialector) Explain(query string, vars ...any) string {
+	if len(vars) == 0 {
+		// 参数过滤后直接保留模板，避免 GORM 把 $1 改写成 $1$。
+		return query
+	}
+	return d.Dialector.Explain(query, vars...)
+}
+
+type sqlDiagnosticLogger struct{ logger.Interface }
+
+func init() {
+	// GORM 的 Scan 使用临时日志记录器，需在它展开 SQL 前应用相同的参数过滤。
+	logger.RecorderParamsFilter = sqlDiagnosticLogger{}.ParamsFilter
+}
+
+func (l sqlDiagnosticLogger) LogMode(level logger.LogLevel) logger.Interface {
+	return sqlDiagnosticLogger{Interface: l.Interface.LogMode(level)}
+}
+
+func (sqlDiagnosticLogger) ParamsFilter(_ context.Context, query string, _ ...any) (string, []any) {
+	return query, nil
+}
+
+func (l sqlDiagnosticLogger) Trace(ctx context.Context, begin time.Time, query func() (string, int64), err error) {
+	// PostgreSQL 的错误正文和详情可能包含参数值，原始错误仅返回调用方。
+	var pgError *pgconn.PgError
+	switch {
+	case err == nil:
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		err = gorm.ErrRecordNotFound
+	case errors.As(err, &pgError):
+		err = errors.New("SQLSTATE " + pgError.Code)
+	default:
+		err = errors.New("数据库操作失败")
+	}
+	l.Interface.Trace(ctx, begin, query, err)
 }
 
 // Close 由装配层调用一次；业务仓库不拥有连接池生命周期。

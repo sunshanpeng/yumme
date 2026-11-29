@@ -1,10 +1,12 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"strings"
 	"sync"
@@ -19,6 +21,7 @@ import (
 	"github.com/sunshanpeng/yummy/internal/infra/store/query"
 	"github.com/sunshanpeng/yummy/migrations"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
 var schemaSequence atomic.Int64
@@ -83,6 +86,34 @@ func openIsolatedStore(t *testing.T) *gorm.DB {
 	}
 	t.Cleanup(func() { _ = Close(db) })
 	return db
+}
+
+func TestSQLDebugLogsOmitParametersAndDatabaseErrorDetails(t *testing.T) {
+	var output bytes.Buffer
+	previousLogger := logger.Default
+	t.Cleanup(func() { logger.Default = previousLogger })
+	logger.Default = logger.New(log.New(&output, "", 0), logger.Config{LogLevel: logger.Info})
+	t.Setenv("YUMMY_GORM_DEBUG", "1")
+	db := openIsolatedStore(t).Debug()
+	const input = "测试用敏感参数"
+
+	var actual string
+	if err := db.Raw("SELECT CAST(? AS text)", input).Scan(&actual).Error; err != nil || actual != input {
+		t.Fatalf("调试日志不得改变查询结果: %v", err)
+	}
+	if log := output.String(); !strings.Contains(log, "CAST($1 AS text)") || strings.Contains(log, input) {
+		t.Error("SQL 调试日志应保留占位符并省略参数值")
+	}
+
+	output.Reset()
+	err := db.Exec("SELECT CAST(CAST(? AS text) AS integer)", input).Error
+	var pgError *pgconn.PgError
+	if !errors.As(err, &pgError) || pgError.Code != "22P02" {
+		t.Fatal("数据库错误应完整返回调用方")
+	}
+	if log := output.String(); !strings.Contains(log, "SQLSTATE 22P02") || strings.Contains(log, input) {
+		t.Error("SQL 错误日志应保留 SQLSTATE 并省略数据库错误正文")
+	}
 }
 
 func TestMigrationsAreVersionedAndRepeatable(t *testing.T) {
