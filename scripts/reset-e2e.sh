@@ -4,12 +4,12 @@
 # 用法：scripts/reset-e2e.sh [管理员用户名] [管理员密码]
 set -eu
 
-container=${YUMMY_E2E_PG_CONTAINER:-yummy-postgres-1}
-database=${YUMMY_E2E_PG_DATABASE:-yummy_e2e}
-dsn_user=${YUMMY_E2E_PG_USER:-demo}
+container=${YUMME_E2E_PG_CONTAINER:-yumme-postgres-1}
+database=${YUMME_E2E_PG_DATABASE:-yumme_e2e}
+dsn_user=${YUMME_E2E_PG_USER:-demo}
 username=${1:-e2eadmin}
 password=${2:-e2e-admin-password}
-binary=${E2E_PLATFORM_BIN:-bin/yummy-server}
+binary=${E2E_PLATFORM_BIN:-bin/yumme-server}
 
 test -x "$binary" || { echo "缺少 ${binary}，请先 make build-server" >&2; exit 1; }
 

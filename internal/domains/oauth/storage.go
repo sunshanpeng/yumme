@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/ory/fosite"
-	"github.com/sunshanpeng/yummy/internal/lib/security"
+	"github.com/sunshanpeng/yumme/internal/lib/security"
 	"gorm.io/gorm"
 )
 

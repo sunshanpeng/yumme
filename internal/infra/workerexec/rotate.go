@@ -86,7 +86,7 @@ type RotateOptions struct {
 }
 
 // RotateCertificate 用状态目录中的当前证书向控制面轮换客户端证书：生成新
-// ECDSA P256 私钥与 CSR（与登记同款：CN yummy-worker、不携带扩展）、携带当前
+// ECDSA P256 私钥与 CSR（与登记同款：CN yumme-worker、不携带扩展）、携带当前
 // 证书 POST {server}/worker/rotate、核对响应证书由返回 CA 签发且公钥与新私钥
 // 匹配后，以临时文件+rename 原子替换 worker-key.pem/worker-cert.pem/worker-ca.pem/
 // worker-identity.json（0600，identity 最后写入作为提交点）。任何一步失败都
@@ -122,7 +122,7 @@ func RotateCertificate(ctx context.Context, options RotateOptions) (NodeState, e
 		return NodeState{}, err
 	}
 	// 与 Register 相同：不携带 SAN/KeyUsage/BasicConstraints 扩展，显式扩展会被控制面拒绝。
-	csrDER, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "yummy-worker"}}, key)
+	csrDER, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "yumme-worker"}}, key)
 	if err != nil {
 		return NodeState{}, err
 	}

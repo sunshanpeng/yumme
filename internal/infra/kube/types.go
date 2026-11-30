@@ -21,15 +21,15 @@ import (
 
 const (
 	Platform           = "linux/amd64"
-	LabelManaged       = "yummy.dev/managed-by"
-	LabelWorkspace     = "yummy.dev/workspace"
-	LabelApplication   = "yummy.dev/application"
-	LabelAttempt       = "yummy.dev/attempt"
-	LabelNodeUID       = "yummy.dev/node-uid"
-	LabelRelease       = "yummy.dev/release"
-	LabelGeneration    = "yummy.dev/generation"
-	LabelOperation     = "yummy.dev/operation"
-	annotationSnapshot = "yummy.dev/snapshot-sha256"
+	LabelManaged       = "yumme.dev/managed-by"
+	LabelWorkspace     = "yumme.dev/workspace"
+	LabelApplication   = "yumme.dev/application"
+	LabelAttempt       = "yumme.dev/attempt"
+	LabelNodeUID       = "yumme.dev/node-uid"
+	LabelRelease       = "yumme.dev/release"
+	LabelGeneration    = "yumme.dev/generation"
+	LabelOperation     = "yumme.dev/operation"
+	annotationSnapshot = "yumme.dev/snapshot-sha256"
 )
 
 var (

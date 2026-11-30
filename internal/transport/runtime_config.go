@@ -5,11 +5,11 @@ import (
 	"net/http"
 
 	"connectrpc.com/connect"
-	platformv1 "github.com/sunshanpeng/yummy/gen/go/platform/v1"
-	"github.com/sunshanpeng/yummy/gen/go/platform/v1/platformv1connect"
-	"github.com/sunshanpeng/yummy/internal/domains/authorization"
-	runtimeconfigdomain "github.com/sunshanpeng/yummy/internal/domains/runtimeconfig"
-	"github.com/sunshanpeng/yummy/internal/lib/runtimeconfig"
+	platformv1 "github.com/sunshanpeng/yumme/gen/go/platform/v1"
+	"github.com/sunshanpeng/yumme/gen/go/platform/v1/platformv1connect"
+	"github.com/sunshanpeng/yumme/internal/domains/authorization"
+	runtimeconfigdomain "github.com/sunshanpeng/yumme/internal/domains/runtimeconfig"
+	"github.com/sunshanpeng/yumme/internal/lib/runtimeconfig"
 	"go.uber.org/zap"
 )
 

@@ -5,9 +5,9 @@
 // 可见性真实变化。凭证只读环境变量；邀请链接只在内存流转，不写文件。
 import { expect, type Page, test } from "@playwright/test";
 
-const adminUsername = process.env.YUMMY_E2E_USERNAME;
-const adminPassword = process.env.YUMMY_E2E_PASSWORD;
-const baseURL = process.env.YUMMY_E2E_BASE_URL ?? "http://127.0.0.1:8080";
+const adminUsername = process.env.YUMME_E2E_USERNAME;
+const adminPassword = process.env.YUMME_E2E_PASSWORD;
+const baseURL = process.env.YUMME_E2E_BASE_URL ?? "http://127.0.0.1:8080";
 const origin = new URL(baseURL).origin;
 const run = Date.now().toString(36);
 const workspaceName = `e2e 权限空间 ${run}`;

@@ -20,16 +20,16 @@ import (
 	"testing"
 
 	"connectrpc.com/connect"
-	platformv1 "github.com/sunshanpeng/yummy/gen/go/platform/v1"
-	"github.com/sunshanpeng/yummy/gen/go/platform/v1/platformv1connect"
-	"github.com/sunshanpeng/yummy/internal/domains/authorization"
-	"github.com/sunshanpeng/yummy/internal/domains/build"
-	"github.com/sunshanpeng/yummy/internal/domains/deployment"
-	"github.com/sunshanpeng/yummy/internal/domains/enrollment"
-	"github.com/sunshanpeng/yummy/internal/infra/sourcearchive"
-	"github.com/sunshanpeng/yummy/internal/infra/store/model"
-	"github.com/sunshanpeng/yummy/internal/infra/testkit"
-	"github.com/sunshanpeng/yummy/internal/lib/security"
+	platformv1 "github.com/sunshanpeng/yumme/gen/go/platform/v1"
+	"github.com/sunshanpeng/yumme/gen/go/platform/v1/platformv1connect"
+	"github.com/sunshanpeng/yumme/internal/domains/authorization"
+	"github.com/sunshanpeng/yumme/internal/domains/build"
+	"github.com/sunshanpeng/yumme/internal/domains/deployment"
+	"github.com/sunshanpeng/yumme/internal/domains/enrollment"
+	"github.com/sunshanpeng/yumme/internal/infra/sourcearchive"
+	"github.com/sunshanpeng/yumme/internal/infra/store/model"
+	"github.com/sunshanpeng/yumme/internal/infra/testkit"
+	"github.com/sunshanpeng/yumme/internal/lib/security"
 )
 
 // 使用正式装配与真实 PG/Redis/文件卷；只有节点资格门禁的单独分支显式置测试事实。

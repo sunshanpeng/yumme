@@ -21,6 +21,6 @@ public class HealthController {
                 "service", "web-springboot",
                 "host", InetAddress.getLoopbackAddress().getHostName(),
                 "time", Instant.now().toString(),
-                "message", "Hello from Yummy PaaS");
+                "message", "Hello from Yumme PaaS");
     }
 }

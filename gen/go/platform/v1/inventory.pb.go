@@ -3714,7 +3714,7 @@ const file_platform_v1_inventory_proto_rawDesc = "" +
 	"\x12GetDomainTLSSecret\x12&.platform.v1.GetDomainTLSSecretRequest\x1a'.platform.v1.GetDomainTLSSecretResponse\x12Y\n" +
 	"\x0eVerifyRegistry\x12\".platform.v1.VerifyRegistryRequest\x1a#.platform.v1.VerifyRegistryResponse\x12h\n" +
 	"\x13GetInstanceSettings\x12'.platform.v1.GetInstanceSettingsRequest\x1a(.platform.v1.GetInstanceSettingsResponse\x12q\n" +
-	"\x16SetWorkspaceSelfCreate\x12*.platform.v1.SetWorkspaceSelfCreateRequest\x1a+.platform.v1.SetWorkspaceSelfCreateResponseB<Z:github.com/sunshanpeng/yummy/gen/go/platform/v1;platformv1b\x06proto3"
+	"\x16SetWorkspaceSelfCreate\x12*.platform.v1.SetWorkspaceSelfCreateRequest\x1a+.platform.v1.SetWorkspaceSelfCreateResponseB<Z:github.com/sunshanpeng/yumme/gen/go/platform/v1;platformv1b\x06proto3"
 
 var (
 	file_platform_v1_inventory_proto_rawDescOnce sync.Once

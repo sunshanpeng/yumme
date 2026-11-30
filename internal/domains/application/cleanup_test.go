@@ -5,9 +5,9 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/sunshanpeng/yummy/internal/domains/application"
-	"github.com/sunshanpeng/yummy/internal/domains/authorization"
-	"github.com/sunshanpeng/yummy/internal/domains/workspace"
+	"github.com/sunshanpeng/yumme/internal/domains/application"
+	"github.com/sunshanpeng/yumme/internal/domains/authorization"
+	"github.com/sunshanpeng/yumme/internal/domains/workspace"
 	"gorm.io/gorm"
 )
 

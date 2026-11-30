@@ -7,10 +7,10 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
-	platformv1 "github.com/sunshanpeng/yummy/gen/go/platform/v1"
-	"github.com/sunshanpeng/yummy/gen/go/platform/v1/platformv1connect"
-	"github.com/sunshanpeng/yummy/internal/domains/authorization"
-	"github.com/sunshanpeng/yummy/internal/domains/deployment"
+	platformv1 "github.com/sunshanpeng/yumme/gen/go/platform/v1"
+	"github.com/sunshanpeng/yumme/gen/go/platform/v1/platformv1connect"
+	"github.com/sunshanpeng/yumme/internal/domains/authorization"
+	"github.com/sunshanpeng/yumme/internal/domains/deployment"
 	"go.uber.org/zap"
 )
 

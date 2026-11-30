@@ -17,9 +17,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/stdlib"
-	"github.com/sunshanpeng/yummy/internal/infra/store/model"
-	"github.com/sunshanpeng/yummy/internal/infra/store/query"
-	"github.com/sunshanpeng/yummy/migrations"
+	"github.com/sunshanpeng/yumme/internal/infra/store/model"
+	"github.com/sunshanpeng/yumme/internal/infra/store/query"
+	"github.com/sunshanpeng/yumme/migrations"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
@@ -50,13 +50,13 @@ func isolatedDatabase(t *testing.T) (string, *sql.DB, *pgx.ConnConfig) {
 	if err := admin.PingContext(ctx); err != nil {
 		t.Fatal(err)
 	}
-	schema := fmt.Sprintf("yummy_store_test_%d_%d", time.Now().UnixNano(), schemaSequence.Add(1))
+	schema := fmt.Sprintf("yumme_store_test_%d_%d", time.Now().UnixNano(), schemaSequence.Add(1))
 	identifier := pgx.Identifier{schema}.Sanitize()
 	if _, err := admin.ExecContext(ctx, "CREATE SCHEMA "+identifier); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if !strings.HasPrefix(schema, "yummy_store_test_") {
+		if !strings.HasPrefix(schema, "yumme_store_test_") {
 			t.Error("拒绝清理不属于本测试的 schema")
 			return
 		}
@@ -93,7 +93,7 @@ func TestSQLDebugLogsOmitParametersAndDatabaseErrorDetails(t *testing.T) {
 	previousLogger := logger.Default
 	t.Cleanup(func() { logger.Default = previousLogger })
 	logger.Default = logger.New(log.New(&output, "", 0), logger.Config{LogLevel: logger.Info})
-	t.Setenv("YUMMY_GORM_DEBUG", "1")
+	t.Setenv("YUMME_GORM_DEBUG", "1")
 	db := openIsolatedStore(t).Debug()
 	const input = "测试用敏感参数"
 

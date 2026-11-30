@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	platformv1 "github.com/sunshanpeng/yummy/gen/go/platform/v1"
-	"github.com/sunshanpeng/yummy/internal/infra/buildrunner"
-	"github.com/sunshanpeng/yummy/internal/infra/kube"
+	platformv1 "github.com/sunshanpeng/yumme/gen/go/platform/v1"
+	"github.com/sunshanpeng/yumme/internal/infra/buildrunner"
+	"github.com/sunshanpeng/yumme/internal/infra/kube"
 )
 
 // 宿主构建的真实执行需要 root、/workspace 与节点级 BuildKit 守护，单元测试只覆盖

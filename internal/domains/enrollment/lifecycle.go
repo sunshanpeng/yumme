@@ -5,8 +5,8 @@ import (
 	"crypto/x509"
 	"errors"
 
-	"github.com/sunshanpeng/yummy/internal/domains/audit"
-	"github.com/sunshanpeng/yummy/internal/domains/authorization"
+	"github.com/sunshanpeng/yumme/internal/domains/audit"
+	"github.com/sunshanpeng/yumme/internal/domains/authorization"
 	"gorm.io/gorm"
 )
 

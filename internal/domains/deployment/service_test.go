@@ -12,14 +12,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sunshanpeng/yummy/internal/domains/authorization"
-	"github.com/sunshanpeng/yummy/internal/domains/build"
-	"github.com/sunshanpeng/yummy/internal/domains/inventory"
-	runtimeconfigdomain "github.com/sunshanpeng/yummy/internal/domains/runtimeconfig"
-	"github.com/sunshanpeng/yummy/internal/infra/store/model"
-	"github.com/sunshanpeng/yummy/internal/infra/testkit"
-	"github.com/sunshanpeng/yummy/internal/lib/runtimeconfig"
-	"github.com/sunshanpeng/yummy/internal/lib/security"
+	"github.com/sunshanpeng/yumme/internal/domains/authorization"
+	"github.com/sunshanpeng/yumme/internal/domains/build"
+	"github.com/sunshanpeng/yumme/internal/domains/inventory"
+	runtimeconfigdomain "github.com/sunshanpeng/yumme/internal/domains/runtimeconfig"
+	"github.com/sunshanpeng/yumme/internal/infra/store/model"
+	"github.com/sunshanpeng/yumme/internal/infra/testkit"
+	"github.com/sunshanpeng/yumme/internal/lib/runtimeconfig"
+	"github.com/sunshanpeng/yumme/internal/lib/security"
 	"gorm.io/gorm"
 )
 

@@ -19,5 +19,5 @@ def root():
         "service": "web-python-fastapi",
         "host": socket.gethostname(),
         "time": datetime.now(timezone.utc).isoformat(),
-        "message": "Hello from Yummy PaaS",
+        "message": "Hello from Yumme PaaS",
     }

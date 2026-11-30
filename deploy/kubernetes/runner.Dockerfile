@@ -15,7 +15,7 @@ COPY internal/lib/observability ./internal/lib/observability
 COPY cmd/build-runner ./cmd/build-runner
 ARG TARGETOS=linux
 ARG TARGETARCH=amd64
-RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -o /out/yummy-runner ./cmd/build-runner
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -o /out/yumme-runner ./cmd/build-runner
 # Railpack 只用于没有 Dockerfile 的源码，按官方发行包摘要校验。
 FROM --platform=$BUILDPLATFORM ${GO_BUILDER} AS railpack
 RUN wget -q -O /tmp/railpack.tar.gz "https://github.com/railwayapp/railpack/releases/download/v0.43.0/railpack-v0.43.0-x86_64-unknown-linux-musl.tar.gz" \
@@ -23,8 +23,8 @@ RUN wget -q -O /tmp/railpack.tar.gz "https://github.com/railwayapp/railpack/rele
  && mkdir /out && tar -xzf /tmp/railpack.tar.gz -C /out && test -x /out/railpack
 FROM ${BUILDKIT_BASE}
 USER root
-COPY --from=build /out/yummy-runner /usr/local/bin/yummy-runner
+COPY --from=build /out/yumme-runner /usr/local/bin/yumme-runner
 COPY --from=railpack /out/railpack /usr/local/bin/railpack
 # 私有CA应由安装流水线放入系统信任库；不要在容器内关闭TLS验证。
 USER 1000:1000
-ENTRYPOINT ["/usr/local/bin/yummy-runner"]
+ENTRYPOINT ["/usr/local/bin/yumme-runner"]

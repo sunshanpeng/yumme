@@ -5,7 +5,7 @@ package source
 import (
 	"time"
 
-	"github.com/sunshanpeng/yummy/internal/infra/sourcearchive"
+	"github.com/sunshanpeng/yumme/internal/infra/sourcearchive"
 )
 
 const (

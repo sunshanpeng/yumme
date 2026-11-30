@@ -20,14 +20,14 @@ import (
 	"github.com/gorilla/securecookie"
 	gorillasessions "github.com/gorilla/sessions"
 	goredis "github.com/redis/go-redis/v9"
-	"github.com/sunshanpeng/yummy/internal/domains/authorization"
-	"github.com/sunshanpeng/yummy/internal/domains/identity"
-	"github.com/sunshanpeng/yummy/internal/lib/security"
+	"github.com/sunshanpeng/yumme/internal/domains/authorization"
+	"github.com/sunshanpeng/yumme/internal/domains/identity"
+	"github.com/sunshanpeng/yumme/internal/lib/security"
 	"gorm.io/gorm"
 )
 
-const cookieName = "yummy_session"
-const sessionKeyPrefix = "yummy:session:"
+const cookieName = "yumme_session"
+const sessionKeyPrefix = "yumme:session:"
 const idleTimeout = 12 * time.Hour
 const absoluteTimeout = 7 * 24 * time.Hour
 
@@ -142,7 +142,7 @@ func (m *Manager) Middleware(next http.Handler) http.Handler {
 	// 没有 TLS，gorilla/csrf 的 sameOrigin 会因 scheme 不一致误判为跨站（实机发现
 	// ⑪）。Middleware 自身已严格校验 Origin 必须等于 PUBLIC_BASE_URL，这里把控制台
 	// 主机加入 gorilla 可信来源即只放行"自己的控制台"这一个来源，跨站仍被拒。
-	protected := csrf.Protect(m.csrfKey, csrf.Secure(m.secure), csrf.HttpOnly(true), csrf.Path("/"), csrf.CookieName("yummy_csrf"),
+	protected := csrf.Protect(m.csrfKey, csrf.Secure(m.secure), csrf.HttpOnly(true), csrf.Path("/"), csrf.CookieName("yumme_csrf"),
 		csrf.TrustedOrigins([]string{m.baseURL.Host}),
 		csrf.ErrorHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
@@ -392,7 +392,7 @@ func (m *Manager) allowLogin(ctx context.Context, remotePrefix string, accountKe
 	}
 	// 不相信客户端提供的 X-Forwarded-For；代理部署需明确可信代理配置后再扩展。
 	for _, key := range append([]string{remotePrefix + host}, accountKeys...) {
-		count, err := m.redis.Eval(ctx, `local n=redis.call('INCR',KEYS[1]);if n==1 then redis.call('EXPIRE',KEYS[1],900) end;return n`, []string{"yummy:login:" + security.Digest(key)}).Int()
+		count, err := m.redis.Eval(ctx, `local n=redis.call('INCR',KEYS[1]);if n==1 then redis.call('EXPIRE',KEYS[1],900) end;return n`, []string{"yumme:login:" + security.Digest(key)}).Int()
 		if err != nil {
 			return ErrUnavailable
 		}

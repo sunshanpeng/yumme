@@ -28,10 +28,10 @@ func ActorFromContext(ctx context.Context) string {
 //   - Update：上下文有操作者时刷新 updated_by。
 //     主键由数据库生成，created_at / updated_at 由 GORM 维护。
 func RegisterModelHooks(db *gorm.DB) {
-	db.Callback().Create().Before("gorm:before_create").Register("yummy:fill_model", fillOnCreate)
-	db.Callback().Update().Before("gorm:before_update").Register("yummy:fill_updated_by", fillOnUpdate)
-	db.Callback().Create().Before("yummy:fill_model").Register("yummy:guard_encrypted_fields", guardEncryptedFieldWrite)
-	db.Callback().Update().Before("yummy:fill_updated_by").Register("yummy:guard_encrypted_fields", guardEncryptedFieldWrite)
+	db.Callback().Create().Before("gorm:before_create").Register("yumme:fill_model", fillOnCreate)
+	db.Callback().Update().Before("gorm:before_update").Register("yumme:fill_updated_by", fillOnUpdate)
+	db.Callback().Create().Before("yumme:fill_model").Register("yumme:guard_encrypted_fields", guardEncryptedFieldWrite)
+	db.Callback().Update().Before("yumme:fill_updated_by").Register("yumme:guard_encrypted_fields", guardEncryptedFieldWrite)
 }
 
 func fillOnCreate(tx *gorm.DB) {

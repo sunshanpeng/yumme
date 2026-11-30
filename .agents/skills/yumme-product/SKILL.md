@@ -1,9 +1,9 @@
 ---
-name: yummy-product
-description: 在 Yummy 中修改或评审产品范围、工作空间与应用模型、角色授权、管理入口、应用创建与配置、交付方式或 CLI 与 MCP 能力边界时使用。
+name: yumme-product
+description: 在 Yumme 中修改或评审产品范围、工作空间与应用模型、角色授权、管理入口、应用创建与配置、交付方式或 CLI 与 MCP 能力边界时使用。
 ---
 
-# Yummy 产品与权限约定
+# Yumme 产品与权限约定
 
 ## 第一期交付范围
 

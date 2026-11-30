@@ -411,7 +411,7 @@ func (a *Adapter) BootstrapBuildNamespace(ctx context.Context, spaceSlug, worksp
 	labels := map[string]string{
 		LabelManaged:     "worker",
 		LabelWorkspace:   workspaceID,
-		"yummy.dev/role": "build",
+		"yumme.dev/role": "build",
 	}
 	return a.ensureNamespace(ctx, name, labels)
 }
@@ -423,14 +423,14 @@ func (a *Adapter) BootstrapRuntimeNamespace(ctx context.Context, spaceSlug, work
 	labels := map[string]string{
 		LabelManaged:     "worker",
 		LabelWorkspace:   workspaceID,
-		"yummy.dev/env":  EnvProd,
-		"yummy.dev/role": "runtime",
+		"yumme.dev/env":  EnvProd,
+		"yumme.dev/role": "runtime",
 	}
 	if err := a.ensureNamespace(ctx, name, labels); err != nil {
 		return err
 	}
 	policy := &networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{
-		Name:      "yummy-workspace-isolation",
+		Name:      "yumme-workspace-isolation",
 		Namespace: name,
 		Labels:    map[string]string{LabelManaged: "worker", LabelWorkspace: workspaceID},
 	}}

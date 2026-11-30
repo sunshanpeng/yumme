@@ -7,8 +7,8 @@ import (
 	"errors"
 	"fmt"
 
-	platformv1 "github.com/sunshanpeng/yummy/gen/go/platform/v1"
-	"github.com/sunshanpeng/yummy/internal/domains/enrollment"
+	platformv1 "github.com/sunshanpeng/yumme/gen/go/platform/v1"
+	"github.com/sunshanpeng/yumme/internal/domains/enrollment"
 	"gorm.io/gorm"
 )
 

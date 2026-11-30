@@ -1,9 +1,9 @@
 ---
-name: yummy-observability
-description: 在 Yummy 中新增、修改或评审平台日志、指标、trace、审计链路标识、OpenTelemetry 接线或管理监听观测端点时使用。
+name: yumme-observability
+description: 在 Yumme 中新增、修改或评审平台日志、指标、trace、审计链路标识、OpenTelemetry 接线或管理监听观测端点时使用。
 ---
 
-# Yummy 可观测性约定
+# Yumme 可观测性约定
 
 ## 可观测性
 

@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sunshanpeng/yummy/internal/domains/authorization"
-	"github.com/sunshanpeng/yummy/internal/infra/registryclient"
+	"github.com/sunshanpeng/yumme/internal/domains/authorization"
+	"github.com/sunshanpeng/yumme/internal/infra/registryclient"
 )
 
 func TestRegistryProbeUsesTLSAndNeverSetsQualification(t *testing.T) {
@@ -115,7 +115,7 @@ func TestVerifyRegistryMarksVerifiedOnlyAfterRealProbe(t *testing.T) {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		if r.URL.Path == "/v2/yummy/runner/manifests/v1" {
+		if r.URL.Path == "/v2/yumme/runner/manifests/v1" {
 			w.Header().Set("Docker-Content-Digest", "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
 			w.WriteHeader(http.StatusOK)
 			return
@@ -166,7 +166,7 @@ func TestVerifyRegistryMarksVerifiedOnlyAfterRealProbe(t *testing.T) {
 	}
 
 	// 失败关闭：带读取引用但 manifest 不存在 → ok=false，且不得改动既有 verified 标记。
-	fullRef := strings.TrimPrefix(server.URL, "https://") + "/yummy/runner:missing"
+	fullRef := strings.TrimPrefix(server.URL, "https://") + "/yumme/runner:missing"
 	_, _, okRef, err := env.service.verifyRegistry(ctx, env.root, registry.ID, 1, fullRef, config)
 	if err != nil {
 		t.Fatal(err)

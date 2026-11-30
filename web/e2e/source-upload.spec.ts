@@ -8,8 +8,8 @@ import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { expect, type Page, test } from "@playwright/test";
 
-const username = process.env.YUMMY_E2E_USERNAME;
-const password = process.env.YUMMY_E2E_PASSWORD;
+const username = process.env.YUMME_E2E_USERNAME;
+const password = process.env.YUMME_E2E_PASSWORD;
 const run = Date.now().toString(36);
 const workspaceName = `e2e 源码空间 ${run}`;
 const slug = `e2e-src-${run}`;

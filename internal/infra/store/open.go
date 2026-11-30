@@ -11,7 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	_ "github.com/jackc/pgx/v5/stdlib"
-	"github.com/sunshanpeng/yummy/migrations"
+	"github.com/sunshanpeng/yumme/migrations"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -40,7 +40,7 @@ func Open(ctx context.Context, databaseURL string) (*gorm.DB, error) {
 	}
 	// SQL 调试仅记录模板和安全的错误信息。绑定参数可能含凭据，不进入日志。
 	logMode := logger.Silent
-	if os.Getenv("YUMMY_GORM_DEBUG") == "1" {
+	if os.Getenv("YUMME_GORM_DEBUG") == "1" {
 		logMode = logger.Info
 	}
 	dialector := sqlDiagnosticDialector{postgres.Dialector{Config: &postgres.Config{Conn: sqlDB}}}

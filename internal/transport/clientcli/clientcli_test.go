@@ -20,8 +20,8 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
-	platformv1 "github.com/sunshanpeng/yummy/gen/go/platform/v1"
-	"github.com/sunshanpeng/yummy/gen/go/platform/v1/platformv1connect"
+	platformv1 "github.com/sunshanpeng/yumme/gen/go/platform/v1"
+	"github.com/sunshanpeng/yumme/gen/go/platform/v1/platformv1connect"
 )
 
 type testWorkspace struct {
@@ -49,7 +49,7 @@ func runCLI(ctx context.Context, dir, server string, args ...string) (string, st
 func configDir(t *testing.T) string { t.Helper(); return filepath.Join(t.TempDir(), "config") }
 
 func TestWorkspaceConnectAndTokenIsolation(t *testing.T) {
-	t.Setenv("YUMMY_TOKEN", "sample-secret")
+	t.Setenv("YUMME_TOKEN", "sample-secret")
 	path, h := platformv1connect.NewWorkspaceServiceHandler(testWorkspace{})
 	mux := http.NewServeMux()
 	mux.Handle("/api"+path, http.StripPrefix("/api", h))
@@ -152,7 +152,7 @@ func TestOAuthPKCECallbackAndRotation(t *testing.T) {
 	mux.HandleFunc("/oauth/token", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = r.ParseForm()
-		if r.Form.Get("resource") != base+"/api" || r.Form.Get("client_id") != "yummy-cli" {
+		if r.Form.Get("resource") != base+"/api" || r.Form.Get("client_id") != "yumme-cli" {
 			http.Error(w, "bad resource", 400)
 			return
 		}

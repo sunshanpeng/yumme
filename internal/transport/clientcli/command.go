@@ -15,7 +15,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
-	"github.com/sunshanpeng/yummy/gen/go/platform/v1/platformv1connect"
+	"github.com/sunshanpeng/yumme/gen/go/platform/v1/platformv1connect"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 )
@@ -137,7 +137,7 @@ func (a *clientApp) config() (string, profile, error) {
 	if v := a.v.GetString("application"); v != "" {
 		p.Application = v
 	}
-	if token := os.Getenv("YUMMY_TOKEN"); token != "" {
+	if token := os.Getenv("YUMME_TOKEN"); token != "" {
 		if strings.ContainsAny(token, " \t\r\n") {
 			return "", profile{}, configError(errors.New("环境令牌格式无效"))
 		}
@@ -153,7 +153,7 @@ func (a *clientApp) client() (*apiClient, profile, error) {
 	if p.Server == "" {
 		return nil, p, configError(errors.New("请使用 --server 或设置 profile 实例地址"))
 	}
-	if os.Getenv("YUMMY_TOKEN") == "" && !p.TokenExpiry.IsZero() && time.Now().Add(30*time.Second).After(p.TokenExpiry) {
+	if os.Getenv("YUMME_TOKEN") == "" && !p.TokenExpiry.IsZero() && time.Now().Add(30*time.Second).After(p.TokenExpiry) {
 		refreshed, refreshErr := a.refreshToken(a.ctx, name, p.Server)
 		if refreshErr != nil {
 			return nil, p, refreshErr
@@ -161,7 +161,7 @@ func (a *clientApp) client() (*apiClient, profile, error) {
 		p.Token = refreshed.Token
 	}
 	if p.Token == "" {
-		return nil, p, fail("UNAUTHENTICATED", 3, false, "请使用 auth login、auth token --token-stdin 或 YUMMY_TOKEN")
+		return nil, p, fail("UNAUTHENTICATED", 3, false, "请使用 auth login、auth token --token-stdin 或 YUMME_TOKEN")
 	}
 	httpClient := newHTTPClient()
 	base := p.Server + "/api"
@@ -211,12 +211,12 @@ func requireTarget(p profile) (string, string, error) {
 // Command 创建用户侧 CLI 的根命令。
 func Command() *cobra.Command {
 	v := viper.New()
-	v.SetEnvPrefix("YUMMY")
+	v.SetEnvPrefix("YUMME")
 	v.SetEnvKeyReplacer(strings.NewReplacer("-", "_"))
 	v.AutomaticEnv()
 	defaultDir, _ := defaultConfigDir()
 	a := &clientApp{v: v}
-	root := &cobra.Command{Use: "yummy", Short: "通过正式 API 操作 Yummy", SilenceUsage: true, SilenceErrors: true}
+	root := &cobra.Command{Use: "yumme", Short: "通过正式 API 操作 Yumme", SilenceUsage: true, SilenceErrors: true}
 	root.PersistentFlags().String("profile", "default", "本地配置名称")
 	root.PersistentFlags().String("config-dir", defaultDir, "安全配置目录")
 	root.PersistentFlags().String("server", "", "实例根 URL")

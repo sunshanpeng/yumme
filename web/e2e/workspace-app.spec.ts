@@ -3,8 +3,8 @@
 // 全部断言基于真实控制面的持久化结果（刷新后复核），凭证只读环境变量，不写死。
 import { expect, type Page, test } from "@playwright/test";
 
-const username = process.env.YUMMY_E2E_USERNAME;
-const password = process.env.YUMMY_E2E_PASSWORD;
+const username = process.env.YUMME_E2E_USERNAME;
+const password = process.env.YUMME_E2E_PASSWORD;
 const run = Date.now().toString(36);
 const workspaceName = `e2e 空间 ${run}`;
 const slug = `e2e-ws-${run}`;

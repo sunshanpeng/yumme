@@ -2313,7 +2313,7 @@ const file_platform_v1_deployment_proto_rawDesc = "" +
 	"\x12RollbackDeployment\x12&.platform.v1.RollbackDeploymentRequest\x1a'.platform.v1.RollbackDeploymentResponse\x12V\n" +
 	"\rChangeRuntime\x12!.platform.v1.ChangeRuntimeRequest\x1a\".platform.v1.ChangeRuntimeResponse\x12Y\n" +
 	"\x0eGetRuntimeLogs\x12\".platform.v1.GetRuntimeLogsRequest\x1a#.platform.v1.GetRuntimeLogsResponse\x12b\n" +
-	"\x11GetRuntimeMetrics\x12%.platform.v1.GetRuntimeMetricsRequest\x1a&.platform.v1.GetRuntimeMetricsResponseB<Z:github.com/sunshanpeng/yummy/gen/go/platform/v1;platformv1b\x06proto3"
+	"\x11GetRuntimeMetrics\x12%.platform.v1.GetRuntimeMetricsRequest\x1a&.platform.v1.GetRuntimeMetricsResponseB<Z:github.com/sunshanpeng/yumme/gen/go/platform/v1;platformv1b\x06proto3"
 
 var (
 	file_platform_v1_deployment_proto_rawDescOnce sync.Once

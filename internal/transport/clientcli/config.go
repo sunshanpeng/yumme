@@ -50,7 +50,7 @@ func defaultConfigDir() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, "yummy"), nil
+	return filepath.Join(dir, "yumme"), nil
 }
 
 func validProfile(name string) bool { return profilePattern.MatchString(name) }

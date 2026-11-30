@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 
-	platformv1 "github.com/sunshanpeng/yummy/gen/go/platform/v1"
-	"github.com/sunshanpeng/yummy/internal/infra/kube"
+	platformv1 "github.com/sunshanpeng/yumme/gen/go/platform/v1"
+	"github.com/sunshanpeng/yumme/internal/infra/kube"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
 

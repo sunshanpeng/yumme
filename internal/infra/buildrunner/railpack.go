@@ -39,7 +39,7 @@ const (
 	railpackMaxAttempts   = 3
 	maxRailpackPlanBytes  = 4 << 20
 	// railpackSecretPlaceholder 只让计划记录密钥名称；真实值在构建阶段经 BuildKit secret 提供。
-	railpackSecretPlaceholder = "yummy-secret-placeholder"
+	railpackSecretPlaceholder = "yumme-secret-placeholder"
 	maxRailpackArgValue       = 8192
 )
 
@@ -445,7 +445,7 @@ func RailpackSecretsHash(applicationID string, mounts []RailpackMount) string {
 	sorted := slices.Clone(mounts)
 	slices.SortFunc(sorted, func(a, b RailpackMount) int { return strings.Compare(a.ID, b.ID) })
 	digest := sha256.New()
-	digest.Write([]byte("yummy-railpack-secrets-v2\x00" + applicationID + "\x00"))
+	digest.Write([]byte("yumme-railpack-secrets-v2\x00" + applicationID + "\x00"))
 	for _, mount := range sorted {
 		fmt.Fprintf(digest, "%d:%s%d:", len(mount.ID), mount.ID, len(mount.Value))
 		digest.Write(mount.Value)

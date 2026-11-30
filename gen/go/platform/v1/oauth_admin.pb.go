@@ -572,7 +572,7 @@ const file_platform_v1_oauth_admin_proto_rawDesc = "" +
 	"\x13RegisterOAuthClient\x12'.platform.v1.RegisterOAuthClientRequest\x1a(.platform.v1.RegisterOAuthClientResponse\x12_\n" +
 	"\x10ListOAuthClients\x12$.platform.v1.ListOAuthClientsRequest\x1a%.platform.v1.ListOAuthClientsResponse\x12k\n" +
 	"\x14SetOAuthClientActive\x12(.platform.v1.SetOAuthClientActiveRequest\x1a).platform.v1.SetOAuthClientActiveResponse\x12k\n" +
-	"\x14BindExternalIdentity\x12(.platform.v1.BindExternalIdentityRequest\x1a).platform.v1.BindExternalIdentityResponseB<Z:github.com/sunshanpeng/yummy/gen/go/platform/v1;platformv1b\x06proto3"
+	"\x14BindExternalIdentity\x12(.platform.v1.BindExternalIdentityRequest\x1a).platform.v1.BindExternalIdentityResponseB<Z:github.com/sunshanpeng/yumme/gen/go/platform/v1;platformv1b\x06proto3"
 
 var (
 	file_platform_v1_oauth_admin_proto_rawDescOnce sync.Once

@@ -6,8 +6,8 @@ import (
 	"errors"
 	"time"
 
-	"github.com/sunshanpeng/yummy/internal/domains/authorization"
-	"github.com/sunshanpeng/yummy/internal/domains/inventory"
+	"github.com/sunshanpeng/yumme/internal/domains/authorization"
+	"github.com/sunshanpeng/yumme/internal/domains/inventory"
 )
 
 const (

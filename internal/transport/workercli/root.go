@@ -14,19 +14,19 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	platformv1 "github.com/sunshanpeng/yummy/gen/go/platform/v1"
-	"github.com/sunshanpeng/yummy/internal/infra/kube"
-	"github.com/sunshanpeng/yummy/internal/infra/workerexec"
-	"github.com/sunshanpeng/yummy/internal/lib/observability"
-	"github.com/sunshanpeng/yummy/internal/lib/startupconfig"
-	"github.com/sunshanpeng/yummy/internal/transport/workerclient"
+	platformv1 "github.com/sunshanpeng/yumme/gen/go/platform/v1"
+	"github.com/sunshanpeng/yumme/internal/infra/kube"
+	"github.com/sunshanpeng/yumme/internal/infra/workerexec"
+	"github.com/sunshanpeng/yumme/internal/lib/observability"
+	"github.com/sunshanpeng/yumme/internal/lib/startupconfig"
+	"github.com/sunshanpeng/yumme/internal/transport/workerclient"
 	"go.uber.org/zap"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 )
 
 // workerVersion 是 worker 连接时上报的版本串。
-const workerVersion = "yummy-worker/1"
+const workerVersion = "yumme-worker/1"
 
 func Execute(ctx context.Context, args []string) error {
 	settings, err := startupconfig.Load(args)
@@ -56,7 +56,7 @@ func (h *generationClientHolder) CheckGeneration(ctx context.Context, request *p
 }
 
 func newRoot(settings map[string]any) *cobra.Command {
-	worker, config := startupconfig.NewCommand("yummy-worker", "注册并运行本节点 worker 进程", settings)
+	worker, config := startupconfig.NewCommand("yumme-worker", "注册并运行本节点 worker 进程", settings)
 	var registerServer, registerToken, registerStateDir, registerCAFile string
 	register := &cobra.Command{Use: "register", Short: "用一次性注册码向控制面登记worker身份", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		var serverCA []byte
@@ -92,7 +92,7 @@ func newRoot(settings map[string]any) *cobra.Command {
 		railpackFrontendImage, railpackPath                              string
 	)
 	run := &cobra.Command{Use: "run", Short: "以已登记身份运行worker执行内核", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
-		obs, err := observability.Start(cmd.Context(), observability.Options{ServiceName: "yummy-worker", OTLPEndpoint: config.GetString("otel-endpoint"), LogLevel: config.GetString("log-level")})
+		obs, err := observability.Start(cmd.Context(), observability.Options{ServiceName: "yumme-worker", OTLPEndpoint: config.GetString("otel-endpoint"), LogLevel: config.GetString("log-level")})
 		if err != nil {
 			return err
 		}
@@ -174,7 +174,7 @@ func newRoot(settings map[string]any) *cobra.Command {
 		defer journal.Close()
 		rootCAs := x509.NewCertPool()
 		if !rootCAs.AppendCertsFromPEM(caPEM) {
-			return errors.New("worker状态目录CA无效，请重新执行 yummy-worker register")
+			return errors.New("worker状态目录CA无效，请重新执行 yumme-worker register")
 		}
 		workerClient, err := workerclient.NewWorkerClient(workerclient.WorkerConfig{
 			URL: runServer, NodeID: identity.NodeID, WorkerID: identity.WorkerID, Version: workerVersion,

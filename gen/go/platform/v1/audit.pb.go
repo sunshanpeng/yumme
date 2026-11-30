@@ -279,7 +279,7 @@ const file_platform_v1_audit_proto_rawDesc = "" +
 	"\vnext_cursor\x18\x02 \x01(\tR\n" +
 	"nextCursor2l\n" +
 	"\fAuditService\x12\\\n" +
-	"\x0fListAuditEvents\x12#.platform.v1.ListAuditEventsRequest\x1a$.platform.v1.ListAuditEventsResponseB<Z:github.com/sunshanpeng/yummy/gen/go/platform/v1;platformv1b\x06proto3"
+	"\x0fListAuditEvents\x12#.platform.v1.ListAuditEventsRequest\x1a$.platform.v1.ListAuditEventsResponseB<Z:github.com/sunshanpeng/yumme/gen/go/platform/v1;platformv1b\x06proto3"
 
 var (
 	file_platform_v1_audit_proto_rawDescOnce sync.Once

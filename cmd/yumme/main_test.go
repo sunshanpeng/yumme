@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/sunshanpeng/yummy/internal/transport/clientcli"
+	"github.com/sunshanpeng/yumme/internal/transport/clientcli"
 )
 
 // 子进程直接运行 CLI 入口，验证调用方实际收到的退出码和输出。
@@ -28,7 +28,7 @@ func TestUnauthenticatedExitCode(t *testing.T) {
 	}
 	cmd := exec.Command(executable, "workspace", "list", "--profile", "default",
 		"--config-dir", filepath.Join(t.TempDir(), "config"), "--server", "https://example.invalid")
-	cmd.Env = append(os.Environ(), "YUMMY_TOKEN=")
+	cmd.Env = append(os.Environ(), "YUMME_TOKEN=")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	stdout, err := cmd.Output()

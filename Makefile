@@ -33,15 +33,15 @@ build: build-server build-cli build-worker
 
 build-server: web-build
 	mkdir -p bin
-	go build -trimpath -ldflags="-s -w" -o bin/yummy-server ./cmd/yummy-server
+	go build -trimpath -ldflags="-s -w" -o bin/yumme-server ./cmd/yumme-server
 
 build-cli:
 	mkdir -p bin
-	go build -trimpath -ldflags="-s -w" -o bin/yummy ./cmd/yummy
+	go build -trimpath -ldflags="-s -w" -o bin/yumme ./cmd/yumme
 
 build-worker:
 	mkdir -p bin
-	go build -trimpath -ldflags="-s -w" -o bin/yummy-worker ./cmd/yummy-worker
+	go build -trimpath -ldflags="-s -w" -o bin/yumme-worker ./cmd/yumme-worker
 
 check-binary-deps:
 	bash scripts/check-binary-deps.sh
@@ -56,6 +56,6 @@ integration-test:
 	TEST_REDIS_ADDR="localhost:6379" \
 	go test ./internal/... -count=1
 
-# 产品冒烟：对 bin/yummy-server 做迁移/管理员/登录/建空间/OAuth 元数据最小真实链路验证。
+# 产品冒烟：对 bin/yumme-server 做迁移/管理员/登录/建空间/OAuth 元数据最小真实链路验证。
 smoke: build-server
 	./scripts/smoke-product.sh

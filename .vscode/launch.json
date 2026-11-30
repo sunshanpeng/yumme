@@ -6,7 +6,7 @@
       "type": "go",
       "request": "launch",
       "mode": "auto",
-      "program": "${workspaceFolder}/cmd/yummy",
+      "program": "${workspaceFolder}/cmd/yumme",
       "args": ["version"],
       "cwd": "${workspaceFolder}"
     },
@@ -15,7 +15,7 @@
       "type": "go",
       "request": "launch",
       "mode": "auto",
-      "program": "${workspaceFolder}/cmd/yummy-server",
+      "program": "${workspaceFolder}/cmd/yumme-server",
       "args": ["serve", "--allow-local-http"],
       "cwd": "${workspaceFolder}",
       "preLaunchTask": "dev:infra",
@@ -31,7 +31,7 @@
       "type": "go",
       "request": "launch",
       "mode": "auto",
-      "program": "${workspaceFolder}/cmd/yummy-worker",
+      "program": "${workspaceFolder}/cmd/yumme-worker",
       "args": [
         "run",
         "--state-dir", "${env:STATE_DIR}",

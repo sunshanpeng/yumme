@@ -3,7 +3,7 @@ package build
 import (
 	"context"
 
-	"github.com/sunshanpeng/yummy/internal/domains/authorization"
+	"github.com/sunshanpeng/yumme/internal/domains/authorization"
 	"gorm.io/gorm"
 )
 

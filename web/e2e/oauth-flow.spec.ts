@@ -7,7 +7,7 @@
 //
 // 已知真实缺陷（不改 Go / web/src，详见测试报告）：oauth.tsx 用 FormData(multipart) 提交同意，
 // 运维注意：控制面登录频控 20 次/15 分钟/账号；整套 e2e 每轮约消耗 14-18 次登录，
-// 单次全量可跑，连续多轮需先清理频控键（yummy:login:*）或等待窗口重置。
+// 单次全量可跑，连续多轮需先清理频控键（yumme:login:*）或等待窗口重置。
 // 而 consent.go 仅调用 r.ParseForm()（只解析 application/x-www-form-urlencoded），浏览器
 // 点击“允许授权”必然 403「授权请求无效或已过期」。因此用例在真实 consent UI 上完成全部核对
 // 与勾选后，按 UI 完全相同的字段与双 CSRF 语义（request CSRF + gorilla CSRF 头）改用
@@ -15,9 +15,9 @@
 import { createHash, randomBytes } from "node:crypto";
 import { expect, test as base, type Page, type Response } from "@playwright/test";
 
-const username = process.env.YUMMY_E2E_USERNAME;
-const password = process.env.YUMMY_E2E_PASSWORD;
-const baseURL = process.env.YUMMY_E2E_BASE_URL ?? "http://127.0.0.1:8080";
+const username = process.env.YUMME_E2E_USERNAME;
+const password = process.env.YUMME_E2E_PASSWORD;
+const baseURL = process.env.YUMME_E2E_BASE_URL ?? "http://127.0.0.1:8080";
 const origin = new URL(baseURL).origin;
 const apiResource = `${origin}/api`;
 // 已注册但不可达的回调地址：由路由拦截捕获 code/state，不发起真实连接。
@@ -206,7 +206,7 @@ async function approveConsent(page: Page, options: { offline: boolean }, viewRes
   if (options.offline) form.offline_access = "true";
   form.application_id = chosen.id;
   const consent = await page.request.post("/oauth/consent", {
-    headers: { "X-Yummy-Response-Mode": "manual", "X-CSRF-Token": view.formCsrfToken, Origin: origin },
+    headers: { "X-Yumme-Response-Mode": "manual", "X-CSRF-Token": view.formCsrfToken, Origin: origin },
     form,
   });
   expect(consent.status(), await consent.text()).toBe(200);

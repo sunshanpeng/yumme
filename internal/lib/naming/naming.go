@@ -25,13 +25,13 @@ var ReservedWorkspaceNames = map[string]bool{
 	"kube-node-lease": true,
 	"kube":            true,
 	"k3s":             true,
-	"yummy":           true,
+	"yumme":           true,
 	"build":           true,
 	"prod":            true,
 	"traefik":         true,
-	"yummy-system":    true,
-	"yummy-build":     true,
-	"yummy-runtime":   true,
+	"yumme-system":    true,
+	"yumme-build":     true,
+	"yumme-runtime":   true,
 }
 
 // ValidWorkspaceSlug 报告空间名是否符合规范且不在保留名单中。

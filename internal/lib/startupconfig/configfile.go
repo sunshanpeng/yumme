@@ -15,11 +15,11 @@ import (
 )
 
 // configSearchPaths 是未显式指定 --config 时的默认查找位置（依次命中即止）。
-// 工作目录文件便于开发，/etc/yummy 面向 systemd 常驻实例。
-var configSearchPaths = []string{"config.yaml", "config.yml", "/etc/yummy/config.yaml"}
+// 工作目录文件便于开发，/etc/yumme 面向 systemd 常驻实例。
+var configSearchPaths = []string{"config.yaml", "config.yml", "/etc/yumme/config.yaml"}
 
 // resolveConfigPath 决定本次命令使用的配置文件路径：显式 --config 优先，
-// 其次环境变量 YUMMY_CONFIG，都没有则按默认查找路径静默探测。
+// 其次环境变量 YUMME_CONFIG，都没有则按默认查找路径静默探测。
 // explicit 表示路径来自用户显式指定（缺失时必须报错，而不是静默跳过）。
 // 返回值为空表示本次不加载配置文件。
 func resolveConfigPath(args []string) (path string, explicit bool) {
@@ -36,7 +36,7 @@ func resolveConfigPath(args []string) (path string, explicit bool) {
 			return strings.TrimPrefix(arg, "-c="), true
 		}
 	}
-	if fromEnv := os.Getenv("YUMMY_CONFIG"); fromEnv != "" {
+	if fromEnv := os.Getenv("YUMME_CONFIG"); fromEnv != "" {
 		return fromEnv, true
 	}
 	for _, candidate := range configSearchPaths {
@@ -96,7 +96,7 @@ func applyConfigSettings(v *viper.Viper, settings map[string]any, flags *pflag.F
 }
 
 // Load 是 Execute 的入口辅助：解析配置文件路径并加载为扁平键值。
-// 显式指定（--config / YUMMY_CONFIG）的路径缺失直接报错；默认查找路径全部
+// 显式指定（--config / YUMME_CONFIG）的路径缺失直接报错；默认查找路径全部
 // 未命中时静默返回空（纯环境变量/flag 的部署形态保持原样）。
 func Load(args []string) (map[string]any, error) {
 	path, explicit := resolveConfigPath(args)
@@ -120,7 +120,7 @@ func NewCommand(name, summary string, settings map[string]any) (*cobra.Command, 
 	root := &cobra.Command{Use: name, Short: summary, SilenceUsage: true, SilenceErrors: true}
 	root.SetOut(os.Stdout)
 	root.SetErr(os.Stderr)
-	root.PersistentFlags().StringP("config", "c", "", "启动配置文件路径（yaml/toml/json），未指定时依次查找 ./config.yaml、/etc/yummy/config.yaml")
+	root.PersistentFlags().StringP("config", "c", "", "启动配置文件路径（yaml/toml/json），未指定时依次查找 ./config.yaml、/etc/yumme/config.yaml")
 	if len(settings) > 0 {
 		root.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
 			applyConfigSettings(config, settings, cmd.Flags())

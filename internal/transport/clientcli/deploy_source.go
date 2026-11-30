@@ -6,8 +6,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	platformv1 "github.com/sunshanpeng/yummy/gen/go/platform/v1"
-	"github.com/sunshanpeng/yummy/internal/infra/sourcearchive"
+	platformv1 "github.com/sunshanpeng/yumme/gen/go/platform/v1"
+	"github.com/sunshanpeng/yumme/internal/infra/sourcearchive"
 )
 
 type deploySourceOptions struct {
@@ -136,7 +136,7 @@ func (a *clientApp) deploySource(cmd *cobra.Command, root string, options deploy
 	if options.noWait {
 		return output(cmd, created.Msg)
 	}
-	_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "构建已受理。可用 yummy build get %s --workspace %s --application %s 查看进度。\n", currentBuild.GetId(), ws, app)
+	_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "构建已受理。可用 yumme build get %s --workspace %s --application %s 查看进度。\n", currentBuild.GetId(), ws, app)
 	currentBuild, err = a.waitSourceBuild(cmd, c.base, ws, app, currentBuild)
 	if err != nil {
 		return err
@@ -220,7 +220,7 @@ func (a *clientApp) releaseSource(cmd *cobra.Command, base, ws, app string, buil
 	if id == "" {
 		return fail("INVALID_RESPONSE", 1, false, "未返回发布操作 ID")
 	}
-	_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "发布已受理。可用 yummy deploy get %s --workspace %s --application %s 查看进度。\n", id, ws, app)
+	_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "发布已受理。可用 yumme deploy get %s --workspace %s --application %s 查看进度。\n", id, ws, app)
 	for {
 		switch operation := deployment.GetOperation(); operation.GetState() {
 		case "SUCCEEDED":

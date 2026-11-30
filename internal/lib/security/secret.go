@@ -53,7 +53,7 @@ func NewSecretBox(encodedKey string) (*SecretBox, error) {
 	if err != nil {
 		return nil, err
 	}
-	indexKey, err := hkdf.Key(sha256.New, key, nil, "yummy/encrypted-field-index/v1", 32)
+	indexKey, err := hkdf.Key(sha256.New, key, nil, "yumme/encrypted-field-index/v1", 32)
 	if err != nil {
 		return nil, err
 	}

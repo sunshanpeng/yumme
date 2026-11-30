@@ -21,7 +21,7 @@ import (
 )
 
 func TestDirectoryDeployDryRunAndBuildOnly(t *testing.T) {
-	t.Setenv("YUMMY_TOKEN", "test-deploy")
+	t.Setenv("YUMME_TOKEN", "test-deploy")
 	var uploads, builds, releases, mode atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer test-deploy" {
@@ -173,7 +173,7 @@ func TestDirectoryDeployDryRunAndBuildOnly(t *testing.T) {
 	if _, _, err := runCLI(ctx, dir, server.URL, "use", "team/app"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(project, ".yummy")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(project, ".yumme")); !os.IsNotExist(err) {
 		t.Fatalf("目录关联写入了项目：%v", err)
 	}
 	out, _, err := runCLI(ctx, dir, server.URL, "deploy", ".", "--dry-run", "--build-only", "--output", "json")

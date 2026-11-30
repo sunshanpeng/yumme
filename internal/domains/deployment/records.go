@@ -3,8 +3,8 @@ package deployment
 import (
 	"time"
 
-	"github.com/sunshanpeng/yummy/internal/domains/build"
-	"github.com/sunshanpeng/yummy/internal/domains/inventory"
+	"github.com/sunshanpeng/yumme/internal/domains/build"
+	"github.com/sunshanpeng/yumme/internal/domains/inventory"
 )
 
 type releaseRecord struct {

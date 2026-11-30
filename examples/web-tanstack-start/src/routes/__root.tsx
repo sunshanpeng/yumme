@@ -1,7 +1,7 @@
 import { createRootRoute, HeadContent, Outlet } from "@tanstack/react-router";
 
 export const Route = createRootRoute({
-  head: () => ({ meta: [{ title: "Yummy · TanStack Start 示例" }] }),
+  head: () => ({ meta: [{ title: "Yumme · TanStack Start 示例" }] }),
   component: () => (
     <html lang="zh-CN">
       <head><HeadContent /></head>

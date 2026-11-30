@@ -1,28 +1,29 @@
-# Yummy 第一期运维手册
+# Yumme 第一期运维手册
 
-面向自部署与独立托管实例的安装、配置、升级与限制说明。产品只含控制面（`yummy-server serve`）与 worker（`yummy-worker run`）两类常驻进程；CLI 为按需启动的客户端。PostgreSQL、Redis、Kubernetes（k3s）、镜像仓库为既有基础设施，本产品不额外引入服务。使用路径见 [产品文档](product.md)，实现及验证边界见 [技术文档](technical.md)。
+面向自部署与独立托管实例的安装、配置、升级与限制说明。产品只含控制面（`yumme-server serve`）与 worker（`yumme-worker run`）两类常驻进程；CLI 为按需启动的客户端。PostgreSQL、Redis、Kubernetes（k3s）、镜像仓库为既有基础设施，本产品不额外引入服务。使用路径见 [产品文档](product.md)，实现及验证边界见 [技术文档](technical.md)。
 
 ## 1. 构建与依赖
 
 - 工具链：Go（go.mod 声明版本，工具链 1.27.3 验证）、Node（^22/^24/≥26，pnpm 10）、make、openssl（证书）、docker（本地基础设施，可选）。
-- `make build-server` 生成内嵌 Web 控制台的 `bin/yummy-server`（先执行 `make install`）。`make build-cli` 生成 `bin/yummy`，`make build-worker` 生成 `bin/yummy-worker`，这两个目标使用 Go 工具链。
-- 控制面主机安装 `yummy-server`，执行宿主机安装 `yummy-worker`，用户安装 `yummy`。执行宿主机为 Linux/AMD64 时，使用 `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 make build-worker` 构建。构建 Pod 的一次性 runner 由 `cmd/build-runner` 打成镜像。
-- 运行 `yummy-server migrate --database-url …` 通过 Goose 初始化空库。迁移入口使用 PostgreSQL 会话锁，禁止 AutoMigrate。
+- `make build-server` 生成内嵌 Web 控制台的 `bin/yumme-server`（先执行 `make install`）。`make build-cli` 生成 `bin/yumme`，`make build-worker` 生成 `bin/yumme-worker`，这两个目标使用 Go 工具链。
+- 控制面主机安装 `yumme-server`，执行宿主机安装 `yumme-worker`，用户安装 `yumme`。执行宿主机为 Linux/AMD64 时，使用 `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 make build-worker` 构建。构建 Pod 的一次性 runner 由 `cmd/build-runner` 打成镜像。
+- 本地 PostgreSQL 和 Redis 通过 `docker compose up -d postgres redis` 启动。Compose 项目名为 `yumme`，冒烟脚本默认使用 `yumme-postgres-1` 容器。切换本地 Compose 项目时，先停止占用端口的旧 PostgreSQL 和 Redis 容器。
+- 运行 `yumme-server migrate --database-url …` 通过 Goose 初始化空库。迁移入口使用 PostgreSQL 会话锁，禁止 AutoMigrate。
 
 ## 2. 控制面安装与启动
 
-配置文件（可选）：`--config /etc/yummy/config.yaml` 承载全部启动参数（数据库、Redis、监听、密钥、
+配置文件（可选）：`--config /etc/yumme/config.yaml` 承载全部启动参数（数据库、Redis、监听、密钥、
 OAuth、worker TLS、可观测性），键名与命令行 flag 一致，完整示例见仓库 `config.example.yaml`。
 读取优先级：显式命令行参数 > 配置文件 > 环境变量 > 内置默认值；未指定 `--config` 时依次查找
-`./config.yaml` 与 `/etc/yummy/config.yaml`。含密钥的文件权限设为 0600；改配置文件需重启进程生效。
+`./config.yaml` 与 `/etc/yumme/config.yaml`。含密钥的文件权限设为 0600；改配置文件需重启进程生效。
 
 1. 准备 PostgreSQL 与 Redis（Redis 仅承担会话与在线 TTL）。
-2. `yummy-server migrate --database-url "postgres://user:pass@host:5432/db?sslmode=disable"`。
+2. `yumme-server migrate --database-url "postgres://user:pass@host:5432/db?sslmode=disable"`。
 3. 初始化首位全局管理员（无匿名初始化接口）：
-   `yummy-server admin init --database-url … --username <管理员> --password-stdin`
+   `yumme-server admin init --database-url … --username <管理员> --password-stdin`
 4. 生成三把独立密钥（Base64 32 字节）：`openssl rand -base64 32`，分别作为 session-key / csrf-key / master-key；如需 OAuth 与远程 MCP 再加 oauth-key。
 5. 创建源码持久化目录（`--source-root`，必须预先创建，产品校验可写与 fsync）。
-6. 启动：`yummy-server serve`。关键参数（均有同名环境变量，密钥推荐走环境变量）：
+6. 启动：`yumme-server serve`。关键参数（均有同名环境变量，密钥推荐走环境变量）：
 
 | 参数 | 说明 |
 |---|---|
@@ -42,10 +43,10 @@ OAuth、worker TLS、可观测性），键名与命令行 flag 一致，完整�
 
 ### 身份接入
 
-- 网页默认使用本地账号密码。启用团队登录时，配置 `oauth-key`、`oidc-issuer`、`oidc-client-id` 和 `oidc-client-secret`，并在身份提供方注册准确的回调地址 `https://<控制台域名>/auth/oidc/callback`。全局管理员在「全局管理 → 用户」为已有用户绑定身份提供方返回的 `sub`。绑定以 issuer 和 `sub` 为键，邮箱变化不影响绑定；账号创建与空间成员资格仍由 Yummy 管理。
-- CLI 可在个人「访问令牌」页创建限定应用、权限和有效期的 PAT，随后用 `yummy auth token --server <控制台地址> --token-stdin` 保存。启用 `oauth-key` 后也可执行 `yummy auth login --server <控制台地址>`，通过浏览器确认授权。个人「Agent 接入」可查询和撤销已有连接。
-- 在本地项目目录执行 `yummy use <空间名>/<应用名>`。确认运行配置后，`yummy deploy --dry-run` 预览文件与目标，`yummy deploy` 上传、构建、部署并等待结果。`--build-only` 停在构建阶段，`--no-wait` 返回构建 ID。两者可组合，异步且只构建。未加 `--build-only` 的异步发布由控制面在构建成功后受理，配置或运行版本在此期间发生变化时会拒绝覆盖。用 `--timeout` 调整本地等待时限。
-- 已关联的目录可用 `yummy status` 查看运行状态、`yummy logs --follow` 追踪运行日志、`yummy logs --release <发布 ID>` 筛选来源发布、`yummy logs --build <构建 ID>` 查询构建日志，`yummy metrics` 查询 CPU 与内存采样。日志读取使用 `logs:read`，状态与指标使用 `runtime:read`。远程 MCP 提供 `runtime_status`、`runtime_logs`（可选 `release_id`）和 `runtime_metrics`。
+- 网页默认使用本地账号密码。启用团队登录时，配置 `oauth-key`、`oidc-issuer`、`oidc-client-id` 和 `oidc-client-secret`，并在身份提供方注册准确的回调地址 `https://<控制台域名>/auth/oidc/callback`。全局管理员在「全局管理 → 用户」为已有用户绑定身份提供方返回的 `sub`。绑定以 issuer 和 `sub` 为键，邮箱变化不影响绑定；账号创建与空间成员资格仍由 Yumme 管理。
+- CLI 可在个人「访问令牌」页创建限定应用、权限和有效期的 PAT，随后用 `yumme auth token --server <控制台地址> --token-stdin` 保存。启用 `oauth-key` 后也可执行 `yumme auth login --server <控制台地址>`，通过浏览器确认授权。个人「Agent 接入」可查询和撤销已有连接。
+- 在本地项目目录执行 `yumme use <空间名>/<应用名>`。确认运行配置后，`yumme deploy --dry-run` 预览文件与目标，`yumme deploy` 上传、构建、部署并等待结果。`--build-only` 停在构建阶段，`--no-wait` 返回构建 ID。两者可组合，异步且只构建。未加 `--build-only` 的异步发布由控制面在构建成功后受理，配置或运行版本在此期间发生变化时会拒绝覆盖。用 `--timeout` 调整本地等待时限。
+- 已关联的目录可用 `yumme status` 查看运行状态、`yumme logs --follow` 追踪运行日志、`yumme logs --release <发布 ID>` 筛选来源发布、`yumme logs --build <构建 ID>` 查询构建日志，`yumme metrics` 查询 CPU 与内存采样。日志读取使用 `logs:read`，状态与指标使用 `runtime:read`。远程 MCP 提供 `runtime_status`、`runtime_logs`（可选 `release_id`）和 `runtime_metrics`。
 - 远程 MCP 地址为 `https://<控制台域名>/mcp/apps/<应用 ID>`，可从个人「Agent 接入」复制。授权绑定单个应用和已授予的权限，成员权限变更后以当前权限为准。CLI 负责本地源码上传，MCP 可使用已有快照。
 - OAuth 端点包括 `/.well-known/oauth-authorization-server`、`/oauth/authorize`、`/oauth/token` 和 `/oauth/revoke`。应用 MCP 发布 `/.well-known/oauth-protected-resource/mcp/apps/<应用 ID>`，支持受管客户端与 CIMD。依赖匿名动态注册的客户端需要预先确认兼容性。真实外部身份提供方与目标 MCP 客户端的兼容性仍需逐一验收。
 
@@ -53,14 +54,14 @@ OAuth、worker TLS、可观测性），键名与命令行 flag 一致，完整�
 
 1. 控制面启用 worker CA（见上）。
 2. 全局管理员创建执行节点并签发一次性注册码（全局管理或 `InventoryService.CreateNode` + `EnrollmentService.CreateNodeRegistration`）。
-3. worker 机上：`yummy-worker register --server https://控制面:8443 --token <一次性码> --state-dir /var/lib/yummy-worker --server-ca-file <控制面CA>`。状态目录 0700（私钥/证书/CA/身份），注册码一次性、不可重放。
+3. worker 机上：`yumme-worker register --server https://控制面:8443 --token <一次性码> --state-dir /var/lib/yumme-worker --server-ca-file <控制面CA>`。状态目录 0700（私钥/证书/CA/身份），注册码一次性、不可重放。
 4. 安装资格：全局管理员先在控制面登记节点验收记录（`RegisterNodeQualification`，含 cluster_node_uid/OS/arch/能力位与验收证据）；worker 以 `--qualification-file` 提供同一记录，控制面逐项核对一致才置能力就绪。任何不一致或缺失即失败关闭——不自报即信。
-5. `yummy-worker run` 需要显式传入 `--state-dir`、`--kube-apiserver`、`--kube-ca-file`、`--kube-token-file`、`--node-name`、`--build-namespace` 和 `--runtime-namespace`。可选 `--storage-class`、`--ingress-class`、`--runner-image`、`--buildkit-image`，镜像必须固定 digest。缺少 `--qualification-file` 时全部能力关闭。`--journal-dir` 用于持久化事件，默认是状态目录下的 `journal`。
+5. `yumme-worker run` 需要显式传入 `--state-dir`、`--kube-apiserver`、`--kube-ca-file`、`--kube-token-file`、`--node-name`、`--build-namespace` 和 `--runtime-namespace`。可选 `--storage-class`、`--ingress-class`、`--runner-image`、`--buildkit-image`，镜像必须固定 digest。缺少 `--qualification-file` 时全部能力关闭。`--journal-dir` 用于持久化事件，默认是状态目录下的 `journal`。
 6. 证书轮换：7 天轮换窗（`/worker/rotate` 自动）；轮换与撤销不影响在途构建下载（节点粒度信任），节点全部证书撤销才阻断。
 
 「全局管理 → 执行节点」的集群机器清单读取默认运行节点 worker 的最新心跳。worker 服务账号需要 Kubernetes `nodes:list`，示例权限见 [RBAC 配置](../deploy/kubernetes/rbac.example.yaml)。单次最多 256 台，超过上限时标明截断。worker 离线、上报过期或权限不足时，页面显示原因；调度封锁一列反映节点的 `spec.unschedulable`。
 
-使用 VS Code 调试时，`Go: Control` 读取常规启动配置，`Go: Worker` 按 [启动配置](../.vscode/launch.json) 将本机环境中的执行参数传入 `yummy-worker run`。
+使用 VS Code 调试时，`Go: Control` 读取常规启动配置，`Go: Worker` 按 [启动配置](../.vscode/launch.json) 将本机环境中的执行参数传入 `yumme-worker run`。
 
 ## 4. 反向代理与 HTTPS（生产必须）
 
@@ -70,7 +71,7 @@ OAuth、worker TLS、可观测性），键名与命令行 flag 一致，完整�
 
 ## 5. 运行配置与数据保留
 
-- 登录频控：20 次/15 分钟/账号与来源 IP（Redis `yummy:login:*`）。自动化测试连续全量运行前需清理该前缀键或等待窗口。
+- 登录频控：20 次/15 分钟/账号与来源 IP（Redis `yumme:login:*`）。自动化测试连续全量运行前需清理该前缀键或等待窗口。
 - 源码保留：快照与上传各自有到期时间；控制面后台循环每 10 分钟清理过期上传与无引用快照；被构建引用的快照仅删文件保留墓碑行；在途构建的文件绝不删除。
 - 运行日志每应用最多 4 MiB、2,000 块，指标采样保留 24 小时，均在写入时收敛。升级前缺少来源发布标识的日志仍可按应用读取；按发布筛选需要升级后的控制面与 worker。
 - 构建日志：单构建 ≤20MiB（协议/journal 分块 16KiB）。
@@ -99,7 +100,7 @@ OAuth、worker TLS、可观测性），键名与命令行 flag 一致，完整�
 [基线 031](../migrations/031_init.sql) 面向空库。同名表冲突会使基线事务回滚。
 
 1. 在旧实例仍运行时，按原流程处理需要清理的工作负载、域名和卷。完成后停止旧控制面和 worker。新实例的数字 ID 会从各表的序列起点开始分配。
-2. 为新版准备空 PostgreSQL 库、独立 Redis 实例或逻辑库、新的 `source-root` 和 worker 状态目录。执行 `yummy-server migrate`，初始化管理员并启动新版。
+2. 为新版准备空 PostgreSQL 库、独立 Redis 实例或逻辑库、新的 `source-root` 和 worker 状态目录。执行 `yumme-server migrate`，初始化管理员并启动新版。
 3. 重新登记 worker、配置仓库和执行策略，再创建工作空间与应用，重新上传源码、构建和发布。
 
 ## 7. 验证状态与限制

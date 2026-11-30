@@ -43,9 +43,9 @@ kubernetes='^k8s[.]io/client-go/|/internal/infra/(kube|workerexec)(/|$)'
 server='/internal/(controlplane|domains|bff)(/|$)|/internal/transport/workergateway(/|$)'
 worker='/internal/transport/(workercli|workerclient)(/|$)'
 
-check_dependencies ./cmd/yummy "$database|$kubernetes|$server|$worker"
-check_dependencies ./cmd/yummy-server "$kubernetes|$worker|/internal/transport/clientcli(/|$)"
-check_dependencies ./cmd/yummy-worker "$database|$server|/internal/transport/clientcli(/|$)"
+check_dependencies ./cmd/yumme "$database|$kubernetes|$server|$worker"
+check_dependencies ./cmd/yumme-server "$kubernetes|$worker|/internal/transport/clientcli(/|$)"
+check_dependencies ./cmd/yumme-worker "$database|$server|/internal/transport/clientcli(/|$)"
 # build-runner 只在构建 Pod 内运行：不带数据库、集群客户端和任何入口层依赖。
 check_dependencies ./cmd/build-runner "$database|$kubernetes|$server|$worker|/internal/transport/clientcli(/|$)"
 check_runner_image_inputs

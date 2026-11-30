@@ -1,4 +1,4 @@
-# Yummy 数据字典
+# Yumme 数据字典
 
 本页记录 PostgreSQL `public` schema 执行 [Goose 空库基线](../migrations/031_init.sql) 后的结构，共 55 张表和 690 个字段，包含旧 demo 表及 Goose 迁移记录。表间关系见 [ER 图](data-model-er.md)。
 
@@ -459,7 +459,7 @@ OAuth 客户端及批准的回调地址、资源与作用域。
 | `updated_at` | `timestamp with time zone` | 否 | `now()` | 记录最近修改时间。 |
 | `created_by` | `bigint` | 是 | — | 创建记录的用户 ID，无操作者时为 `NULL`。 |
 | `updated_by` | `bigint` | 是 | — | 最近修改记录的用户 ID，无操作者时为 `NULL`。 |
-| `client_id` | `text` | 否 | — | OAuth 协议客户端标识，例如内置 CLI 的 `yummy-cli`。 |
+| `client_id` | `text` | 否 | — | OAuth 协议客户端标识，例如内置 CLI 的 `yumme-cli`。 |
 
 **约束**
 
@@ -681,7 +681,7 @@ Fosite 按协议记录类型和签名保存的会话状态。
 | 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
 | `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `instance_id` | `bigint` | 否 | — | 所属 Yummy 实例 ID。 |
+| `instance_id` | `bigint` | 否 | — | 所属 Yumme 实例 ID。 |
 | `name` | `text` | 否 | — | 资源或凭据的名称。 |
 | `worker_id` | `text` | 否 | — | 关联的 worker 标识。 |
 | `status` | `text` | 否 | `'ACTIVE'::text` | 用户、凭据或业务资源的状态值。 |
@@ -739,7 +739,7 @@ Fosite 按协议记录类型和签名保存的会话状态。
 | 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
 | `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `instance_id` | `bigint` | 否 | — | 所属 Yummy 实例 ID。 |
+| `instance_id` | `bigint` | 否 | — | 所属 Yumme 实例 ID。 |
 | `name` | `text` | 否 | — | 资源或凭据的名称。 |
 | `url` | `text` | 否 | — | 镜像仓库地址。 |
 | `repository_prefix` | `text` | 否 | `''::text` | 镜像路径前缀。 |
@@ -820,7 +820,7 @@ Fosite 按协议记录类型和签名保存的会话状态。
 
 | 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
-| `instance_id` | `bigint` | 否 | — | 所属 Yummy 实例 ID。 |
+| `instance_id` | `bigint` | 否 | — | 所属 Yumme 实例 ID。 |
 | `revision` | `bigint` | 否 | — | 实例执行策略版本号。 |
 | `build_node_id` | `bigint` | 否 | — | 执行策略指定的构建节点 ID。 |
 | `runtime_node_id` | `bigint` | 否 | — | 执行策略指定的运行节点 ID。 |
@@ -862,7 +862,7 @@ Fosite 按协议记录类型和签名保存的会话状态。
 | 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
 | `workspace_id` | `bigint` | 否 | — | 所属或目标工作空间 ID。 |
-| `instance_id` | `bigint` | 否 | — | 所属 Yummy 实例 ID。 |
+| `instance_id` | `bigint` | 否 | — | 所属 Yumme 实例 ID。 |
 | `max_applications` | `integer` | 否 | — | 工作空间允许创建的应用上限。 |
 | `build_concurrency` | `integer` | 否 | — | 工作空间允许的并发构建数。 |
 | `cpu_millis` | `bigint` | 否 | — | 工作空间 CPU 配额，单位为 millicores。 |
@@ -901,7 +901,7 @@ Fosite 按协议记录类型和签名保存的会话状态。
 | 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
 | `workspace_id` | `bigint` | 否 | — | 所属或目标工作空间 ID。 |
-| `instance_id` | `bigint` | 否 | — | 所属 Yummy 实例 ID。 |
+| `instance_id` | `bigint` | 否 | — | 所属 Yumme 实例 ID。 |
 | `node_id` | `bigint` | 否 | — | 关联的执行节点 ID。 |
 | `id` | `bigint` | 否 | 自增 | 行主键。 |
 | `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
@@ -1429,7 +1429,7 @@ worker mTLS 证书的序列号、指纹、有效期和轮换链。
 | `source_sha256` | `text` | 否 | — | 构建所使用的源码归档 SHA-256 快照。 |
 | `config_revision` | `bigint` | 否 | — | 构建请求采用的构建配置版本号，配置内容另存快照。 |
 | `config_snapshot` | `jsonb` | 否 | — | 受理时冻结的构建配置。 |
-| `instance_id` | `bigint` | 否 | — | 所属 Yummy 实例 ID。 |
+| `instance_id` | `bigint` | 否 | — | 所属 Yumme 实例 ID。 |
 | `policy_revision` | `bigint` | 否 | — | 关联的执行策略版本号。 |
 | `node_id` | `bigint` | 否 | — | 关联的执行节点 ID。 |
 | `registry_id` | `bigint` | 否 | — | 关联的镜像仓库 ID。 |
@@ -1718,7 +1718,7 @@ worker 上报的构建日志分块，按尝试内序号保存。
 | --- | --- | --- | --- | --- |
 | `application_id` | `bigint` | 否 | — | 所属或目标应用 ID。 |
 | `workspace_id` | `bigint` | 否 | — | 所属或目标工作空间 ID。 |
-| `instance_id` | `bigint` | 否 | — | 所属 Yummy 实例 ID。 |
+| `instance_id` | `bigint` | 否 | — | 所属 Yumme 实例 ID。 |
 | `node_id` | `bigint` | 否 | — | 关联的执行节点 ID。 |
 | `worker_id` | `text` | 否 | — | 关联的 worker 标识。 |
 | `cluster_node_uid` | `text` | 否 | — | Kubernetes Node 对象的 UID。 |
@@ -2248,5 +2248,5 @@ Goose 管理的迁移版本和应用状态。
 ## 维护方式
 
 1. 修改表、字段、约束或索引时，在同一变更更新本页对应章节和 [ER 图](data-model-er.md)。字段含义随所属业务模型一起复核。
-2. 在临时 PostgreSQL 库运行 `yummy-server migrate`，使用 `pg_catalog` 或 `pg_dump --schema-only --no-owner --no-privileges` 核对最终结构，并更新本页迁移编号。
+2. 在临时 PostgreSQL 库运行 `yumme-server migrate`，使用 `pg_catalog` 或 `pg_dump --schema-only --no-owner --no-privileges` 核对最终结构，并更新本页迁移编号。
 3. 涉及敏感字段时，核对实际存储方式、查询范围及日志入口的字段保护。核对索引、约束和应用层关联时保留列序及部分索引谓词。

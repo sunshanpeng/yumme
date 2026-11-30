@@ -28,8 +28,8 @@ import (
 
 	"crypto"
 
-	"github.com/sunshanpeng/yummy/internal/infra/buildrunner"
-	"github.com/sunshanpeng/yummy/internal/infra/kube"
+	"github.com/sunshanpeng/yumme/internal/infra/buildrunner"
+	"github.com/sunshanpeng/yumme/internal/infra/kube"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -105,7 +105,7 @@ func Register(ctx context.Context, options RegisterOptions) (NodeState, error) {
 	}
 	// 不携带 SAN/KeyUsage/BasicConstraints 扩展：enrollment 只核对签名与密钥强度，
 	// 不复制 CSR 身份，显式扩展会被控制面拒绝。
-	csrDER, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "yummy-worker"}}, key)
+	csrDER, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "yumme-worker"}}, key)
 	if err != nil {
 		return NodeState{}, err
 	}
@@ -285,7 +285,7 @@ func LoadNodeState(directory string) ([]byte, []byte, []byte, NodeState, error) 
 	}
 	var state NodeState
 	if json.Unmarshal(identityData, &state) != nil || state.NodeID == "" || state.WorkerID == "" || state.Serial == "" || state.Server == "" {
-		return nil, nil, nil, NodeState{}, errors.New("workerexec: 身份文件无效，请重新执行 yummy-worker register")
+		return nil, nil, nil, NodeState{}, errors.New("workerexec: 身份文件无效，请重新执行 yumme-worker register")
 	}
 	if _, err := tls.X509KeyPair(certPEM, keyPEM); err != nil {
 		return nil, nil, nil, NodeState{}, fmt.Errorf("workerexec: 证书与私钥不匹配: %w", err)

@@ -9,9 +9,9 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/sunshanpeng/yummy/internal/domains/oauth"
-	"github.com/sunshanpeng/yummy/internal/domains/session"
-	"github.com/sunshanpeng/yummy/internal/lib/security"
+	"github.com/sunshanpeng/yumme/internal/domains/oauth"
+	"github.com/sunshanpeng/yumme/internal/domains/session"
+	"github.com/sunshanpeng/yumme/internal/lib/security"
 )
 
 const (
@@ -120,7 +120,7 @@ func (h *OIDCLogin) Callback(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *OIDCLogin) cookie(value string, maxAge int) *http.Cookie {
-	name := "yummy_oidc_binding"
+	name := "yumme_oidc_binding"
 	if h.secure {
 		name = "__Host-" + name
 	}

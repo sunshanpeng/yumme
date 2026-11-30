@@ -7,11 +7,11 @@ import (
 	"strings"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/sunshanpeng/yummy/internal/domains/authorization"
-	"github.com/sunshanpeng/yummy/internal/domains/build"
-	"github.com/sunshanpeng/yummy/internal/domains/deployment"
-	"github.com/sunshanpeng/yummy/internal/domains/inventory"
-	"github.com/sunshanpeng/yummy/internal/domains/source"
+	"github.com/sunshanpeng/yumme/internal/domains/authorization"
+	"github.com/sunshanpeng/yumme/internal/domains/build"
+	"github.com/sunshanpeng/yumme/internal/domains/deployment"
+	"github.com/sunshanpeng/yumme/internal/domains/inventory"
+	"github.com/sunshanpeng/yumme/internal/domains/source"
 )
 
 type scope struct {
@@ -85,7 +85,7 @@ func typedTool[In any](server *sdk.Server, name, description string, ann *sdk.To
 }
 
 func newServer(s scope) *sdk.Server {
-	server := sdk.NewServer(&sdk.Implementation{Name: "yummy-application", Version: "1.0.0"}, nil)
+	server := sdk.NewServer(&sdk.Implementation{Name: "yumme-application", Version: "1.0.0"}, nil)
 	registerApplicationTools(server, s)
 	if s.services.Sources != nil {
 		registerSourceTools(server, s)

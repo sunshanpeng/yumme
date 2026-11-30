@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sunshanpeng/yummy/internal/infra/store/model"
+	"github.com/sunshanpeng/yumme/internal/infra/store/model"
 )
 
 // TestDatabaseAllocatesPrimaryID 验证自增主键与原业务键唯一性。

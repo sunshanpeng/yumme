@@ -1,8 +1,8 @@
 package build
 
 import (
-	"github.com/sunshanpeng/yummy/internal/domains/inventory"
-	"github.com/sunshanpeng/yummy/internal/infra/sourcearchive"
+	"github.com/sunshanpeng/yumme/internal/domains/inventory"
+	"github.com/sunshanpeng/yumme/internal/infra/sourcearchive"
 	"time"
 )
 

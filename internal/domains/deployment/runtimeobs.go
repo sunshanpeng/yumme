@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sunshanpeng/yummy/internal/domains/authorization"
-	"github.com/sunshanpeng/yummy/internal/infra/store"
-	"github.com/sunshanpeng/yummy/internal/lib/workerprotocol"
+	"github.com/sunshanpeng/yumme/internal/domains/authorization"
+	"github.com/sunshanpeng/yumme/internal/infra/store"
+	"github.com/sunshanpeng/yumme/internal/lib/workerprotocol"
 	"gorm.io/gorm"
 )
 

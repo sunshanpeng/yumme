@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/spf13/cobra"
-	platformv1 "github.com/sunshanpeng/yummy/gen/go/platform/v1"
+	platformv1 "github.com/sunshanpeng/yumme/gen/go/platform/v1"
 )
 
 func newKey() (string, error) {

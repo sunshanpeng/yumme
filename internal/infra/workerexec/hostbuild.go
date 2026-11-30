@@ -20,9 +20,9 @@ import (
 	"syscall"
 	"time"
 
-	platformv1 "github.com/sunshanpeng/yummy/gen/go/platform/v1"
-	"github.com/sunshanpeng/yummy/internal/infra/buildrunner"
-	"github.com/sunshanpeng/yummy/internal/infra/kube"
+	platformv1 "github.com/sunshanpeng/yumme/gen/go/platform/v1"
+	"github.com/sunshanpeng/yumme/internal/infra/buildrunner"
+	"github.com/sunshanpeng/yumme/internal/infra/kube"
 )
 
 // hostJobUIDPrefix 标记宿主构建的稳定 UID：同一 attempt 的 RECONCILE 复用同值，
@@ -296,7 +296,7 @@ func (e *Executor) hostBuildRun(ctx context.Context, command *platformv1.WorkerB
 	}
 
 	// registry 凭据：0600 临时目录，仅 buildctl 进程经 DOCKER_CONFIG 读取。
-	credDir, err := os.MkdirTemp("", "yummy-cred-")
+	credDir, err := os.MkdirTemp("", "yumme-cred-")
 	if err != nil {
 		return err
 	}

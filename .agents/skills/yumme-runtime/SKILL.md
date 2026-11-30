@@ -1,9 +1,9 @@
 ---
-name: yummy-runtime
-description: 在 Yummy 中修改或评审源码构建方式、应用与空间命名、默认域名、部署位置、发布与回滚、启停、Kubernetes 资源归属与清理或命名空间隔离时使用。
+name: yumme-runtime
+description: 在 Yumme 中修改或评审源码构建方式、应用与空间命名、默认域名、部署位置、发布与回滚、启停、Kubernetes 资源归属与清理或命名空间隔离时使用。
 ---
 
-# Yummy 构建与部署约定
+# Yumme 构建与部署约定
 
 ## 构建方式
 

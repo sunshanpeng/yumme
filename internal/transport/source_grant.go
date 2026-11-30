@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sunshanpeng/yummy/internal/domains/source"
+	"github.com/sunshanpeng/yumme/internal/domains/source"
 )
 
 // BuildGrantHandler 仅挂载于同一 HTTPS 站点的传输入口，不经过浏览器会话或普通 API Bearer。

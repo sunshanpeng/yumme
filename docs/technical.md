@@ -1,4 +1,4 @@
-# Yummy 技术文档
+# Yumme 技术文档
 
 本文维护当前技术契约、实现位置和验收边界。用户路径和权限见 [产品文档](product.md)，部署与排障见 [运维手册](operations.md)。
 
@@ -15,6 +15,8 @@
 | `internal/lib/` | 无业务域依赖的命名校验、配置、密钥处理、运行配置与 OpenTelemetry |
 
 依赖由入口向传输、领域、基础设施流动。领域使用其他领域显式暴露的接口；平台管理和 MCP 不绕过授权或跨域读表。接口由 [Proto](../api/platform/v1/) 定义，`make generate` 生成 Go 与 TypeScript 客户端，`make check-binary-deps` 检查分发边界。
+
+Go 模块路径为 `github.com/sunshanpeng/yumme`。控制面、worker 和构建 runner 的默认 OpenTelemetry 服务名分别为 `yumme-control-plane`、`yumme-worker` 和 `yumme-build-runner`。Kubernetes 受管资源的标签前缀为 `yumme.dev/`。
 
 ## 2. 数据、配置与授权
 
@@ -81,7 +83,7 @@ CLI 解析用户授权的本地根路径、构建上下文与忽略规则，预�
 - **应用日志**来自 Kubernetes 容器日志 API，按 Pod UID、容器、重启序号及块序号去重。worker 的运行日志消息仍用当前操作代次来鉴权，并携带来源 Pod 的发布 ID。新 Pod 出现前继续采集旧 Pod 时，日志仍归旧发布。历史无发布元数据的块仍可无版本筛选地读取。游标绑定应用和筛选条件，控制台跟随从尾部游标增量读取，并按 Pod UID、容器和重启序号分别流式解码 UTF-8。
 - **应用指标**由 worker 读取 Kubelet 资源指标，按平台归属标签关联 Pod，CPU 基于相同容器启动身份的 counter 差值，内存是 working set。控制面保存 24 小时采样，按时间窗口返回趋势及缺测状态。
 - **平台信号**通过 `internal/lib/observability` 统一。W3C trace context 贯穿 HTTP、Connect、后台与 worker；响应 `X-Trace-Id`、JSON 日志字段与审计关联使用同一 trace ID。管理监听提供 `/healthz`，启用后提供 Prometheus `/metrics`；OTLP push 可独立启用。采集配置与数据限制见 [运维手册](operations.md)。
-- **平台日志的敏感字段**通过日志专用结构体输出。HTTP 和 Connect 默认省略完整入参和出参。`YUMMY_GORM_DEBUG=1` 保留带占位符的 SQL 模板与 PostgreSQL 的 SQLSTATE，参数值和错误正文仅供调用方处理。敏感值通过绑定参数传入 SQL。
+- **平台日志的敏感字段**通过日志专用结构体输出。HTTP 和 Connect 默认省略完整入参和出参。`YUMME_GORM_DEBUG=1` 保留带占位符的 SQL 模板与 PostgreSQL 的 SQLSTATE，参数值和错误正文仅供调用方处理。敏感值通过绑定参数传入 SQL。
 
 ### 日志字段标签
 
@@ -111,7 +113,7 @@ logger.Info("诊断结果", observability.LogObject(box, "diagnostic.finished", 
 | 接入 | 契约 |
 | --- | --- |
 | Web | 登录后使用 Connect RPC。空间、应用、全局管理、个人账户由不同路由承载，授权由服务端校验 |
-| CLI | `yummy` 以 PAT 或浏览器 OAuth 登录，承担目录绑定、本地预览、打包和上传；结构化状态提供构建、发布、日志与监控结果 |
+| CLI | `yumme` 以 PAT 或浏览器 OAuth 登录，承担目录绑定、本地预览、打包和上传；结构化状态提供构建、发布、日志与监控结果 |
 | MCP | 控制面 `/mcp/apps/<应用 ID>` 提供 Streamable HTTP；OAuth resource 绑定应用。工具按 scope 暴露，访问使用当下的应用权限 |
 | worker | 单独监听上的 mTLS 网关，证书登记、长连接调度、结果与观测回传；不暴露用户业务接口 |
 

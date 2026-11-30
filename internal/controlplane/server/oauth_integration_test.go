@@ -16,11 +16,11 @@ import (
 	"testing"
 
 	"connectrpc.com/connect"
-	platformv1 "github.com/sunshanpeng/yummy/gen/go/platform/v1"
-	"github.com/sunshanpeng/yummy/gen/go/platform/v1/platformv1connect"
-	"github.com/sunshanpeng/yummy/internal/domains/authorization"
-	"github.com/sunshanpeng/yummy/internal/domains/oauth"
-	"github.com/sunshanpeng/yummy/internal/infra/testkit"
+	platformv1 "github.com/sunshanpeng/yumme/gen/go/platform/v1"
+	"github.com/sunshanpeng/yumme/gen/go/platform/v1/platformv1connect"
+	"github.com/sunshanpeng/yumme/internal/domains/authorization"
+	"github.com/sunshanpeng/yumme/internal/domains/oauth"
+	"github.com/sunshanpeng/yumme/internal/infra/testkit"
 )
 
 // 真正的 HTTP 适配、登录会话、OAuth 协议和业务授权共同运行；PG schema 独立隔离。
@@ -114,7 +114,7 @@ func TestOAuthHTTPAndMCPWiring(t *testing.T) {
 			r.Header.Set("Origin", base)
 			r.Header.Set("X-CSRF-Token", view.FormCSRFToken)
 			if withHeader {
-				r.Header.Set("X-Yummy-Response-Mode", "manual")
+				r.Header.Set("X-Yumme-Response-Mode", "manual")
 			}
 			result, e := client.Do(r)
 			if e != nil {
@@ -153,7 +153,7 @@ func TestOAuthHTTPAndMCPWiring(t *testing.T) {
 		}
 		return token.Access
 	}
-	token := login("yummy-cli", base+"/api", "application:read")
+	token := login("yumme-cli", base+"/api", "application:read")
 	bearer := connect.WithInterceptors(connect.UnaryInterceptorFunc(func(next connect.UnaryFunc) connect.UnaryFunc {
 		return func(ctx context.Context, r connect.AnyRequest) (connect.AnyResponse, error) {
 			r.Header().Set("Authorization", "Bearer "+token)
@@ -198,7 +198,7 @@ func TestOAuthHTTPAndMCPWiring(t *testing.T) {
 	}
 	data, _ := io.ReadAll(res.Body)
 	_ = res.Body.Close()
-	if res.StatusCode != 200 || !bytes.Contains(data, []byte("yummy-application")) {
+	if res.StatusCode != 200 || !bytes.Contains(data, []byte("yumme-application")) {
 		t.Fatalf("MCP initialize: %d %s", res.StatusCode, data)
 	}
 	for tool, field := range map[string]string{"runtime_logs": "resumeCursor", "runtime_metrics": "samples"} {

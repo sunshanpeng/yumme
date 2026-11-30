@@ -3,8 +3,8 @@ package qualification
 import (
 	"context"
 
-	platformv1 "github.com/sunshanpeng/yummy/gen/go/platform/v1"
-	"github.com/sunshanpeng/yummy/internal/domains/enrollment"
+	platformv1 "github.com/sunshanpeng/yumme/gen/go/platform/v1"
+	"github.com/sunshanpeng/yumme/internal/domains/enrollment"
 )
 
 // Qualification 是节点能力资格核对结论，worker 网关据此放行对应能力位。

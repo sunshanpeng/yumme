@@ -2599,7 +2599,7 @@ const file_platform_v1_resources_proto_rawDesc = "" +
 	"\x18DeleteApplicationVolumes\x12,.platform.v1.DeleteApplicationVolumesRequest\x1a-.platform.v1.DeleteApplicationVolumesResponse\x12q\n" +
 	"\x16ListApplicationMembers\x12*.platform.v1.ListApplicationMembersRequest\x1a+.platform.v1.ListApplicationMembersResponse\x12k\n" +
 	"\x14SetApplicationMember\x12(.platform.v1.SetApplicationMemberRequest\x1a).platform.v1.SetApplicationMemberResponse\x12t\n" +
-	"\x17RemoveApplicationMember\x12+.platform.v1.RemoveApplicationMemberRequest\x1a,.platform.v1.RemoveApplicationMemberResponseB<Z:github.com/sunshanpeng/yummy/gen/go/platform/v1;platformv1b\x06proto3"
+	"\x17RemoveApplicationMember\x12+.platform.v1.RemoveApplicationMemberRequest\x1a,.platform.v1.RemoveApplicationMemberResponseB<Z:github.com/sunshanpeng/yumme/gen/go/platform/v1;platformv1b\x06proto3"
 
 var (
 	file_platform_v1_resources_proto_rawDescOnce sync.Once

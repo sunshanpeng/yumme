@@ -14,14 +14,14 @@ import (
 	"github.com/ory/fosite"
 	"github.com/ory/fosite/compose"
 	"github.com/ory/fosite/handler/oauth2"
-	"github.com/sunshanpeng/yummy/internal/domains/authorization"
-	"github.com/sunshanpeng/yummy/internal/domains/identity"
-	"github.com/sunshanpeng/yummy/internal/infra/store/model"
+	"github.com/sunshanpeng/yumme/internal/domains/authorization"
+	"github.com/sunshanpeng/yumme/internal/domains/identity"
+	"github.com/sunshanpeng/yumme/internal/infra/store/model"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
-const CLIClientID = "yummy-cli"
+const CLIClientID = "yumme-cli"
 const OfflineAccess = "offline_access"
 
 var ErrClient = errors.New("OAuth 客户端元数据无效")
@@ -61,7 +61,7 @@ func NewService(db *gorm.DB, access *authorization.Access, identityService *iden
 	provider := compose.Compose(configuration, store, strategy, compose.OAuth2AuthorizeExplicitFactory, compose.OAuth2RefreshTokenGrantFactory, compose.OAuth2TokenIntrospectionFactory, compose.OAuth2TokenRevocationFactory, compose.OAuth2PKCEFactory)
 	service := &Service{db: db, access: access, identity: identityService, store: store, provider: provider, strategy: strategy, base: base, allowLoopback: config.AllowInsecureLoopback}
 	// 第一方 CLI 是 public client，不嵌入 client secret；loopback 端口由 Fosite 按 RFC8252 匹配。
-	client := clientRecord{ClientID: CLIClientID, Name: "Yummy CLI", Source: "first-party", RedirectURIs: []string{"http://127.0.0.1/callback", "http://[::1]/callback"}, Scopes: append(slices.Clone(authorization.TokenScopes), OfflineAccess), Resources: []string{base + "/api"}, Active: true}
+	client := clientRecord{ClientID: CLIClientID, Name: "Yumme CLI", Source: "first-party", RedirectURIs: []string{"http://127.0.0.1/callback", "http://[::1]/callback"}, Scopes: append(slices.Clone(authorization.TokenScopes), OfflineAccess), Resources: []string{base + "/api"}, Active: true}
 	if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&client).Error; err != nil {
 		return nil, err
 	}

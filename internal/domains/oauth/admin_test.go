@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sunshanpeng/yummy/internal/domains/authorization"
-	"github.com/sunshanpeng/yummy/internal/infra/store"
-	"github.com/sunshanpeng/yummy/internal/infra/store/model"
+	"github.com/sunshanpeng/yumme/internal/domains/authorization"
+	"github.com/sunshanpeng/yumme/internal/infra/store"
+	"github.com/sunshanpeng/yumme/internal/infra/store/model"
 	"gorm.io/gorm"
 )
 
@@ -100,7 +100,7 @@ func TestRegisterClientViewDuplicateConflict(t *testing.T) {
 func TestListClientsKeysetPaginationAndCursorScope(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	// 测试数据自带 yummy-cli，按协议标识排序应为 cli-a、cli-b、cli-c、yummy-cli。
+	// 测试数据自带 yumme-cli，按协议标识排序应为 cli-a、cli-b、cli-c、yumme-cli。
 	for _, id := range []string{"cli-b", "cli-a", "cli-c"} {
 		if _, err := e.service.RegisterClientView(ctx, e.root, adminInput(id)); err != nil {
 			t.Fatal(err)
@@ -117,7 +117,7 @@ func TestListClientsKeysetPaginationAndCursorScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(second.Items) != 2 || second.Items[0].ID != "cli-c" || second.Items[1].ID != "yummy-cli" || second.NextCursor != "" {
+	if len(second.Items) != 2 || second.Items[0].ID != "cli-c" || second.Items[1].ID != "yumme-cli" || second.NextCursor != "" {
 		t.Fatalf("第二页=%+v cursor=%q", second.Items, second.NextCursor)
 	}
 	// 大页一次取完，末页游标为空；空结果页同样为空。

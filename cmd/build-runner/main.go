@@ -11,8 +11,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/sunshanpeng/yummy/internal/infra/buildrunner"
-	"github.com/sunshanpeng/yummy/internal/lib/observability"
+	"github.com/sunshanpeng/yumme/internal/infra/buildrunner"
+	"github.com/sunshanpeng/yumme/internal/lib/observability"
 	"go.uber.org/zap"
 )
 
@@ -23,7 +23,7 @@ func run(ctx context.Context, args []string) error {
 	// 一次性进程同样接入三信号：OTLP 端点走标准环境变量 OTEL_EXPORTER_OTLP_ENDPOINT，
 	// 未设置时只输出 stdout JSON 日志，不影响构建 Pod 的最小镜像约束。
 	obs, err := observability.Start(ctx, observability.Options{
-		ServiceName:  "yummy-build-runner",
+		ServiceName:  "yumme-build-runner",
 		OTLPEndpoint: os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT"),
 	})
 	if err != nil {

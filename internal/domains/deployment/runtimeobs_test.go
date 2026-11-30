@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sunshanpeng/yummy/internal/domains/authorization"
-	"github.com/sunshanpeng/yummy/internal/lib/workerprotocol"
+	"github.com/sunshanpeng/yumme/internal/domains/authorization"
+	"github.com/sunshanpeng/yumme/internal/lib/workerprotocol"
 )
 
 func createOn(t *testing.T, e environment, app, key string) Result {

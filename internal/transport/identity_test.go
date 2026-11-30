@@ -18,12 +18,12 @@ import (
 	"connectrpc.com/connect"
 	"github.com/gorilla/securecookie"
 	"github.com/redis/go-redis/v9"
-	platformv1 "github.com/sunshanpeng/yummy/gen/go/platform/v1"
-	"github.com/sunshanpeng/yummy/gen/go/platform/v1/platformv1connect"
-	"github.com/sunshanpeng/yummy/internal/domains/authorization"
-	"github.com/sunshanpeng/yummy/internal/domains/identity"
-	"github.com/sunshanpeng/yummy/internal/domains/session"
-	"github.com/sunshanpeng/yummy/internal/infra/testkit"
+	platformv1 "github.com/sunshanpeng/yumme/gen/go/platform/v1"
+	"github.com/sunshanpeng/yumme/gen/go/platform/v1/platformv1connect"
+	"github.com/sunshanpeng/yumme/internal/domains/authorization"
+	"github.com/sunshanpeng/yumme/internal/domains/identity"
+	"github.com/sunshanpeng/yumme/internal/domains/session"
+	"github.com/sunshanpeng/yumme/internal/infra/testkit"
 	"go.uber.org/zap"
 )
 
@@ -108,7 +108,7 @@ func TestIdentityHTTPRealRedisCSRFAndSessionLifecycle(t *testing.T) {
 	u, _ := url.Parse(base)
 	var oldCookie *http.Cookie
 	for _, cookie := range jar.Cookies(u) {
-		if cookie.Name == "yummy_session" {
+		if cookie.Name == "yumme_session" {
 			oldCookie = cookie
 		}
 	}
@@ -133,7 +133,7 @@ func TestIdentityHTTPRealRedisCSRFAndSessionLifecycle(t *testing.T) {
 	}
 	rdb := redis.NewClient(options)
 	t.Cleanup(func() { _ = rdb.Close() })
-	payload, err := rdb.Get(ctx, "yummy:session:"+sessionID).Bytes()
+	payload, err := rdb.Get(ctx, "yumme:session:"+sessionID).Bytes()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +206,7 @@ func TestIdentityHTTPRealRedisCSRFAndSessionLifecycle(t *testing.T) {
 	replay.Header.Set("Content-Type", "application/json")
 	replay.Header.Set("X-CSRF-Token", current.Msg.CsrfToken)
 	for _, cookie := range jar.Cookies(u) {
-		if cookie.Name == "yummy_csrf" {
+		if cookie.Name == "yumme_csrf" {
 			replay.AddCookie(cookie)
 		}
 	}

@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sunshanpeng/yummy/internal/domains/authorization"
-	"github.com/sunshanpeng/yummy/internal/domains/workspace"
-	"github.com/sunshanpeng/yummy/internal/infra/store/model"
-	"github.com/sunshanpeng/yummy/internal/infra/testkit"
+	"github.com/sunshanpeng/yumme/internal/domains/authorization"
+	"github.com/sunshanpeng/yumme/internal/domains/workspace"
+	"github.com/sunshanpeng/yumme/internal/infra/store/model"
+	"github.com/sunshanpeng/yumme/internal/infra/testkit"
 	"gorm.io/gorm"
 )
 
@@ -279,7 +279,7 @@ func TestWorkspaceSelfCreateToggleAndReservedNames(t *testing.T) {
 		t.Fatalf("全局管理员创建应继续可用: %v", err)
 	}
 	// 保留名单：集群/平台命名空间派生源一律拒绝（全局管理员亦不豁免）。
-	for _, slug := range []string{"kube-system", "default", "yummy-system"} {
+	for _, slug := range []string{"kube-system", "default", "yumme-system"} {
 		if _, err := service.Create(ctx, root, workspace.CreateInput{Name: "保留测试", Slug: slug}); !errors.Is(err, authorization.ErrInvalid) {
 			t.Fatalf("保留名 %s 应被拒绝: %v", slug, err)
 		}

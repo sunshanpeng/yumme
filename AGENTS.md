@@ -5,7 +5,7 @@
 - 新增或修改的文档、代码注释使用中文；提交信息使用中文并遵循仓库格式。
 - 直接在当前分支工作；如需隔离开发，先与负责人确认，不自行创建 worktree。
 - 修改保持最小范围，不顺手重构无关代码；实现前说明假设、权衡和验证目标。
-- Yummy 当前处于开发期，默认允许破坏式修改。数据库结构、历史数据和接口契约无需兼容旧版本。负责人明确提出兼容要求时，再按指定范围处理。
+- Yumme 当前处于开发期，默认允许破坏式修改。数据库结构、历史数据和接口契约无需兼容旧版本。负责人明确提出兼容要求时，再按指定范围处理。
 
 ## 产品与技术文档
 
@@ -18,9 +18,9 @@
 
 | 涉及事项 | 技能 |
 | --- | --- |
-| 后端 API、领域分层、BFF、进程架构或实例配置 | [yummy-backend](.agents/skills/yummy-backend/SKILL.md) |
+| 后端 API、领域分层、BFF、进程架构或实例配置 | [yumme-backend](.agents/skills/yumme-backend/SKILL.md) |
 | 表结构、迁移、GORM 模型、数据访问或 SQL 方言 | [db-modeling](.agents/skills/db-modeling/SKILL.md) |
-| Web 页面、组件、交互、文案或原型 | [yummy-frontend](.agents/skills/yummy-frontend/SKILL.md) |
-| 产品范围、空间与应用模型、应用创建、角色权限、管理入口或 Agent 能力 | [yummy-product](.agents/skills/yummy-product/SKILL.md) |
-| 构建方式、部署与回滚、启停、资源命名、域名、集群隔离或资源清理 | [yummy-runtime](.agents/skills/yummy-runtime/SKILL.md) |
-| 平台日志、指标、trace、审计标识或观测端点 | [yummy-observability](.agents/skills/yummy-observability/SKILL.md) |
+| Web 页面、组件、交互、文案或原型 | [yumme-frontend](.agents/skills/yumme-frontend/SKILL.md) |
+| 产品范围、空间与应用模型、应用创建、角色权限、管理入口或 Agent 能力 | [yumme-product](.agents/skills/yumme-product/SKILL.md) |
+| 构建方式、部署与回滚、启停、资源命名、域名、集群隔离或资源清理 | [yumme-runtime](.agents/skills/yumme-runtime/SKILL.md) |
+| 平台日志、指标、trace、审计标识或观测端点 | [yumme-observability](.agents/skills/yumme-observability/SKILL.md) |

@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/sunshanpeng/yummy/internal/lib/naming"
+	"github.com/sunshanpeng/yumme/internal/lib/naming"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -59,7 +59,7 @@ func (a *Adapter) cleanupNamespace(ctx context.Context, name, workspace, role st
 	if err != nil {
 		return false, err
 	}
-	return true, owns(ns, map[string]string{LabelManaged: "worker", LabelWorkspace: workspace, "yummy.dev/role": role}, "")
+	return true, owns(ns, map[string]string{LabelManaged: "worker", LabelWorkspace: workspace, "yumme.dev/role": role}, "")
 }
 
 func collectCleanup(ctx context.Context, owner map[string]string, kinds ...cleanupList) ([]cleanupTarget, error) {

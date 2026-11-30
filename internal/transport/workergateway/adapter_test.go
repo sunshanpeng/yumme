@@ -3,8 +3,8 @@ package workergateway
 import (
 	"testing"
 
-	"github.com/sunshanpeng/yummy/internal/domains/deployment"
-	"github.com/sunshanpeng/yummy/internal/lib/runtimeconfig"
+	"github.com/sunshanpeng/yumme/internal/domains/deployment"
+	"github.com/sunshanpeng/yumme/internal/lib/runtimeconfig"
 )
 
 func TestDeploymentCommandPreservesSensitiveMetadata(t *testing.T) {

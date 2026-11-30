@@ -8,9 +8,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/sunshanpeng/yummy/internal/domains/audit"
-	"github.com/sunshanpeng/yummy/internal/domains/authorization"
-	"github.com/sunshanpeng/yummy/internal/infra/store/model"
+	"github.com/sunshanpeng/yumme/internal/domains/audit"
+	"github.com/sunshanpeng/yumme/internal/domains/authorization"
+	"github.com/sunshanpeng/yumme/internal/infra/store/model"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )

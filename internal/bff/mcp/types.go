@@ -5,12 +5,12 @@ import (
 	"context"
 	"time"
 
-	"github.com/sunshanpeng/yummy/internal/domains/application"
-	"github.com/sunshanpeng/yummy/internal/domains/authorization"
-	"github.com/sunshanpeng/yummy/internal/domains/build"
-	"github.com/sunshanpeng/yummy/internal/domains/deployment"
-	"github.com/sunshanpeng/yummy/internal/domains/source"
-	"github.com/sunshanpeng/yummy/internal/lib/runtimeconfig"
+	"github.com/sunshanpeng/yumme/internal/domains/application"
+	"github.com/sunshanpeng/yumme/internal/domains/authorization"
+	"github.com/sunshanpeng/yumme/internal/domains/build"
+	"github.com/sunshanpeng/yumme/internal/domains/deployment"
+	"github.com/sunshanpeng/yumme/internal/domains/source"
+	"github.com/sunshanpeng/yumme/internal/lib/runtimeconfig"
 )
 
 // Authenticate 必须验证 OAuth token 的签名、有效期、撤销及精确 resource。

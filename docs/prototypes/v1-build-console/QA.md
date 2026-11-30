@@ -88,7 +88,7 @@
 
 ## 创建与配置边界复核（2026-10-24）
 
-设计依据：[字段归属与必填时机](../../../.agents/skills/yummy-product/SKILL.md#创建与配置边界)。本轮未生成截图。ui-ux-pro-max 对 progressive disclosure 的两次检索未返回匹配的表单规则，因此未采用相关自动结果；字段分层依据用户目标与资源模型评审。
+设计依据：[字段归属与必填时机](../../../.agents/skills/yumme-product/SKILL.md#创建与配置边界)。本轮未生成截图。ui-ux-pro-max 对 progressive disclosure 的两次检索未返回匹配的表单规则，因此未采用相关自动结果；字段分层依据用户目标与资源模型评审。
 
 | 检查 | 实际结果 |
 |---|---|
@@ -182,8 +182,8 @@
 | 发布页签 | 应用页签“部署”改为“发布”；旧地址 `#/apps/gateway-api/deployments` 跳转到 `releases`；添加变量后检查更改显示 v7 → v8，确认后进入 `releases/rel_gateway-api_13`，模拟就绪后生效 v8 |
 | 首次部署 | payment-api 确认配置后提交 bld_1043（server-01），模拟成功后创建 rel_payment-api_1，部署记录冻结为 `main / prod-acme-studio / payment-api-default`；模拟就绪后为运行中，集群页 server-01 列出 payment-api |
 | 构建 | 离线构建 bld_1036 提示机器 server-03 已离线、不会自动重复构建；构建日志工具栏为 `build-acme-studio / bld_1036` |
-| 最小 CLI | 创建构建页的 Agent / CLI 显示 `yummy use acme-studio/gateway-api`、`yummy deploy --dry-run`、`yummy deploy`；取消自动部署后最后一行为 `yummy deploy --build-only` |
-| 连接 Agent | 应用标题的“连接 Agent”弹出含 `yummy login` 的命令；点“前往 Agent 接入”后跳转并关闭对话框 |
+| 最小 CLI | 创建构建页的 Agent / CLI 显示 `yumme use acme-studio/gateway-api`、`yumme deploy --dry-run`、`yumme deploy`；取消自动部署后最后一行为 `yumme deploy --build-only` |
+| 连接 Agent | 应用标题的“连接 Agent”弹出含 `yumme login` 的命令；点“前往 Agent 接入”后跳转并关闭对话框 |
 | Agent 接入页 | 本地 CLI 卡片标为第一版；远程 MCP 卡片、已授权连接页签和 OAuth 同意页标为后续版本；查看者看到的命令只包含有权访问的 gateway-api |
 | 权限 | 工作空间管理员访问 `#/platform/clusters`、`#/platform/workspaces` 被拒绝，直接触发创建工作空间被拦截，空间设置可改显示名称；查看者不能进入空间设置 |
 | 响应式 | 19 个页面在 375 / 768 / 1024 / 1440 px 下无整页横向溢出 |

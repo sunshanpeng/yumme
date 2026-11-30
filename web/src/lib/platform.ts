@@ -37,7 +37,7 @@ export function createPlatformConnection(fetcher: typeof fetch = (...args) => fe
     try { return await next(request); }
     catch (error) {
       if (error instanceof ConnectError && error.code === Code.Unauthenticated && typeof window !== "undefined") {
-        window.dispatchEvent(new Event("yummy:session-expired"));
+        window.dispatchEvent(new Event("yumme:session-expired"));
       }
       throw error;
     }

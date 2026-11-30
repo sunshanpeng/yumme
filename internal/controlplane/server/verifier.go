@@ -7,11 +7,11 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/sunshanpeng/yummy/internal/domains/authorization"
-	"github.com/sunshanpeng/yummy/internal/domains/build"
-	"github.com/sunshanpeng/yummy/internal/domains/deployment"
-	"github.com/sunshanpeng/yummy/internal/domains/inventory"
-	"github.com/sunshanpeng/yummy/internal/infra/registryclient"
+	"github.com/sunshanpeng/yumme/internal/domains/authorization"
+	"github.com/sunshanpeng/yumme/internal/domains/build"
+	"github.com/sunshanpeng/yumme/internal/domains/deployment"
+	"github.com/sunshanpeng/yumme/internal/domains/inventory"
+	"github.com/sunshanpeng/yumme/internal/infra/registryclient"
 	"gorm.io/gorm"
 )
 

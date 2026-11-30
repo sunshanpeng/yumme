@@ -25,9 +25,9 @@ import (
 	"testing"
 	"time"
 
-	platformv1 "github.com/sunshanpeng/yummy/gen/go/platform/v1"
-	"github.com/sunshanpeng/yummy/internal/infra/workerexec"
-	"github.com/sunshanpeng/yummy/internal/transport/workerclient"
+	platformv1 "github.com/sunshanpeng/yumme/gen/go/platform/v1"
+	"github.com/sunshanpeng/yumme/internal/infra/workerexec"
+	"github.com/sunshanpeng/yumme/internal/transport/workerclient"
 )
 
 // rotateFixture 是一个已登记完成的状态目录与模拟控制面的回环服务。
@@ -144,7 +144,7 @@ func newRotateFixture(t *testing.T, rotateAfter string, rotateOn func(w http.Res
 
 // respondIssuedCertificate 用 CSR 公钥经测试 CA 签发新证书并回写控制面格式响应。
 func respondIssuedCertificate(w http.ResponseWriter, caKey *ecdsa.PrivateKey, caCertificate *x509.Certificate, caPEM []byte, request *x509.CertificateRequest, serial int64, notAfter, rotateAfter string) {
-	der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{SerialNumber: big.NewInt(serial), Subject: pkix.Name{CommonName: "yummy-worker"}, NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(30 * 24 * time.Hour), KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}, caCertificate, request.PublicKey, caKey)
+	der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{SerialNumber: big.NewInt(serial), Subject: pkix.Name{CommonName: "yumme-worker"}, NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(30 * 24 * time.Hour), KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}, caCertificate, request.PublicKey, caKey)
 	if err != nil {
 		http.Error(w, "签发失败", http.StatusInternalServerError)
 		return
@@ -155,7 +155,7 @@ func respondIssuedCertificate(w http.ResponseWriter, caKey *ecdsa.PrivateKey, ca
 // clientCertificatePEM 用测试 CA 为给定私钥签发客户端证书，返回 cert/key PEM。
 func clientCertificatePEM(t *testing.T, caKey *ecdsa.PrivateKey, caCertificate *x509.Certificate, key *ecdsa.PrivateKey, serial int64) ([]byte, []byte) {
 	t.Helper()
-	der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{SerialNumber: big.NewInt(serial), Subject: pkix.Name{CommonName: "yummy-worker"}, NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour), KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}, caCertificate, key.Public(), caKey)
+	der, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{SerialNumber: big.NewInt(serial), Subject: pkix.Name{CommonName: "yumme-worker"}, NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour), KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}, caCertificate, key.Public(), caKey)
 	if err != nil {
 		t.Fatal(err)
 	}

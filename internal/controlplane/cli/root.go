@@ -15,12 +15,12 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	"github.com/sunshanpeng/yummy/internal/controlplane/server"
-	"github.com/sunshanpeng/yummy/internal/domains/authorization"
-	"github.com/sunshanpeng/yummy/internal/domains/identity"
-	"github.com/sunshanpeng/yummy/internal/infra/store"
-	"github.com/sunshanpeng/yummy/internal/lib/observability"
-	"github.com/sunshanpeng/yummy/internal/lib/startupconfig"
+	"github.com/sunshanpeng/yumme/internal/controlplane/server"
+	"github.com/sunshanpeng/yumme/internal/domains/authorization"
+	"github.com/sunshanpeng/yumme/internal/domains/identity"
+	"github.com/sunshanpeng/yumme/internal/infra/store"
+	"github.com/sunshanpeng/yumme/internal/lib/observability"
+	"github.com/sunshanpeng/yumme/internal/lib/startupconfig"
 	"golang.org/x/term"
 )
 
@@ -35,7 +35,7 @@ func Execute(ctx context.Context, args []string, assets fs.FS) error {
 }
 
 func NewRoot(assets fs.FS, settings map[string]any) *cobra.Command {
-	root, config := startupconfig.NewCommand("yummy-server", "Yummy 控制面", settings)
+	root, config := startupconfig.NewCommand("yumme-server", "Yumme 控制面", settings)
 	config.SetDefault("database-url", "postgres://demo:demo@localhost:5432/demo?sslmode=disable")
 	config.SetDefault("redis-addr", "localhost:6379")
 	config.SetDefault("public-addr", "127.0.0.1:8080")
@@ -84,7 +84,7 @@ func NewRoot(assets fs.FS, settings map[string]any) *cobra.Command {
 	_ = initAdmin.MarkFlagRequired("username")
 	admin.AddCommand(initAdmin)
 	serve := &cobra.Command{Use: "serve", Short: "启动正式产品控制面", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
-		obs, err := observability.Start(cmd.Context(), observability.Options{ServiceName: "yummy-control-plane", OTLPEndpoint: config.GetString("otel-endpoint"), MetricsPull: config.GetBool("metrics-pull"), LogLevel: config.GetString("log-level")})
+		obs, err := observability.Start(cmd.Context(), observability.Options{ServiceName: "yumme-control-plane", OTLPEndpoint: config.GetString("otel-endpoint"), MetricsPull: config.GetBool("metrics-pull"), LogLevel: config.GetString("log-level")})
 		if err != nil {
 			return err
 		}
@@ -109,13 +109,13 @@ func NewRoot(assets fs.FS, settings map[string]any) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			workerServer = &http.Server{Addr: config.GetString("worker-addr"), Handler: obs.HTTPHandler("yummy-worker-gateway", product.WorkerHandler), TLSConfig: tlsConfig, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10}
+			workerServer = &http.Server{Addr: config.GetString("worker-addr"), Handler: obs.HTTPHandler("yumme-worker-gateway", product.WorkerHandler), TLSConfig: tlsConfig, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10}
 		} else if config.GetString("worker-cert") != "" || config.GetString("worker-key") != "" {
 			return errors.New("配置 worker HTTPS 证书时必须同时配置 worker CA")
 		}
 		// 业务超时预算在路由层（/transfer 传输自带 10 分钟截止，其余 30s），
 		// 服务器级只保留慢速连接的头部与空闲防护。
-		httpServer := &http.Server{Addr: config.GetString("public-addr"), Handler: obs.HTTPHandler("yummy-control-plane", product.Handler), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10}
+		httpServer := &http.Server{Addr: config.GetString("public-addr"), Handler: obs.HTTPHandler("yumme-control-plane", product.Handler), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10}
 		adminServer := &http.Server{Addr: config.GetString("admin-addr"), Handler: product.AdminHandler, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 2 * time.Minute}
 		errorsChannel := make(chan error, 3)
 		go func() { errorsChannel <- httpServer.ListenAndServe() }()

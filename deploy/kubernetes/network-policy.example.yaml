@@ -5,7 +5,7 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: build-default-deny
-  namespace: yummy-build-example
+  namespace: yumme-build-example
 spec:
   podSelector: {}
   policyTypes: [Ingress, Egress]
@@ -14,11 +14,11 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: build-reviewed-egress
-  namespace: yummy-build-example
+  namespace: yumme-build-example
 spec:
   podSelector:
     matchLabels:
-      yummy.dev/managed-by: worker
+      yumme.dev/managed-by: worker
   policyTypes: [Egress]
   egress:
     - to:
@@ -43,11 +43,11 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: runtime-managed-default-deny
-  namespace: yummy-runtime-example
+  namespace: yumme-runtime-example
 spec:
   podSelector:
     matchLabels:
-      yummy.dev/managed-by: worker
+      yumme.dev/managed-by: worker
   policyTypes: [Ingress, Egress]
 ---
 # runtime出口、Traefik到应用端口的入口规则须按受管应用端口/已批准依赖分别添加。
@@ -56,7 +56,7 @@ apiVersion: v1
 kind: ResourceQuota
 metadata:
   name: build-example-bounds
-  namespace: yummy-build-example
+  namespace: yumme-build-example
 spec:
   hard:
     requests.cpu: "4"

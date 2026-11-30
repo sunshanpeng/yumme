@@ -8,7 +8,7 @@
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: yummy-worker-cluster
+  name: yumme-worker-cluster
 rules:
   - apiGroups: [""]
     resources: [namespaces]
@@ -37,27 +37,27 @@ rules:
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: yummy-build-example
+  name: yumme-build-example
 ---
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: yummy-runtime-example
+  name: yumme-runtime-example
   labels:
     pod-security.kubernetes.io/enforce: restricted
 ---
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: yummy-worker
-  namespace: yummy-runtime-example
+  name: yumme-worker
+  namespace: yumme-runtime-example
 automountServiceAccountToken: false
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: yummy-build-worker
-  namespace: yummy-build-example
+  name: yumme-build-worker
+  namespace: yumme-build-example
 rules:
   - apiGroups: [batch]
     resources: [jobs]
@@ -75,22 +75,22 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: yummy-build-worker
-  namespace: yummy-build-example
+  name: yumme-build-worker
+  namespace: yumme-build-example
 subjects:
   - kind: ServiceAccount
-    name: yummy-worker
-    namespace: yummy-runtime-example
+    name: yumme-worker
+    namespace: yumme-runtime-example
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: yummy-build-worker
+  name: yumme-build-worker
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: yummy-runtime-worker
-  namespace: yummy-runtime-example
+  name: yumme-runtime-worker
+  namespace: yumme-runtime-example
 rules:
   - apiGroups: [apps]
     resources: [deployments]
@@ -120,23 +120,23 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: yummy-runtime-worker
-  namespace: yummy-runtime-example
+  name: yumme-runtime-worker
+  namespace: yumme-runtime-example
 subjects:
   - kind: ServiceAccount
-    name: yummy-worker
-    namespace: yummy-runtime-example
+    name: yumme-worker
+    namespace: yumme-runtime-example
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: yummy-runtime-worker
+  name: yumme-runtime-worker
 ---
 # 节点级权限用于读取本节点及指标，并可列出集群节点。无 nodes/proxy、exec、attach、cluster-admin。
 # Kubelet Webhook授权是否正确执行nodes/metrics+resourceNames须在专用服务器验证。
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: yummy-example-node-read
+  name: yumme-example-node-read
 rules:
   - apiGroups: [""]
     resources: [nodes, nodes/metrics]
@@ -150,12 +150,12 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
-  name: yummy-example-node-read
+  name: yumme-example-node-read
 subjects:
   - kind: ServiceAccount
-    name: yummy-worker
-    namespace: yummy-runtime-example
+    name: yumme-worker
+    namespace: yumme-runtime-example
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: yummy-example-node-read
+  name: yumme-example-node-read

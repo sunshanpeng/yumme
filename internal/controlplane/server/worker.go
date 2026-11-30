@@ -9,10 +9,10 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/sunshanpeng/yummy/internal/domains/deployment"
-	"github.com/sunshanpeng/yummy/internal/domains/enrollment"
-	"github.com/sunshanpeng/yummy/internal/lib/security"
-	"github.com/sunshanpeng/yummy/internal/transport/workergateway"
+	"github.com/sunshanpeng/yumme/internal/domains/deployment"
+	"github.com/sunshanpeng/yumme/internal/domains/enrollment"
+	"github.com/sunshanpeng/yumme/internal/lib/security"
+	"github.com/sunshanpeng/yumme/internal/transport/workergateway"
 )
 
 // workerGenerationGuard 将每次 Kubernetes 写入前的检查连接到持久化运行意图。

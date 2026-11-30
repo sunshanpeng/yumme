@@ -1,9 +1,9 @@
 ---
-name: yummy-frontend
-description: 在 Yummy 中制作或评审 Web 页面、组件、交互、界面文案、前端技术选型或交互原型时使用。
+name: yumme-frontend
+description: 在 Yumme 中制作或评审 Web 页面、组件、交互、界面文案、前端技术选型或交互原型时使用。
 ---
 
-# Yummy 前端与原型约定
+# Yumme 前端与原型约定
 
 ## 视觉方向
 

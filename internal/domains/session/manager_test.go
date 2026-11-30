@@ -20,10 +20,10 @@ import (
 	"github.com/gorilla/securecookie"
 	gorillasessions "github.com/gorilla/sessions"
 	goredis "github.com/redis/go-redis/v9"
-	"github.com/sunshanpeng/yummy/internal/domains/authorization"
-	"github.com/sunshanpeng/yummy/internal/domains/identity"
-	"github.com/sunshanpeng/yummy/internal/infra/store/model"
-	"github.com/sunshanpeng/yummy/internal/infra/testkit"
+	"github.com/sunshanpeng/yumme/internal/domains/authorization"
+	"github.com/sunshanpeng/yumme/internal/domains/identity"
+	"github.com/sunshanpeng/yumme/internal/infra/store/model"
+	"github.com/sunshanpeng/yumme/internal/infra/testkit"
 )
 
 type sessionFixture struct {
@@ -253,7 +253,7 @@ func TestConcurrentLogoutAndRotationCannotResurrectSession(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("等待会话续期超时")
 			}
-			exists, err := f.manager.redis.Exists(context.Background(), "yummy:session:"+oldID).Result()
+			exists, err := f.manager.redis.Exists(context.Background(), "yumme:session:"+oldID).Result()
 			if err != nil || exists != 0 {
 				t.Fatalf("已删除旧会话被并发续期复活: exists=%d err=%v", exists, err)
 			}
@@ -311,7 +311,7 @@ func TestMalformedCookieClearsWithoutBlockingLoginOrLogout(t *testing.T) {
 func TestSessionRefreshOnlyRenewsExistingKeyAndKeepsIdentityImmutable(t *testing.T) {
 	f := newSessionFixture(t)
 	id := f.sessionID(t, sessionCookie(t, f.cookies))
-	key := "yummy:session:" + id
+	key := "yumme:session:" + id
 	ctx := context.Background()
 	payload, err := f.manager.redis.Get(ctx, key).Result()
 	if err != nil {
@@ -372,7 +372,7 @@ func TestSessionAbsoluteLifetimeCannotBeExtendedByRefresh(t *testing.T) {
 			if cookie.MaxAge > int(remaining.Seconds()) || cookie.MaxAge < int(remaining.Seconds())-5 {
 				t.Fatalf("续期 Cookie 越过绝对期限: %d", cookie.MaxAge)
 			}
-			ttl, err := f.manager.redis.TTL(context.Background(), "yummy:session:"+value.ID).Result()
+			ttl, err := f.manager.redis.TTL(context.Background(), "yumme:session:"+value.ID).Result()
 			if err != nil || ttl > remaining || ttl < remaining-5*time.Second {
 				t.Fatalf("续期 Redis TTL 越过绝对期限: %v %v", ttl, err)
 			}
@@ -591,10 +591,10 @@ func TestBehindTLSProxyRestoresCookieCSRFBehindTerminatingProxy(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			_, server, _, csrfToken, cookies := newTLSProxyFixture(t, tc.enabled)
-			// /auth/csrf 引导响应设置的是 yummy_csrf；https 公开地址下必须保持 Secure。
+			// /auth/csrf 引导响应设置的是 yumme_csrf；https 公开地址下必须保持 Secure。
 			secureSeen := false
 			for _, cookie := range cookies {
-				if cookie.Name == "yummy_csrf" && cookie.Secure {
+				if cookie.Name == "yumme_csrf" && cookie.Secure {
 					secureSeen = true
 				}
 			}

@@ -13,11 +13,11 @@ import (
 	"time"
 
 	"github.com/ory/fosite"
-	"github.com/sunshanpeng/yummy/internal/domains/audit"
-	"github.com/sunshanpeng/yummy/internal/domains/authorization"
-	platformsession "github.com/sunshanpeng/yummy/internal/domains/session"
-	"github.com/sunshanpeng/yummy/internal/infra/store/model"
-	"github.com/sunshanpeng/yummy/internal/lib/security"
+	"github.com/sunshanpeng/yumme/internal/domains/audit"
+	"github.com/sunshanpeng/yumme/internal/domains/authorization"
+	platformsession "github.com/sunshanpeng/yumme/internal/domains/session"
+	"github.com/sunshanpeng/yumme/internal/infra/store/model"
+	"github.com/sunshanpeng/yumme/internal/lib/security"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -125,7 +125,7 @@ type ApplicationChoice struct {
 func (s *Service) Consent(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	// fetch 默认会跟随 OAuth 成功后的跨站回调；返回地址前先确认客户端已明确请求手动跳转。
-	if r.Method == http.MethodPost && r.Header.Get("X-Yummy-Response-Mode") != "manual" {
+	if r.Method == http.MethodPost && r.Header.Get("X-Yumme-Response-Mode") != "manual" {
 		http.Error(w, "必须显式使用手动重定向", http.StatusBadRequest)
 		return
 	}

@@ -2,10 +2,10 @@
 // 全部断言基于真实控制面的持久化结果（刷新后复核），凭证只读环境变量，不写死。
 import { expect, type Page, test } from "@playwright/test";
 
-const username = process.env.YUMMY_E2E_USERNAME;
-const password = process.env.YUMMY_E2E_PASSWORD;
+const username = process.env.YUMME_E2E_USERNAME;
+const password = process.env.YUMME_E2E_PASSWORD;
 // 本实例 PublicBaseURL 与测试 base URL 一致，OAuth 资源必须是本实例 API 资源或应用 MCP 规范地址。
-const origin = new URL(process.env.YUMMY_E2E_BASE_URL ?? "http://127.0.0.1:8080").origin;
+const origin = new URL(process.env.YUMME_E2E_BASE_URL ?? "http://127.0.0.1:8080").origin;
 const run = Date.now().toString(36);
 // 测试数据跨运行累积且列表按 id ASC 每页 24 条；目标行可能落在后续页。
 // 逐页（最多 12 页）查找目标行，找不到时以明确错误失败而不是误报元素不存在。
@@ -94,7 +94,7 @@ test("实例管理员经账户菜单进入全局管理并切换全部页签", as
     ["OAuth 客户端", async () => {
       await expect(page.getByRole("table", { name: "OAuth 客户端" })).toBeVisible();
       // 第一方 CLI 客户端真实存在于列表且处于启用状态。
-      const cliRow = await findRow(page, /yummy-cli/, "第一方 CLI 客户端");
+      const cliRow = await findRow(page, /yumme-cli/, "第一方 CLI 客户端");
       await expect(cliRow).toBeVisible();
       await expect(cliRow.getByText("已启用")).toBeVisible();
     }],

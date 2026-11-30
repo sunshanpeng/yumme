@@ -20,7 +20,7 @@ import (
 	"golang.org/x/oauth2"
 )
 
-const cliClientID = "yummy-cli"
+const cliClientID = "yumme-cli"
 
 type oauthMetadata struct {
 	Issuer                string   `json:"issuer"`

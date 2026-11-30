@@ -4,8 +4,8 @@ import (
 	"errors"
 	"testing"
 
-	platformv1 "github.com/sunshanpeng/yummy/gen/go/platform/v1"
-	"github.com/sunshanpeng/yummy/internal/lib/workerprotocol"
+	platformv1 "github.com/sunshanpeng/yumme/gen/go/platform/v1"
+	"github.com/sunshanpeng/yumme/internal/lib/workerprotocol"
 )
 
 func TestJournalRuntimeLogTruncationDrainsAfterAck(t *testing.T) {

@@ -11,28 +11,28 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	platformv1 "github.com/sunshanpeng/yummy/gen/go/platform/v1"
-	"github.com/sunshanpeng/yummy/internal/bff/mcp"
-	"github.com/sunshanpeng/yummy/internal/domains/application"
-	"github.com/sunshanpeng/yummy/internal/domains/audit"
-	"github.com/sunshanpeng/yummy/internal/domains/authorization"
-	"github.com/sunshanpeng/yummy/internal/domains/build"
-	"github.com/sunshanpeng/yummy/internal/domains/buildsecret"
-	"github.com/sunshanpeng/yummy/internal/domains/deployment"
-	"github.com/sunshanpeng/yummy/internal/domains/enrollment"
-	"github.com/sunshanpeng/yummy/internal/domains/identity"
-	"github.com/sunshanpeng/yummy/internal/domains/inventory"
-	"github.com/sunshanpeng/yummy/internal/domains/oauth"
-	"github.com/sunshanpeng/yummy/internal/domains/qualification"
-	"github.com/sunshanpeng/yummy/internal/domains/runtimeconfig"
-	"github.com/sunshanpeng/yummy/internal/domains/session"
-	"github.com/sunshanpeng/yummy/internal/domains/source"
-	"github.com/sunshanpeng/yummy/internal/domains/workspace"
-	"github.com/sunshanpeng/yummy/internal/infra/store"
-	"github.com/sunshanpeng/yummy/internal/lib/observability"
-	"github.com/sunshanpeng/yummy/internal/lib/security"
-	"github.com/sunshanpeng/yummy/internal/transport"
-	"github.com/sunshanpeng/yummy/internal/transport/workergateway"
+	platformv1 "github.com/sunshanpeng/yumme/gen/go/platform/v1"
+	"github.com/sunshanpeng/yumme/internal/bff/mcp"
+	"github.com/sunshanpeng/yumme/internal/domains/application"
+	"github.com/sunshanpeng/yumme/internal/domains/audit"
+	"github.com/sunshanpeng/yumme/internal/domains/authorization"
+	"github.com/sunshanpeng/yumme/internal/domains/build"
+	"github.com/sunshanpeng/yumme/internal/domains/buildsecret"
+	"github.com/sunshanpeng/yumme/internal/domains/deployment"
+	"github.com/sunshanpeng/yumme/internal/domains/enrollment"
+	"github.com/sunshanpeng/yumme/internal/domains/identity"
+	"github.com/sunshanpeng/yumme/internal/domains/inventory"
+	"github.com/sunshanpeng/yumme/internal/domains/oauth"
+	"github.com/sunshanpeng/yumme/internal/domains/qualification"
+	"github.com/sunshanpeng/yumme/internal/domains/runtimeconfig"
+	"github.com/sunshanpeng/yumme/internal/domains/session"
+	"github.com/sunshanpeng/yumme/internal/domains/source"
+	"github.com/sunshanpeng/yumme/internal/domains/workspace"
+	"github.com/sunshanpeng/yumme/internal/infra/store"
+	"github.com/sunshanpeng/yumme/internal/lib/observability"
+	"github.com/sunshanpeng/yumme/internal/lib/security"
+	"github.com/sunshanpeng/yumme/internal/transport"
+	"github.com/sunshanpeng/yumme/internal/transport/workergateway"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 )
@@ -98,7 +98,7 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 	ownObs := obs == nil
 	if ownObs {
 		var err error
-		if obs, err = observability.Start(ctx, observability.Options{ServiceName: "yummy-control-plane"}); err != nil {
+		if obs, err = observability.Start(ctx, observability.Options{ServiceName: "yumme-control-plane"}); err != nil {
 			_ = store.Close(db)
 			return nil, err
 		}

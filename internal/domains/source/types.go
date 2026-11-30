@@ -4,7 +4,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/sunshanpeng/yummy/internal/infra/sourcearchive"
+	"github.com/sunshanpeng/yumme/internal/infra/sourcearchive"
 )
 
 var (

@@ -6,9 +6,9 @@ import (
 	"os/user"
 	"strconv"
 
-	platformv1 "github.com/sunshanpeng/yummy/gen/go/platform/v1"
-	"github.com/sunshanpeng/yummy/internal/infra/buildrunner"
-	"github.com/sunshanpeng/yummy/internal/infra/kube"
+	platformv1 "github.com/sunshanpeng/yumme/gen/go/platform/v1"
+	"github.com/sunshanpeng/yumme/internal/infra/buildrunner"
+	"github.com/sunshanpeng/yumme/internal/infra/kube"
 )
 
 // 宿主构建的 Railpack 路径（2026-11-23 构建方式自动选择）：源码没有 Dockerfile 时，

@@ -6,12 +6,12 @@ import (
 	"testing"
 
 	"connectrpc.com/connect"
-	platformv1 "github.com/sunshanpeng/yummy/gen/go/platform/v1"
-	"github.com/sunshanpeng/yummy/internal/domains/authorization"
-	"github.com/sunshanpeng/yummy/internal/domains/identity"
-	"github.com/sunshanpeng/yummy/internal/domains/oauth"
-	"github.com/sunshanpeng/yummy/internal/infra/store/model"
-	"github.com/sunshanpeng/yummy/internal/infra/testkit"
+	platformv1 "github.com/sunshanpeng/yumme/gen/go/platform/v1"
+	"github.com/sunshanpeng/yumme/internal/domains/authorization"
+	"github.com/sunshanpeng/yumme/internal/domains/identity"
+	"github.com/sunshanpeng/yumme/internal/domains/oauth"
+	"github.com/sunshanpeng/yumme/internal/infra/store/model"
+	"github.com/sunshanpeng/yumme/internal/infra/testkit"
 	"go.uber.org/zap"
 )
 
@@ -33,14 +33,14 @@ func TestOAuthAdminHandlers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	service, err := oauth.NewService(db, access, ids, oauth.Config{PublicBaseURL: "https://yummy.example", HMACSecret: bytes.Repeat([]byte{7}, 32)})
+	service, err := oauth.NewService(db, access, ids, oauth.Config{PublicBaseURL: "https://yumme.example", HMACSecret: bytes.Repeat([]byte{7}, 32)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	h := &OAuthAdminHandler{Service: service, Log: zap.NewNop()}
 	root := authorization.Principal{UserID: rootUser.ID, AuthVersion: 1}
 	ctx := authorization.WithPrincipal(context.Background(), root)
-	resource := "https://yummy.example/api"
+	resource := "https://yumme.example/api"
 	registered, err := h.RegisterOAuthClient(ctx, connect.NewRequest(&platformv1.RegisterOAuthClientRequest{ClientId: "web-app", Name: "Web 应用", RedirectUris: []string{"https://web.example/callback"}, Scopes: []string{"application:read"}, Resources: []string{resource}}))
 	if err != nil {
 		t.Fatal(err)
@@ -56,7 +56,7 @@ func TestOAuthAdminHandlers(t *testing.T) {
 	if _, err := h.RegisterOAuthClient(ctx, connect.NewRequest(&platformv1.RegisterOAuthClientRequest{ClientId: "bad-app", Name: "坏客户端", RedirectUris: []string{"http://web.example/callback"}, Resources: []string{resource}})); connect.CodeOf(err) != connect.CodeInvalidArgument {
 		t.Fatalf("非法回调=%v", err)
 	}
-	// 测试数据自带 yummy-cli，按协议标识排序为 web-app、yummy-cli。
+	// 测试数据自带 yumme-cli，按协议标识排序为 web-app、yumme-cli。
 	first, err := h.ListOAuthClients(ctx, connect.NewRequest(&platformv1.ListOAuthClientsRequest{Limit: 1}))
 	if err != nil {
 		t.Fatal(err)
@@ -68,7 +68,7 @@ func TestOAuthAdminHandlers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(second.Msg.GetClients()) != 1 || second.Msg.GetClients()[0].GetClientId() != "yummy-cli" || second.Msg.GetNextCursor() != "" {
+	if len(second.Msg.GetClients()) != 1 || second.Msg.GetClients()[0].GetClientId() != "yumme-cli" || second.Msg.GetNextCursor() != "" {
 		t.Fatalf("第二页=%#v cursor=%q", second.Msg.GetClients(), second.Msg.GetNextCursor())
 	}
 	// 停用返回更新后视图；不存在：NotFound。

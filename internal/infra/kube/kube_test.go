@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sunshanpeng/yummy/internal/lib/runtimeconfig"
+	"github.com/sunshanpeng/yumme/internal/lib/runtimeconfig"
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -119,7 +119,7 @@ func TestBuildRunSpecSecretsAndIdempotency(t *testing.T) {
 		}
 	}
 	build := job.Spec.Template.Spec.Containers[0]
-	if build.Command[0] != "/usr/local/bin/yummy-runner" || !strings.Contains(strings.Join(build.Args, "|"), "--secret=id=npm,src=/run/build-auth/secret-0") {
+	if build.Command[0] != "/usr/local/bin/yumme-runner" || !strings.Contains(strings.Join(build.Args, "|"), "--secret=id=npm,src=/run/build-auth/secret-0") {
 		t.Fatal(build.Args)
 	}
 	for _, mount := range build.VolumeMounts {

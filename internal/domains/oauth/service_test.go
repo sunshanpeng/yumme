@@ -17,14 +17,14 @@ import (
 	"time"
 
 	"github.com/ory/fosite"
-	"github.com/sunshanpeng/yummy/internal/domains/authorization"
-	"github.com/sunshanpeng/yummy/internal/domains/identity"
-	"github.com/sunshanpeng/yummy/internal/infra/store/model"
-	"github.com/sunshanpeng/yummy/internal/infra/testkit"
+	"github.com/sunshanpeng/yumme/internal/domains/authorization"
+	"github.com/sunshanpeng/yumme/internal/domains/identity"
+	"github.com/sunshanpeng/yumme/internal/infra/store/model"
+	"github.com/sunshanpeng/yumme/internal/infra/testkit"
 	"gorm.io/gorm"
 )
 
-const baseURL = "https://yummy.example"
+const baseURL = "https://yumme.example"
 const callbackURL = "http://127.0.0.1:45678/callback"
 const verifier = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHijklmn"
 
@@ -106,7 +106,7 @@ func request(p authorization.Principal, method, target string, form url.Values) 
 	}
 	req.Header.Set("Origin", baseURL)
 	if method == http.MethodPost {
-		req.Header.Set("X-Yummy-Response-Mode", "manual")
+		req.Header.Set("X-Yumme-Response-Mode", "manual")
 	}
 	if p.UserID != "" {
 		req = req.WithContext(authorization.WithPrincipal(req.Context(), p))

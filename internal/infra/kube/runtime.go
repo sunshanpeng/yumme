@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/sunshanpeng/yummy/internal/lib/runtimeconfig"
+	"github.com/sunshanpeng/yumme/internal/lib/runtimeconfig"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
@@ -327,7 +327,7 @@ func (r *Runtime) objects(c RuntimeChange, m runtimeconfig.Materialized, route R
 		return objects, fmt.Errorf("%w: 后台进程不创建入口", ErrInvalid)
 	}
 	pod.Containers = []corev1.Container{container}
-	objects.deployment = &appsv1.Deployment{ObjectMeta: runtimeMeta(name, ns, c), Spec: appsv1.DeploymentSpec{Replicas: ptr(int32(1)), Selector: &metav1.LabelSelector{MatchLabels: selector}, Strategy: strategy, RevisionHistoryLimit: ptr(int32(2)), ProgressDeadlineSeconds: ptr(int32(600)), Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: runtimeLabels(c), Annotations: map[string]string{"yummy.dev/operation": c.OperationID, annotationSnapshot: fingerprint(c.Release)}}, Spec: pod}}}
+	objects.deployment = &appsv1.Deployment{ObjectMeta: runtimeMeta(name, ns, c), Spec: appsv1.DeploymentSpec{Replicas: ptr(int32(1)), Selector: &metav1.LabelSelector{MatchLabels: selector}, Strategy: strategy, RevisionHistoryLimit: ptr(int32(2)), ProgressDeadlineSeconds: ptr(int32(600)), Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: runtimeLabels(c), Annotations: map[string]string{"yumme.dev/operation": c.OperationID, annotationSnapshot: fingerprint(c.Release)}}, Spec: pod}}}
 	return objects, nil
 }
 
@@ -499,7 +499,7 @@ func (r *Runtime) scale(ctx context.Context, c RuntimeChange, replicas int32, re
 		return ErrOwnership
 	}
 	// 相同operation的重投只核对，不重复修改Pod模板触发重启。
-	marker := "yummy.dev/restart-operation"
+	marker := "yumme.dev/restart-operation"
 	if d.Labels[LabelOperation] == c.OperationID && d.Spec.Replicas != nil && *d.Spec.Replicas == replicas && (!restart || d.Spec.Template.Annotations[marker] == c.OperationID) {
 		return nil
 	}
@@ -510,7 +510,7 @@ func (r *Runtime) scale(ctx context.Context, c RuntimeChange, replicas int32, re
 		if d.Spec.Template.Annotations == nil {
 			d.Spec.Template.Annotations = map[string]string{}
 		}
-		d.Spec.Template.Annotations["yummy.dev/operation"] = c.OperationID
+		d.Spec.Template.Annotations["yumme.dev/operation"] = c.OperationID
 		if restart {
 			d.Spec.Template.Annotations[marker] = c.OperationID
 		}

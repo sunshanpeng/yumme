@@ -7,10 +7,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sunshanpeng/yummy/internal/domains/authorization"
+	"github.com/sunshanpeng/yumme/internal/domains/authorization"
 	"gorm.io/gorm"
 
-	"github.com/sunshanpeng/yummy/internal/infra/store/model"
+	"github.com/sunshanpeng/yumme/internal/infra/store/model"
 )
 
 // ResolveBuild 仅预览已通过资格门禁的冻结摘要，不领取任务或调用外部网络。

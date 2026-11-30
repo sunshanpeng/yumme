@@ -45,7 +45,7 @@ export function OAuthConsentPage() {
     if (allow) selected.forEach((app) => form.append("application_id", app));
     try {
       // 回调只由服务端已验证的请求生成；浏览器不能用 fetch 跟随跨域授权重定向。
-      const response = await fetch("/oauth/consent", { method: "POST", credentials: "same-origin", redirect: "error", headers: { "X-CSRF-Token": view.formCsrfToken, "X-Yummy-Response-Mode": "manual" }, body: form });
+      const response = await fetch("/oauth/consent", { method: "POST", credentials: "same-origin", redirect: "error", headers: { "X-CSRF-Token": view.formCsrfToken, "X-Yumme-Response-Mode": "manual" }, body: form });
       if (!response.ok) throw new Error("授权未完成：请求已失效或当前账户不具备所选权限。请重新发起授权。");
       const result = await response.json() as { redirect?: string };
       const target = result.redirect ? new URL(result.redirect) : undefined;

@@ -1,12 +1,12 @@
 import { expect, test } from "@playwright/test";
 
-const username = process.env.YUMMY_E2E_USERNAME;
-const password = process.env.YUMMY_E2E_PASSWORD;
+const username = process.env.YUMME_E2E_USERNAME;
+const password = process.env.YUMME_E2E_PASSWORD;
 for (const width of [375, 768, 1024, 1440]) {
   test(`登录页在 ${width}px 无横向溢出且键盘可用`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.goto("/login");
-    await expect(page.getByRole("heading", { name: "登录 Yummy" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "登录 Yumme" })).toBeVisible();
     await expect(page.getByLabel("用户名")).toBeVisible();
     await expect(page.getByLabel("密码", { exact: true })).toBeVisible();
     await page.keyboard.press("Tab");
@@ -35,7 +35,7 @@ test("真实登录、独立账户域和退出会话", async ({ page }) => {
   }
   await page.getByRole("button", { name: "账户菜单" }).click();
   await page.getByRole("menuitem", { name: "退出登录" }).click();
-  await expect(page.getByRole("heading", { name: "登录 Yummy" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "登录 Yumme" })).toBeVisible();
   await page.goto("/account/tokens");
-  await expect(page.getByRole("heading", { name: "登录 Yummy" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "登录 Yumme" })).toBeVisible();
 });

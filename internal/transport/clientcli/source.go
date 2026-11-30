@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	platformv1 "github.com/sunshanpeng/yummy/gen/go/platform/v1"
-	"github.com/sunshanpeng/yummy/internal/infra/sourcearchive"
+	platformv1 "github.com/sunshanpeng/yumme/gen/go/platform/v1"
+	"github.com/sunshanpeng/yumme/internal/infra/sourcearchive"
 )
 
 func transferURL(base, relative string) (string, error) {
@@ -110,7 +110,7 @@ func (a *clientApp) sourceCommand() *cobra.Command {
 }
 
 func (c *apiClient) uploadSource(ctx context.Context, w, id string, o sourcearchive.Options) (*platformv1.CompleteSourceUploadResponse, error) {
-	f, err := os.CreateTemp("", "yummy-source-*.tar.gz")
+	f, err := os.CreateTemp("", "yumme-source-*.tar.gz")
 	if err != nil {
 		return nil, fail("LOCAL_IO", 1, false, "无法创建本机临时文件")
 	}

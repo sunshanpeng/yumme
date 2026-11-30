@@ -22,7 +22,7 @@ const BuildAuthDir = "/run/build-auth"
 type paths struct{ workspace, sourceToken, sourceAuth, buildAuth, runtime, metadata, result, script, plan string }
 
 func fixedPaths() paths {
-	return paths{workspace: "/workspace", sourceToken: "/run/source-auth/source-token", sourceAuth: "/run/source-auth", buildAuth: BuildAuthDir, runtime: "/run/yummy-runtime", metadata: "/workspace/buildkit-metadata.json", result: "/dev/termination-log", script: "/usr/local/bin/buildctl-daemonless.sh", plan: RailpackPlanDir}
+	return paths{workspace: "/workspace", sourceToken: "/run/source-auth/source-token", sourceAuth: "/run/source-auth", buildAuth: BuildAuthDir, runtime: "/run/yumme-runtime", metadata: "/workspace/buildkit-metadata.json", result: "/dev/termination-log", script: "/usr/local/bin/buildctl-daemonless.sh", plan: RailpackPlanDir}
 }
 func safeRelative(value string) bool {
 	return value != "" && !path.IsAbs(value) && path.Clean(value) == value && value != ".." && !strings.HasPrefix(value, "../") && !strings.ContainsAny(value, "\\\x00\r\n,")

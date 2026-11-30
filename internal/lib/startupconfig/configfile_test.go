@@ -33,15 +33,15 @@ func TestResolveConfigPathExplicitForms(t *testing.T) {
 }
 
 func TestResolveConfigPathEnvFallback(t *testing.T) {
-	t.Setenv("YUMMY_CONFIG", "from-env.yaml")
+	t.Setenv("YUMME_CONFIG", "from-env.yaml")
 	path, explicit := resolveConfigPath([]string{"serve"})
 	if path != "from-env.yaml" || !explicit {
-		t.Fatalf("YUMMY_CONFIG 未生效: (%q, %v)", path, explicit)
+		t.Fatalf("YUMME_CONFIG 未生效: (%q, %v)", path, explicit)
 	}
 }
 
 func TestResolveConfigPathDefaultSearch(t *testing.T) {
-	t.Setenv("YUMMY_CONFIG", "")
+	t.Setenv("YUMME_CONFIG", "")
 	dir := t.TempDir()
 	previous, err := os.Getwd()
 	if err != nil {

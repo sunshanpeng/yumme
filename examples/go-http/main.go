@@ -20,7 +20,7 @@ func main() {
 			"service":   "go-http",
 			"host":      os.Getenv("HOSTNAME"),
 			"time":      time.Now().UTC().Format(time.RFC3339),
-			"message":   "Hello from Yummy PaaS",
+			"message":   "Hello from Yumme PaaS",
 		})
 	})
 	// 监听 8080：与平台 Go HTTP 模板默认端口一致。

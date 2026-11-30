@@ -3,7 +3,7 @@ package migrations_test
 import (
 	"testing"
 
-	"github.com/sunshanpeng/yummy/internal/infra/testkit"
+	"github.com/sunshanpeng/yumme/internal/infra/testkit"
 )
 
 func TestSchemaUsesBigintIdentityAndNoForeignKeys(t *testing.T) {

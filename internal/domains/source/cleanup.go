@@ -12,8 +12,8 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/sunshanpeng/yummy/internal/domains/authorization"
-	"github.com/sunshanpeng/yummy/internal/domains/build"
+	"github.com/sunshanpeng/yumme/internal/domains/authorization"
+	"github.com/sunshanpeng/yumme/internal/domains/build"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )

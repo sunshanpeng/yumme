@@ -17,7 +17,7 @@ import (
 
 	"gorm.io/plugin/dbresolver"
 
-	"github.com/sunshanpeng/yummy/internal/infra/store/model"
+	"github.com/sunshanpeng/yumme/internal/infra/store/model"
 )
 
 func newAccessToken(db *gorm.DB, opts ...gen.DOOption) accessToken {

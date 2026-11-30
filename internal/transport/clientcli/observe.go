@@ -4,7 +4,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	platformv1 "github.com/sunshanpeng/yummy/gen/go/platform/v1"
+	platformv1 "github.com/sunshanpeng/yumme/gen/go/platform/v1"
 )
 
 func (a *clientApp) statusCommand() *cobra.Command {
@@ -70,7 +70,7 @@ func (a *clientApp) logsCommand() *cobra.Command {
 				return fail("INVALID_ARGUMENT", 2, false, "时间与发布筛选选项用于运行日志")
 			}
 			if cursor != "" {
-				return fail("INVALID_ARGUMENT", 2, false, "--cursor 用于运行日志；按序号续读构建日志请使用 yummy build logs --after")
+				return fail("INVALID_ARGUMENT", 2, false, "--cursor 用于运行日志；按序号续读构建日志请使用 yumme build logs --after")
 			}
 			return a.buildLogs(cmd, c, ws, app, buildID, 0, limit, follow)
 		}

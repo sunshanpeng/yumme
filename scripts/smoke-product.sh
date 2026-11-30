@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
 # 产品冒烟：对构建产物做最小真实链路验证（迁移→首位管理员→启动→登录→创建空间→OAuth 元数据）。
-# 使用临时数据库 yummy_smoke，结束后删除；需要本机 PostgreSQL/Redis（docker compose 基础设施）。
+# 使用临时数据库 yumme_smoke，结束后删除；需要本机 PostgreSQL/Redis（docker compose 基础设施）。
 set -eu
 
-container=${YUMMY_SMOKE_PG_CONTAINER:-yummy-postgres-1}
-database=${YUMMY_SMOKE_PG_DATABASE:-yummy_smoke}
-dsn_user=${YUMMY_SMOKE_PG_USER:-demo}
-public_addr=${YUMMY_SMOKE_PUBLIC_ADDR:-127.0.0.1:18080}
-admin_addr=${YUMMY_SMOKE_ADMIN_ADDR:-127.0.0.1:18082}
+container=${YUMME_SMOKE_PG_CONTAINER:-yumme-postgres-1}
+database=${YUMME_SMOKE_PG_DATABASE:-yumme_smoke}
+dsn_user=${YUMME_SMOKE_PG_USER:-demo}
+public_addr=${YUMME_SMOKE_PUBLIC_ADDR:-127.0.0.1:18080}
+admin_addr=${YUMME_SMOKE_ADMIN_ADDR:-127.0.0.1:18082}
 admin_base="http://127.0.0.1:18082"
 base_url="http://127.0.0.1:18080"
 username="smoke-admin"
 password="smoke-only-password-000"
 
-server_bin=${PLATFORM_BIN:-bin/yummy-server}
+server_bin=${PLATFORM_BIN:-bin/yumme-server}
 test -x "$server_bin" || { echo "缺少 ${server_bin}，请先 make build-server" >&2; exit 1; }
 dsn="postgres://$dsn_user:$dsn_user@localhost:5432/$database?sslmode=disable"
 

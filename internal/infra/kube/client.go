@@ -19,7 +19,7 @@ func NewFromRESTConfig(config *rest.Config, options Config) (*Adapter, error) {
 		return nil, fmt.Errorf("%w: 必须显式使用验证TLS的Kubernetes HTTPS受限凭据，禁止执行插件/自定义传输", ErrInvalid)
 	}
 	copy := rest.CopyConfig(config)
-	copy.UserAgent = "yummy-worker-kube"
+	copy.UserAgent = "yumme-worker-kube"
 	if copy.Timeout == 0 {
 		copy.Timeout = 30e9
 	}

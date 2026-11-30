@@ -1363,7 +1363,7 @@ const file_platform_v1_runtime_config_proto_rawDesc = "" +
 	"\x10GetRuntimeConfig\x12$.platform.v1.GetRuntimeConfigRequest\x1a%.platform.v1.GetRuntimeConfigResponse\x12b\n" +
 	"\x11SaveRuntimeConfig\x12%.platform.v1.SaveRuntimeConfigRequest\x1a&.platform.v1.SaveRuntimeConfigResponse\x12n\n" +
 	"\x15CompareRuntimeConfigs\x12).platform.v1.CompareRuntimeConfigsRequest\x1a*.platform.v1.CompareRuntimeConfigsResponse\x12k\n" +
-	"\x14RestoreRuntimeConfig\x12(.platform.v1.RestoreRuntimeConfigRequest\x1a).platform.v1.RestoreRuntimeConfigResponseB<Z:github.com/sunshanpeng/yummy/gen/go/platform/v1;platformv1b\x06proto3"
+	"\x14RestoreRuntimeConfig\x12(.platform.v1.RestoreRuntimeConfigRequest\x1a).platform.v1.RestoreRuntimeConfigResponseB<Z:github.com/sunshanpeng/yumme/gen/go/platform/v1;platformv1b\x06proto3"
 
 var (
 	file_platform_v1_runtime_config_proto_rawDescOnce sync.Once

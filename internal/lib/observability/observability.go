@@ -34,7 +34,7 @@ import (
 // Options 描述三信号的启动配置。OTLPEndpoint 为空时关闭 push 通道；
 // MetricsPull 开启时由调用方把 Runtime.MetricsHandler 挂到自己的路由上。
 type Options struct {
-	ServiceName    string  // 服务名，如 yummy-control-plane / yummy-worker / yummy-build-runner
+	ServiceName    string  // 服务名，如 yumme-control-plane / yumme-worker / yumme-build-runner
 	ServiceVersion string  // 构建版本，可为空
 	OTLPEndpoint   string  // OTLP HTTP 端点（http:// 前缀自动视为非 TLS），空则关闭 push
 	MetricsPull    bool    // 是否启用 Prometheus pull（/metrics）
@@ -56,7 +56,7 @@ type Runtime struct {
 // Start 按配置初始化三信号。任何导出器创建失败都会返回错误，调用方不应带病启动。
 func Start(ctx context.Context, opts Options) (*Runtime, error) {
 	if opts.ServiceName == "" {
-		opts.ServiceName = "yummy"
+		opts.ServiceName = "yumme"
 	}
 	if opts.TraceRatio <= 0 {
 		opts.TraceRatio = 1
@@ -123,8 +123,8 @@ func Start(ctx context.Context, opts Options) (*Runtime, error) {
 	r.Logger = buildLogger(opts, r.loggerProvider)
 
 	// 服务版本允许来自构建期注入的环境变量，未设置时字段省略，避免噪声。
-	if opts.ServiceVersion == "" && os.Getenv("YUMMY_VERSION") != "" {
-		r.Logger = r.Logger.With(zap.String("service.version", os.Getenv("YUMMY_VERSION")))
+	if opts.ServiceVersion == "" && os.Getenv("YUMME_VERSION") != "" {
+		r.Logger = r.Logger.With(zap.String("service.version", os.Getenv("YUMME_VERSION")))
 	}
 	return r, nil
 }

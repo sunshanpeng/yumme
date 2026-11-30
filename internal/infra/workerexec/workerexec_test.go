@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	platformv1 "github.com/sunshanpeng/yummy/gen/go/platform/v1"
-	"github.com/sunshanpeng/yummy/internal/infra/kube"
+	platformv1 "github.com/sunshanpeng/yumme/gen/go/platform/v1"
+	"github.com/sunshanpeng/yumme/internal/infra/kube"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -34,7 +34,7 @@ const (
 )
 
 var (
-	testRunnerImage    = "registry.example/yummy-runner@sha256:" + strings.Repeat("a", 64)
+	testRunnerImage    = "registry.example/yumme-runner@sha256:" + strings.Repeat("a", 64)
 	testArtifactDigest = "sha256:" + strings.Repeat("c", 64)
 	testAppDigest      = "sha256:" + strings.Repeat("d", 64)
 	testAppImage       = "registry.example/app@" + testAppDigest

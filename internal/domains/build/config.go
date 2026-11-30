@@ -5,8 +5,8 @@ import (
 	"errors"
 	"time"
 
-	"github.com/sunshanpeng/yummy/internal/domains/authorization"
-	"github.com/sunshanpeng/yummy/internal/domains/buildsecret"
+	"github.com/sunshanpeng/yumme/internal/domains/authorization"
+	"github.com/sunshanpeng/yumme/internal/domains/buildsecret"
 	"gorm.io/gorm"
 )
 
