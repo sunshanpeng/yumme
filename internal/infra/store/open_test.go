@@ -124,12 +124,12 @@ func TestMigrationsAreVersionedAndRepeatable(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	var count int
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM goose_db_version WHERE version_id IN (1, 2, 3, 30) AND is_applied`).Scan(&count); err != nil {
+	var count, version int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(MAX(version_id), 0) FROM goose_db_version WHERE version_id > 0 AND is_applied`).Scan(&count, &version); err != nil {
 		t.Fatal(err)
 	}
-	if count != 4 {
-		t.Fatalf("已应用的版本数量 = %d，期望 4", count)
+	if count != 1 || version != 31 {
+		t.Fatalf("已应用 %d 个迁移，最高版本 %d，期望只应用基线 31", count, version)
 	}
 	var tables int
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = current_schema() AND table_name IN ('users', 'applications', 'commands', 'workers')`).Scan(&tables); err != nil {
@@ -160,21 +160,23 @@ func TestMigrationsSerializeConcurrentEntrypoints(t *testing.T) {
 	}
 }
 
-func TestMigrationRejectsDriftedLegacySchema(t *testing.T) {
+func TestBaselineRollsBackOnExistingTable(t *testing.T) {
 	_, db, _ := isolatedDatabase(t)
 	ctx := context.Background()
-	if _, err := db.ExecContext(ctx, `CREATE TABLE workers(id TEXT PRIMARY KEY, version BIGINT NOT NULL, created_at TIMESTAMPTZ NOT NULL, updated_at TIMESTAMPTZ NOT NULL)`); err != nil {
+	if _, err := db.ExecContext(ctx, `CREATE TABLE workers(id BIGINT PRIMARY KEY)`); err != nil {
 		t.Fatal(err)
 	}
 	if err := migrations.ApplySQL(ctx, db); err == nil {
-		t.Fatal("与既有基线不一致时必须拒绝继续迁移")
+		t.Fatal("基线遇到同名表时必须失败")
 	}
-	var applied int
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM goose_db_version WHERE version_id = 1 AND is_applied`).Scan(&applied); err != nil {
+	var applied, usersCreated bool
+	if err := db.QueryRowContext(ctx, `
+		SELECT EXISTS (SELECT 1 FROM goose_db_version WHERE version_id > 0 AND is_applied),
+			to_regclass('users') IS NOT NULL`).Scan(&applied, &usersCreated); err != nil {
 		t.Fatal(err)
 	}
-	if applied != 0 {
-		t.Fatal("失败的基线不能登记为已应用")
+	if applied || usersCreated {
+		t.Fatal("失败的基线不能登记为已应用或留下部分结构")
 	}
 }
 

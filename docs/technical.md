@@ -23,7 +23,7 @@ PostgreSQL 的表关系见 [数据模型 ER 图](data-model-er.md)，字段、�
 - PostgreSQL 保存用户、成员和授权、集群与登记、工作空间与应用、源码清单、构建及尝试、产物、配置版本、发布、操作、观测及审计。Redis 负责会话、登录频控与在线状态；归档字节落在 `source-root` 目录。Goose 通过前向迁移演进 schema，常用访问使用 GORM 与生成 DAO。
 - 数据库使用自增 `BIGINT` 主键和 `BIGINT` 资源引用。控制台、CLI、API、Worker 协议中的资源 ID 使用十进制表示，以完整传递 64 位值。OAuth 客户端标识、证书序列号和 Pod UID 等外部业务键按各自协议保存。
 - 数据库禁止外键。成员、源码、构建和发布等关系由领域服务在事务中校验记录、作用域和状态。业务键通过唯一约束管理。删除释放应用名称并保留历史对应的原 ID。发布输入、镜像摘要和运行配置版本可追溯。
-- 迁移 030 面向空业务库，检测到旧业务记录时拒绝迁移。部署方式见 [空库重建](operations.md#迁移-030-空库重建)。
+- 开发期使用单份 [Goose 基线](../migrations/031_init.sql) 初始化空库。已有部署按 [空库重建](operations.md#空库重建) 操作。
 - 业务请求进入授权服务后校验数据库中的当前成员关系，使用 Casbin 匹配角色动作。Cookie 会话受 CSRF 与来源保护；PAT 和 OAuth 令牌受 audience、应用 ID 与 scope 限制，并与当前权限求交。OAuth 授权使用授权码和 PKCE；通过资源标识限定远程 MCP，支持受管客户端与 CIMD。OIDC 登录以 issuer 和 subject 绑定本地账号。
 - 构建密钥、运行敏感值和仓库凭据由主密钥保护，查询 DTO 不含明文。worker 只在执行需要的阶段取得该任务所需凭据。控制面工作区与源码目录、密钥、数据库应按同一恢复点备份。
 - 连接、监听、密钥和证书属于启动配置。优先级为显式命令行 > 配置文件 > 环境变量 > 默认值。运行期平台策略写入数据库的 `instance_settings`，由全局管理员修改并记录审计。配置项及启动方式见 [运维手册](operations.md#2-控制面安装与启动)。
@@ -31,7 +31,7 @@ PostgreSQL 的表关系见 [数据模型 ER 图](data-model-er.md)，字段、�
 ### 字段加密与等值索引
 
 - 持久化模型用 `gorm:"column:列名;type:text;serializer:encrypted"` 标记 `string` 或 `[]byte` 字段，数据库列使用 `TEXT NOT NULL` 并加 `ENC` 格式约束。模型用值接收者实现 `EncryptionIdentity(column string)`，以稳定的列和资源身份绑定密文，身份缺失时返回空串。数据访问层通过 `store.WithFieldEncryption(tx, box)` 注入加密器，用带标签和完整身份的模型执行 `Create` 或按记录 `Updates`。身份列必须在密文列之前返回，使用默认投影时由表的列顺序决定。GORM 拦截加密字段的 map 写入、`Update`、`UpdateColumn` 和使用其他结构体更新加密模型的写法。原生 SQL 须显式传入已编码的密文。
-- AES-256-GCM 使用随机 nonce，保存为 `ENC(v1.master.<Base64 密文>)`。文本格式固定，长度随原值变化。`master` 标识现有的 `--master-key`、`MASTER_KEY` 或配置文件 `master-key`，恢复历史数据需使用原密钥。迁移 029 更改构建密钥版本表的列类型，将已有二进制密文原样包装为文本，保留 nonce、认证标签和版本绑定。迁移随控制面统一升级执行。
+- AES-256-GCM 使用随机 nonce，保存为 `ENC(v1.master.<Base64 密文>)`。文本格式固定，长度随原值变化。`master` 标识现有的 `--master-key`、`MASTER_KEY` 或配置文件 `master-key`，恢复备份需使用原密钥。
 - 需要按明文做等值查询时，为该字段增加独立索引列，使用 `store.NewEncryptedFieldIndex` 绑定表、索引列和查询作用域。索引密钥由主密钥通过 HKDF 派生，HMAC-SHA-256 输出固定为 64 个十六进制字符。写入时用 `Value` 生成索引并与密文同时更新，查询时用 `Where` 将一个或多个明文转换为 `=` 或 `IN` 条件。调用方仍应使用业务授权过滤。索引按原值精确匹配，同一作用域中的重复值会生成相同索引。构建密钥按 ID 和版本访问。
 
 ## 3. 源码与构建

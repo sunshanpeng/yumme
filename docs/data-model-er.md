@@ -1,6 +1,6 @@
 # Yummy 数据模型 ER 图
 
-本页使用 Mermaid 展示 PostgreSQL 迁移 030 后的 55 张表及应用层关联。所有表使用自增 `BIGINT` 主键，数据库外键数为 0。字段及约束见 [逐表数据字典](data-model.md)。
+本页使用 Mermaid 展示 PostgreSQL 执行 [空库基线](../migrations/031_init.sql) 后的 55 张表及应用层关联。所有表使用自增 `BIGINT` 主键，数据库外键数为 0。字段及约束见 [逐表数据字典](data-model.md)。
 
 ## 主链路
 

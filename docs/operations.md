@@ -7,7 +7,7 @@
 - 工具链：Go（go.mod 声明版本，工具链 1.27.3 验证）、Node（^22/^24/≥26，pnpm 10）、make、openssl（证书）、docker（本地基础设施，可选）。
 - `make build-server` 生成内嵌 Web 控制台的 `bin/yummy-server`（先执行 `make install`）。`make build-cli` 生成 `bin/yummy`，`make build-worker` 生成 `bin/yummy-worker`，这两个目标使用 Go 工具链。
 - 控制面主机安装 `yummy-server`，执行宿主机安装 `yummy-worker`，用户安装 `yummy`。执行宿主机为 Linux/AMD64 时，使用 `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 make build-worker` 构建。构建 Pod 的一次性 runner 由 `cmd/build-runner` 打成镜像。
-- 数据库迁移：goose 版本化迁移，进程内带锁执行；`yummy-server migrate --database-url …`。禁止 AutoMigrate。
+- 运行 `yummy-server migrate --database-url …` 通过 Goose 初始化空库。迁移入口使用 PostgreSQL 会话锁，禁止 AutoMigrate。
 
 ## 2. 控制面安装与启动
 
@@ -78,9 +78,7 @@ OAuth、worker TLS、可观测性），键名与命令行 flag 一致，完整�
 
 ## 6. 升级与备份
 
-- 升级顺序为停止全部旧控制面、备份数据库和 `source-root` 卷及启动密钥、按同一 Git 版本替换各端二进制和启动命令。运行新版 `yummy-server migrate` 成功后启动新版控制面，再逐台滚动重启 worker。worker 依靠 journal 续传事件，重投保持幂等。迁移 029 会转换构建密钥的存储格式，因此需在旧控制面全部停止后执行，并沿用原 `master-key`。
-- worker 升级时沿用原 `--state-dir` 和自定义 `--journal-dir`，可直接复用登记身份并继续发送积压事件。
-- 迁移只前滚；`001_init.sql` 为历史基线不可改写。
+- 切换到当前数据库基线时，按下文 [空库重建](#空库重建) 流程更新。控制面和 worker 使用同一 Git 版本。
 - 备份必须成套：PostgreSQL + source-root（归档文件）+ master-key。缺任何一个，源码授权/仓库凭据恢复即不完整。
 - 会话存于 Redis，可整库丢失重建（用户重新登录）；OAuth 授权族随 oauth-key 丢失失效。
 
@@ -96,11 +94,11 @@ OAuth、worker TLS、可观测性），键名与命令行 flag 一致，完整�
 
 2026-11-25 在本机两个独立 PostgreSQL 数据库、两份源码目录和分别使用 Redis 逻辑库的控制面上完成恢复。用 `pg_dump -Fc`、`pg_restore --exit-on-error` 和源码目录归档恢复后，实测重新登录、查找原应用及历史审计、下载并校验源码 SHA-256、解密并复制历史敏感配置、拒绝错误空间下的应用访问。使用备份的 worker CA、服务端 TLS 和登记状态，通过原证书连接恢复实例并收到 HTTP/2 mTLS 网关的欢迎消息。本机样例的备份至恢复验收用时 2 秒。k3s 工作负载、运行日志与应用卷的数据恢复仍待集群演练。
 
-### 迁移 030 空库重建
+### 空库重建
 
-迁移 030 将资源 ID 改为自增 `BIGINT`，并移除数据库外键。旧业务表含数据时，命令会报错退出。
+[基线 031](../migrations/031_init.sql) 面向空库。同名表冲突会使基线事务回滚。
 
-1. 停止旧控制面和 worker，按原实例流程处理需要清理的工作负载、域名和卷。新实例的数字 ID 会从各表的序列起点开始分配。
+1. 在旧实例仍运行时，按原流程处理需要清理的工作负载、域名和卷。完成后停止旧控制面和 worker。新实例的数字 ID 会从各表的序列起点开始分配。
 2. 为新版准备空 PostgreSQL 库、独立 Redis 实例或逻辑库、新的 `source-root` 和 worker 状态目录。执行 `yummy-server migrate`，初始化管理员并启动新版。
 3. 重新登记 worker、配置仓库和执行策略，再创建工作空间与应用，重新上传源码、构建和发布。
 

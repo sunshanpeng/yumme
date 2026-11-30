@@ -6,7 +6,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -23,54 +22,6 @@ type environment struct {
 	db                                  *gorm.DB
 	service                             *Service
 	root, maintainer, developer, viewer authorization.Principal
-}
-
-func TestLegacyBuildSecretRemainsReadableAfterMigration(t *testing.T) {
-	env := setup(t)
-	secret := secretRecord{ID: "601", WorkspaceID: "201", ApplicationID: "301", Name: "OLD_TOKEN", Status: "ACTIVE", CurrentVersion: 1}
-	legacyValue := strings.Repeat("旧密钥", 20)
-	ciphertext, err := env.service.box.Encrypt([]byte(legacyValue), "workspace/201/application/301/build-secret/601/version/1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := env.db.Transaction(func(tx *gorm.DB) error {
-		// 在空的隔离 schema 中恢复 028 的列定义，再写入符合旧版约束的记录。
-		if err := tx.Exec(`ALTER TABLE application_build_secret_versions
-            DROP CONSTRAINT application_build_secret_versions_encrypted_value_check,
-            ALTER COLUMN encrypted_value TYPE BYTEA USING CONVERT_TO(encrypted_value, 'UTF8'),
-            ADD CONSTRAINT application_build_secret_versions_encrypted_value_check
-                CHECK (OCTET_LENGTH(encrypted_value) BETWEEN 28 AND 65564)`).Error; err != nil {
-			return err
-		}
-		if err := tx.Create(&secret).Error; err != nil {
-			return err
-		}
-		return tx.Exec(`INSERT INTO application_build_secret_versions
-            (id, secret_id, version, workspace_id, application_id, encrypted_value)
-			VALUES (?, ?, ?, ?, ?, ?)`, "602", secret.ID, 1, secret.WorkspaceID, secret.ApplicationID, ciphertext).Error
-	}); err != nil {
-		t.Fatal(err)
-	}
-	// 在当前隔离库上单独验证 029 的密文转换。
-	script, err := os.ReadFile("../../../migrations/029_build_secret_encrypted_field.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := env.db.Exec(string(script)).Error; err != nil {
-		t.Fatal(err)
-	}
-	var stored string
-	if err := env.db.Raw(`SELECT encrypted_value FROM application_build_secret_versions WHERE id = ?`, "602").Row().Scan(&stored); err != nil {
-		t.Fatal(err)
-	}
-	if want := "ENC(v1.master." + base64.StdEncoding.EncodeToString(ciphertext) + ")"; stored != want {
-		t.Fatal("迁移必须保留已有密文字节并去掉 Base64 换行")
-	}
-	material, err := env.service.ReadVersion(env.db, secret.WorkspaceID, secret.ApplicationID, Ref{SecretID: secret.ID, Version: 1})
-	defer material.Clear()
-	if err != nil || string(material.Value) != legacyValue {
-		t.Fatalf("旧构建密钥无法通过执行路径读取: %v", err)
-	}
 }
 
 func setup(t *testing.T) environment {
