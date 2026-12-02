@@ -15,6 +15,7 @@ import (
 const (
 	workspaceDataKeySize          = 32
 	workspaceDataKeyIdentityFmt   = "workspace-data-key/v1/%s"
+	instanceDataKeyIdentityFmt    = "instance-data-key/v1/%s"
 	workspaceFieldAADPrefix       = "yumme/workspace-field/v3/"
 	workspaceFieldIndexHKDFLabel  = "yumme/workspace-field-index/v1"
 	workspaceFieldSIVHKDFLabel    = "yumme/workspace-field/aes-siv/v3"
@@ -22,7 +23,13 @@ const (
 )
 
 // GenerateWorkspaceDataKey 生成工作空间数据密钥。失败必须向上传递，不能降级为零值。
-func GenerateWorkspaceDataKey() ([]byte, error) {
+func GenerateWorkspaceDataKey() ([]byte, error) { return generateDataKey() }
+
+// GenerateInstanceDataKey 生成实例级数据密钥，用于不属于任何工作空间的数据（如账号联系方式）。
+// 与工作空间数据密钥同样是独立的 32 字节随机值，区别只在密钥的归属与封装身份。
+func GenerateInstanceDataKey() ([]byte, error) { return generateDataKey() }
+
+func generateDataKey() ([]byte, error) {
 	key := make([]byte, workspaceDataKeySize)
 	if _, err := rand.Read(key); err != nil {
 		return nil, err
@@ -64,6 +71,43 @@ func workspaceDataKeyIdentity(workspaceID string) (string, error) {
 		return "", errors.New("工作空间身份无效")
 	}
 	return fmt.Sprintf(workspaceDataKeyIdentityFmt, workspaceID), nil
+}
+
+// WrapInstanceDataKey 用主密钥加密实例级数据密钥，并把密文绑定到用途。
+// 封装身份与工作空间数据密钥不同，两类密文不能互相冒充。
+func (b *SecretBox) WrapInstanceDataKey(purpose string, dataKey []byte) (string, error) {
+	identity, err := instanceDataKeyIdentity(purpose)
+	if err != nil {
+		return "", err
+	}
+	if len(dataKey) != workspaceDataKeySize {
+		return "", errors.New("实例数据密钥长度无效")
+	}
+	encrypted, err := b.Encrypt(dataKey, identity)
+	if err != nil {
+		return "", err
+	}
+	return encodeFieldEnvelope(fieldEnvelopePrefix, encrypted), nil
+}
+
+// UnwrapInstanceDataKey 按用途还原实例级数据密钥。
+func (b *SecretBox) UnwrapInstanceDataKey(purpose, wrapped string) ([]byte, error) {
+	identity, err := instanceDataKeyIdentity(purpose)
+	if err != nil {
+		return nil, err
+	}
+	encrypted, err := decodeFieldEnvelope(fieldEnvelopePrefix, wrapped)
+	if err != nil {
+		return nil, err
+	}
+	return b.Decrypt(encrypted, identity)
+}
+
+func instanceDataKeyIdentity(purpose string) (string, error) {
+	if purpose == "" {
+		return "", errors.New("实例数据密钥用途无效")
+	}
+	return fmt.Sprintf(instanceDataKeyIdentityFmt, purpose), nil
 }
 
 // WorkspaceCipher 持有单个工作空间的数据密钥，派生字段加密与等值索引子密钥。

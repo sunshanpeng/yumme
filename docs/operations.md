@@ -33,7 +33,7 @@ OAuth、worker TLS、可观测性），键名与命令行 flag 一致，完整�
 | `--public-addr` | HTTP 监听地址（默认 127.0.0.1:8080） |
 | `--admin-addr` | 管理监听：/healthz 与 /metrics（默认 127.0.0.1:8082，只绑回环，公网不可达，不进反向代理） |
 | `--public-base-url` | 明确的公开站点根 URL，不从请求头推断 |
-| `--session-key` / `--csrf-key` / `--master-key` | 三把独立密钥；master-key 丢失则已加密的源码授权令牌、仓库凭据、构建密钥以及所有工作空间的数据密钥（含其可搜索字段）不可解密，当前不支持轮换，必须随数据库一同备份 |
+| `--session-key` / `--csrf-key` / `--master-key` | 三把独立密钥；master-key 丢失则已加密的源码授权令牌、仓库凭据、构建密钥、所有工作空间的数据密钥与实例数据密钥（含账号联系方式等可搜索字段）不可解密，当前不支持轮换，必须随数据库一同备份 |
 | `--oauth-key` | 留空关闭 OAuth 与远程 MCP |
 | `--object-store-endpoint` / `--object-store-bucket` | 对象存储 API 根地址与桶（必填）；端点必须 HTTPS，桶必须预先创建 |
 | `--object-store-access-key` / `--object-store-secret-key` | 对象存储访问密钥（必填，推荐用环境变量 `OBJECT_STORE_ACCESS_KEY`、`OBJECT_STORE_SECRET_KEY`） |

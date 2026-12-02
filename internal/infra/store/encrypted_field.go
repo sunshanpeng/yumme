@@ -29,6 +29,13 @@ type EncryptedFieldWorkspace interface {
 	EncryptedFieldWorkspace() string
 }
 
+// EncryptedFieldInstance 由不属于任何工作空间的可搜索加密模型（如账号）的值接收者实现，
+// 返回实例数据密钥的用途（如 model.InstanceKeyAccounts）。实现了它的模型只用实例数据密钥，
+// 不再按工作空间取密钥。
+type EncryptedFieldInstance interface {
+	EncryptedFieldInstance() string
+}
+
 // WithFieldEncryption 注入主密钥加密器与可选的工作空间密钥环，保留原事务和请求上下文。
 // keys 仅供 encrypted_siv 可搜索字段使用；只有 encrypted 随机加密字段时可以省略。
 func WithFieldEncryption(tx *gorm.DB, box *security.SecretBox, keys ...*WorkspaceKeyring) *gorm.DB {
@@ -41,11 +48,48 @@ func WithFieldEncryption(tx *gorm.DB, box *security.SecretBox, keys ...*Workspac
 
 type encryptedSerializer struct {
 	searchable bool
+	// nullable 用于可空的可搜索列：空串写成 SQL NULL，读到 NULL 还原为空串。
+	nullable bool
 }
 
 func init() {
 	schema.RegisterSerializer("encrypted", encryptedSerializer{})
 	schema.RegisterSerializer("encrypted_siv", encryptedSerializer{searchable: true})
+	// 可选的联系方式等字段：与 encrypted_siv 相同，但列允许为 NULL，空串即 NULL。
+	schema.RegisterSerializer("encrypted_siv_null", encryptedSerializer{searchable: true, nullable: true})
+}
+
+// failedValue 是加密失败时交给驱动的值。非空列返回 SQL NULL，由 NOT NULL 约束拒绝写入；
+// 可空列写 NULL 会静默丢掉原值，所以返回一个必然违反 ENC 格式 CHECK 的占位串，让数据库拒绝。
+func (s encryptedSerializer) failedValue() any {
+	if s.nullable {
+		return "ENC(invalid)"
+	}
+	return nil
+}
+
+// searchableCipher 按模型声明的密钥归属取字段加密器：实现了 EncryptedFieldInstance 的模型用
+// 实例数据密钥，否则按 EncryptedFieldWorkspace 返回的工作空间取密钥。
+func searchableCipher(ctx context.Context, cfg fieldEncryption, record reflect.Value) (*security.WorkspaceCipher, error) {
+	if cfg.keys == nil {
+		return nil, errors.New("缺少工作空间密钥环或模型空间身份")
+	}
+	if instance, ok := record.Interface().(EncryptedFieldInstance); ok {
+		purpose := instance.EncryptedFieldInstance()
+		if purpose == "" {
+			return nil, errors.New("缺少可搜索字段的实例密钥用途")
+		}
+		return cfg.keys.InstanceCipher(ctx, purpose)
+	}
+	owner, _ := record.Interface().(EncryptedFieldWorkspace)
+	if owner == nil {
+		return nil, errors.New("缺少工作空间密钥环或模型空间身份")
+	}
+	workspaceID := owner.EncryptedFieldWorkspace()
+	if workspaceID == "" {
+		return nil, errors.New("缺少可搜索字段的工作空间身份")
+	}
+	return cfg.keys.Cipher(ctx, workspaceID)
 }
 
 // fieldContext 解析当前记录的加密上下文：随机加密返回主密钥加密器与资源身份，
@@ -56,15 +100,7 @@ func (s encryptedSerializer) fieldContext(ctx context.Context, field *schema.Fie
 		return nil, nil, "", errors.New("缺少加密字段的模型记录")
 	}
 	if s.searchable {
-		owner, _ := record.Interface().(EncryptedFieldWorkspace)
-		if cfg.keys == nil || owner == nil {
-			return nil, nil, "", errors.New("缺少工作空间密钥环或模型空间身份")
-		}
-		workspaceID := owner.EncryptedFieldWorkspace()
-		if workspaceID == "" {
-			return nil, nil, "", errors.New("缺少可搜索字段的工作空间身份")
-		}
-		cipher, err := cfg.keys.Cipher(ctx, workspaceID)
+		cipher, err := searchableCipher(ctx, cfg, record)
 		if err != nil {
 			return nil, nil, "", err
 		}
@@ -82,11 +118,6 @@ func (s encryptedSerializer) fieldContext(ctx context.Context, field *schema.Fie
 }
 
 func (s encryptedSerializer) Value(ctx context.Context, field *schema.Field, record reflect.Value, value any) (any, error) {
-	box, cipher, identity, err := s.fieldContext(ctx, field, record)
-	if err != nil {
-		// 驱动包装 Valuer 错误时会打印原始参数。返回 SQL NULL，由非空约束拒绝写入。
-		return nil, nil
-	}
 	var plain []byte
 	switch v := value.(type) {
 	case string:
@@ -94,7 +125,16 @@ func (s encryptedSerializer) Value(ctx context.Context, field *schema.Field, rec
 	case []byte:
 		plain = v
 	default:
+		return s.failedValue(), nil
+	}
+	// 可空列的空值直接写 NULL，不需要密钥，也就不会因为取不到密钥而拒绝清空。
+	if s.nullable && len(plain) == 0 {
 		return nil, nil
+	}
+	box, cipher, identity, err := s.fieldContext(ctx, field, record)
+	if err != nil {
+		// 驱动包装 Valuer 错误时会打印原始参数，所以不返回 error，改由约束拒绝写入。
+		return s.failedValue(), nil
 	}
 	var encoded string
 	if s.searchable {
@@ -103,7 +143,7 @@ func (s encryptedSerializer) Value(ctx context.Context, field *schema.Field, rec
 		encoded, err = box.EncryptField(plain, identity)
 	}
 	if err != nil {
-		return nil, nil
+		return s.failedValue(), nil
 	}
 	return encoded, nil
 }
@@ -151,6 +191,10 @@ func guardEncryptedFieldWrite(tx *gorm.DB) {
 }
 
 func (s encryptedSerializer) Scan(ctx context.Context, field *schema.Field, record reflect.Value, dbValue any) error {
+	if dbValue == nil && s.nullable {
+		// NULL 还原为空值，不需要密钥。
+		return setPlainValue(ctx, field, record, nil)
+	}
 	box, cipher, identity, err := s.fieldContext(ctx, field, record)
 	if err != nil {
 		return err
@@ -173,6 +217,11 @@ func (s encryptedSerializer) Scan(ctx context.Context, field *schema.Field, reco
 	if err != nil {
 		return err
 	}
+	return setPlainValue(ctx, field, record, plain)
+}
+
+// setPlainValue 把解密后的原值写回模型字段；plain 为 nil 表示空值（可空列读到 NULL）。
+func setPlainValue(ctx context.Context, field *schema.Field, record reflect.Value, plain []byte) error {
 	value := field.ReflectValueOf(ctx, record)
 	switch value.Type() {
 	case reflect.TypeFor[string]():
@@ -192,6 +241,27 @@ func WhereSearchableField(tx *gorm.DB, keys *WorkspaceKeyring, workspaceID, colu
 		return nil, errors.New("缺少工作空间密钥环、空间身份或列名")
 	}
 	cipher, err := keys.Cipher(tx.Statement.Context, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	values := make([]any, len(plaintexts))
+	for i, plaintext := range plaintexts {
+		value, err := cipher.EncryptField([]byte(plaintext), column)
+		if err != nil {
+			return nil, err
+		}
+		values[i] = value
+	}
+	return WithFieldEncryption(tx, keys.Box(), keys).Where(clause.IN{Column: clause.Column{Name: column}, Values: values}), nil
+}
+
+// WhereInstanceSearchableField 用实例数据密钥添加同一加密列的等值查询，并为结果模型注入解密上下文，
+// 供不属于任何工作空间的模型（如账号）使用。写入与查询须使用相同的规范化规则，调用方仍须应用业务权限条件。
+func WhereInstanceSearchableField(tx *gorm.DB, keys *WorkspaceKeyring, purpose, column string, plaintexts ...string) (*gorm.DB, error) {
+	if keys == nil || purpose == "" || column == "" {
+		return nil, errors.New("缺少密钥环、实例密钥用途或列名")
+	}
+	cipher, err := keys.InstanceCipher(tx.Statement.Context, purpose)
 	if err != nil {
 		return nil, err
 	}

@@ -30,6 +30,7 @@ import (
 	"github.com/sunshanpeng/yumme/internal/domains/workspace"
 	"github.com/sunshanpeng/yumme/internal/infra/objectstore"
 	"github.com/sunshanpeng/yumme/internal/infra/store"
+	"github.com/sunshanpeng/yumme/internal/infra/store/model"
 	"github.com/sunshanpeng/yumme/internal/lib/observability"
 	"github.com/sunshanpeng/yumme/internal/lib/security"
 	"github.com/sunshanpeng/yumme/internal/transport"
@@ -139,6 +140,14 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 		_ = store.Close(db)
 		return nil, err
 	}
+	// 数据密钥环：工作空间数据密钥与实例级数据密钥共用。账号联系方式用实例级的 accounts 密钥，
+	// 在启动阶段保证它存在，运行期序列化器回调里只读不建。
+	workspaceKeys := store.NewWorkspaceKeyring(db, box)
+	if err := workspaceKeys.EnsureInstanceKey(ctx, model.InstanceKeyAccounts); err != nil {
+		_ = store.Close(db)
+		return nil, err
+	}
+	identityService.EnableContacts(workspaceKeys)
 	var oidcProviders []oauth.OIDCProviderConfig
 	if config.OIDCIssuer != "" || config.OIDCClientID != "" || config.OIDCClientSecret != "" {
 		if config.OAuthKey == "" || config.OIDCIssuer == "" || config.OIDCClientID == "" || config.OIDCClientSecret == "" {
@@ -242,9 +251,8 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 		router.Any("/api"+path+"*method", gin.WrapH(http.StripPrefix("/api", handler)))
 	}
 	mount(transport.NewIdentityHandler(identityService, sessions, log, rpcOptions...))
-	// 工作空间数据密钥环：按空间加载数据密钥并缓存派生加密器，供空间内
-	// 可搜索加密字段与等值查询使用。
-	workspaceKeys := store.NewWorkspaceKeyring(db, box)
+	// 工作空间服务共用前面创建的数据密钥环：按空间加载数据密钥并缓存派生加密器，
+	// 供空间内可搜索加密字段与等值查询使用。
 	workspaceService := workspace.NewService(db, access, workspaceKeys)
 	workspaceService.ApplicationCleanup = applicationService
 	mount(transport.NewWorkspaceHandler(workspaceService, log, rpcOptions...))

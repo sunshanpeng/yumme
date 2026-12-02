@@ -50,6 +50,7 @@ description: 本工程数据库建模与迁移规范。设计或修改表结构�
 
 - 设计字段时识别个人信息和凭据，明确业务是否需要还原原值、按原值匹配或校验凭据。敏感原值禁止明文入库，JSONB 和版本快照中的字段同样适用。
 - 邮箱、手机号等既要加密存储、又要按完整值查询或判重的字段使用 `AES256_SIV`，标记 `serializer:encrypted_siv`，保存为 `ENC(v2.…)`。加密与索引子密钥由工作空间数据密钥（`workspaces.encrypted_data_key` 列，主密钥按空间身份封装）派生，模型用值接收者实现 `EncryptedFieldWorkspace()` 返回行所属空间 ID；密文 AAD 只绑定列名，无法跨空间替换或关联。写入和查询使用相同的规范化规则。通过 `store.WhereSearchableField` 在密文列上做 `=` 或 `IN`，同时保留业务授权条件。按需在密文列或与 `workspace_id` 组合的列上建立索引或唯一约束。
+- 不属于任何工作空间的数据（账号的 `users.email`、`users.phone`）改用实例数据密钥（`instance_data_keys` 表，每个用途一把，由主密钥按用途封装）：模型实现 `EncryptedFieldInstance()` 返回用途（`model.InstanceKeyAccounts`），查询用 `store.WhereInstanceSearchableField`。可选的列用 `serializer:encrypted_siv_null`（空串即 NULL；加密失败写入必然违反 CHECK 的占位值，而不是 NULL），CHECK 写成 `col IS NULL OR (长度范围 AND ENC 格式)`。加密列不要放进被广泛读取的共享模型（如 `model.User`），否则每一处读取都要携带密钥环，改用只含这些列的同表专用投影（如 `model.UserContact`）。
 - 只需读取原值的敏感字段，如应用配置 token、外部系统密码，使用 AES-256-GCM，普通列优先用 `serializer:encrypted` 写入 `ENC(v1.…)` 并绑定资源身份。接入方式和作用域限制见[字段加密与等值索引](../../../docs/technical.md#字段加密与等值索引)。
 - 登录密码仅存 Argon2id 哈希。个人访问令牌（PAT）等仅用于验证的高熵随机令牌仅存摘要。
 - 已按加密字段设计的值同样适用日志保护。业务确需记录、允许输出且需要精确匹配的日志字段标记 `log:"encrypt_siv"`，通过 `observability.LogObject` 使用 AES256_SIV，等值匹配身份为字段名。仅需加密的日志字段用 `log:"encrypt"`。字段按适用规则完成脱敏后再进入日志结构体。详见[可观测性约定](../yumme-observability/SKILL.md)。

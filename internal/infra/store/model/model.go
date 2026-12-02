@@ -34,6 +34,39 @@ type User struct {
 
 func (User) TableName() string { return "users" }
 
+// InstanceKeyAccounts 是账号联系方式（users.email、users.phone）使用的实例数据密钥用途。
+const InstanceKeyAccounts = "accounts"
+
+// UserContact 是 users 表联系方式列的专用投影，只用于读写 email 与 phone。
+// 这两列用实例数据密钥经 AES-SIV 加密，读取必须注入字段加密上下文。几乎每个请求都会读取
+// User，如果把加密列放进 User，每一处读用户的代码都得携带密钥环，所以单独建模，只有需要联系方式的
+// 路径使用它。列可空，空串与 NULL 互相转换（serializer:encrypted_siv_null）。
+type UserContact struct {
+	ID        string    `gorm:"column:id;primaryKey"`
+	Email     string    `gorm:"column:email;type:text;serializer:encrypted_siv_null" json:"-"`
+	Phone     string    `gorm:"column:phone;type:text;serializer:encrypted_siv_null" json:"-"`
+	UpdatedAt time.Time `gorm:"column:updated_at"`
+	UpdatedBy string    `gorm:"column:updated_by;default:null"`
+}
+
+func (UserContact) TableName() string { return "users" }
+
+// EncryptedFieldInstance 声明联系方式字段使用实例数据密钥，而不是某个工作空间的密钥。
+func (UserContact) EncryptedFieldInstance() string { return InstanceKeyAccounts }
+
+// InstanceDataKey 保存实例级数据密钥的主密钥封装密文（ENC(v1.…)），每个用途一行，创建后不再修改。
+type InstanceDataKey struct {
+	ID               string    `gorm:"column:id;primaryKey;autoIncrement"`
+	Purpose          string    `gorm:"column:purpose"`
+	EncryptedDataKey string    `gorm:"column:encrypted_data_key" json:"-"`
+	CreatedAt        time.Time `gorm:"column:created_at"`
+	UpdatedAt        time.Time `gorm:"column:updated_at"`
+	CreatedBy        string    `gorm:"column:created_by;default:null"`
+	UpdatedBy        string    `gorm:"column:updated_by;default:null"`
+}
+
+func (InstanceDataKey) TableName() string { return "instance_data_keys" }
+
 type Workspace struct {
 	ID          string `gorm:"column:id;primaryKey;autoIncrement"`
 	Name        string `gorm:"column:name"`

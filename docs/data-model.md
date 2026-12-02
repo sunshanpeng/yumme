@@ -1,6 +1,6 @@
 # Yumme 数据字典
 
-本页记录 PostgreSQL `public` schema 执行 [Goose 空库基线](../migrations/031_init.sql) 后的结构，共 55 张表和 691 个字段，包含旧 demo 表及 Goose 迁移记录。表间关系见 [ER 图](data-model-er.md)。
+本页记录 PostgreSQL `public` schema 执行 [Goose 空库基线](../migrations/031_init.sql) 后的结构，共 56 张表和 700 个字段，包含旧 demo 表及 Goose 迁移记录。表间关系见 [ER 图](data-model-er.md)。
 
 所有表均使用单列自增 `BIGINT` 主键。数据库外键数为 0。字段类型、可空性、默认值、约束和索引以 PostgreSQL 系统目录为准。表的用途及字段含义结合迁移和 Go 模型说明。Redis 会话、节点在线状态及对象存储中的源码归档属于其他存储路径。详见[技术文档](technical.md)。
 
@@ -11,7 +11,7 @@
 | [工作空间与成员](#工作空间与成员) | [`users`](#users)、[`workspaces`](#workspaces)、[`workspace_members`](#workspace_members)、[`applications`](#applications)、[`application_members`](#application_members)、[`invitations`](#invitations) |
 | [访问凭据与审计](#访问凭据与审计) | [`access_tokens`](#access_tokens)、[`access_token_applications`](#access_token_applications)、[`password_resets`](#password_resets)、[`idempotency_keys`](#idempotency_keys)、[`audit_events`](#audit_events) |
 | [OAuth 与 OIDC](#oauth-与-oidc) | [`oauth_clients`](#oauth_clients)、[`oauth_requests`](#oauth_requests)、[`oauth_grants`](#oauth_grants)、[`oauth_sessions`](#oauth_sessions)、[`oauth_client_assertions`](#oauth_client_assertions)、[`oidc_identity_bindings`](#oidc_identity_bindings)、[`oidc_login_requests`](#oidc_login_requests) |
-| [实例策略与资源分配](#实例策略与资源分配) | [`instance_settings`](#instance_settings)、[`execution_nodes`](#execution_nodes)、[`registries`](#registries)、[`registry_credential_versions`](#registry_credential_versions)、[`instance_execution_policies`](#instance_execution_policies)、[`workspace_allocations`](#workspace_allocations)、[`workspace_allocation_nodes`](#workspace_allocation_nodes) |
+| [实例策略与资源分配](#实例策略与资源分配) | [`instance_settings`](#instance_settings)、[`instance_data_keys`](#instance_data_keys)、[`execution_nodes`](#execution_nodes)、[`registries`](#registries)、[`registry_credential_versions`](#registry_credential_versions)、[`instance_execution_policies`](#instance_execution_policies)、[`workspace_allocations`](#workspace_allocations)、[`workspace_allocation_nodes`](#workspace_allocation_nodes) |
 | [Worker 登记与资格](#worker-登记与资格) | [`worker_registration_tokens`](#worker_registration_tokens)、[`worker_certificates`](#worker_certificates)、[`worker_credential_events`](#worker_credential_events)、[`node_qualifications`](#node_qualifications) |
 | [源码与下载授权](#源码与下载授权) | [`source_uploads`](#source_uploads)、[`source_snapshots`](#source_snapshots)、[`source_build_grants`](#source_build_grants) |
 | [构建配置与密钥](#构建配置与密钥) | [`build_config_revisions`](#build_config_revisions)、[`application_build_secrets`](#application_build_secrets)、[`application_build_secret_versions`](#application_build_secret_versions)、[`build_secret_references`](#build_secret_references) |
@@ -42,18 +42,25 @@
 | `status` | `text` | 否 | `'ACTIVE'::text` | 用户、凭据或业务资源的状态值。 |
 | `auth_version` | `bigint` | 否 | `1` | 账号鉴权版本，用于判断会话或凭据是否仍有效。 |
 | `instance_admin` | `boolean` | 否 | `false` | 用户是否具有全局管理员身份。 |
+| `email` | `text` | 是 | — | 账号邮箱，规范化（去空白、转小写）后用实例数据密钥（用途 `accounts`）经 AES-SIV 加密，存为 `ENC(v2.…)`；未设置为 `NULL`。同一邮箱得到同一密文，所以 `UNIQUE` 能判重。 |
+| `phone` | `text` | 是 | — | 账号手机号，规范化为 E.164（如 `+8613800138000`）后用同一把实例数据密钥加密，存为 `ENC(v2.…)`；未设置为 `NULL`，不要求唯一。 |
 | `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
 | `updated_at` | `timestamp with time zone` | 否 | `now()` | 记录最近修改时间。 |
 | `created_by` | `bigint` | 是 | — | 创建记录的用户 ID，无操作者时为 `NULL`。 |
 | `updated_by` | `bigint` | 是 | — | 最近修改记录的用户 ID，无操作者时为 `NULL`。 |
+
+`email`、`phone` 只由 `model.UserContact` 投影读写，`model.User` 不含这两列，所以一般的读用户路径不需要密钥环。
 
 **约束**
 
 | 名称 | 定义 |
 | --- | --- |
 | `users_pkey` | `PRIMARY KEY (id)` |
+| `users_email_key` | `UNIQUE (email)` |
 | `users_username_key` | `UNIQUE (username)` |
 | `users_auth_version_check` | `CHECK ((auth_version >= 1))` |
+| `users_email_check` | `CHECK ((email IS NULL) OR ((CHAR_LENGTH(email) BETWEEN 32 AND 512) AND (email ~ '^ENC[(]v2[.][A-Za-z0-9+/]+={0,2}[)]$')))` |
+| `users_phone_check` | `CHECK ((phone IS NULL) OR ((CHAR_LENGTH(phone) BETWEEN 32 AND 128) AND (phone ~ '^ENC[(]v2[.][A-Za-z0-9+/]+={0,2}[)]$')))` |
 | `users_status_check` | `CHECK ((status = ANY (ARRAY['ACTIVE'::text, 'DISABLED'::text])))` |
 | `users_username_normalized` | `CHECK (((username <> ''::text) AND (username = lower(btrim(username)))))` |
 
@@ -675,6 +682,29 @@ Fosite 按协议记录类型和签名保存的会话状态。
 | `instance_settings_policy_revision_check` | `CHECK ((policy_revision >= 0))` |
 | `instance_settings_singleton_check` | `CHECK (singleton)` |
 | `instance_settings_singleton_key` | `UNIQUE (singleton)` |
+
+### instance_data_keys
+
+实例级数据密钥：不属于任何工作空间的数据（目前是账号联系方式）使用。
+
+| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `id` | `bigint` | 否 | 自增 | 行主键。 |
+| `purpose` | `text` | 否 | — | 数据密钥的用途，如 `accounts`；每个用途一把，互相独立。 |
+| `encrypted_data_key` | `text` | 否 | — | 随机 32 字节数据密钥的主密钥封装密文，按用途绑定，存为 `ENC(v1.…)`。控制面启动时缺失才创建，之后不再修改；字段加密与等值索引子密钥由它经 HKDF 派生。 |
+| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
+| `updated_at` | `timestamp with time zone` | 否 | `now()` | 记录最近修改时间。 |
+| `created_by` | `bigint` | 是 | — | 创建记录的用户 ID，无操作者时为 `NULL`。 |
+| `updated_by` | `bigint` | 是 | — | 最近修改记录的用户 ID，无操作者时为 `NULL`。 |
+
+**约束**
+
+| 名称 | 定义 |
+| --- | --- |
+| `instance_data_keys_pkey` | `PRIMARY KEY (id)` |
+| `instance_data_keys_purpose_key` | `UNIQUE (purpose)` |
+| `instance_data_keys_encrypted_data_key_check` | `CHECK ((CHAR_LENGTH(encrypted_data_key) BETWEEN 48 AND 256) AND (encrypted_data_key ~ '^ENC[(]v1[.][A-Za-z0-9+/]+={0,2}[)]$'))` |
+| `instance_data_keys_purpose_check` | `CHECK ((purpose ~ '^[a-z][a-z0-9-]{0,62}$'))` |
 
 ### execution_nodes
 
