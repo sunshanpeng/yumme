@@ -6,8 +6,6 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -103,9 +101,10 @@ func rowCount(t *testing.T, db *gorm.DB, query string, args ...any) int64 {
 	return count
 }
 
+// storedFileExists 判断数据库存储键对应的对象是否存在于对象存储。
 func storedFileExists(e *environment, key string) bool {
-	_, err := os.Stat(filepath.Join(e.root, key))
-	return err == nil
+	_, ok := e.objects.Data(objectKey(key))
+	return ok
 }
 
 func mustGetUpload(t *testing.T, e *environment, uploadID string) uploadRecord {
@@ -117,20 +116,19 @@ func mustGetUpload(t *testing.T, e *environment, uploadID string) uploadRecord {
 	return stored
 }
 
+// writeStoredFile 在数据库存储键对应的位置放一份归档内容，模拟中断后的残留。
 func writeStoredFile(t *testing.T, e *environment, key string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(e.root, key), e.data, 0600); err != nil {
-		t.Fatal(err)
-	}
+	e.objects.PutRaw(objectKey(key), e.data, time.Now())
 }
 
 func TestCleanupExpiredUploadsRemoveFileAndRow(t *testing.T) {
 	e := cleanupSetup(t)
-	// PENDING 会话通常尚无落盘文件；手写一份模拟 Upload 中断后的残留。
+	// PENDING 会话通常尚无最终对象；手写一份模拟 Upload 中断后的残留。
 	pending := e.create(t)
 	pendingRow := mustGetUpload(t, e.environment, pending.ID)
 	writeStoredFile(t, e.environment, pendingRow.StorageKey)
-	// UPLOADED 会话持有接收时 rename 的真实文件。
+	// UPLOADED 会话持有接收时复制到最终键的真实对象。
 	received := e.received(t)
 	uploadedRow := mustGetUpload(t, e.environment, received.ID)
 	if !storedFileExists(e.environment, uploadedRow.StorageKey) {
@@ -323,7 +321,7 @@ func TestCleanupLimitBoundsEachClass(t *testing.T) {
 
 func TestCleanupMissingFileStillRemovesRow(t *testing.T) {
 	e := cleanupSetup(t)
-	// PENDING 会话从未落盘：文件缺失应视为已删除并照常删行。
+	// PENDING 会话从未写入最终对象：对象缺失应视为已删除并照常删行。
 	pending := e.create(t)
 	expireUpload(t, e.environment, pending.ID)
 	// 快照文件被外部删除：同样照常删行删成对上传行。
@@ -332,7 +330,7 @@ func TestCleanupMissingFileStillRemovesRow(t *testing.T) {
 	if err := e.db.First(&snapshot, "id = ?", ready.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(filepath.Join(e.root, snapshot.StorageKey)); err != nil {
+	if err := e.objects.Delete(context.Background(), objectKey(snapshot.StorageKey)); err != nil {
 		t.Fatal(err)
 	}
 	expireSnapshot(t, e.environment, ready.ID)
@@ -393,13 +391,9 @@ func TestCleanupContinuesAfterIndividualFailure(t *testing.T) {
 	e := cleanupSetup(t)
 	blocked := e.create(t)
 	blockedRow := mustGetUpload(t, e.environment, blocked.ID)
-	// 以同名目录占位使文件删除失败；目录内放文件确保任何删除语义都失败。
-	if err := os.Mkdir(filepath.Join(e.root, blockedRow.StorageKey), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(e.root, blockedRow.StorageKey, "inner"), []byte("x"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	// 只让这一个对象的删除失败，其它对象照常，验证单条失败不中断整轮。
+	writeStoredFile(t, e.environment, blockedRow.StorageKey)
+	e.objects.FailKey("delete", objectKey(blockedRow.StorageKey), errors.New("对象存储拒绝删除"))
 	good := e.create(t)
 	goodRow := mustGetUpload(t, e.environment, good.ID)
 	writeStoredFile(t, e.environment, goodRow.StorageKey)
@@ -412,8 +406,8 @@ func TestCleanupContinuesAfterIndividualFailure(t *testing.T) {
 	if row := mustGetUpload(t, e.environment, blocked.ID); row.ID != blocked.ID {
 		t.Fatalf("失败条目行应保留: %+v", row)
 	}
-	if !storedFileExists(e.environment, blockedRow.StorageKey) || !storedFileExists(e.environment, blockedRow.StorageKey+"/inner") {
-		t.Fatal("占位目录应保留供排查")
+	if !storedFileExists(e.environment, blockedRow.StorageKey) {
+		t.Fatal("删除失败的对象应保留供排查")
 	}
 	if storedFileExists(e.environment, goodRow.StorageKey) {
 		t.Fatal("成功条目文件未删除")

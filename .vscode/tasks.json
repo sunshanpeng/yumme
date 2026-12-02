@@ -4,7 +4,7 @@
     {
       "label": "dev:infra",
       "type": "shell",
-      "command": "docker compose up -d postgres redis",
+      "command": "docker compose up -d --wait postgres redis rustfs && docker compose run --rm rustfs-init",
       "options": {
         "cwd": "${workspaceFolder}"
       },

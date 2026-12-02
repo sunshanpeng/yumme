@@ -8,12 +8,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/sunshanpeng/yumme/internal/domains/authorization"
 	"github.com/sunshanpeng/yumme/internal/domains/build"
+	"github.com/sunshanpeng/yumme/internal/infra/objectstore"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -32,21 +33,21 @@ type cleanupTarget struct {
 // 调用方传入；removed 是本轮成功回收的条目数（快照置 EXPIRED 保留行也计为回收）。
 //
 // 决策表：
-//   - 上传 PENDING/UPLOADED 且过期：删 storage_key 文件，再删行；
-//   - 上传 COMPLETE：Complete 已把 upload_<id>.tar.gz 改名为快照文件，行自身无文件，
+//   - 上传 PENDING/UPLOADED 且过期：删 storage_key 对象，再删行；
+//   - 上传 COMPLETE：快照与上传共用同一个对象键，行自身无独立对象，
 //     且与快照行互相引用（snapshot_id / upload_id），随快照成对回收；
-//   - 快照 READY 且过期、无任何 builds 引用：删文件，同事务解除 COMPLETE 上传行的
+//   - 快照 READY 且过期、无任何 builds 引用：删对象，同事务解除 COMPLETE 上传行的
 //     引用（置 EXPIRED、清 snapshot_id/completed_at 以满足行 CHECK）、删快照行、
 //     删上传行，成对彻底回收；
-//   - 快照 READY 且过期、仅被终态构建引用：删文件，行置 state=EXPIRED 保留
+//   - 快照 READY 且过期、仅被终态构建引用：删对象，行置 state=EXPIRED 保留
 //     供构建历史和已完成的上传会话引用；
 //   - 快照 READY 且过期、被非终态构建引用：本轮完全跳过；
-//   - 收包临时 part 文件寿命超限（进程崩溃遗留，正常路径由 defer 删除）：按修改
+//   - 收包临时 part 对象寿命超限（进程崩溃遗留，正常路径由 defer 删除）：按修改
 //     时间有界删除。
 //
-// 每条先删文件再改行：文件不存在视为已删，行删除失败时下一轮重试仍能先处理文件；
-// 文件删除失败则不触碰行，保持整轮可重试。单条失败记录后继续（errors.Join 汇总），
-// 不中断整轮。孤儿快照文件（无对应行）不在本轮扫描范围，留待运维工具处理。
+// 每条先删对象再改行：对象不存在视为已删，行删除失败时下一轮重试仍能先处理对象；
+// 对象删除失败则不触碰行，保持整轮可重试。单条失败记录后继续（errors.Join 汇总），
+// 不中断整轮。孤儿快照对象（无对应行）不在本轮扫描范围，留待运维工具处理。
 func (s *Service) Cleanup(ctx context.Context, now time.Time, limit int) (removed int, err error) {
 	if limit <= 0 {
 		return 0, authorization.ErrInvalid
@@ -86,7 +87,7 @@ func (s *Service) Cleanup(ctx context.Context, now time.Time, limit int) (remove
 			}
 		}
 	}
-	// 收包临时文件的兜底回收：收包已移到数据库事务外，进程崩溃遗留的半包
+	// 收包临时对象的兜底回收：收包已移到数据库事务外，进程崩溃遗留的半包
 	// 不再有任何行可循，只能按文件名模式与寿命清理。
 	count, sweepErr := s.sweepOrphanParts(ctx, now, limit)
 	removed += count
@@ -122,16 +123,13 @@ func (s *Service) selectExpiredUploads(ctx context.Context, now time.Time, limit
 	return targets, err
 }
 
-// removeStored 删除卷内对象并 fsync 目录，使“文件已删”先于行变更持久化；
-// 对象不存在视为已删除。删除一律经 s.root，路径必须通过存储键模式校验。
-func (s *Service) removeStored(key string) error {
+// removeStored 删除对象，使“对象已删”先于行变更；对象不存在视为已删除（Delete 幂等）。
+// 存储键必须通过模式校验，删除一律限定在 objectPrefix 之下。
+func (s *Service) removeStored(ctx context.Context, key string) error {
 	if !storageKeyPattern.MatchString(key) {
 		return ErrUnavailable
 	}
-	if err := s.root.Remove(key); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return s.syncDirectory()
+	return s.store.Delete(ctx, objectKey(key))
 }
 
 // cleanupSnapshot 处理单个过期快照。事务内持行锁重读并复核引用事实，防止
@@ -163,7 +161,7 @@ func (s *Service) cleanupSnapshot(ctx context.Context, target cleanupTarget, now
 			return err
 		}
 		// 构建受理和下载授权均持有快照共享锁。在锁内检查引用后才能删除文件。
-		if err := s.removeStored(snapshot.StorageKey); err != nil {
+		if err := s.removeStored(ctx, snapshot.StorageKey); err != nil {
 			return err
 		}
 		if referenced > 0 {
@@ -217,7 +215,7 @@ func (s *Service) cleanupUpload(ctx context.Context, target cleanupTarget, now t
 		if err != nil {
 			return err
 		}
-		if err := s.removeStored(upload.StorageKey); err != nil {
+		if err := s.removeStored(ctx, upload.StorageKey); err != nil {
 			return err
 		}
 		result := tx.Exec("DELETE FROM source_uploads WHERE id = ?", upload.ID)
@@ -233,58 +231,42 @@ func (s *Service) cleanupUpload(ctx context.Context, target cleanupTarget, now t
 	return removed, nil
 }
 
-// partFilePattern 匹配收包临时文件（security.NewID("part") 派生），与
-// storageKeyPattern 的 upload_/snapshot_ 前缀不重叠，绝不误删已落盘内容。
+// partFilePattern 匹配收包临时对象名（security.NewID("part") 派生）。兜底回收只列出
+// partPrefix 下的对象，最终对象在另一个前缀、名字也不匹配 upload_ 模式，
+// 前缀与名字双重保证绝不误删已提交的内容。
 var partFilePattern = regexp.MustCompile(`^part_[0-9a-f]{32}$`)
 
-// orphanPartLifetime 是收包临时文件的兜底寿命：正常路径 part 文件由 defer
-// 删除且收包自带 UploadLifetime 截止，超过寿命的 part 文件只可能是进程崩溃
+// orphanPartLifetime 是收包临时对象的兜底寿命：正常路径 part 对象由 defer
+// 删除且收包自带 UploadLifetime 截止，超过寿命的 part 对象只可能是进程崩溃
 // 遗留的半包，删除不影响任何活跃上传。
 const orphanPartLifetime = time.Hour
 
-// sweepOrphanParts 回收进程崩溃遗留的收包临时文件：只删修改时间早于
-// orphanPartLifetime 的 part 文件，每轮最多 limit 个；失败记录后继续。
+// sweepOrphanParts 回收进程崩溃遗留的收包临时对象：只删修改时间早于
+// orphanPartLifetime 的 part 对象，每轮最多 limit 个；失败记录后继续。
+// 修改时间来自存储服务端的时钟，与控制面时钟可能有秒到分钟级偏差，而寿命阈值是
+// 1 小时、正常收包截止是 UploadLifetime（10 分钟），安全边际足够。
 func (s *Service) sweepOrphanParts(ctx context.Context, now time.Time, limit int) (int, error) {
-	directory, err := s.root.Open(".")
-	if err != nil {
-		return 0, err
-	}
-	entries, err := directory.ReadDir(-1)
-	closeErr := directory.Close()
-	if err != nil {
-		return 0, err
-	}
-	if closeErr != nil {
-		return 0, closeErr
-	}
 	cutoff := now.Add(-orphanPartLifetime)
 	removed := 0
 	var failures []error
-	for _, entry := range entries {
+	stop := errors.New("达到本轮回收上限")
+	err := s.store.List(ctx, partPrefix, func(info objectstore.Info) error {
 		if removed >= limit {
-			break
+			return stop
 		}
-		if ctx.Err() != nil {
-			break
+		name := strings.TrimPrefix(info.Key, partPrefix)
+		if !partFilePattern.MatchString(name) || info.LastModified.After(cutoff) {
+			return nil
 		}
-		name := entry.Name()
-		if entry.IsDir() || !partFilePattern.MatchString(name) {
-			continue
-		}
-		info, infoErr := entry.Info()
-		if infoErr != nil || info.ModTime().After(cutoff) {
-			continue
-		}
-		if err := s.root.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := s.store.Delete(ctx, info.Key); err != nil {
 			failures = append(failures, fmt.Errorf("回收 %s: %w", name, err))
-			continue
+			return nil
 		}
 		removed++
-	}
-	if removed > 0 {
-		if err := s.syncDirectory(); err != nil {
-			failures = append(failures, err)
-		}
+		return nil
+	})
+	if err != nil && !errors.Is(err, stop) {
+		failures = append(failures, err)
 	}
 	return removed, errors.Join(failures...)
 }

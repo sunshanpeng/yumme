@@ -2,7 +2,7 @@
 
 本页记录 PostgreSQL `public` schema 执行 [Goose 空库基线](../migrations/031_init.sql) 后的结构，共 55 张表和 691 个字段，包含旧 demo 表及 Goose 迁移记录。表间关系见 [ER 图](data-model-er.md)。
 
-所有表均使用单列自增 `BIGINT` 主键。数据库外键数为 0。字段类型、可空性、默认值、约束和索引以 PostgreSQL 系统目录为准。表的用途及字段含义结合迁移和 Go 模型说明。Redis 会话、节点在线状态及 source-root 下的源码归档属于其他存储路径。详见[技术文档](technical.md)。
+所有表均使用单列自增 `BIGINT` 主键。数据库外键数为 0。字段类型、可空性、默认值、约束和索引以 PostgreSQL 系统目录为准。表的用途及字段含义结合迁移和 Go 模型说明。Redis 会话、节点在线状态及对象存储中的源码归档属于其他存储路径。详见[技术文档](technical.md)。
 
 ## 表索引
 
@@ -1121,7 +1121,7 @@ worker mTLS 证书的序列号、指纹、有效期和轮换链。
 | `expected_sha256` | `text` | 否 | — | 发起上传时声明的归档 SHA-256。 |
 | `dockerfile` | `text` | 否 | — | 归档中声明或识别到的 Dockerfile 相对路径。 |
 | `state` | `text` | 否 | `'PENDING'::text` | 资源或任务的内部状态机状态。 |
-| `storage_key` | `text` | 否 | — | 本次上传写入归档存储使用的定位键。 |
+| `storage_key` | `text` | 否 | — | 本次上传在归档存储里的逻辑键，格式 `upload_<32 位十六进制>.tar.gz`。对象存储里的对象键是 `source/` 加该值，由控制面确定性映射。 |
 | `snapshot_id` | `bigint` | 是 | — | 关联的源码快照 ID。 |
 | `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
 | `expires_at` | `timestamp with time zone` | 否 | — | 凭据、请求状态或资源的到期时间。 |
@@ -1162,7 +1162,7 @@ worker mTLS 证书的序列号、指纹、有效期和轮换链。
 
 ### source_snapshots
 
-已校验的不可变源码归档元数据及文件清单。归档字节位于 source-root。
+已校验的不可变源码归档元数据及文件清单。归档字节保存在对象存储，不在数据库里。
 
 | 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
@@ -1172,7 +1172,7 @@ worker mTLS 证书的序列号、指纹、有效期和轮换链。
 | `upload_id` | `bigint` | 否 | — | 产生此快照的源码上传会话 ID。 |
 | `created_by` | `bigint` | 是 | — | 创建记录的用户 ID，无操作者时为 `NULL`。 |
 | `state` | `text` | 否 | — | 资源或任务的内部状态机状态。 |
-| `storage_key` | `text` | 否 | — | 已校验归档在 source-root 下的存储定位键。 |
+| `storage_key` | `text` | 否 | — | 已校验归档的逻辑键，格式 `snapshot_<32 位十六进制>.tar.gz`。快照与产生它的上传共用同一个对象（对象存储没有改名操作，避免复制后删除留下孤儿），对象键是 `source/upload_<同一随机串>.tar.gz`，由控制面确定性映射。 |
 | `sha256` | `text` | 否 | — | 源码压缩归档的 SHA-256。 |
 | `compressed_bytes` | `bigint` | 否 | — | 源码压缩归档字节数。 |
 | `expanded_bytes` | `bigint` | 否 | — | 解压后的 tar 流字节数，包含归档结构开销。 |

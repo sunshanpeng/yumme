@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"os"
 	"time"
 
 	"github.com/sunshanpeng/yumme/internal/domains/authorization"
@@ -58,12 +57,11 @@ func (s *Service) OpenSnapshot(ctx context.Context, principal authorization.Prin
 		if !snapshot.ExpiresAt.After(time.Now()) {
 			return ErrExpired
 		}
-		file, err := s.openStored(snapshot.StorageKey)
+		file, size, err := s.openStored(ctx, snapshot.StorageKey)
 		if err != nil {
 			return err
 		}
-		info, err := file.Stat()
-		if err != nil || info.Size() != snapshot.CompressedBytes {
+		if size != snapshot.CompressedBytes {
 			file.Close()
 			return ErrUnavailable
 		}
@@ -77,13 +75,19 @@ func (s *Service) OpenSnapshot(ctx context.Context, principal authorization.Prin
 	return reader, result, err
 }
 
-func (s *Service) openStored(key string) (*os.File, error) {
+// openStored 打开已存储的归档并返回其长度。键必须通过存储键模式校验；对象缺失或
+// 存储不可用都对外表现为 ErrUnavailable（“请重新上传”），不暴露存储的内部错误。
+// 调用方负责关闭，并应核对长度与数据库记录一致。
+func (s *Service) openStored(ctx context.Context, key string) (io.ReadCloser, int64, error) {
 	if !storageKeyPattern.MatchString(key) {
-		return nil, ErrUnavailable
+		return nil, 0, ErrUnavailable
 	}
-	file, err := openRegular(s.root, key)
+	reader, size, err := s.store.Open(ctx, objectKey(key))
 	if err != nil {
-		return nil, ErrUnavailable
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, 0, err
+		}
+		return nil, 0, ErrUnavailable
 	}
-	return file, nil
+	return reader, size, nil
 }

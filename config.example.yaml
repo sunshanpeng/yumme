@@ -25,9 +25,17 @@ worker-addr: "127.0.0.1:8443"        # worker mTLS 网关
 # csrf-key: ""
 # master-key: ""
 
-# ---- 公开站点与源码归档 ----
+# ---- 公开站点 ----
 # public-base-url: "https://control.example.com"
-# source-root: "/var/lib/yumme/source"
+
+# ---- 对象存储（必选，保存源码归档；控制面不使用本地磁盘） ----
+# S3 兼容，默认 RustFS（docs/operations.md §2）。桶必须预先创建，凭据不需要建桶权限，不要使用管理员账号。
+# 端点必须 HTTPS；开发时配合 allow-local-http 仅放行回环地址。
+# 访问密钥推荐用环境变量 OBJECT_STORE_ACCESS_KEY 与 OBJECT_STORE_SECRET_KEY（Kubernetes 用 Secret）。
+# 本文件优先于环境变量，不要在这里留下空值的 object-store-access-key / object-store-secret-key。
+# object-store-endpoint: "https://rustfs.example.com:9000"
+# object-store-bucket: "yumme-source"
+# object-store-region: "us-east-1"          # 默认值，RustFS 不校验区域
 
 # ---- OAuth（留空关闭 OAuth 与远端 MCP） ----
 # oauth-key: ""

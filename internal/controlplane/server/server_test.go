@@ -32,7 +32,8 @@ import (
 	"github.com/sunshanpeng/yumme/internal/lib/security"
 )
 
-// 使用正式装配与真实 PG/Redis/文件卷；只有节点资格门禁的单独分支显式置测试事实。
+// 使用正式装配与真实 PG/Redis；源码归档用内存对象存储，S3 适配由 objectstore 的契约测试单独验证。
+// 只有节点资格门禁的单独分支显式置测试事实。
 // 本测试没有执行 BuildKit 或 Kubernetes，不证明真实构建、发布与HTTPS资格。
 func TestProductHTTPSourceConfigurationBuildAndDeploymentBoundaries(t *testing.T) {
 	redis := os.Getenv("TEST_REDIS_ADDR")
@@ -43,7 +44,7 @@ func TestProductHTTPSourceConfigurationBuildAndDeploymentBoundaries(t *testing.T
 	web := httptest.NewUnstartedServer(nil)
 	base := "http://" + web.Listener.Addr().String()
 	key := func(b byte) string { return base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{b}, 32)) }
-	product, err := openWithDatabase(context.Background(), db, Config{RedisAddress: redis, PublicBaseURL: base, SessionKey: key(21), CSRFKey: key(22), MasterKey: key(23), SourceRoot: t.TempDir(), AllowLocalHTTP: true}, nil)
+	product, err := openWithDatabase(context.Background(), db, Config{RedisAddress: redis, PublicBaseURL: base, SessionKey: key(21), CSRFKey: key(22), MasterKey: key(23), SourceStore: testkit.NewMemoryObjectStore(), AllowLocalHTTP: true}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

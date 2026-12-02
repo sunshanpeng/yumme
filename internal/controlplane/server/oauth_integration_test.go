@@ -34,7 +34,7 @@ func TestOAuthHTTPAndMCPWiring(t *testing.T) {
 	web := httptest.NewUnstartedServer(nil)
 	base := "http://" + web.Listener.Addr().String()
 	key := func(b byte) string { return base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{b}, 32)) }
-	product, err := openWithDatabase(context.Background(), db, Config{RedisAddress: redis, PublicBaseURL: base, SessionKey: key(71), CSRFKey: key(72), MasterKey: key(73), OAuthKey: key(74), SourceRoot: t.TempDir(), AllowLocalHTTP: true}, nil)
+	product, err := openWithDatabase(context.Background(), db, Config{RedisAddress: redis, PublicBaseURL: base, SessionKey: key(71), CSRFKey: key(72), MasterKey: key(73), OAuthKey: key(74), SourceStore: testkit.NewMemoryObjectStore(), AllowLocalHTTP: true}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

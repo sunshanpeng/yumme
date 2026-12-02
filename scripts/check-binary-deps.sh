@@ -42,10 +42,12 @@ database='^gorm[.]io/|^github[.]com/jackc/pgx/|/internal/infra/store(/|$)'
 kubernetes='^k8s[.]io/client-go/|/internal/infra/(kube|workerexec)(/|$)'
 server='/internal/(controlplane|domains|bff)(/|$)|/internal/transport/workergateway(/|$)'
 worker='/internal/transport/(workercli|workerclient)(/|$)'
+# 对象存储（S3 SDK）只属于控制面：源码归档由控制面读写，CLI、worker 与 runner 经控制面传输，不直连存储。
+objectstore='/internal/infra/objectstore(/|$)|^github[.]com/aws/'
 
-check_dependencies ./cmd/yumme "$database|$kubernetes|$server|$worker"
+check_dependencies ./cmd/yumme "$database|$kubernetes|$server|$worker|$objectstore"
 check_dependencies ./cmd/yumme-server "$kubernetes|$worker|/internal/transport/clientcli(/|$)"
-check_dependencies ./cmd/yumme-worker "$database|$server|/internal/transport/clientcli(/|$)"
+check_dependencies ./cmd/yumme-worker "$database|$server|$objectstore|/internal/transport/clientcli(/|$)"
 # build-runner 只在构建 Pod 内运行：不带数据库、集群客户端和任何入口层依赖。
-check_dependencies ./cmd/build-runner "$database|$kubernetes|$server|$worker|/internal/transport/clientcli(/|$)"
+check_dependencies ./cmd/build-runner "$database|$kubernetes|$server|$worker|$objectstore|/internal/transport/clientcli(/|$)"
 check_runner_image_inputs

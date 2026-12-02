@@ -11,7 +11,7 @@ flowchart LR
     UI["React 控制台"] -->|"ConnectRPC /api"| CP["控制面<br/>bin/yumme-server serve"]
     CP --> PG[("PostgreSQL<br/>业务事实源")]
     CP --> Redis[("Redis<br/>会话与在线状态")]
-    CP --> SRC[("源码归档目录")]
+    CP --> OBJ[("RustFS<br/>源码归档（S3）")]
     CP -->|"mTLS 双向流"| W["worker<br/>bin/yumme-worker run"]
     W --> K3S["k3s 集群"]
     K3S --> BP["构建 Pod<br/>BuildKit runner"]
@@ -35,7 +35,7 @@ flowchart LR
 
 ```bash
 pnpm --dir web install --frozen-lockfile
-docker compose up -d postgres redis
+docker compose up -d
 make build
 ```
 
@@ -50,7 +50,7 @@ make build
 从 macOS 为 Linux/AMD64 的执行宿主机构建时，执行 `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 make build-worker`。
 分发时按同一 Git 版本构建各端，并选择与安装机器匹配的平台和架构。
 
-compose 使用 PostgreSQL 18 和 Redis 8。PostgreSQL 18 镜像的数据目录与 17 不兼容，如果本机还留着旧版本创建的容器，先执行 `docker compose down -v` 删除旧容器和数据，再重新启动。
+compose 使用 PostgreSQL 18、Redis 8 和 RustFS 1.0（S3 兼容对象存储，保存源码归档），并会一次性创建开发用的桶 `yumme-source` 与集成测试用的桶 `yumme-test`。PostgreSQL 18 镜像的数据目录与 17 不兼容，如果本机还留着旧版本创建的容器，先执行 `docker compose down -v` 删除旧容器和数据，再重新启动。
 
 ## 快速开始（单机开发）
 
@@ -59,13 +59,17 @@ compose 使用 PostgreSQL 18 和 Redis 8。PostgreSQL 18 镜像的数据目录�
 openssl rand -base64 32   # SESSION_KEY
 openssl rand -base64 32   # CSRF_KEY
 openssl rand -base64 32   # MASTER_KEY
-mkdir -p var/source
+docker compose up -d      # PostgreSQL、Redis、RustFS，并创建开发桶
 
 ./bin/yumme-server migrate
 ./bin/yumme-server admin init --username admin
-SESSION_KEY=... CSRF_KEY=... MASTER_KEY=... SOURCE_ROOT=var/source \
+SESSION_KEY=... CSRF_KEY=... MASTER_KEY=... \
+OBJECT_STORE_ENDPOINT=http://127.0.0.1:9000 OBJECT_STORE_BUCKET=yumme-source \
+OBJECT_STORE_ACCESS_KEY=yumme-demo OBJECT_STORE_SECRET_KEY=yumme-demo-secret \
   ./bin/yumme-server serve --allow-local-http
 ```
+
+上面的对象存储凭据是 compose 里的本机演示值。生产必须使用独立的随机凭据和 HTTPS 端点（见 `docs/operations.md`）。
 
 打开 <http://127.0.0.1:8080>，用 `admin init` 创建的账号登录。`--allow-local-http`
 只允许回环地址明文访问，生产部署必须 HTTPS（见 `docs/operations.md`）。
@@ -117,7 +121,9 @@ worker 主动建立长连接，部署在客户网络时通常只需允许它访�
 | `--public-addr` / `PUBLIC_ADDR` | `127.0.0.1:8080` | 页面、ConnectRPC API 与 /transfer 大文件传输 |
 | `--admin-addr` / `ADMIN_ADDR` | `127.0.0.1:8082` | 管理监听：/healthz 与 /metrics，只绑回环，公网不可达 |
 | `--session-key` / `--csrf-key` / `--master-key` | 无（必填） | 三把独立 Base64 32 字节密钥 |
-| `--source-root` / `SOURCE_ROOT` | 无（必填） | 源码归档持久目录，必须预先创建 |
+| `--object-store-endpoint` / `--object-store-bucket` | 无（必填） | S3 兼容对象存储（默认 RustFS）的 API 根地址与桶，保存源码归档；桶必须预先创建，端点必须 HTTPS |
+| `--object-store-access-key` / `--object-store-secret-key` | 无（必填） | 对象存储凭据，推荐用环境变量 `OBJECT_STORE_ACCESS_KEY` / `OBJECT_STORE_SECRET_KEY` |
+| `--object-store-region` / `OBJECT_STORE_REGION` | `us-east-1` | 签名区域，RustFS 不校验 |
 | `--public-base-url` | 无 | 明确的公开站点根 URL，不从请求头推断 |
 | `--otel-endpoint` / `OTEL_EXPORTER_OTLP_ENDPOINT` | 空 | OTLP push 端点（trace/metric/log），留空关闭；serve 另有 `--metrics-pull`（管理端口） 暴露 `/metrics` |
 | `--log-level` / `LOG_LEVEL` | `info` | 日志级别 debug/info/warn/error |
@@ -131,7 +137,7 @@ worker 主动建立长连接，部署在客户网络时通常只需允许它访�
 
 ```bash
 make test              # Go race 测试 + React 组件测试
-make integration-test  # 使用本机 PostgreSQL/Redis 的真实存储集成测试
+make integration-test  # 使用 compose 起的 PostgreSQL/Redis/RustFS 的真实存储集成测试
 make build             # 构建三个分发二进制
 make check-binary-deps # 检查三个入口的依赖边界
 make web-build         # 仅构建前端并同步到 Go 嵌入目录

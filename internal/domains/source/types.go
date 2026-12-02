@@ -4,6 +4,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/sunshanpeng/yumme/internal/infra/objectstore"
 	"github.com/sunshanpeng/yumme/internal/infra/sourcearchive"
 )
 
@@ -19,10 +20,10 @@ const (
 	SnapshotRetention = 7 * 24 * time.Hour
 )
 
-// Config.Root 必须是显式创建的持久目录，服务不在节点根盘上选择隐式默认值。
+// Config.Store 是保存源码归档的对象存储，控制面不使用本地磁盘。
 // Limits 可收紧默认限制，但不可扩大首期认证边界。
 type Config struct {
-	Root   string
+	Store  objectstore.Store
 	Limits sourcearchive.Limits
 }
 

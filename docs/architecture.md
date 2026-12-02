@@ -23,7 +23,7 @@ flowchart TB
     subgraph instance_infra["实例基础设施"]
         pg[("PostgreSQL<br/>业务事实源")]
         redis[("Redis<br/>会话 + 在线 TTL")]
-        sourcedir[("source-root 目录<br/>源码归档")]
+        objectstore[("RustFS（S3 兼容）<br/>源码归档")]
     end
 
     subgraph worker_node["worker 节点（可多台，可在客户网络）"]
@@ -43,7 +43,7 @@ flowchart TB
     agent -->|"Connect RPC / Streamable HTTP MCP"| public_listener
     services --> pg
     services --> redis
-    services --> sourcedir
+    services --> objectstore
     workerproc -->|"mTLS 注册（一次性注册码）+ 双向流"| worker_listener
     workerproc -->|"驱动"| buildpod
     workerproc -->|"驱动与观察"| apprt
@@ -63,7 +63,7 @@ flowchart TB
 | 常驻进程 | 控制面 ×1 + worker ×N；构建 Pod 按任务拉起、结束即退，不算常驻 |
 | 按需客户端 | CLI（`yumme`）——不新增任何常驻服务 |
 | 控制面监听 | :8080 页面/API/传输（传输自带 10 分钟截止，业务 30s 超时预算）、:8082 管理面 /healthz 与 /metrics 只绑回环、:8443 worker mTLS |
-| 数据三件套 | PostgreSQL（事实源）+ source-root（归档）+ master-key，备份必须成套 |
+| 数据与备份 | PostgreSQL（事实源）+ master-key 必须成套备份；对象存储里的源码归档是可再生的缓冲，建议同点备份但非恢复前提。控制面无状态，不依赖本地磁盘 |
 | 命名约定 | 构建 `build-<空间名>`、运行 `prod-<空间名>`、Deployment `<应用名>-<部署名>`、地址 `<应用名>-<后缀>.<根域名>` |
 | 网络边界 | worker 主动外连控制面，客户网络只需放行控制面 8443 入站；运行命名空间只放行同命名空间与 Traefik 入站 |
 | 可观测性 | pull：serve `--metrics-pull` 暴露 `/metrics`；push：`--otel-endpoint`（或 `OTEL_EXPORTER_OTLP_ENDPOINT`）推 OTLP，三进程统一 |
@@ -100,7 +100,7 @@ flowchart TB
     subgraph infra["④ 基础设施 internal/infra"]
         i1["store：GORM + gen DAO + goose 迁移"]
         i2["kube（k3s 适配） · workerexec（执行内核）<br/>buildrunner（构建 Pod 逻辑）"]
-        i3["registryclient · sourcearchive · testkit"]
+        i3["registryclient · sourcearchive · objectstore（S3） · testkit"]
     end
 
     subgraph common["⑤ 公共库 internal/lib（域无关）"]

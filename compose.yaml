@@ -1,5 +1,10 @@
 name: yumme
 
+# 仅限本机演示的对象存储凭据。生产必须使用独立的随机凭据，不得保留 RustFS 的默认 rustfsadmin。
+x-rustfs-credentials: &rustfs-credentials
+  RUSTFS_ACCESS_KEY: yumme-demo
+  RUSTFS_SECRET_KEY: yumme-demo-secret
+
 services:
   postgres:
     image: postgres:18-alpine
@@ -26,3 +31,45 @@ services:
       interval: 2s
       timeout: 2s
       retries: 20
+
+  # S3 兼容对象存储，保存源码归档；控制面不使用本地磁盘（docs/operations.md §2）。
+  rustfs:
+    image: rustfs/rustfs:1.0.0
+    environment: *rustfs-credentials
+    ports:
+      # 只绑定本机回环地址：演示凭据是弱口令，9001 的控制台还带管理权限。
+      - "127.0.0.1:9000:9000" # S3 API
+      - "127.0.0.1:9001:9001" # 管理控制台
+    volumes:
+      # 镜像以 uid 10001 运行；命名卷由 Docker 初始化，免去宿主目录授权。
+      - rustfs-data:/data
+    healthcheck:
+      # 镜像没有内置健康检查，但带 curl。
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/health"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+
+  # 一次性创建开发与集成测试用的桶后退出。控制面启动检查不建桶，凭据也不需要建桶权限，
+  # 所以桶由部署方预先创建。重复执行幂等：RustFS 对已存在的桶返回 200，其他 S3 实现返回 409，
+  # 两者都视为就绪。复用 rustfs 镜像自带的 curl，不引入额外镜像。
+  rustfs-init:
+    image: rustfs/rustfs:1.0.0
+    depends_on:
+      rustfs:
+        condition: service_healthy
+    environment: *rustfs-credentials
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        for bucket in yumme-source yumme-test; do
+          code=$$(curl -sS -o /dev/null -w '%{http_code}' -X PUT --aws-sigv4 "aws:amz:us-east-1:s3" \
+            --user "$${RUSTFS_ACCESS_KEY}:$${RUSTFS_SECRET_KEY}" "http://rustfs:9000/$${bucket}")
+          case "$$code" in
+            200|409) echo "桶就绪: $${bucket}" ;;
+            *) echo "创建桶 $${bucket} 失败: HTTP $$code" >&2; exit 1 ;;
+          esac
+        done
+
+volumes:
+  rustfs-data:

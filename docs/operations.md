@@ -1,13 +1,13 @@
 # Yumme 第一期运维手册
 
-面向自部署与独立托管实例的安装、配置、升级与限制说明。产品只含控制面（`yumme-server serve`）与 worker（`yumme-worker run`）两类常驻进程；CLI 为按需启动的客户端。PostgreSQL、Redis、Kubernetes（k3s）、镜像仓库为既有基础设施，本产品不额外引入服务。使用路径见 [产品文档](product.md)，实现及验证边界见 [技术文档](technical.md)。
+面向自部署与独立托管实例的安装、配置、升级与限制说明。产品只含控制面（`yumme-server serve`）与 worker（`yumme-worker run`）两类常驻进程；CLI 为按需启动的客户端。PostgreSQL、Redis、S3 兼容对象存储（默认 RustFS）、Kubernetes（k3s）、镜像仓库是安装方自备的外部基础设施，产品不内置也不分发这些服务。控制面无状态，不把业务数据写入本地磁盘：配置来自环境变量、命令行参数或只读挂载的配置文件，源码归档保存在对象存储。使用路径见 [产品文档](product.md)，实现及验证边界见 [技术文档](technical.md)。
 
 ## 1. 构建与依赖
 
 - 工具链：Go（go.mod 声明版本，工具链 1.27.4 验证）、Node（^22/^24/≥26，pnpm 10）、make、openssl（证书）、docker（本地基础设施，可选）。
 - `make build-server` 生成内嵌 Web 控制台的 `bin/yumme-server`（先执行 `make install`）。`make build-cli` 生成 `bin/yumme`，`make build-worker` 生成 `bin/yumme-worker`，这两个目标使用 Go 工具链。
 - 控制面主机安装 `yumme-server`，执行宿主机安装 `yumme-worker`，用户安装 `yumme`。执行宿主机为 Linux/AMD64 时，使用 `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 make build-worker` 构建。构建 Pod 的一次性 runner 由 `cmd/build-runner` 打成镜像。
-- 本地 PostgreSQL 和 Redis 通过 `docker compose up -d postgres redis` 启动。Compose 项目名为 `yumme`，冒烟脚本默认使用 `yumme-postgres-1` 容器。切换本地 Compose 项目时，先停止占用端口的旧 PostgreSQL 和 Redis 容器。
+- 本地 PostgreSQL、Redis 和 RustFS 通过 `docker compose up -d` 启动。`rustfs-init` 随后创建开发桶 `yumme-source` 与集成测试桶 `yumme-test` 并退出。Compose 项目名为 `yumme`，冒烟脚本默认使用 `yumme-postgres-1` 容器。切换本地 Compose 项目时，先停止占用端口的旧 PostgreSQL、Redis 和 RustFS 容器（RustFS 占用 9000 与 9001）。
 - 运行 `yumme-server migrate --database-url …` 通过 Goose 初始化空库。迁移入口使用 PostgreSQL 会话锁，禁止 AutoMigrate。
 
 ## 2. 控制面安装与启动
@@ -17,12 +17,12 @@ OAuth、worker TLS、可观测性），键名与命令行 flag 一致，完整�
 读取优先级：显式命令行参数 > 配置文件 > 环境变量 > 内置默认值；未指定 `--config` 时依次查找
 `./config.yaml` 与 `/etc/yumme/config.yaml`。含密钥的文件权限设为 0600；改配置文件需重启进程生效。
 
-1. 准备 PostgreSQL 与 Redis（Redis 仅承担会话与在线 TTL）。
+1. 准备 PostgreSQL、Redis（仅承担会话与在线 TTL）与 S3 兼容对象存储（保存源码归档，见下文「对象存储」）。
 2. `yumme-server migrate --database-url "postgres://user:pass@host:5432/db?sslmode=disable"`。
 3. 初始化首位全局管理员（无匿名初始化接口）：
    `yumme-server admin init --database-url … --username <管理员> --password-stdin`
 4. 生成三把独立密钥（Base64 32 字节）：`openssl rand -base64 32`，分别作为 session-key / csrf-key / master-key；如需 OAuth 与远程 MCP 再加 oauth-key。
-5. 创建源码持久化目录（`--source-root`，必须预先创建，产品校验可写与 fsync）。
+5. 在对象存储里创建桶，并签发只限该桶的访问密钥。控制面启动时会写入、读回并删除一个探针对象，桶不存在或凭据无权限时拒绝启动。
 6. 启动：`yumme-server serve`。关键参数（均有同名环境变量，密钥推荐走环境变量）：
 
 | 参数 | 说明 |
@@ -34,12 +34,43 @@ OAuth、worker TLS、可观测性），键名与命令行 flag 一致，完整�
 | `--public-base-url` | 明确的公开站点根 URL，不从请求头推断 |
 | `--session-key` / `--csrf-key` / `--master-key` | 三把独立密钥；master-key 丢失则已加密的源码授权令牌、仓库凭据、构建密钥以及所有工作空间的数据密钥（含其可搜索字段）不可解密，当前不支持轮换，必须随数据库一同备份 |
 | `--oauth-key` | 留空关闭 OAuth 与远程 MCP |
-| `--source-root` | 源码归档持久目录 |
+| `--object-store-endpoint` / `--object-store-bucket` | 对象存储 API 根地址与桶（必填）；端点必须 HTTPS，桶必须预先创建 |
+| `--object-store-access-key` / `--object-store-secret-key` | 对象存储访问密钥（必填，推荐用环境变量 `OBJECT_STORE_ACCESS_KEY`、`OBJECT_STORE_SECRET_KEY`） |
+| `--object-store-region` | 签名区域，默认 `us-east-1`；RustFS 不校验 |
 | `--worker-ca-cert` / `--worker-ca-key` | worker 登记签发 CA；留空禁用登记与 worker 网关 |
 | `--worker-cert` / `--worker-key` / `--worker-addr` | worker mTLS 监听的服务端证书与地址（默认 127.0.0.1:8443） |
-| `--allow-local-http` | 仅开发：允许回环 HTTP；生产必须 HTTPS |
+| `--allow-local-http` | 仅开发：允许回环 HTTP（控制台与对象存储端点都适用）；生产必须 HTTPS |
 
 产品冒烟：`make smoke`（临时库自动清理，验证迁移→管理员→启动→登录→建空间→OAuth 元数据）。
+
+### 对象存储
+
+控制面把源码归档（用户上传的 tar.gz，单个不超过 256 MiB）保存在 S3 兼容对象存储，自身不写本地磁盘。对象存储是必选依赖：启动时写入、读回并删除一个探针对象，桶不存在、凭据无权限、证书不受信任或端点不可达时拒绝启动，错误信息会指出原因。运行期间不可用时：源码上传、完成校验和快照下载返回「源码存储不可用，请重新上传」，构建取源码得到 503（构建失败），过期回收失败后下一轮重试。存储明确拒绝或快速失败时，登录、配置管理和已发布应用不受影响；存储卡住不响应时，持有数据库连接的下载与回收会一直占着连接池（默认 10 个连接），可能拖慢其他请求。启动检查失败会拒绝启动，所以存储故障期间重启控制面会导致整站不可用，运行期间的降级不适用于重启。
+
+适配层使用路径风格寻址，任何兼容服务都可以使用，默认选择的是 RustFS 1.0.0（Apache-2.0）。已验证的范围是适配层契约与启动检查，见 [技术文档](technical.md#源码归档存储)。部署要点：
+
+1. 镜像固定版本（如 `rustfs/rustfs:1.0.0`），不要用 `latest`。
+2. 必须显式设置管理员凭据 `RUSTFS_ACCESS_KEY` 与 `RUSTFS_SECRET_KEY`，或用 `RUSTFS_ACCESS_KEY_FILE`、`RUSTFS_SECRET_KEY_FILE` 读取 Secret 挂载的文件。不设置时 RustFS 使用默认的 `rustfsadmin` / `rustfsadmin`。管理员凭据只用于建桶和签发应用凭据，不交给控制面。
+3. 数据目录 `/data` 必须是持久卷。镜像以 uid 10001 运行：命名卷无需处理，绑定宿主目录要先 `chown 10001`。
+4. S3 端口 9000 只允许控制面访问。控制台端口 9001 带管理权限，不对公网开放。
+5. 端点必须是 HTTPS。在 RustFS 上设置 `RUSTFS_TLS_PATH`，指向含 `rustfs_cert.pem` 与 `rustfs_key.pem` 的目录；或放在终止 TLS 的反向代理之后。证书由私有 CA 签发时，在控制面进程的环境里设置 `SSL_CERT_FILE` 指向该 CA 的 PEM 文件。控制面不提供关闭证书校验的开关，`--allow-local-http` 只放行回环地址。
+6. 用管理员凭据创建桶（如 `yumme-source`），再创建只限该桶的应用凭据。控制面不建桶，也不需要建桶权限。
+
+应用凭据的策略如下。已用只含这些动作的用户在 RustFS 1.0.0 上跑通全部适配层契约测试（分片上传、服务端复制和列表），该用户访问其他桶和建桶都被拒绝：
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {"Effect": "Allow", "Action": ["s3:ListBucket"], "Resource": ["arn:aws:s3:::yumme-source"]},
+    {"Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload"], "Resource": ["arn:aws:s3:::yumme-source/*"]}
+  ]
+}
+```
+
+策略与用户可在 RustFS 控制台的 Identity、`rc admin` 或管理 API 中创建，见 [RustFS 用户与策略](https://docs.rustfs.com/en/security-compliance/iam/policies)。
+
+控制面在分片上传中途崩溃时，已写入的分片留在存储里，既不可见也不会被控制面回收。用管理员凭据在桶上配置生命周期规则 `AbortIncompleteMultipartUpload`，建议 1 天。RustFS 1.0.0 接受并回读该规则，到期后的实际清理未验证。
 
 ### 身份接入
 
@@ -74,7 +105,7 @@ OAuth、worker TLS、可观测性），键名与命令行 flag 一致，完整�
 
 - 登录与匿名端点频控：20 次/15 分钟/账号与来源 IP（Redis `yumme:login:*`；`yumme:endpoint:*` 限 `/oauth/authorize`）。来源地址按可信代理配置解析（见 §4），未配置时按直连对端计数。自动化测试连续全量运行前需清理这两个前缀键或等待窗口。
 - OAuth 客户端收敛：CIMD 未验证发布者客户端追加资源前校验目标应用存在，单客户端资源数组上限 100；从未建立授权的激活客户端保留 24 小时，由控制面后台清理循环随过期授权请求一并删除。被停用或有授权记录（含已撤销）的客户端保留——停用是管理员意志，删除会被 CIMD 再登记复活。
-- 源码保留：快照与上传各自有到期时间；控制面后台循环每 10 分钟清理过期上传与无引用快照；被构建引用的快照仅删文件保留墓碑行；在途构建的文件绝不删除。
+- 源码保留：快照与上传各自有到期时间；控制面后台循环每 10 分钟清理过期上传与无引用快照；被构建引用的快照仅删除对象、保留墓碑行；在途构建引用的对象绝不删除。收包临时对象（`source/part/` 前缀）超过 1 小时仍在，视为进程崩溃遗留并回收。数据库是源码清单的事实源：对象丢失后，对应快照读取返回「源码存储不可用，请重新上传」。
 - 运行日志每应用最多 4 MiB、2,000 块，指标采样保留 24 小时，均在写入时收敛。升级前缺少来源发布标识的日志仍可按应用读取；按发布筛选需要升级后的控制面与 worker。
 - 构建日志：单构建 ≤20MiB（协议/journal 分块 16KiB）。
 - 空间管理员可在「应用 → 已归档应用」发起删除。平台等待正在执行的构建结束，再由 worker 清理集群资源。若仍有持久卷，需输入应用名单独确认。删除 PVC 前按存储回收策略核对备份和底层数据影响。清理需要更新后的 worker 和对应 RBAC，worker 离线或版本未更新时任务等待。完成后释放名称，原应用 ID 与审计、历史数据的关联继续保留。
@@ -82,27 +113,27 @@ OAuth、worker TLS、可观测性），键名与命令行 flag 一致，完整�
 ## 6. 升级与备份
 
 - 切换到当前数据库基线时，按下文 [空库重建](#空库重建) 流程更新。控制面和 worker 使用同一 Git 版本。
-- 备份必须成套：PostgreSQL + source-root（归档文件）+ master-key。缺任何一个，源码授权/仓库凭据恢复即不完整。
+- 备份必须成套：PostgreSQL + master-key。缺任何一个，源码授权/仓库凭据恢复即不完整。对象存储里的源码归档只是上传到构建完成、快照到期之间的缓冲，用户本地仍有源码；建议随数据库同一恢复点备份该桶，但不备份也不阻碍恢复，丢失的快照需要重新上传，已发布的应用不受影响。
 - 会话存于 Redis，可整库丢失重建（用户重新登录）；OAuth 授权族随 oauth-key 丢失失效。
 
 备份恢复应覆盖三个位置：
 
 | 位置 | 数据与恢复顺序 |
 |---|---|
-| 控制面 | 暂停写入后成套备份 PostgreSQL、`source-root` 与启动配置。先恢复数据库和源码，再恢复密钥并启动同版本控制面。保留 master-key 以解密历史配置、构建密钥、仓库凭据及各空间的数据密钥。构建日志和运行日志随数据库备份。 |
+| 控制面 | 暂停写入后成套备份 PostgreSQL 与启动配置，建议同时备份对象存储的源码桶。先恢复数据库和源码桶，再恢复密钥并启动同版本控制面。保留 master-key 以解密历史配置、构建密钥、仓库凭据及各空间的数据密钥。构建日志和运行日志随数据库备份。 |
 | worker | 保留 CA 私钥和证书、服务端 TLS 证书，以及 worker 的状态目录和 journal。恢复到同一受管集群时核对节点身份和证书状态。 |
 | 应用运行集群 | 单独备份 k3s 状态、入口证书、镜像仓库的必要历史镜像和应用卷数据。需要应用一致性的卷应先暂停写入，按对应 StorageClass 或存储提供方流程恢复。 |
 
 恢复演练使用隔离实例和测试域名。检查工作空间与权限、源码下载、配置解密、日志、worker 重连，以及一个带卷应用的历史数据。保留演练结果和恢复耗时。
 
-2026-11-25 在本机两个独立 PostgreSQL 数据库、两份源码目录和分别使用 Redis 逻辑库的控制面上完成恢复。用 `pg_dump -Fc`、`pg_restore --exit-on-error` 和源码目录归档恢复后，实测重新登录、查找原应用及历史审计、下载并校验源码 SHA-256、解密并复制历史敏感配置、拒绝错误空间下的应用访问。使用备份的 worker CA、服务端 TLS 和登记状态，通过原证书连接恢复实例并收到 HTTP/2 mTLS 网关的欢迎消息。本机样例的备份至恢复验收用时 2 秒。k3s 工作负载、运行日志与应用卷的数据恢复仍待集群演练。
+2026-11-25 在本机两个独立 PostgreSQL 数据库、两份源码目录和分别使用 Redis 逻辑库的控制面上完成恢复。该演练发生在源码归档迁到对象存储之前，源码部分用的是本地目录；改用对象存储后的恢复（桶的备份与恢复、源码下载校验）尚未重新演练。用 `pg_dump -Fc`、`pg_restore --exit-on-error` 和源码目录归档恢复后，实测重新登录、查找原应用及历史审计、下载并校验源码 SHA-256、解密并复制历史敏感配置、拒绝错误空间下的应用访问。使用备份的 worker CA、服务端 TLS 和登记状态，通过原证书连接恢复实例并收到 HTTP/2 mTLS 网关的欢迎消息。本机样例的备份至恢复验收用时 2 秒。k3s 工作负载、运行日志与应用卷的数据恢复仍待集群演练。
 
 ### 空库重建
 
 [基线 031](../migrations/031_init.sql) 面向空库。同名表冲突会使基线事务回滚。
 
 1. 在旧实例仍运行时，按原流程处理需要清理的工作负载、域名和卷。完成后停止旧控制面和 worker。新实例的数字 ID 会从各表的序列起点开始分配。
-2. 为新版准备空 PostgreSQL 库、独立 Redis 实例或逻辑库、新的 `source-root` 和 worker 状态目录。执行 `yumme-server migrate`，初始化管理员并启动新版。
+2. 为新版准备空 PostgreSQL 库、独立 Redis 实例或逻辑库、新的对象存储桶和 worker 状态目录。执行 `yumme-server migrate`，初始化管理员并启动新版。
 3. 重新登记 worker、配置仓库和执行策略，再创建工作空间与应用，重新上传源码、构建和发布。
 
 ## 7. 验证状态与限制

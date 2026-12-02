@@ -193,12 +193,14 @@ func (s *Service) OpenBuildGrant(ctx context.Context, id, token string) (reader 
 		if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).First(&snapshot, "id = ? AND workspace_id = ? AND application_id = ? AND state = 'READY'", value.SnapshotID, value.WorkspaceID, value.ApplicationID).Error; err != nil {
 			return grantError(err)
 		}
-		file, err := s.openStored(snapshot.StorageKey)
+		// 在持有快照共享锁的事务内打开对象：清理在同一行锁下确认无在途构建引用后才删除对象，
+		// 打开成功后对象存储保证已打开的读取不受之后的删除影响。事务因此多包含一次对象存储的
+		// 打开请求，换取与清理的互斥语义不变；下载按构建次数发生，频率低。
+		file, size, err := s.openStored(ctx, snapshot.StorageKey)
 		if err != nil {
 			return err
 		}
-		info, err := file.Stat()
-		if err != nil || info.Size() != snapshot.CompressedBytes {
+		if size != snapshot.CompressedBytes {
 			_ = file.Close()
 			return ErrUnavailable
 		}

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # 产品冒烟：对构建产物做最小真实链路验证（迁移→首位管理员→启动→登录→创建空间→OAuth 元数据）。
-# 使用临时数据库 yumme_smoke，结束后删除；需要本机 PostgreSQL/Redis（docker compose 基础设施）。
+# 使用临时数据库 yumme_smoke，结束后删除；需要本机 PostgreSQL/Redis/RustFS（docker compose 基础设施）。
+# 对象存储沿用 compose 的集成测试桶 yumme-test：控制面启动时只写入并删除探针对象，不留残余。
 set -eu
 
 container=${YUMME_SMOKE_PG_CONTAINER:-yumme-postgres-1}
@@ -10,6 +11,11 @@ public_addr=${YUMME_SMOKE_PUBLIC_ADDR:-127.0.0.1:18080}
 admin_addr=${YUMME_SMOKE_ADMIN_ADDR:-127.0.0.1:18082}
 admin_base="http://127.0.0.1:18082"
 base_url="http://127.0.0.1:18080"
+object_store_endpoint=${YUMME_SMOKE_OBJECT_STORE_ENDPOINT:-http://127.0.0.1:9000}
+object_store_bucket=${YUMME_SMOKE_OBJECT_STORE_BUCKET:-yumme-test}
+# 凭据只经环境变量传给控制面，与生产推荐方式一致，不出现在进程参数里。
+export OBJECT_STORE_ACCESS_KEY=${YUMME_SMOKE_OBJECT_STORE_ACCESS_KEY:-yumme-demo}
+export OBJECT_STORE_SECRET_KEY=${YUMME_SMOKE_OBJECT_STORE_SECRET_KEY:-yumme-demo-secret}
 username="smoke-admin"
 password="smoke-only-password-000"
 
@@ -37,8 +43,7 @@ docker exec "$container" psql -U "$dsn_user" -d postgres -c "CREATE DATABASE $da
 "$server_bin" migrate --database-url "$dsn" | grep -q "数据库迁移完成"
 printf '%s' "$password" | "$server_bin" admin init --database-url "$dsn" --username "$username" --password-stdin >/dev/null
 
-source_root=$(mktemp -d)
-"$server_bin" serve --database-url "$dsn" --redis-addr localhost:6379 --public-addr "$public_addr" --admin-addr "$admin_addr" --public-base-url "$base_url" --session-key "$session_key" --csrf-key "$csrf_key" --master-key "$master_key" --oauth-key "$oauth_key" --source-root "$source_root" --allow-local-http &
+"$server_bin" serve --database-url "$dsn" --redis-addr localhost:6379 --public-addr "$public_addr" --admin-addr "$admin_addr" --public-base-url "$base_url" --session-key "$session_key" --csrf-key "$csrf_key" --master-key "$master_key" --oauth-key "$oauth_key" --object-store-endpoint "$object_store_endpoint" --object-store-bucket "$object_store_bucket" --allow-local-http &
 server_pid=$!
 
 for _ in $(seq 1 80); do

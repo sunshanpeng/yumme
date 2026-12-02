@@ -1,6 +1,8 @@
 package transport
 
 import (
+	"context"
+	"errors"
 	"io"
 	"net/http"
 	"strconv"
@@ -10,9 +12,14 @@ import (
 	"github.com/sunshanpeng/yumme/internal/domains/source"
 )
 
+// buildGrantOpener 是下载处理器需要的最小能力；*source.Service 实现它，测试可替换。
+type buildGrantOpener interface {
+	OpenBuildGrant(ctx context.Context, id, token string) (io.ReadCloser, source.BuildGrant, error)
+}
+
 // BuildGrantHandler 仅挂载于同一 HTTPS 站点的传输入口，不经过浏览器会话或普通 API Bearer。
 // 只读取 Authorization 中的受限令牌，拒绝查询串和 Range，不泄漏任务或主机路径。
-func BuildGrantHandler(service *source.Service) http.Handler {
+func BuildGrantHandler(service buildGrantOpener) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /transfer/build-grants/{grant}", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -28,6 +35,12 @@ func BuildGrantHandler(service *source.Service) http.Handler {
 		}
 		reader, grant, err := service.OpenBuildGrant(r.Context(), r.PathValue("grant"), strings.TrimPrefix(auth[0], "Bearer "))
 		if err != nil {
+			// 源码存放在网络存储里，存储故障与授权失败要分开：503 表示暂时不可用，不会让构建被
+			// “授权无效”误导排障；授权失败、过期、撤销一律 401，不区分原因。
+			if errors.Is(err, source.ErrUnavailable) {
+				http.Error(w, "源码存储不可用", http.StatusServiceUnavailable)
+				return
+			}
 			http.Error(w, "源码授权无效或不可用", http.StatusUnauthorized)
 			return
 		}

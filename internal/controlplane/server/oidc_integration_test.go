@@ -88,7 +88,7 @@ func TestExternalOIDCLoginEstablishesSession(t *testing.T) {
 	product, err := openWithDatabase(ctx, db, Config{
 		RedisAddress: redis, PublicBaseURL: base, SessionKey: keyString(91), CSRFKey: keyString(92), MasterKey: keyString(93), OAuthKey: keyString(94),
 		OIDCIssuer: issuer, OIDCClientID: "team-client", OIDCClientSecret: "test-idp-secret",
-		SourceRoot: t.TempDir(), AllowLocalHTTP: true,
+		SourceStore: testkit.NewMemoryObjectStore(), AllowLocalHTTP: true,
 	}, nil)
 	if err != nil {
 		t.Fatal(err)

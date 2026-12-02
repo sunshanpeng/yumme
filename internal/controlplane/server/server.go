@@ -28,6 +28,7 @@ import (
 	"github.com/sunshanpeng/yumme/internal/domains/session"
 	"github.com/sunshanpeng/yumme/internal/domains/source"
 	"github.com/sunshanpeng/yumme/internal/domains/workspace"
+	"github.com/sunshanpeng/yumme/internal/infra/objectstore"
 	"github.com/sunshanpeng/yumme/internal/infra/store"
 	"github.com/sunshanpeng/yumme/internal/lib/observability"
 	"github.com/sunshanpeng/yumme/internal/lib/security"
@@ -48,7 +49,6 @@ type Config struct {
 	OIDCIssuer              string
 	OIDCClientID            string
 	OIDCClientSecret        string
-	SourceRoot              string
 	WorkerCACertificatePath string
 	WorkerCAPrivateKeyPath  string
 	RegistryAuthHosts       map[string][]string
@@ -61,6 +61,17 @@ type Config struct {
 	// Obs 三信号运行时（logger/tracer/meter），由装配层注入；测试等未注入时
 	// 进程内自建一套（无 OTLP push、无 pull），保证 logger 永不为 nil。
 	Obs *observability.Runtime
+	// 源码归档保存在 S3 兼容对象存储（默认 RustFS），控制面不使用本地磁盘。桶由安装方
+	// 预先创建；凭据推荐经环境变量传入。端点必须是 HTTPS，AllowLocalHTTP 只放行回环地址
+	// （docs/operations.md §2）。
+	ObjectStoreEndpoint  string
+	ObjectStoreBucket    string
+	ObjectStoreRegion    string // 留空为 us-east-1，RustFS 不校验区域
+	ObjectStoreAccessKey string
+	ObjectStoreSecretKey string
+	// SourceStore 非 nil 时直接使用并忽略 ObjectStore* 字段，生命周期由调用方负责；
+	// 供测试注入内存实现。
+	SourceStore objectstore.Store
 }
 
 type Server struct {
@@ -85,6 +96,8 @@ type Server struct {
 	Log              *zap.Logger
 	obs              *observability.Runtime
 	ownObs           bool // 未注入 Obs 而由本包自建时，Close 负责回收
+	// ownedStore 是按 ObjectStore* 配置自建的对象存储客户端，Close 负责释放；注入的 SourceStore 不在此列。
+	ownedStore *objectstore.S3
 }
 
 func Open(ctx context.Context, config Config, assets fs.FS) (*Server, error) {
@@ -137,7 +150,7 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 			RedirectURI: strings.TrimRight(config.PublicBaseURL, "/") + transport.OIDCCallbackPath,
 		}}
 	}
-	// OAuth 资源登记校验依赖应用域存在性查询；先把不依赖会话与源码目录的领域
+	// OAuth 资源登记校验依赖应用域存在性查询；先把不依赖会话与源码存储的领域
 	// 服务构造完成（均为 db+access+box 的纯构造），oauth.NewService 才能拿到
 	// 完整的 ApplicationLookup 实现。
 	inventoryService := inventory.NewService(db, access, box)
@@ -170,8 +183,21 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 		_ = store.Close(db)
 		return nil, err
 	}
-	sources, err := source.NewService(db, access, source.Config{Root: config.SourceRoot})
+	sourceStore, ownedStore, err := openSourceStore(config)
 	if err != nil {
+		_ = sessions.Close()
+		_ = store.Close(db)
+		return nil, err
+	}
+	// 自建的 S3 客户端持有空闲连接，装配失败的每条路径与 Close 都要释放。
+	closeOwnedStore := func() {
+		if ownedStore != nil {
+			ownedStore.Close()
+		}
+	}
+	sources, err := source.NewService(db, access, source.Config{Store: sourceStore})
+	if err != nil {
+		closeOwnedStore()
 		_ = sessions.Close()
 		_ = store.Close(db)
 		return nil, err
@@ -188,6 +214,7 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 		}})
 		if err != nil {
 			_ = sources.Close()
+			closeOwnedStore()
 			_ = sessions.Close()
 			_ = store.Close(db)
 			return nil, err
@@ -195,6 +222,7 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 		gateway, err = newWorkerGateway(workergateway.Config{DB: db, Peers: enrollmentService, Builds: buildService, BuildMaterial: materials, Deployments: deploymentService, DeploymentMaterial: materials, Guard: workerGenerationGuard{service: deploymentService}, ApplicationCleanup: applicationService, Capabilities: qualification.NewVerifier(db), OnError: func(error) { log.Error("worker 网关调度或状态更新失败") }})
 		if err != nil {
 			_ = sources.Close()
+			closeOwnedStore()
 			_ = sessions.Close()
 			_ = store.Close(db)
 			return nil, err
@@ -255,6 +283,7 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 				gateway.Close()
 			}
 			_ = sources.Close()
+			closeOwnedStore()
 			_ = sessions.Close()
 			_ = store.Close(db)
 			return nil, err
@@ -338,10 +367,30 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 	if obs.MetricsHandler != nil {
 		admin.Handle("/metrics", obs.MetricsHandler)
 	}
-	product := &Server{Handler: public, AdminHandler: admin, WorkerHandler: workerHTTP, WorkerGateway: gateway, Sources: sources, Inventory: inventoryService, Builds: buildService, BuildSecrets: secretService, RuntimeConfigs: configService, Deployments: deploymentService, Enrollment: enrollmentService, OAuth: oauthService, artifactVerifier: buildVerifier, DB: db, Identity: identityService, Access: access, Sessions: sessions, Log: log, obs: obs, ownObs: ownObs}
+	product := &Server{Handler: public, AdminHandler: admin, WorkerHandler: workerHTTP, WorkerGateway: gateway, Sources: sources, Inventory: inventoryService, Builds: buildService, BuildSecrets: secretService, RuntimeConfigs: configService, Deployments: deploymentService, Enrollment: enrollmentService, OAuth: oauthService, artifactVerifier: buildVerifier, DB: db, Identity: identityService, Access: access, Sessions: sessions, Log: log, obs: obs, ownObs: ownObs, ownedStore: ownedStore}
 	// 请求外后台循环与 Server 同生命周期；Close 时先停循环再释放数据库与会话。
 	product.lifecycle = product.startLifecycle()
 	return product, nil
+}
+
+// openSourceStore 返回源码归档使用的对象存储。注入的 SourceStore 原样使用；否则按
+// ObjectStore* 配置自建 S3 客户端，并作为第二个返回值交给调用方负责关闭。
+// 控制面不使用本地磁盘，所以没有“未配置就退回本地目录”的默认路径。
+func openSourceStore(config Config) (objectstore.Store, *objectstore.S3, error) {
+	if config.SourceStore != nil {
+		return config.SourceStore, nil, nil
+	}
+	if config.ObjectStoreEndpoint == "" || config.ObjectStoreBucket == "" || config.ObjectStoreAccessKey == "" || config.ObjectStoreSecretKey == "" {
+		return nil, nil, errors.New("必须配置对象存储（源码归档不使用本地磁盘）：端点、桶、访问密钥 ID 和访问密钥")
+	}
+	client, err := objectstore.NewS3(objectstore.Config{
+		Endpoint: config.ObjectStoreEndpoint, Region: config.ObjectStoreRegion, Bucket: config.ObjectStoreBucket,
+		AccessKey: config.ObjectStoreAccessKey, SecretKey: config.ObjectStoreSecretKey, AllowLocalHTTP: config.AllowLocalHTTP,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return client, client, nil
 }
 
 func (s *Server) Close() error {
@@ -351,6 +400,9 @@ func (s *Server) Close() error {
 		s.WorkerGateway.Wait()
 	}
 	_ = s.Sources.Close()
+	if s.ownedStore != nil {
+		s.ownedStore.Close()
+	}
 	err := s.Sessions.Close()
 	dbErr := store.Close(s.DB)
 	_ = s.Log.Sync()

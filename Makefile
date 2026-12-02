@@ -50,10 +50,15 @@ test: check-binary-deps
 	go test ./... -race -count=1
 	pnpm --dir web test --run
 
-# 真实存储集成测试：需要 compose 起本机 PostgreSQL 与 Redis（见 compose.yaml）。
+# 真实存储集成测试：需要 compose 起本机 PostgreSQL、Redis 与 RustFS（见 compose.yaml，
+# 其中 rustfs-init 会创建测试桶 yumme-test）。
 integration-test:
 	TEST_DATABASE_URL="postgres://demo:demo@localhost:5432/demo?sslmode=disable" \
 	TEST_REDIS_ADDR="localhost:6379" \
+	TEST_OBJECT_STORE_ENDPOINT="http://localhost:9000" \
+	TEST_OBJECT_STORE_BUCKET="yumme-test" \
+	TEST_OBJECT_STORE_ACCESS_KEY="yumme-demo" \
+	TEST_OBJECT_STORE_SECRET_KEY="yumme-demo-secret" \
 	go test ./internal/... -count=1
 
 # 产品冒烟：对 bin/yumme-server 做迁移/管理员/登录/建空间/OAuth 元数据最小真实链路验证。

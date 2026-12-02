@@ -4,84 +4,65 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
-	"github.com/sunshanpeng/yumme/internal/infra/store"
 	"io/fs"
-	"os"
 	"path"
 	"regexp"
 	"strings"
 	"time"
 
+	"github.com/sunshanpeng/yumme/internal/infra/store"
+
 	"github.com/sunshanpeng/yumme/internal/domains/audit"
 	"github.com/sunshanpeng/yumme/internal/domains/authorization"
+	"github.com/sunshanpeng/yumme/internal/infra/objectstore"
 	"github.com/sunshanpeng/yumme/internal/infra/sourcearchive"
 	"github.com/sunshanpeng/yumme/internal/lib/security"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
+// 对象键由控制面生成：固定前缀加 32 位十六进制随机串。
+//
+// 数据库里上传行的 storage_key 是 upload_<随机串>.tar.gz，快照行的是
+// snapshot_<同一随机串>.tar.gz（两张表各有格式约束）。对象存储没有改名，
+// 所以两者指向同一个对象 objectPrefix+upload_<随机串>.tar.gz：数据库里的 storage_key 是
+// 逻辑名，由 objectKey 确定性地映射到对象键。Complete 因此不需要“复制再删除”，
+// 也就没有“同一归档同时存在两个对象”的中间态和由此产生的孤儿对象。
+const objectPrefix = "source/"
+
+// partPrefix 放收包的临时对象，与最终对象分开前缀：兜底回收只需列出这个前缀，
+// 规模取决于并发上传数而不是快照总数。
+const partPrefix = objectPrefix + "part/"
+
 var storageKeyPattern = regexp.MustCompile(`^(upload|snapshot)_[0-9a-f]{32}\.tar\.gz$`)
 
 type Service struct {
 	db     *gorm.DB
 	access *authorization.Access
-	root   *os.Root
+	store  objectstore.Store
 	limits sourcearchive.Limits
 }
 
+// NewService 要求注入已配置的对象存储，并在构造时验证它可用于持久化：
+// 桶存在且能写入、读回、删除探针对象，不能把“配置了端点”当作可持久化资格。
 func NewService(db *gorm.DB, access *authorization.Access, config Config) (*Service, error) {
-	if db == nil || access == nil || config.Root == "" {
+	if db == nil || access == nil || config.Store == nil {
 		return nil, authorization.ErrInvalid
 	}
 	limits, err := effectiveLimits(config.Limits)
 	if err != nil {
 		return nil, err
 	}
-	info, err := os.Lstat(config.Root)
-	if err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if err := config.Store.Check(ctx); err != nil {
 		return nil, err
 	}
-	if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-		return nil, authorization.ErrInvalid
-	}
-	root, err := os.OpenRoot(config.Root)
-	if err != nil {
-		return nil, err
-	}
-	// 构造时验证卷可写和 fsync；不能把“目录存在”当作可持久化资格。
-	id, err := security.NewID("part")
-	if err != nil {
-		root.Close()
-		return nil, err
-	}
-	probe, err := root.OpenFile(id, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err != nil {
-		root.Close()
-		return nil, err
-	}
-	err = probe.Sync()
-	closeErr := probe.Close()
-	removeErr := root.Remove(id)
-	if err == nil {
-		err = closeErr
-	}
-	if err == nil {
-		err = removeErr
-	}
-	if err != nil {
-		root.Close()
-		return nil, err
-	}
-	service := &Service{db: db, access: access, root: root, limits: limits}
-	if err := service.syncDirectory(); err != nil {
-		root.Close()
-		return nil, err
-	}
-	return service, nil
+	return &Service{db: db, access: access, store: config.Store, limits: limits}, nil
 }
 
-// Close 应在所有在途调用完成后执行，不接管数据库或 Access 的生命周期。
-func (s *Service) Close() error { return s.root.Close() }
+// Close 应在所有在途调用完成后执行，不接管数据库、Access 或对象存储的生命周期。
+func (s *Service) Close() error { return nil }
 
 func effectiveLimits(configured sourcearchive.Limits) (sourcearchive.Limits, error) {
 	defaults := sourcearchive.DefaultLimits()
@@ -184,7 +165,7 @@ func finishLoadUpload(value uploadRecord, err error) (uploadRecord, error) {
 }
 
 // commitAuthorized 只在提交时短暂持权限读锁，不让长上传阻塞停用、撤权。
-// 文件已先 fsync/rename；提交结果不确定时保留同名文件，后续重试按摘要核实并恢复。
+// 对象已先写入存储；提交结果不确定时保留同名对象，后续重试按摘要核实并恢复。
 func (s *Service) commitAuthorized(ctx context.Context, principal authorization.Principal, workspaceID, applicationID string, tx *gorm.DB) error {
 	return s.access.DoInTx(ctx, principal, tx, func(authTx *gorm.DB, current authorization.Principal) error {
 		if _, _, err := s.access.Application(authTx, current, workspaceID, applicationID, authorization.SourceUpload); err != nil {
@@ -194,15 +175,13 @@ func (s *Service) commitAuthorized(ctx context.Context, principal authorization.
 	})
 }
 
-func (s *Service) syncDirectory() error {
-	directory, err := s.root.Open(".")
-	if err != nil {
-		return err
-	}
-	defer directory.Close()
-	return directory.Sync()
-}
-
+// snapshotKey 是快照行的逻辑存储键，与上传行的 storage_key 共用同一个随机串。
 func snapshotKey(upload uploadRecord) string {
 	return "snapshot_" + strings.TrimPrefix(upload.StorageKey, "upload_")
+}
+
+// objectKey 把数据库里的逻辑存储键映射为对象存储键：上传键与对应的快照键指向同一个对象。
+// 数据库只存不含前缀的逻辑键，前缀是部署内的固定约定，换桶或迁移时不需要改写行数据。
+func objectKey(storageKey string) string {
+	return objectPrefix + "upload_" + strings.TrimPrefix(strings.TrimPrefix(storageKey, "upload_"), "snapshot_")
 }
