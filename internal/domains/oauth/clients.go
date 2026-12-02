@@ -23,8 +23,12 @@ type ClientInput struct {
 	RedirectURIs, Scopes, Resources []string
 }
 
+// maxClientResources 是单个客户端资源关联上限，登记与 CIMD 追加路径共用，
+// 防止匿名授权尝试把 resources 数组写成无界增长的 JSONB 重写热点。
+const maxClientResources = 100
+
 func (s *Service) RegisterClient(ctx context.Context, p authorization.Principal, input ClientInput) error {
-	if input.ID == "" || len(input.ID) > 2048 || input.Name == "" || len(input.Name) > 200 || len(input.RedirectURIs) == 0 || len(input.RedirectURIs) > 20 || len(input.Resources) == 0 || len(input.Resources) > 100 {
+	if input.ID == "" || len(input.ID) > 2048 || input.Name == "" || len(input.Name) > 200 || len(input.RedirectURIs) == 0 || len(input.RedirectURIs) > 20 || len(input.Resources) == 0 || len(input.Resources) > maxClientResources {
 		return ErrClient
 	}
 	for _, uri := range input.RedirectURIs {
@@ -74,7 +78,14 @@ func (s *Service) ensureClient(ctx context.Context, id, resource string) error {
 				return ErrClient
 			}
 			// CIMD 描述客户端身份与回调，不代表授权；只为本实例规范资源登记候选，
-			// 最终范围仍须用户同意并由当前应用权限校验。
+			// 最终范围仍须用户同意并由当前应用权限校验。追加前校验目标应用存在并
+			// 收敛数组上限，阻断匿名写路径的悬空引用与无界增长。
+			if len(client.Resources) >= maxClientResources {
+				return ErrClient
+			}
+			if err := s.validateResourceApplication(ctx, resource); err != nil {
+				return ErrClient
+			}
 			return appendClientResources(s.db.WithContext(ctx), id, resource)
 		}
 		return nil
@@ -86,7 +97,8 @@ func (s *Service) ensureClient(ctx context.Context, id, resource string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := s.resourceApplications(resource); err != nil {
+	// 首次登记同样只接受指向真实应用的资源，避免以自洽元数据批量制造客户端行。
+	if err := s.validateResourceApplication(ctx, resource); err != nil {
 		return ErrClient
 	}
 	record := clientRecord{ClientID: id, Name: input.Name, Source: "cimd-unverified-publisher", RedirectURIs: input.RedirectURIs, Scopes: input.Scopes, Resources: []string{resource}, Active: true}

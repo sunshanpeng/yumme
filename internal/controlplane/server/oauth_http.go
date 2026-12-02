@@ -8,6 +8,7 @@ import (
 
 	"github.com/sunshanpeng/yumme/internal/domains/authorization"
 	"github.com/sunshanpeng/yumme/internal/domains/oauth"
+	"github.com/sunshanpeng/yumme/internal/domains/session"
 	"github.com/sunshanpeng/yumme/internal/infra/store"
 )
 
@@ -105,5 +106,24 @@ func consentHandler(service *oauth.Service) http.HandlerFunc {
 			w.WriteHeader(result.status)
 		}
 		_, _ = result.body.WriteTo(w)
+	}
+}
+
+// authorizeEntrypoint 先按来源地址对匿名可达的授权端点限流（依赖会话中间件
+// 注入的 exchange 上下文与可信代理配置解析真实来源），再进入协议处理，防止
+// 匿名客户端登记与资源追加被无限放大。限流错误不得向未核实的回调重定向。
+func authorizeEntrypoint(service *oauth.Service, sessions *session.Manager) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		switch err := sessions.AllowEndpoint(r.Context(), "authorize"); {
+		case errors.Is(err, session.ErrRateLimited):
+			w.Header().Set("Retry-After", "900")
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "temporarily_unavailable"})
+		case err != nil:
+			http.Error(w, "授权服务不可用", http.StatusInternalServerError)
+		default:
+			service.Authorize(w, r)
+		}
 	}
 }

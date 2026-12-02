@@ -22,6 +22,7 @@ import (
 	goredis "github.com/redis/go-redis/v9"
 	"github.com/sunshanpeng/yumme/internal/domains/authorization"
 	"github.com/sunshanpeng/yumme/internal/domains/identity"
+	"github.com/sunshanpeng/yumme/internal/lib/clientip"
 	"github.com/sunshanpeng/yumme/internal/lib/security"
 	"gorm.io/gorm"
 )
@@ -30,6 +31,10 @@ const cookieName = "yumme_session"
 const sessionKeyPrefix = "yumme:session:"
 const idleTimeout = 12 * time.Hour
 const absoluteTimeout = 7 * 24 * time.Hour
+
+// rateLimitLua 原子滑动窗口计数：首次写入设置 15 分钟窗口，返回当前计数，
+// 调用方按上限判定拒绝。
+const rateLimitLua = `local n=redis.call('INCR',KEYS[1]);if n==1 then redis.call('EXPIRE',KEYS[1],900) end;return n`
 
 var ErrUnavailable = errors.New("会话服务暂不可用")
 var ErrRateLimited = errors.New("登录尝试过于频繁，请稍后重试")
@@ -48,7 +53,11 @@ type Config struct {
 	// 仅豁免 gorilla/csrf 的"请求必须为TLS"检查（该检查在此形态下必然误报）；
 	// 会话 Cookie 的 Secure 属性、Host 校验与 Origin 校验全部保持不变。
 	BehindTLSProxy bool
-	OAuth          BearerAuthenticator
+	// TrustedProxyCIDRs 声明可信反向代理网段（CIDR）。对端命中时登录与匿名端点
+	// 频控按 X-Forwarded-For 右起第一个不可信地址计数；解析结果只进频控键，
+	// 不参与任何鉴权判断。未配置保持直连语义（docs/operations.md §5 登录频控）。
+	TrustedProxyCIDRs []string
+	OAuth             BearerAuthenticator
 }
 
 type Manager struct {
@@ -60,6 +69,7 @@ type Manager struct {
 	oauth          BearerAuthenticator
 	secure         bool
 	behindTLSProxy bool
+	resolver       *clientip.Resolver
 	baseURL        *url.URL
 	csrfKey        []byte
 	codecs         []securecookie.Codec
@@ -121,8 +131,13 @@ func New(config Config, service *identity.Service, access *authorization.Access)
 		_ = pool.Close()
 		return nil, err
 	}
+	resolver, err := clientip.NewResolver(config.TrustedProxyCIDRs)
+	if err != nil {
+		_ = pool.Close()
+		return nil, fmt.Errorf("可信代理网段配置无效: %w", err)
+	}
 	store.Options(ginsessions.Options{Path: "/", MaxAge: int(idleTimeout.Seconds()), HttpOnly: true, Secure: secure, SameSite: http.SameSiteLaxMode})
-	return &Manager{store: store, pool: pool, redis: goredis.NewClient(options), identity: service, access: access, oauth: config.OAuth, secure: secure, behindTLSProxy: config.BehindTLSProxy, baseURL: base, csrfKey: csrfKey, codecs: redisStore.Codecs}, nil
+	return &Manager{store: store, pool: pool, redis: goredis.NewClient(options), identity: service, access: access, oauth: config.OAuth, secure: secure, behindTLSProxy: config.BehindTLSProxy, resolver: resolver, baseURL: base, csrfKey: csrfKey, codecs: redisStore.Codecs}, nil
 }
 
 func (m *Manager) Close() error { return errors.Join(m.pool.Close(), m.redis.Close()) }
@@ -386,19 +401,35 @@ func (m *Manager) allowLogin(ctx context.Context, remotePrefix string, accountKe
 	if !ok {
 		return errors.New("缺少会话请求上下文")
 	}
-	host, _, err := net.SplitHostPort(x.request.RemoteAddr)
-	if err != nil {
-		host = x.request.RemoteAddr
-	}
-	// 不相信客户端提供的 X-Forwarded-For；代理部署需明确可信代理配置后再扩展。
+	// 不相信客户端提供的 X-Forwarded-For；仅当对端命中可信代理网段时按
+	// clientip 规则解析真实来源（docs/operations.md §4、§5）。
+	host := m.resolver.FromRequest(x.request)
 	for _, key := range append([]string{remotePrefix + host}, accountKeys...) {
-		count, err := m.redis.Eval(ctx, `local n=redis.call('INCR',KEYS[1]);if n==1 then redis.call('EXPIRE',KEYS[1],900) end;return n`, []string{"yumme:login:" + security.Digest(key)}).Int()
+		count, err := m.redis.Eval(ctx, rateLimitLua, []string{"yumme:login:" + security.Digest(key)}).Int()
 		if err != nil {
 			return ErrUnavailable
 		}
 		if count > 20 {
 			return ErrRateLimited
 		}
+	}
+	return nil
+}
+
+// AllowEndpoint 对匿名可达端点按来源地址限流（20 次/15 分钟，与登录频控同参数）。
+// scope 区分端点，键与登录频控分开互不影响；来源地址解析规则与登录一致。
+func (m *Manager) AllowEndpoint(ctx context.Context, scope string) error {
+	x, ok := ctx.Value(exchangeKey{}).(exchange)
+	if !ok {
+		return errors.New("缺少会话请求上下文")
+	}
+	host := m.resolver.FromRequest(x.request)
+	count, err := m.redis.Eval(ctx, rateLimitLua, []string{"yumme:endpoint:" + scope + ":" + security.Digest(host)}).Int()
+	if err != nil {
+		return ErrUnavailable
+	}
+	if count > 20 {
+		return ErrRateLimited
 	}
 	return nil
 }

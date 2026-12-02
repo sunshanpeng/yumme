@@ -95,7 +95,7 @@ func NewRoot(assets fs.FS, settings map[string]any) *cobra.Command {
 			defer cancel()
 			_ = obs.Shutdown(shutdownCtx)
 		}()
-		product, err := server.Open(cmd.Context(), server.Config{DatabaseURL: config.GetString("database-url"), RedisAddress: config.GetString("redis-addr"), PublicBaseURL: config.GetString("public-base-url"), SessionKey: config.GetString("session-key"), CSRFKey: config.GetString("csrf-key"), MasterKey: config.GetString("master-key"), OAuthKey: config.GetString("oauth-key"), OIDCIssuer: config.GetString("oidc-issuer"), OIDCClientID: config.GetString("oidc-client-id"), OIDCClientSecret: config.GetString("oidc-client-secret"), SourceRoot: config.GetString("source-root"), WorkerCACertificatePath: config.GetString("worker-ca-cert"), WorkerCAPrivateKeyPath: config.GetString("worker-ca-key"), AllowLocalHTTP: config.GetBool("allow-local-http"), BehindTLSProxy: config.GetBool("behind-tls-proxy"), Obs: obs}, assets)
+		product, err := server.Open(cmd.Context(), server.Config{DatabaseURL: config.GetString("database-url"), RedisAddress: config.GetString("redis-addr"), PublicBaseURL: config.GetString("public-base-url"), SessionKey: config.GetString("session-key"), CSRFKey: config.GetString("csrf-key"), MasterKey: config.GetString("master-key"), OAuthKey: config.GetString("oauth-key"), OIDCIssuer: config.GetString("oidc-issuer"), OIDCClientID: config.GetString("oidc-client-id"), OIDCClientSecret: config.GetString("oidc-client-secret"), SourceRoot: config.GetString("source-root"), WorkerCACertificatePath: config.GetString("worker-ca-cert"), WorkerCAPrivateKeyPath: config.GetString("worker-ca-key"), AllowLocalHTTP: config.GetBool("allow-local-http"), BehindTLSProxy: config.GetBool("behind-tls-proxy"), TrustedProxyCIDRs: config.GetStringSlice("trusted-proxy-cidrs"), Obs: obs}, assets)
 		if err != nil {
 			return err
 		}
@@ -168,6 +168,8 @@ func NewRoot(assets fs.FS, settings map[string]any) *cobra.Command {
 	_ = config.BindPFlag("metrics-pull", serve.Flags().Lookup("metrics-pull"))
 	serve.Flags().Bool("behind-tls-proxy", false, "公网入口由可信反向代理终止HTTPS（docs/operations.md §4），应用收到代理转发请求")
 	_ = config.BindPFlag("behind-tls-proxy", serve.Flags().Lookup("behind-tls-proxy"))
+	serve.Flags().StringSlice("trusted-proxy-cidrs", nil, "可信反向代理网段（CIDR，逗号分隔或可重复）：命中时登录与匿名端点频控按 X-Forwarded-For 右起第一个不可信地址计数")
+	_ = config.BindPFlag("trusted-proxy-cidrs", serve.Flags().Lookup("trusted-proxy-cidrs"))
 	root.AddCommand(migrate, admin, serve)
 	root.RunE = func(cmd *cobra.Command, _ []string) error { return cmd.Help() }
 	return root

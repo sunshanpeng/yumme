@@ -55,6 +55,9 @@ type Config struct {
 	RegistryDeniedHosts     []string
 	AllowLocalHTTP          bool
 	BehindTLSProxy          bool
+	// TrustedProxyCIDRs 声明可信反向代理网段；命中时登录与匿名端点频控按
+	// X-Forwarded-For 右起第一个不可信地址计数（docs/operations.md §4、§5）。
+	TrustedProxyCIDRs []string
 	// Obs 三信号运行时（logger/tracer/meter），由装配层注入；测试等未注入时
 	// 进程内自建一套（无 OTLP push、无 pull），保证 logger 永不为 nil。
 	Obs *observability.Runtime
@@ -134,6 +137,18 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 			RedirectURI: strings.TrimRight(config.PublicBaseURL, "/") + transport.OIDCCallbackPath,
 		}}
 	}
+	// OAuth 资源登记校验依赖应用域存在性查询；先把不依赖会话与源码目录的领域
+	// 服务构造完成（均为 db+access+box 的纯构造），oauth.NewService 才能拿到
+	// 完整的 ApplicationLookup 实现。
+	inventoryService := inventory.NewService(db, access, box)
+	configService := runtimeconfig.NewService(db, access, box)
+	secretService := buildsecret.NewService(db, access, box)
+	buildService := build.NewService(db, access, inventoryService, configService)
+	buildService.SetSecretResolver(secretService)
+	reader := &artifactReader{db: db, inventory: inventoryService, authHosts: config.RegistryAuthHosts, deniedHosts: config.RegistryDeniedHosts}
+	buildVerifier := buildArtifactVerifier{reader: reader}
+	deploymentService := deployment.NewService(db, access, configService, buildService, deploymentArtifactVerifier{reader: reader})
+	applicationService := application.NewService(db, access, deploymentService, buildService)
 	var oauthService *oauth.Service
 	var authenticateOAuth session.BearerAuthenticator
 	if config.OAuthKey != "" {
@@ -142,7 +157,7 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 			_ = store.Close(db)
 			return nil, errors.New("OAuth 密钥必须是独立的 Base64 编码32字节随机值")
 		}
-		oauthService, err = oauth.NewService(db, access, identityService, oauth.Config{PublicBaseURL: config.PublicBaseURL, HMACSecret: oauthKey, AllowInsecureLoopback: config.AllowLocalHTTP, OIDCProviders: oidcProviders})
+		oauthService, err = oauth.NewService(db, access, identityService, oauth.Config{PublicBaseURL: config.PublicBaseURL, HMACSecret: oauthKey, AllowInsecureLoopback: config.AllowLocalHTTP, OIDCProviders: oidcProviders, Applications: applicationService})
 		if err != nil {
 			_ = store.Close(db)
 			return nil, err
@@ -150,7 +165,7 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 		access.SetOAuthVerifier(oauthService.VerifyPrincipal)
 		authenticateOAuth = oauthService.Authenticate
 	}
-	sessions, err := session.New(session.Config{RedisAddress: config.RedisAddress, PublicBaseURL: config.PublicBaseURL, CookieKey: config.SessionKey, CSRFKey: config.CSRFKey, AllowLocalHTTP: config.AllowLocalHTTP, BehindTLSProxy: config.BehindTLSProxy, OAuth: authenticateOAuth}, identityService, access)
+	sessions, err := session.New(session.Config{RedisAddress: config.RedisAddress, PublicBaseURL: config.PublicBaseURL, CookieKey: config.SessionKey, CSRFKey: config.CSRFKey, AllowLocalHTTP: config.AllowLocalHTTP, BehindTLSProxy: config.BehindTLSProxy, TrustedProxyCIDRs: config.TrustedProxyCIDRs, OAuth: authenticateOAuth}, identityService, access)
 	if err != nil {
 		_ = store.Close(db)
 		return nil, err
@@ -161,15 +176,6 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 		_ = store.Close(db)
 		return nil, err
 	}
-	inventoryService := inventory.NewService(db, access, box)
-	configService := runtimeconfig.NewService(db, access, box)
-	secretService := buildsecret.NewService(db, access, box)
-	buildService := build.NewService(db, access, inventoryService, configService)
-	buildService.SetSecretResolver(secretService)
-	reader := &artifactReader{db: db, inventory: inventoryService, authHosts: config.RegistryAuthHosts, deniedHosts: config.RegistryDeniedHosts}
-	buildVerifier := buildArtifactVerifier{reader: reader}
-	deploymentService := deployment.NewService(db, access, configService, buildService, deploymentArtifactVerifier{reader: reader})
-	applicationService := application.NewService(db, access, deploymentService, buildService)
 	materials := &workerMaterials{db: db, box: box, source: sources, secrets: secretService, inventory: inventoryService, baseURL: strings.TrimRight(config.PublicBaseURL, "/")}
 	var enrollmentService *enrollment.Service
 	var gateway *workergateway.Gateway
@@ -238,7 +244,7 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 	var remoteMCP http.Handler
 	if oauthService != nil {
 		router.GET("/.well-known/oauth-authorization-server", gin.WrapF(oauthService.Metadata))
-		router.GET("/oauth/authorize", gin.WrapF(oauthService.Authorize))
+		router.GET("/oauth/authorize", gin.WrapF(authorizeEntrypoint(oauthService, sessions)))
 		router.GET("/oauth/consent", gin.WrapF(oauthService.Consent))
 		router.POST("/oauth/consent", gin.WrapF(consentHandler(oauthService)))
 		router.GET("/oauth/connections", gin.WrapF(connectionsHandler(oauthService)))

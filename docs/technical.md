@@ -22,11 +22,11 @@ Go 模块路径为 `github.com/sunshanpeng/yumme`。控制面、worker 和构建
 
 PostgreSQL 的表关系见 [数据模型 ER 图](data-model-er.md)，字段、约束和索引见 [逐表数据字典](data-model.md)。
 
-- PostgreSQL 保存用户、成员和授权、集群与登记、工作空间与应用、源码清单、构建及尝试、产物、配置版本、发布、操作、观测及审计。Redis 负责会话、登录频控与在线状态；归档字节落在 `source-root` 目录。Goose 通过前向迁移演进 schema，常用访问使用 GORM 与生成 DAO。
+- PostgreSQL 保存用户、成员和授权、集群与登记、工作空间与应用、源码清单、构建及尝试、产物、配置版本、发布、操作、观测及审计。Redis 负责会话、登录与匿名端点频控和在线状态；归档字节落在 `source-root` 目录。Goose 通过前向迁移演进 schema，常用访问使用 GORM 与生成 DAO。
 - 数据库使用自增 `BIGINT` 主键和 `BIGINT` 资源引用。控制台、CLI、API、Worker 协议中的资源 ID 使用十进制表示，以完整传递 64 位值。OAuth 客户端标识、证书序列号和 Pod UID 等外部业务键按各自协议保存。
 - 数据库禁止外键。成员、源码、构建和发布等关系由领域服务在事务中校验记录、作用域和状态。业务键通过唯一约束管理。删除释放应用名称并保留历史对应的原 ID。发布输入、镜像摘要和运行配置版本可追溯。
 - 开发期使用单份 [Goose 基线](../migrations/031_init.sql) 初始化空库。已有部署按 [空库重建](operations.md#空库重建) 操作。
-- 业务请求进入授权服务后校验数据库中的当前成员关系，使用 Casbin 匹配角色动作。Cookie 会话受 CSRF 与来源保护；PAT 和 OAuth 令牌受 audience、应用 ID 与 scope 限制，并与当前权限求交。OAuth 授权使用授权码和 PKCE；通过资源标识限定远程 MCP，支持受管客户端与 CIMD。OIDC 登录以 issuer 和 subject 绑定本地账号。
+- 业务请求进入授权服务后校验数据库中的当前成员关系，使用 Casbin 匹配角色动作。Cookie 会话受 CSRF 与来源保护；PAT 和 OAuth 令牌受 audience、应用 ID 与 scope 限制，并与当前权限求交。OAuth 授权使用授权码和 PKCE；通过资源标识限定远程 MCP，支持受管客户端与 CIMD。CIMD 资源登记前校验目标应用存在并收敛数组上限，未建立授权的激活客户端保留 24 小时后由清理循环回收；`/oauth/authorize` 与登录使用同一套来源解析和同样的 20 次/15 分钟上限（授权端点单独计数），来源地址按可信代理网段配置从 `X-Forwarded-For` 解析，解析结果只进频控键。OIDC 登录以 issuer 和 subject 绑定本地账号。
 - 构建密钥、运行敏感值和仓库凭据由主密钥保护，查询 DTO 不含明文。worker 只在执行需要的阶段取得该任务所需凭据。控制面工作区与源码目录、密钥、数据库应按同一恢复点备份。
 - 连接、监听、密钥和证书属于启动配置。优先级为显式命令行 > 配置文件 > 环境变量 > 默认值。运行期平台策略写入数据库的 `instance_settings`，由全局管理员修改并记录审计。配置项及启动方式见 [运维手册](operations.md#2-控制面安装与启动)。
 

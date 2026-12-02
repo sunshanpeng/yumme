@@ -26,11 +26,21 @@ const OfflineAccess = "offline_access"
 
 var ErrClient = errors.New("OAuth 客户端元数据无效")
 
+// ApplicationLookup 是应用域为 OAuth 资源登记提供的事实接口（消费方声明，同
+// application.RuntimeGuard 先例）：授权端点匿名可达，写入客户端资源关联前必须
+// 确认目标应用存在，防止 oauth_clients 记录与 resources 数组写入悬空引用。
+// 应用域不 import 本包，由装配层注入实现；未注入时仅做格式校验（测试形态），
+// 生产装配必须注入。
+type ApplicationLookup interface {
+	ExistsByID(ctx context.Context, id int64) (bool, error)
+}
+
 type Config struct {
 	PublicBaseURL         string
 	HMACSecret            []byte
 	AllowInsecureLoopback bool
 	OIDCProviders         []OIDCProviderConfig
+	Applications          ApplicationLookup
 }
 type Service struct {
 	db            *gorm.DB
@@ -41,6 +51,7 @@ type Service struct {
 	strategy      oauth2.CoreStrategy
 	base          string
 	allowLoopback bool
+	applications  ApplicationLookup
 	oidcProviders map[string]*oidcProvider
 }
 
@@ -59,7 +70,7 @@ func NewService(db *gorm.DB, access *authorization.Access, identityService *iden
 	}}
 	strategy := compose.NewOAuth2HMACStrategy(configuration)
 	provider := compose.Compose(configuration, store, strategy, compose.OAuth2AuthorizeExplicitFactory, compose.OAuth2RefreshTokenGrantFactory, compose.OAuth2TokenIntrospectionFactory, compose.OAuth2TokenRevocationFactory, compose.OAuth2PKCEFactory)
-	service := &Service{db: db, access: access, identity: identityService, store: store, provider: provider, strategy: strategy, base: base, allowLoopback: config.AllowInsecureLoopback}
+	service := &Service{db: db, access: access, identity: identityService, store: store, provider: provider, strategy: strategy, base: base, allowLoopback: config.AllowInsecureLoopback, applications: config.Applications}
 	// 第一方 CLI 是 public client，不嵌入 client secret；loopback 端口由 Fosite 按 RFC8252 匹配。
 	client := clientRecord{ClientID: CLIClientID, Name: "Yumme CLI", Source: "first-party", RedirectURIs: []string{"http://127.0.0.1/callback", "http://[::1]/callback"}, Scopes: append(slices.Clone(authorization.TokenScopes), OfflineAccess), Resources: []string{base + "/api"}, Active: true}
 	if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&client).Error; err != nil {
@@ -91,6 +102,27 @@ func (s *Service) resourceApplications(resource string) ([]string, error) {
 		return nil, fosite.ErrInvalidRequest
 	}
 	return []string{id}, nil
+}
+
+// validateResourceApplication 在写入关联前校验资源为规范地址且目标应用存在；
+// 应用存在性由装配层注入的 ApplicationLookup 回答，未注入（测试形态）时退回
+// 纯格式校验。
+func (s *Service) validateResourceApplication(ctx context.Context, resource string) error {
+	ids, err := s.resourceApplications(resource)
+	if err != nil {
+		return err
+	}
+	if s.applications == nil || len(ids) == 0 {
+		return nil
+	}
+	exists, err := s.applications.ExistsByID(ctx, parseResourceID(ids[0]))
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return fosite.ErrInvalidRequest.WithHint("resource 指向的应用不存在")
+	}
+	return nil
 }
 func (s *Service) checkGrant(tx *gorm.DB, grant grantRecord) error {
 	if grant.RevokedAt != nil || !grant.ExpiresAt.After(time.Now()) {

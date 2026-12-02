@@ -10,8 +10,13 @@ import (
 
 	"github.com/sunshanpeng/yumme/internal/domains/audit"
 	"github.com/sunshanpeng/yumme/internal/domains/authorization"
+	"github.com/sunshanpeng/yumme/internal/infra/store"
 	"gorm.io/gorm"
 )
+
+// cimdClientRetention 是从未建立授权的 CIMD 未验证发布者客户端保留期：同意流程
+// 分钟级完成，超期仍无授权记录的行视为匿名授权尝试残留，由清理循环收敛。
+const cimdClientRetention = 24 * time.Hour
 
 type Connection struct {
 	ID             string    `json:"id"`
@@ -118,7 +123,9 @@ func (s *Service) WWWAuthenticate(applicationID string) string {
 
 // CleanupExpiredRequests 批量删除已过期的授权请求记录。授权端点允许匿名发起
 // （登录后回到同意流），记录若不清理会无界增长；授权消费按请求令牌加 FOR UPDATE
-// +ConsumedAt 保护，删除过期行不影响任何在途流。供控制面后台清理循环调用。
+// +ConsumedAt 保护，删除过期行不影响任何在途流。同时收敛从未建立授权的 CIMD
+// 未验证发布者客户端（见 cimdClientRetention）；有授权记录（含已撤销）的客户端
+// 保留，连接列表与授权族审计不受影响。供控制面后台清理循环调用。
 func (s *Service) CleanupExpiredRequests(ctx context.Context, limit int) (int64, error) {
 	if limit < 1 || limit > 1000 {
 		return 0, authorization.ErrInvalid
@@ -132,6 +139,21 @@ func (s *Service) CleanupExpiredRequests(ctx context.Context, limit int) (int64,
 		if result.Error != nil {
 			return removed, result.Error
 		}
+	}
+	db := s.db.WithContext(ctx)
+	// 到期比较按数据库时钟（store.NowPlusSeconds 双方言封装）；仅收敛仍处激活
+	// 状态的行（停用是管理员意志，删除会被 CIMD 再登记复活），且无任何
+	// oauth_grants 引用才删除，避免悬空授权。
+	ungranted := db.Model(&clientRecord{}).Select("id").
+		Where("source = ?", "cimd-unverified-publisher").
+		Where("active = TRUE").
+		Where("created_at < ?", store.NowPlusSeconds(db, -int(cimdClientRetention.Seconds()))).
+		Where("id NOT IN (?)", db.Model(&grantRecord{}).Select("client_id")).
+		Order("created_at, id").Limit(limit)
+	result := db.Where("id IN (?)", ungranted).Delete(&clientRecord{})
+	removed += result.RowsAffected
+	if result.Error != nil {
+		return removed, result.Error
 	}
 	return removed, nil
 }
