@@ -12,8 +12,9 @@ func TestEncryptedFieldEnvelope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	const prefix = "ENC(v1."
 	value, err := box.EncryptField([]byte("敏感字段"), "record/a")
-	if err != nil || !strings.HasPrefix(value, "ENC(v1.master.") || !strings.HasSuffix(value, ")") {
+	if err != nil || !strings.HasPrefix(value, prefix) || !strings.HasSuffix(value, ")") || strings.Contains(value[len(prefix):], ".") {
 		t.Fatalf("密文格式错误: %v", err)
 	}
 	other, err := box.EncryptField([]byte("敏感字段"), "record/a")
@@ -27,34 +28,143 @@ func TestEncryptedFieldEnvelope(t *testing.T) {
 	if _, err := box.DecryptField(value, "record/b"); err == nil {
 		t.Fatal("可以跨记录解密")
 	}
-	for _, bad := range []string{"明文", "ENC(v1.master.*)", strings.Replace(value, "v1.", "v2.", 1), strings.Replace(value, ".master.", ".other.", 1)} {
+	for _, bad := range []string{"明文", "ENC(v1.*)", "ENC(v1.master." + value[len(prefix):], "ENC(v1.other." + value[len(prefix):], strings.Replace(value, "v1.", "v2.", 1)} {
 		if _, err := box.DecryptField(bad, "record/a"); err == nil {
-			t.Fatal("接受了无效格式或未知密钥")
+			t.Fatal("接受了无效密文格式")
 		}
 	}
 }
 
-func TestFieldIndexIsFixedLengthAndScoped(t *testing.T) {
-	box, err := NewSecretBox(base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{9}, 32)))
+func newTestWorkspaceCipher(t *testing.T, seed byte) (*WorkspaceCipher, *SecretBox) {
+	t.Helper()
+	box, err := NewSecretBox(base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{seed}, 32)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	index, err := box.FieldIndex("accounts.identifier", "workspace-a", "匹配值")
+	dataKey, err := GenerateWorkspaceDataKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cipher, err := NewWorkspaceCipher(dataKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cipher, box
+}
+
+func TestWorkspaceCipherFieldIsDeterministicPerColumn(t *testing.T) {
+	cipher, _ := newTestWorkspaceCipher(t, 9)
+	plain := []byte("person@example.invalid")
+	const prefix = "ENC(v2."
+	value, err := cipher.EncryptField(plain, "email")
+	if err != nil || !strings.HasPrefix(value, prefix) || !strings.HasSuffix(value, ")") || strings.Contains(value[len(prefix):], ".") {
+		t.Fatalf("可搜索密文格式错误: %v", err)
+	}
+	repeated, err := cipher.EncryptField(plain, "email")
+	if err != nil || repeated != value {
+		t.Fatalf("相同列名和原值必须生成相同密文: %v", err)
+	}
+	decoded, err := cipher.DecryptField(value, "email")
+	if err != nil || !bytes.Equal(decoded, plain) {
+		t.Fatalf("可搜索密文不能往返: %v", err)
+	}
+	phone, err := cipher.EncryptField(plain, "phone")
+	if err != nil || phone == value {
+		t.Fatal("不同列名必须生成不同密文")
+	}
+	if _, err := cipher.DecryptField(value, "phone"); err == nil {
+		t.Fatal("接受了其他列名的密文")
+	}
+	firstByte := "A"
+	if value[len(prefix)] == 'A' {
+		firstByte = "B"
+	}
+	tampered := prefix + firstByte + value[len(prefix)+1:]
+	for _, bad := range []string{tampered, strings.Replace(value, "v2.", "v1.", 1), "ENC(v2.*)"} {
+		if _, err := cipher.DecryptField(bad, "email"); err == nil {
+			t.Fatal("接受了被修改或格式错误的密文")
+		}
+	}
+	if _, err := cipher.DecryptField(value, ""); err == nil {
+		t.Fatal("接受了空列名")
+	}
+}
+
+func TestWorkspaceCipherIsolatesWorkspaces(t *testing.T) {
+	plain := []byte("person@example.invalid")
+	cipherA, _ := newTestWorkspaceCipher(t, 9)
+	cipherB, _ := newTestWorkspaceCipher(t, 10)
+	valueA, err := cipherA.EncryptField(plain, "email")
+	if err != nil {
+		t.Fatal(err)
+	}
+	valueB, err := cipherB.EncryptField(plain, "email")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if valueA == valueB {
+		t.Fatal("不同工作空间的相同原值必须生成不同密文")
+	}
+	if _, err := cipherB.DecryptField(valueA, "email"); err == nil {
+		t.Fatal("密文不能跨工作空间解密")
+	}
+}
+
+func TestWorkspaceFieldIndexIsFixedLengthAndPerColumn(t *testing.T) {
+	cipher, _ := newTestWorkspaceCipher(t, 9)
+	index, err := cipher.FieldIndex("identifier", "匹配值")
 	if err != nil || len(index) != 64 {
 		t.Fatalf("索引长度=%d，错误=%v", len(index), err)
 	}
-	repeated, err := box.FieldIndex("accounts.identifier", "workspace-a", "匹配值")
+	repeated, err := cipher.FieldIndex("identifier", "匹配值")
 	if err != nil || repeated != index {
-		t.Fatalf("同一作用域中的等值索引必须稳定: %v", err)
+		t.Fatalf("同一列中的等值索引必须稳定: %v", err)
 	}
-	for _, change := range [][3]string{
-		{"accounts.identifier", "workspace-b", "匹配值"},
-		{"accounts.other", "workspace-a", "匹配值"},
-		{"accounts.identifier", "workspace-a", "另一匹配值"},
+	for _, change := range [][2]string{
+		{"other", "匹配值"},
+		{"identifier", "另一匹配值"},
 	} {
-		other, err := box.FieldIndex(change[0], change[1], change[2])
+		other, err := cipher.FieldIndex(change[0], change[1])
 		if err != nil || len(other) != 64 || other == index {
-			t.Fatalf("不同字段、作用域或值必须隔离: %v", err)
+			t.Fatalf("不同列或值必须隔离: %v", err)
 		}
+	}
+	otherCipher, _ := newTestWorkspaceCipher(t, 10)
+	if other, err := otherCipher.FieldIndex("identifier", "匹配值"); err != nil || other == index {
+		t.Fatal("不同工作空间的索引必须隔离")
+	}
+	if _, err := cipher.FieldIndex("", "匹配值"); err == nil {
+		t.Fatal("接受了空列名")
+	}
+}
+
+func TestWorkspaceDataKeyWrapAndUnwrap(t *testing.T) {
+	_, box := newTestWorkspaceCipher(t, 9)
+	dataKey, err := GenerateWorkspaceDataKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(dataKey) != 32 {
+		t.Fatalf("数据密钥长度=%d，期望 32 字节", len(dataKey))
+	}
+	wrapped, err := box.WrapWorkspaceDataKey("42", dataKey)
+	if err != nil || !strings.HasPrefix(wrapped, "ENC(v1.") {
+		t.Fatalf("数据密钥封装格式错误: %v", err)
+	}
+	restored, err := box.UnwrapWorkspaceDataKey("42", wrapped)
+	if err != nil || !bytes.Equal(restored, dataKey) {
+		t.Fatalf("数据密钥不能按空间身份还原: %v", err)
+	}
+	if _, err := box.UnwrapWorkspaceDataKey("43", wrapped); err == nil {
+		t.Fatal("数据密钥不能跨工作空间解封")
+	}
+	if _, err := box.WrapWorkspaceDataKey("", dataKey); err == nil {
+		t.Fatal("接受了空工作空间身份")
+	}
+	if _, err := box.WrapWorkspaceDataKey("42", dataKey[:16]); err == nil {
+		t.Fatal("接受了错误长度的数据密钥")
+	}
+	if _, err := NewWorkspaceCipher(dataKey[:16]); err == nil {
+		t.Fatal("接受了错误长度的数据密钥")
 	}
 }

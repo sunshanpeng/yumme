@@ -1,16 +1,21 @@
 package workspace_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/sunshanpeng/yumme/internal/domains/authorization"
 	"github.com/sunshanpeng/yumme/internal/domains/workspace"
+	"github.com/sunshanpeng/yumme/internal/infra/store"
 	"github.com/sunshanpeng/yumme/internal/infra/store/model"
 	"github.com/sunshanpeng/yumme/internal/infra/testkit"
+	"github.com/sunshanpeng/yumme/internal/lib/security"
 	"gorm.io/gorm"
 )
 
@@ -21,6 +26,16 @@ const (
 	firstAppID  = "201"
 	secondAppID = "202"
 )
+
+// newTestKeyring 建立工作空间数据密钥环，主密钥为固定测试值。
+func newTestKeyring(t *testing.T, db *gorm.DB) *store.WorkspaceKeyring {
+	t.Helper()
+	box, err := security.NewSecretBox(base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{5}, 32)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store.NewWorkspaceKeyring(db, box)
+}
 
 func fixture(t *testing.T) (*gorm.DB, *workspace.Service, authorization.Principal, authorization.Principal) {
 	t.Helper()
@@ -34,7 +49,7 @@ func fixture(t *testing.T) (*gorm.DB, *workspace.Service, authorization.Principa
 	if err != nil {
 		t.Fatal(err)
 	}
-	return db, workspace.NewService(db, access), authorization.Principal{UserID: rootUserID, AuthVersion: 1}, authorization.Principal{UserID: aliceUserID, AuthVersion: 1}
+	return db, workspace.NewService(db, access, newTestKeyring(t, db)), authorization.Principal{UserID: rootUserID, AuthVersion: 1}, authorization.Principal{UserID: aliceUserID, AuthVersion: 1}
 }
 
 func TestCreateWorkspaceRequiresInstanceAdminAndUpdatesUseRevision(t *testing.T) {
@@ -56,6 +71,11 @@ func TestCreateWorkspaceRequiresInstanceAdminAndUpdatesUseRevision(t *testing.T)
 	var member model.WorkspaceMember
 	if err := db.First(&member, "workspace_id = ? AND user_id = ?", value.ID, root.UserID).Error; err != nil || member.Role != "admin" {
 		t.Fatalf("创建者管理员=%#v,%v", member, err)
+	}
+	// 创建空间必须同事务写入数据密钥，保存主密钥封装格式。
+	var stored model.Workspace
+	if err := db.First(&stored, "id = ?", value.ID).Error; err != nil || !strings.HasPrefix(stored.EncryptedDataKey, "ENC(v1.") {
+		t.Fatalf("创建空间必须生成数据密钥: %#v, %v", stored.EncryptedDataKey, err)
 	}
 	// 空间名（slug）创建后不可修改：改名请求被拒绝，且不消耗修订号。
 	if _, err := service.Update(ctx, root, value.ID, workspace.UpdateInput{Name: "改名", Slug: "space-b", ExpectedRevision: 1}); !errors.Is(err, authorization.ErrInvalid) {
@@ -215,7 +235,7 @@ func TestConcurrentDemotionsCannotRemoveBothAdmins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	other := workspace.NewService(db, otherAccess)
+	other := workspace.NewService(db, otherAccess, newTestKeyring(t, db))
 	start := make(chan struct{})
 	results := make(chan error, 2)
 	var workers sync.WaitGroup

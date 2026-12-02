@@ -32,9 +32,12 @@ PostgreSQL 的表关系见 [数据模型 ER 图](data-model-er.md)，字段、�
 
 ### 字段加密与等值索引
 
-- 持久化模型用 `gorm:"column:列名;type:text;serializer:encrypted"` 标记 `string` 或 `[]byte` 字段，数据库列使用 `TEXT NOT NULL` 并加 `ENC` 格式约束。模型用值接收者实现 `EncryptionIdentity(column string)`，以稳定的列和资源身份绑定密文，身份缺失时返回空串。数据访问层通过 `store.WithFieldEncryption(tx, box)` 注入加密器，用带标签和完整身份的模型执行 `Create` 或按记录 `Updates`。身份列必须在密文列之前返回，使用默认投影时由表的列顺序决定。GORM 拦截加密字段的 map 写入、`Update`、`UpdateColumn` 和使用其他结构体更新加密模型的写法。原生 SQL 须显式传入已编码的密文。
-- AES-256-GCM 使用随机 nonce，保存为 `ENC(v1.master.<Base64 密文>)`。文本格式固定，长度随原值变化。`master` 标识现有的 `--master-key`、`MASTER_KEY` 或配置文件 `master-key`，恢复备份需使用原密钥。
-- 需要按明文做等值查询时，为该字段增加独立索引列，使用 `store.NewEncryptedFieldIndex` 绑定表、索引列和查询作用域。索引密钥由主密钥通过 HKDF 派生，HMAC-SHA-256 输出固定为 64 个十六进制字符。写入时用 `Value` 生成索引并与密文同时更新，查询时用 `Where` 将一个或多个明文转换为 `=` 或 `IN` 条件。调用方仍应使用业务授权过滤。索引按原值精确匹配，同一作用域中的重复值会生成相同索引。构建密钥按 ID 和版本访问。
+- `security.GenerateKey()` 使用系统随机源生成 32 字节密钥，以标准 Base64 返回。每次调用生成一份独立密钥，返回值可传给 `security.NewSecretBox` 或用作主密钥启动配置。
+- 普通加密列使用 `gorm:"column:列名;type:text;serializer:encrypted"`，通过 AES-256-GCM 和随机 nonce 生成 `ENC(v1.<Base64 密文>)`。模型用值接收者实现 `EncryptionIdentity(column string)`，以稳定的列和资源身份绑定密文。构建密钥按 ID 和版本访问。
+- 邮箱、手机号等需要还原和等值查询的字段使用 `gorm:"column:列名;type:text;serializer:encrypted_siv"`，通过 Tink AES256_SIV 生成 `ENC(v2.<Base64 密文>)`。每个工作空间创建时生成独立的 32 字节数据密钥，经主密钥 AES-256-GCM 按空间身份封装为 `ENC(v1.<Base64 密文>)` 写入 `workspaces.encrypted_data_key` 列，字段加密与等值索引子密钥由数据密钥经 HKDF 派生。密文 AAD 只绑定列名。同一空间同一列的相同值产生相同密文，数据库观察者可以辨认重复值；不同空间密钥不同，密文无法跨空间替换、解密或关联。AAD 不含表名和行身份，确定性加密也无法绑定行，所以能写库但没有主密钥的人仍可把同一空间内一行的密文换到另一行，或搬到同名列的另一张表；承担身份语义的列（登录名、找回凭据等）不能只依赖该密文判定归属。两个格式均使用通过 `--master-key`、`MASTER_KEY` 或配置文件 `master-key` 配置的主密钥。当前不支持主密钥轮换，丢失主密钥会使所有空间的数据密钥及其可搜索字段永久无法解密，恢复备份需使用原主密钥。数据密钥创建后不再修改，并缓存在进程内存中。当前没有删除空间的功能（只有归档），所以没有密码学销毁流程；将来提供时，需要同时清除含该行的备份并重启持有缓存的实例。
+- `store.WhereSearchableField(tx, keys, workspaceID, column, values...)` 用对应空间的数据密钥将原值转换为密文列上的 `=` 或 `IN` 条件，并注入解密上下文。支持完整值精确匹配。写入和查询使用相同的业务规范化规则，调用方继续应用业务授权过滤。按需使用密文列或与 `workspace_id` 组合的索引、唯一约束，确保密文比较区分大小写。
+- 两种序列化标签均支持 `string`、`[]byte` 与 `TEXT NOT NULL` 列，并应添加对应的 `ENC` 格式约束。文本长度随原值变化。数据访问层通过 `store.WithFieldEncryption(tx, box, keys...)` 注入加密器（`keys` 为工作空间密钥环，供 `encrypted_siv` 使用；只有 `encrypted` 字段时可省略），使用带标签和完整身份或空间归属的模型执行 `Create`、按记录 `Updates` 或读取。身份或空间归属缺失时模型方法返回空串；空间缺少数据密钥时写入被拒绝。读取时身份或空间列必须先于密文列，默认投影取决于表的列顺序。GORM 拦截加密字段的 map 写入、`Update`、`UpdateColumn` 和使用其他结构体更新加密模型的写法。原生 SQL 须显式传入已编码的密文。
+- 若业务同时要求按单条资源认证密文并支持等值查询，可为 AES-256-GCM 字段增加独立的 HMAC 索引列。`store.NewEncryptedFieldIndex(cipher, column)` 绑定索引列，索引值由工作空间数据密钥派生的 HMAC 生成：`Value` 生成 64 个十六进制字符的索引并与密文同时写入，`Where` 生成 `=` 或 `IN` 条件。
 
 ## 3. 源码与构建
 
@@ -94,18 +97,21 @@ type diagnosticLog struct {
     observability.LogFields
     Status       string `json:"status"`
     DiagnosticID string `json:"diagnosticId" log:"encrypt"`
+    JobReference string `json:"jobReference" log:"encrypt_siv"`
     Token        string `log:"-"`
 }
 
 logger.Info("诊断结果", observability.LogObject(box, "diagnostic.finished", "result", diagnosticLog{
     Status:       status,
     DiagnosticID: diagnosticID,
+    JobReference: jobReference,
 }))
 ```
 
 - 日志结构体中未标记的普通字段默认按 `log:"plain"` 处理，键名优先取 `json` 标签。嵌套日志结构体同样嵌入 `LogFields`，指针、切片和数组递归应用字段规则。
 - 普通字符串统一为有效 UTF-8。超出 `int64` 范围的无符号整数统一以十进制字符串输出。
-- `log:"encrypt"` 对字符串和字节切片使用 `SecretBox.EncryptField`，输出 `ENC(v1.master.<Base64 密文>)`。AAD 由 `log/`、日志事件名、对象键名和字段路径组成。路径各段进行 URL 路径转义，切片使用日志中的下标。缺少密钥、加密失败或类型不适用时省略该字段。
+- `log:"encrypt"` 对字符串和字节切片使用 AES-256-GCM，输出 `ENC(v1.<Base64 密文>)`。日志字段身份由 `log/`、日志事件名、对象键名和字段路径组成。路径各段进行 URL 路径转义，切片使用日志中的下标。
+- 允许记录且需要按完整值精确匹配的字段使用 `log:"encrypt_siv"`，通过 `observability.LogObject` 输出 AES256_SIV 密文 `ENC(v2.<Base64 密文>)`。等值匹配身份就是字段名：同一字段名和字段值产生相同密文，跨日志事件可按密文关联检索。持有主密钥的程序可以用 `SecretBox.EncryptSearchableLogField` 生成等值匹配条件，用 `DecryptSearchableLogField` 按字段名还原；仓库目前没有提供检索工具。日志使用主密钥派生的独立密钥，与工作空间数据库密文天然隔离，但该密钥是实例级的：同一字段值在所有空间的日志里产生相同密文，可跨空间关联。无法加密或字段类型不适用时省略对应字段。
 - `log:"-"`、`json:"-"`、未嵌入 `LogFields` 的嵌套结构体和任意 map 会被省略。登录密码、认证令牌和私钥使用省略规则。
 
 ## 6. 客户端与接口

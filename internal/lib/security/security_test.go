@@ -67,6 +67,24 @@ func TestSecretBoxBindsIdentityAndUsesRandomNonce(t *testing.T) {
 	}
 }
 
+func TestGenerateKey(t *testing.T) {
+	key, err := GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := base64.StdEncoding.Strict().DecodeString(key)
+	if err != nil || len(decoded) != 32 {
+		t.Fatal("密钥须为标准 Base64 编码的 32 字节值")
+	}
+	if _, err := NewSecretBox(key); err != nil {
+		t.Fatalf("生成的密钥须可初始化 SecretBox: %v", err)
+	}
+	other, err := GenerateKey()
+	if err != nil || other == key {
+		t.Fatalf("每次调用须生成独立密钥: %v", err)
+	}
+}
+
 func TestRandomTokens(t *testing.T) {
 	a, err := NewToken("ym_pat_")
 	if err != nil {

@@ -26,8 +26,13 @@ type LogFieldEncrypter interface {
 	EncryptField(plaintext []byte, identity string) (string, error)
 }
 
+type searchableLogFieldEncrypter interface {
+	EncryptSearchableLogField(plaintext []byte, field string) (string, error)
+}
+
 // LogObject 先生成安全字段快照，再交给 JSON 和 OTLP 编码器。
 // encrypt 加密字符串或字节切片，plain 是默认规则，- 省略字段。
+// encrypt_siv 使用字段名作为等值匹配身份，同一字段名和字段值产生相同密文。
 // event 和 key 是调用点定义的日志事件名和对象字段名。
 func LogObject(encrypter LogFieldEncrypter, event, key string, value LogPayload) zap.Field {
 	object := logIndirect(reflect.ValueOf(value))
@@ -52,7 +57,7 @@ func projectLogFields(encrypter LogFieldEncrypter, path string, object reflect.V
 	for i := range object.NumField() {
 		field := object.Type().Field(i)
 		rule := field.Tag.Get("log")
-		if !field.IsExported() || (rule != "" && rule != "plain" && rule != "encrypt") {
+		if !field.IsExported() || (rule != "" && rule != "plain" && rule != "encrypt" && rule != "encrypt_siv") {
 			continue
 		}
 		name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
@@ -68,7 +73,7 @@ func projectLogFields(encrypter LogFieldEncrypter, path string, object reflect.V
 			continue
 		}
 		names[name] = true
-		value := projectLogValue(encrypter, path+"/"+url.PathEscape(name), object.Field(i), rule, depth-1)
+		value := projectLogValue(encrypter, path+"/"+url.PathEscape(name), name, object.Field(i), rule, depth-1)
 		if value != nil {
 			fields[name] = value
 		}
@@ -76,12 +81,12 @@ func projectLogFields(encrypter LogFieldEncrypter, path string, object reflect.V
 	return fields
 }
 
-func projectLogValue(encrypter LogFieldEncrypter, path string, value reflect.Value, rule string, depth int) any {
+func projectLogValue(encrypter LogFieldEncrypter, path, field string, value reflect.Value, rule string, depth int) any {
 	if depth <= 0 {
 		return nil
 	}
 	value = logIndirect(value)
-	if rule == "encrypt" {
+	if rule == "encrypt" || rule == "encrypt_siv" {
 		if encrypter == nil {
 			return nil
 		}
@@ -94,7 +99,18 @@ func projectLogValue(encrypter LogFieldEncrypter, path string, value reflect.Val
 		default:
 			return nil
 		}
-		ciphertext, err := encrypter.EncryptField(plain, path)
+		var ciphertext string
+		var err error
+		if rule == "encrypt_siv" {
+			searchable, ok := encrypter.(searchableLogFieldEncrypter)
+			if !ok || field == "" {
+				return nil
+			}
+			// 等值匹配身份只取字段名，跨事件、跨日志来源可关联。
+			ciphertext, err = searchable.EncryptSearchableLogField(plain, field)
+		} else {
+			ciphertext, err = encrypter.EncryptField(plain, path)
+		}
 		if err != nil {
 			return nil
 		}
@@ -112,8 +128,8 @@ func projectLogValue(encrypter LogFieldEncrypter, path string, value reflect.Val
 		}
 		items := make([]any, 0, value.Len())
 		for i := range value.Len() {
-			// AAD 按实际写入日志的下标编码，省略元素后仍可从日志重建身份。
-			if item := projectLogValue(encrypter, path+"/"+strconv.Itoa(len(items)), value.Index(i), rule, depth-1); item != nil {
+			// encrypt 身份按实际写入日志的下标编码，省略元素后仍可从日志重建身份。
+			if item := projectLogValue(encrypter, path+"/"+strconv.Itoa(len(items)), field, value.Index(i), rule, depth-1); item != nil {
 				items = append(items, item)
 			}
 		}

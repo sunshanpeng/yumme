@@ -26,6 +26,7 @@ CREATE TABLE workspaces (
     name TEXT NOT NULL,
     slug TEXT NOT NULL,
     description TEXT DEFAULT ''::text NOT NULL,
+    encrypted_data_key TEXT,
     status TEXT DEFAULT 'ACTIVE'::text NOT NULL,
     revision BIGINT DEFAULT 1 NOT NULL,
     created_at TIMESTAMPTZ DEFAULT now() NOT NULL,
@@ -33,6 +34,11 @@ CREATE TABLE workspaces (
     created_by BIGINT,
     updated_by BIGINT,
     CONSTRAINT workspaces_name_check CHECK ((btrim(name) <> ''::text)),
+    CONSTRAINT workspaces_encrypted_data_key_check CHECK (
+        encrypted_data_key IS NULL
+        OR (CHAR_LENGTH(encrypted_data_key) BETWEEN 48 AND 256
+            AND encrypted_data_key ~ '^ENC[(]v1[.][A-Za-z0-9+/]+={0,2}[)]$')
+    ),
     CONSTRAINT workspaces_revision_check CHECK ((revision >= 1)),
     CONSTRAINT workspaces_slug_check CHECK (((slug ~ '^[a-z][a-z0-9-]{0,62}$'::text) AND ("right"(slug, 1) <> '-'::text))),
     CONSTRAINT workspaces_status_check CHECK ((status = ANY (ARRAY['ACTIVE'::text, 'ARCHIVED'::text]))),
@@ -714,8 +720,8 @@ CREATE TABLE application_build_secret_versions (
     created_by BIGINT,
     updated_by BIGINT,
     CONSTRAINT application_build_secret_versions_encrypted_value_check CHECK (
-        CHAR_LENGTH(encrypted_value) BETWEEN 55 AND 87435
-        AND encrypted_value ~ '^ENC[(]v1[.]master[.][A-Za-z0-9+/]+={0,2}[)]$'
+        CHAR_LENGTH(encrypted_value) BETWEEN 48 AND 87428
+        AND encrypted_value ~ '^ENC[(]v1[.][A-Za-z0-9+/]+={0,2}[)]$'
     ),
     CONSTRAINT application_build_secret_versions_version_check CHECK ((version >= 1)),
     CONSTRAINT application_build_secret_vers_workspace_id_application_id_s_key UNIQUE (workspace_id, application_id, secret_id, version),

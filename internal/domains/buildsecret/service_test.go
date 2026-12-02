@@ -81,7 +81,7 @@ func TestMetadataPermissionsValueBoundsAndEncryption(t *testing.T) {
 	if err := env.db.Raw(`SELECT encrypted_value FROM application_build_secret_versions WHERE secret_id = ? AND version = ?`, value.ID, 1).Row().Scan(&encrypted); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(encrypted, "ENC(v1.master.") || !strings.HasSuffix(encrypted, ")") || strings.Contains(encrypted, "never-print-me") {
+	if !strings.HasPrefix(encrypted, "ENC(v1.") || !strings.HasSuffix(encrypted, ")") || strings.Contains(encrypted, ".master.") || strings.Contains(encrypted, "never-print-me") {
 		t.Fatal("数据库必须保存带版本的 ENC 文本")
 	}
 	var events []model.AuditEvent

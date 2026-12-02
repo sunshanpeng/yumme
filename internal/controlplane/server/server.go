@@ -208,7 +208,10 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 		router.Any("/api"+path+"*method", gin.WrapH(http.StripPrefix("/api", handler)))
 	}
 	mount(transport.NewIdentityHandler(identityService, sessions, log, rpcOptions...))
-	workspaceService := workspace.NewService(db, access)
+	// 工作空间数据密钥环：按空间加载数据密钥并缓存派生加密器，供空间内
+	// 可搜索加密字段与等值查询使用。
+	workspaceKeys := store.NewWorkspaceKeyring(db, box)
+	workspaceService := workspace.NewService(db, access, workspaceKeys)
 	workspaceService.ApplicationCleanup = applicationService
 	mount(transport.NewWorkspaceHandler(workspaceService, log, rpcOptions...))
 	mount(transport.NewApplicationHandler(applicationService, log, rpcOptions...))

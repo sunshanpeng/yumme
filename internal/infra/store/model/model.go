@@ -35,16 +35,21 @@ type User struct {
 func (User) TableName() string { return "users" }
 
 type Workspace struct {
-	ID          string    `gorm:"column:id;primaryKey;autoIncrement"`
-	Name        string    `gorm:"column:name"`
-	Slug        string    `gorm:"column:slug"`
-	Description string    `gorm:"column:description"`
-	Status      string    `gorm:"column:status;default:ACTIVE"`
-	Revision    int64     `gorm:"column:revision;default:1"`
-	CreatedAt   time.Time `gorm:"column:created_at"`
-	UpdatedAt   time.Time `gorm:"column:updated_at"`
-	CreatedBy   string    `gorm:"column:created_by;default:null"`
-	UpdatedBy   string    `gorm:"column:updated_by;default:null"`
+	ID          string `gorm:"column:id;primaryKey;autoIncrement"`
+	Name        string `gorm:"column:name"`
+	Slug        string `gorm:"column:slug"`
+	Description string `gorm:"column:description"`
+	// EncryptedDataKey 工作空间数据密钥的主密钥封装密文（ENC(v1.…))。
+	// 空间内可搜索加密字段（ENC(v2.…)) 与等值索引子密钥由该密钥派生。
+	// 封装身份含空间 ID，只能在行插入后回填，所以列允许为空：创建空间的事务先插入
+	// 空值（default:null，零值不写空串，否则违反格式 CHECK），再在同事务更新为密文。
+	EncryptedDataKey string    `gorm:"column:encrypted_data_key;default:null" json:"-"`
+	Status           string    `gorm:"column:status;default:ACTIVE"`
+	Revision         int64     `gorm:"column:revision;default:1"`
+	CreatedAt        time.Time `gorm:"column:created_at"`
+	UpdatedAt        time.Time `gorm:"column:updated_at"`
+	CreatedBy        string    `gorm:"column:created_by;default:null"`
+	UpdatedBy        string    `gorm:"column:updated_by;default:null"`
 }
 
 func (Workspace) TableName() string { return "workspaces" }

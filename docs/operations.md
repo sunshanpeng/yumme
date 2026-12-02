@@ -32,7 +32,7 @@ OAuth、worker TLS、可观测性），键名与命令行 flag 一致，完整�
 | `--public-addr` | HTTP 监听地址（默认 127.0.0.1:8080） |
 | `--admin-addr` | 管理监听：/healthz 与 /metrics（默认 127.0.0.1:8082，只绑回环，公网不可达，不进反向代理） |
 | `--public-base-url` | 明确的公开站点根 URL，不从请求头推断 |
-| `--session-key` / `--csrf-key` / `--master-key` | 三把独立密钥；master-key 丢失则已加密的源码授权令牌与仓库凭据不可解密，必须随数据库一同备份 |
+| `--session-key` / `--csrf-key` / `--master-key` | 三把独立密钥；master-key 丢失则已加密的源码授权令牌、仓库凭据、构建密钥以及所有工作空间的数据密钥（含其可搜索字段）不可解密，当前不支持轮换，必须随数据库一同备份 |
 | `--oauth-key` | 留空关闭 OAuth 与远程 MCP |
 | `--source-root` | 源码归档持久目录 |
 | `--worker-ca-cert` / `--worker-ca-key` | worker 登记签发 CA；留空禁用登记与 worker 网关 |
@@ -87,7 +87,7 @@ OAuth、worker TLS、可观测性），键名与命令行 flag 一致，完整�
 
 | 位置 | 数据与恢复顺序 |
 |---|---|
-| 控制面 | 暂停写入后成套备份 PostgreSQL、`source-root` 与启动配置。先恢复数据库和源码，再恢复密钥并启动同版本控制面。保留 master-key 以解密历史配置、构建密钥及仓库凭据。构建日志和运行日志随数据库备份。 |
+| 控制面 | 暂停写入后成套备份 PostgreSQL、`source-root` 与启动配置。先恢复数据库和源码，再恢复密钥并启动同版本控制面。保留 master-key 以解密历史配置、构建密钥、仓库凭据及各空间的数据密钥。构建日志和运行日志随数据库备份。 |
 | worker | 保留 CA 私钥和证书、服务端 TLS 证书，以及 worker 的状态目录和 journal。恢复到同一受管集群时核对节点身份和证书状态。 |
 | 应用运行集群 | 单独备份 k3s 状态、入口证书、镜像仓库的必要历史镜像和应用卷数据。需要应用一致性的卷应先暂停写入，按对应 StorageClass 或存储提供方流程恢复。 |
 

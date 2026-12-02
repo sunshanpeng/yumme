@@ -1,6 +1,6 @@
 # Yumme 数据字典
 
-本页记录 PostgreSQL `public` schema 执行 [Goose 空库基线](../migrations/031_init.sql) 后的结构，共 55 张表和 690 个字段，包含旧 demo 表及 Goose 迁移记录。表间关系见 [ER 图](data-model-er.md)。
+本页记录 PostgreSQL `public` schema 执行 [Goose 空库基线](../migrations/031_init.sql) 后的结构，共 55 张表和 691 个字段，包含旧 demo 表及 Goose 迁移记录。表间关系见 [ER 图](data-model-er.md)。
 
 所有表均使用单列自增 `BIGINT` 主键。数据库外键数为 0。字段类型、可空性、默认值、约束和索引以 PostgreSQL 系统目录为准。表的用途及字段含义结合迁移和 Go 模型说明。Redis 会话、节点在线状态及 source-root 下的源码归档属于其他存储路径。详见[技术文档](technical.md)。
 
@@ -67,6 +67,7 @@
 | `name` | `text` | 否 | — | 资源或凭据的名称。 |
 | `slug` | `text` | 否 | — | 工作空间在 URL 中使用的稳定标识。 |
 | `description` | `text` | 否 | `''::text` | 用户提供的资源说明。 |
+| `encrypted_data_key` | `text` | 是 | — | 工作空间数据密钥的主密钥封装密文，存为 `ENC(v1.…)`。封装身份含空间 ID，只能在行插入后回填，所以创建空间的事务先写入空值，再在同一事务内更新为密文，之后不再修改。空间内可搜索加密字段（`ENC(v2.…)`）与等值索引子密钥由该密钥经 HKDF 派生，密文无法跨空间替换、解密或关联。 |
 | `status` | `text` | 否 | `'ACTIVE'::text` | 用户、凭据或业务资源的状态值。 |
 | `revision` | `bigint` | 否 | `1` | 记录或配置的业务修订号。 |
 | `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
@@ -81,6 +82,7 @@
 | `workspaces_pkey` | `PRIMARY KEY (id)` |
 | `workspaces_slug_key` | `UNIQUE (slug)` |
 | `workspaces_name_check` | `CHECK ((btrim(name) <> ''::text))` |
+| `workspaces_encrypted_data_key_check` | `CHECK ((encrypted_data_key IS NULL) OR ((CHAR_LENGTH(encrypted_data_key) BETWEEN 48 AND 256) AND (encrypted_data_key ~ '^ENC[(]v1[.][A-Za-z0-9+/]+={0,2}[)]$')))` |
 | `workspaces_revision_check` | `CHECK ((revision >= 1))` |
 | `workspaces_slug_check` | `CHECK (((slug ~ '^[a-z][a-z0-9-]{0,62}$'::text) AND ("right"(slug, 1) <> '-'::text)))` |
 | `workspaces_status_check` | `CHECK ((status = ANY (ARRAY['ACTIVE'::text, 'ARCHIVED'::text])))` |
@@ -1352,7 +1354,7 @@ worker mTLS 证书的序列号、指纹、有效期和轮换链。
 | `version` | `bigint` | 否 | — | 构建密钥的不可变版本号。 |
 | `workspace_id` | `bigint` | 否 | — | 所属或目标工作空间 ID。 |
 | `application_id` | `bigint` | 否 | — | 所属或目标应用 ID。 |
-| `encrypted_value` | `text` | 否 | — | 绑定工作空间、应用、密钥和版本的 AES-256-GCM 密文，存为 `ENC(v1.master.…)`。 |
+| `encrypted_value` | `text` | 否 | — | 绑定工作空间、应用、密钥和版本的 AES-256-GCM 密文，存为 `ENC(v1.…)`。 |
 | `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
 | `id` | `bigint` | 否 | 自增 | 行主键。 |
 | `updated_at` | `timestamp with time zone` | 否 | `now()` | 记录最近修改时间。 |
@@ -1366,7 +1368,7 @@ worker mTLS 证书的序列号、指纹、有效期和轮换链。
 | `application_build_secret_versions_id_pkey` | `PRIMARY KEY (id)` |
 | `application_build_secret_vers_workspace_id_application_id_s_key` | `UNIQUE (workspace_id, application_id, secret_id, version)` |
 | `application_build_secret_versions_business_key` | `UNIQUE (secret_id, version)` |
-| `application_build_secret_versions_encrypted_value_check` | `CHECK ((((char_length(encrypted_value) >= 55) AND (char_length(encrypted_value) <= 87435)) AND (encrypted_value ~ '^ENC[(]v1[.]master[.][A-Za-z0-9+/]+={0,2}[)]$'::text)))` |
+| `application_build_secret_versions_encrypted_value_check` | `CHECK ((((char_length(encrypted_value) >= 48) AND (char_length(encrypted_value) <= 87428)) AND (encrypted_value ~ '^ENC[(]v1[.][A-Za-z0-9+/]+={0,2}[)]$'::text)))` |
 | `application_build_secret_versions_version_check` | `CHECK ((version >= 1))` |
 
 **应用层关联**

@@ -32,6 +32,7 @@ func newWorkspace(db *gorm.DB, opts ...gen.DOOption) workspace {
 	_workspace.Name = field.NewString(tableName, "name")
 	_workspace.Slug = field.NewString(tableName, "slug")
 	_workspace.Description = field.NewString(tableName, "description")
+	_workspace.EncryptedDataKey = field.NewString(tableName, "encrypted_data_key")
 	_workspace.Status = field.NewString(tableName, "status")
 	_workspace.Revision = field.NewInt64(tableName, "revision")
 	_workspace.CreatedAt = field.NewTime(tableName, "created_at")
@@ -47,17 +48,18 @@ func newWorkspace(db *gorm.DB, opts ...gen.DOOption) workspace {
 type workspace struct {
 	workspaceDo workspaceDo
 
-	ALL         field.Asterisk
-	ID          field.String
-	Name        field.String
-	Slug        field.String
-	Description field.String
-	Status      field.String
-	Revision    field.Int64
-	CreatedAt   field.Time
-	UpdatedAt   field.Time
-	CreatedBy   field.String
-	UpdatedBy   field.String
+	ALL              field.Asterisk
+	ID               field.String
+	Name             field.String
+	Slug             field.String
+	Description      field.String
+	EncryptedDataKey field.String
+	Status           field.String
+	Revision         field.Int64
+	CreatedAt        field.Time
+	UpdatedAt        field.Time
+	CreatedBy        field.String
+	UpdatedBy        field.String
 
 	fieldMap map[string]field.Expr
 }
@@ -78,6 +80,7 @@ func (w *workspace) updateTableName(table string) *workspace {
 	w.Name = field.NewString(table, "name")
 	w.Slug = field.NewString(table, "slug")
 	w.Description = field.NewString(table, "description")
+	w.EncryptedDataKey = field.NewString(table, "encrypted_data_key")
 	w.Status = field.NewString(table, "status")
 	w.Revision = field.NewInt64(table, "revision")
 	w.CreatedAt = field.NewTime(table, "created_at")
@@ -110,11 +113,12 @@ func (w *workspace) GetFieldByName(fieldName string) (field.OrderExpr, bool) {
 }
 
 func (w *workspace) fillFieldMap() {
-	w.fieldMap = make(map[string]field.Expr, 10)
+	w.fieldMap = make(map[string]field.Expr, 11)
 	w.fieldMap["id"] = w.ID
 	w.fieldMap["name"] = w.Name
 	w.fieldMap["slug"] = w.Slug
 	w.fieldMap["description"] = w.Description
+	w.fieldMap["encrypted_data_key"] = w.EncryptedDataKey
 	w.fieldMap["status"] = w.Status
 	w.fieldMap["revision"] = w.Revision
 	w.fieldMap["created_at"] = w.CreatedAt

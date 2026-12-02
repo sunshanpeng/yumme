@@ -10,7 +10,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+
+	"github.com/tink-crypto/tink-go/v2/daead/subtle"
 )
+
+const secretKeySize = 32
 
 // NewID 使用操作系统随机源；失败必须向上传递，不能降级为时间戳。
 func NewID(prefix string) (string, error) {
@@ -34,15 +38,25 @@ func Digest(value string) string {
 	return hex.EncodeToString(digest[:])
 }
 
+// GenerateKey 使用系统随机源生成可直接用于 SecretBox 的标准 Base64 密钥。
+func GenerateKey() (string, error) {
+	var key [secretKeySize]byte
+	if _, err := rand.Read(key[:]); err != nil {
+		return "", err
+	}
+	return base64.StdEncoding.EncodeToString(key[:]), nil
+}
+
 type SecretBox struct {
-	aead     cipher.AEAD
-	indexKey []byte
+	aead cipher.AEAD
+	siv  *subtle.AESSIV
 }
 
 // NewSecretBox 接收独立配置的 32 字节主密钥，不从数据库口令或开发证书派生。
+// siv 仅供可搜索日志字段使用；工作空间字段加密使用各空间的数据密钥（见 workspace.go）。
 func NewSecretBox(encodedKey string) (*SecretBox, error) {
 	key, err := base64.StdEncoding.DecodeString(encodedKey)
-	if err != nil || len(key) != 32 {
+	if err != nil || len(key) != secretKeySize {
 		return nil, errors.New("主密钥必须为 Base64 编码的 32 字节随机值")
 	}
 	block, err := aes.NewCipher(key)
@@ -53,11 +67,15 @@ func NewSecretBox(encodedKey string) (*SecretBox, error) {
 	if err != nil {
 		return nil, err
 	}
-	indexKey, err := hkdf.Key(sha256.New, key, nil, "yumme/encrypted-field-index/v1", 32)
+	sivKey, err := hkdf.Key(sha256.New, key, nil, "yumme/log-field/aes-siv/v3", subtle.AESSIVKeySize)
 	if err != nil {
 		return nil, err
 	}
-	return &SecretBox{aead: aead, indexKey: indexKey}, nil
+	siv, err := subtle.NewAESSIV(sivKey)
+	if err != nil {
+		return nil, err
+	}
+	return &SecretBox{aead: aead, siv: siv}, nil
 }
 
 // Encrypt 用资源身份和版本作为附加认证数据，防止密文跨应用或版本替换。
