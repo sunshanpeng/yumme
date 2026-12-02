@@ -161,6 +161,7 @@ logger.Info("诊断结果", observability.LogObject(box, "diagnostic.finished", 
 | 对象存储适配 | `S3` 与内存实现共用的 12 项契约（往返、分片边界、服务端复制、分页列表、遍历期间删除、取消与失败不留对象、可用性检查）；配置校验、启动失败原因、错误不泄露端点与凭据。默认的 `go test` 跑内存实现和 httptest 假服务，跳过真实存储 | 设置 `TEST_OBJECT_STORE_ENDPOINT`、`_BUCKET`、`_ACCESS_KEY`、`_SECRET_KEY` 后运行 `go test ./internal/infra/objectstore/`；`make integration-test` 已带 compose 的 RustFS |
 | 前端 | 按权限导航、状态与表单、跟随与筛选、跨页及响应式流程 | `pnpm --dir web test --run`、`pnpm --dir web test:e2e` |
 | 发行件 | 生成接口与 SPA、检查不同二进制依赖、迁移、管理员初始化、登录与 OAuth 元数据 | `make generate`、`make web-build`、`make check-binary-deps`、`make smoke` |
+| 本机开发环境 | 一键启动脚本：首次初始化、重复运行不重建、迁移基线变化后重建专用库、重置；在 macOS 自带的 bash 3.2 下运行。脚本没有自动化测试，修改后手动执行上述场景 | `make dev`、`scripts/dev.sh prepare`、`scripts/dev.sh reset` |
 | 隔离运行环境 | Linux/AMD64 的 Dockerfile 与 Railpack 构建→仓库→HTTPS；运行日志、监控、断线、回滚、隔离、停启保卷和确认删卷；备份及恢复 | [实机记录与剩余验收项](operations.md#7-验证状态与限制) |
 
 文档与实现更新约定见 [AGENTS.md](../AGENTS.md#产品与技术文档)。实机环境、客户端互操作和恢复结果单独记录。

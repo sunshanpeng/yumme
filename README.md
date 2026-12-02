@@ -54,6 +54,23 @@ compose 使用 PostgreSQL 18、Redis 8 和 RustFS 1.0（S3 兼容对象存储，
 
 ## 快速开始（单机开发）
 
+一键启动，只需要 Docker Compose、Go 和 openssl：
+
+```bash
+make dev   # 等同 scripts/dev.sh
+```
+
+脚本依次做这些事：
+
+1. 启动 PostgreSQL、Redis、RustFS，并创建开发桶。
+2. 首次运行生成四把独立密钥，连同本机开发配置写入 `var/dev/config.yaml`（权限 0600，`var/` 已被 git 忽略）。
+3. 在专用库 `yumme_dev` 里迁移并创建管理员 `admin`。密码随机生成，每次启动都会打印，也保存在 `var/dev/admin.env`。专用库与 compose 的默认库 `demo` 互不影响。
+4. 构建 `var/dev/yumme-server` 并在前台启动，打开 <http://127.0.0.1:8080> 登录，`Ctrl-C` 停止。
+
+迁移基线 `migrations/*.sql` 在开发期会原地修改。内容与上次初始化时不同，下次启动会自动丢弃并重建 `yumme_dev`，同时重新创建管理员。`scripts/dev.sh reset` 手动丢弃专用库和 `var/dev` 下的状态，`scripts/dev.sh prepare` 只准备环境、不启动控制面。VS Code 的“Go: Control”调试配置会在启动前自动运行 `prepare`。
+
+下面是脚本背后的手动步骤，需要自定义部署时参考：
+
 ```bash
 # 三把独立密钥（Base64 32 字节），master-key 必须随数据库一同备份
 openssl rand -base64 32   # SESSION_KEY
@@ -143,6 +160,7 @@ make check-binary-deps # 检查三个入口的依赖边界
 make web-build         # 仅构建前端并同步到 Go 嵌入目录
 make generate          # 重新生成 Go/TypeScript 协议代码
 make smoke             # 产品冒烟：迁移/管理员/登录/建空间/OAuth 元数据最小真实链路
+make dev               # 本机一键启动：依赖、专用开发库、管理员与控制面
 ```
 
 `make generate` 默认使用系统 `protoc`；本仓库当前也会识别 `work/protoc/bin/protoc`。生成器由 Go tool 依赖和前端 `protoc-gen-es` 提供。

@@ -16,18 +16,17 @@
       "request": "launch",
       "mode": "auto",
       "program": "${workspaceFolder}/cmd/yumme-server",
-      "args": ["serve", "--allow-local-http"],
+      "args": [
+        "serve",
+        "--config", "${workspaceFolder}/var/dev/config.yaml",
+        "--public-addr", "127.0.0.1:8080",
+        "--admin-addr", "127.0.0.1:8082",
+        "--public-base-url", "http://127.0.0.1:8080"
+      ],
       "cwd": "${workspaceFolder}",
-      "preLaunchTask": "dev:infra",
+      "preLaunchTask": "dev:env",
       "env": {
-        "GOPROXY": "https://goproxy.cn,https://proxy.golang.org,direct",
-        "DATABASE_URL": "postgres://demo:demo@localhost:5432/demo?sslmode=disable",
-        "REDIS_ADDR": "localhost:6379",
-        "PUBLIC_ADDR": "127.0.0.1:8080",
-        "OBJECT_STORE_ENDPOINT": "http://127.0.0.1:9000",
-        "OBJECT_STORE_BUCKET": "yumme-source",
-        "OBJECT_STORE_ACCESS_KEY": "yumme-demo",
-        "OBJECT_STORE_SECRET_KEY": "yumme-demo-secret"
+        "GOPROXY": "https://goproxy.cn,https://proxy.golang.org,direct"
       }
     },
     {

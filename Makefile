@@ -5,7 +5,7 @@ PROTOC ?= $(shell command -v protoc 2>/dev/null || echo work/protoc/bin/protoc)
 export GOPROXY ?= https://goproxy.cn,https://proxy.golang.org,direct
 export GOSUMDB ?= sum.golang.google.cn
 
-.PHONY: install generate web-build build build-server build-cli build-worker check-binary-deps test integration-test smoke
+.PHONY: install generate web-build build build-server build-cli build-worker check-binary-deps test integration-test smoke dev
 
 install:
 	pnpm --dir web install --frozen-lockfile
@@ -64,3 +64,8 @@ integration-test:
 # 产品冒烟：对 bin/yumme-server 做迁移/管理员/登录/建空间/OAuth 元数据最小真实链路验证。
 smoke: build-server
 	./scripts/smoke-product.sh
+
+# 本机开发一键启动：起 PostgreSQL、Redis、RustFS，准备密钥、专用开发库和管理员，
+# 再在前台启动控制面（见 scripts/dev.sh；scripts/dev.sh reset 可丢弃本机开发状态）。
+dev:
+	./scripts/dev.sh

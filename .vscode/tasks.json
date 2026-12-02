@@ -11,6 +11,15 @@
       "problemMatcher": []
     },
     {
+      "label": "dev:env",
+      "type": "shell",
+      "command": "./scripts/dev.sh prepare",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
       "label": "dev:certs",
       "type": "shell",
       "command": "test -f var/certs/ca.crt || ./scripts/generate-dev-certs.sh var/certs worker-1",
