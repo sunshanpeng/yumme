@@ -44,13 +44,20 @@ func TestDomainTLSSetRequiresInstanceAdmin(t *testing.T) {
 	if _, err := env.service.GetDomainTLSSecret(ctx, env.viewer, "app.example.com"); !errors.Is(err, authorization.ErrDenied) {
 		t.Fatalf("普通成员读取绑定=%v", err)
 	}
-	token := model.AccessToken{ID: "501", UserID: "101", Name: "限定凭证", TokenHash: "token-digest", Scopes: []string{"application:read"}, AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
+	token := model.AccessToken{ID: "501", UserID: "101", Name: "管理员凭证", TokenHash: "token-digest", AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
 	if err := env.db.Create(&token).Error; err != nil {
 		t.Fatal(err)
 	}
 	bearer := authorization.Principal{UserID: "101", AuthVersion: 1, TokenID: "501"}
-	if _, err := env.service.SetDomainTLSSecret(ctx, bearer, "app.example.com", ""); !errors.Is(err, authorization.ErrDenied) {
-		t.Fatalf("PAT继承实例证书管理=%v", err)
+	if _, err := env.service.SetDomainTLSSecret(ctx, bearer, "app.example.com", "pat-secret"); err != nil {
+		t.Fatalf("全局管理员 PAT 绑定证书失败=%v", err)
+	}
+	nonAdminToken := model.AccessToken{ID: "502", UserID: env.admin.UserID, Name: "空间管理员凭证", TokenHash: "admin-token-digest", AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
+	if err := env.db.Create(&nonAdminToken).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.service.SetDomainTLSSecret(ctx, authorization.Principal{UserID: env.admin.UserID, AuthVersion: 1, TokenID: "502"}, "app.example.com", ""); !errors.Is(err, authorization.ErrDenied) {
+		t.Fatalf("非全局管理员 PAT 越权绑定证书=%v", err)
 	}
 }
 

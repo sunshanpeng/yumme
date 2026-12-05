@@ -274,19 +274,16 @@ func TestCrossApplicationViewerAndTokenIsolation(t *testing.T) {
 			t.Fatalf("越权未拒绝: %v", err)
 		}
 	}
-	token := model.AccessToken{Name: "源码只读测试", UserID: e.developer.UserID, TokenHash: "hash", Scopes: []string{string(authorization.SourceRead)}, AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
+	token := model.AccessToken{Name: "开发者令牌", UserID: e.developer.UserID, TokenHash: "hash", AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
 	if err := e.db.Create(&token).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := e.db.Create(&model.AccessTokenApplication{TokenID: token.ID, WorkspaceID: sourceSpaceID, ApplicationID: sourceAppID}).Error; err != nil {
 		t.Fatal(err)
 	}
 	principal := authorization.Principal{UserID: e.developer.UserID, AuthVersion: 1, TokenID: token.ID}
 	if _, err := e.service.GetSnapshot(ctx, principal, sourceSpaceID, sourceAppID, ready.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.service.CreateUpload(ctx, principal, sourceSpaceID, sourceAppID, e.input); !errors.Is(err, authorization.ErrNotFound) {
-		t.Fatalf("只读PAT可上传: %v", err)
+	if _, err := e.service.CreateUpload(ctx, principal, sourceSpaceID, sourceAppID, e.input); err != nil {
+		t.Fatalf("开发者 PAT 应可上传源码: %v", err)
 	}
 	if err := e.db.Model(&model.AccessToken{}).Where("id = ?", token.ID).Update("revoked_at", time.Now()).Error; err != nil {
 		t.Fatal(err)

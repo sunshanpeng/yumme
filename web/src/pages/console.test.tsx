@@ -267,9 +267,8 @@ describe("正式页面权限与作用域", () => {
     expect(port.value).toBe("3000");
   });
   it("创建PAT显示一次性明文，关闭后不保留在查询缓存", async () => {
-    // 列表和选择器通过真实 ConnectQuery 传输层响应，只有写 client 在此组件测试替换。
     vi.spyOn(platform.transport, "unary").mockImplementation(async (method) => {
-      const values = method.name === "ListAccessTokens" ? { tokens: [] } : method.name === "ListWorkspaces" ? { workspaces: [{ id: "w1", name: "真实空间" }] } : { applications: [{ id: "a1", name: "my-app", capabilities: ["application:read", "build:read", "logs:read", "deployment:read", "runtime:read", "config:read"] }] };
+      const values = method.name === "ListAccessTokens" ? { tokens: [] } : {};
       return { stream: false, service: method.parent, method, header: new Headers(), trailer: new Headers(), message: create(method.output, values) };
     });
     const createToken = vi.spyOn(platform.identity, "createAccessToken").mockResolvedValue({ $typeName: "platform.v1.CreateAccessTokenResponse", plaintext: "ym_pat_just-once" });
@@ -277,11 +276,9 @@ describe("正式页面权限与作用域", () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "创建令牌" }));
     await user.type(screen.getByLabelText("令牌名称"), "local-cli");
-    await user.selectOptions(await screen.findByLabelText("目标工作空间（仅用于选择授权应用）"), "w1");
-    await user.click(await screen.findByRole("checkbox", { name: /my-app/ }));
     await user.click(screen.getByRole("button", { name: /^创建令牌$/ }));
     expect(await screen.findByText("ym_pat_just-once")).toBeTruthy();
-    expect(createToken).toHaveBeenCalledWith(expect.objectContaining({ applicationIds: ["a1"], name: "local-cli" }));
+    expect(createToken).toHaveBeenCalledWith(expect.objectContaining({ name: "local-cli" }));
     expect(JSON.stringify(client.getQueryCache().getAll().map((query) => query.state.data), (_, value) => typeof value === "bigint" ? value.toString() : value)).not.toContain("ym_pat_just-once");
     await user.click(screen.getByRole("button", { name: "已保存，关闭" }));
     expect(screen.queryByText("ym_pat_just-once")).toBeNull();

@@ -70,9 +70,9 @@ func validate(input CreateInput) (CreateInput, error) {
 	return input, nil
 }
 
-func view(value model.Workspace, role string, p authorization.Principal) View {
+func view(value model.Workspace, role string, _ authorization.Principal) View {
 	capabilities := []string{"workspace:read"}
-	if !p.IsBearer() && (role == "instance_admin" || role == "workspace_admin") {
+	if role == "instance_admin" || role == "workspace_admin" {
 		capabilities = append(capabilities, "workspace:write", "member:write", "application:create")
 	}
 	return View{ID: value.ID, Name: value.Name, Slug: value.Slug, Description: value.Description, Status: value.Status, Revision: value.Revision, Role: role, Capabilities: capabilities, CreatedAt: value.CreatedAt, UpdatedAt: value.UpdatedAt}
@@ -146,19 +146,6 @@ func (s *Service) Get(ctx context.Context, p authorization.Principal, id, slug s
 		if err != nil {
 			return err
 		}
-		if current.IsBearer() {
-			query, err := s.Access.ApplicationQuery(tx, current, locator)
-			if err != nil {
-				return err
-			}
-			var count int64
-			if err := query.Count(&count).Error; err != nil {
-				return err
-			}
-			if count == 0 {
-				return authorization.ErrNotFound
-			}
-		}
 		var value model.Workspace
 		if err := tx.First(&value, "id = ?", locator).Error; err != nil {
 			return err
@@ -176,9 +163,9 @@ func (s *Service) Create(ctx context.Context, p authorization.Principal, input C
 	}
 	var result View
 	err = s.Access.Do(ctx, p, true, func(tx *gorm.DB, current authorization.Principal) error {
-		// 授权：全局管理员恒可；非全局管理员仅当实例开启"自由建空间"且为会话
-		// 身份（应用范围 PAT 不继承该能力，与实例管理权限同边界）。
-		selfCreate := current.InstanceAdmin && !current.IsBearer()
+		// 授权：全局管理员恒可；非全局管理员取决于实例是否开启"自由建空间"。
+		// 四端（页面、API、CLI、MCP）权限一致。
+		selfCreate := current.InstanceAdmin
 		if !current.InstanceAdmin {
 			var settings instanceSettingsRow
 			if err := tx.Table("instance_settings").Select("workspace_self_create").Where("singleton = TRUE").Take(&settings).Error; err != nil {
@@ -186,7 +173,7 @@ func (s *Service) Create(ctx context.Context, p authorization.Principal, input C
 					return err
 				}
 			}
-			selfCreate = settings.WorkspaceSelfCreate && !current.IsBearer()
+			selfCreate = settings.WorkspaceSelfCreate
 		}
 		if !selfCreate {
 			return authorization.ErrDenied

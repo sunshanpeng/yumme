@@ -1,6 +1,6 @@
 # Yumme 数据字典
 
-本页记录 PostgreSQL `public` schema 执行 [Goose 空库基线](../migrations/031_init.sql) 后的结构，共 56 张表和 700 个字段，包含旧 demo 表及 Goose 迁移记录。表间关系见 [ER 图](data-model-er.md)。
+本页记录 PostgreSQL `public` schema 执行 [Goose 空库基线](../migrations/031_init.sql) 后的结构，共 55 张表和 690 个字段，包含旧 demo 表及 Goose 迁移记录。表间关系见 [ER 图](data-model-er.md)。
 
 所有表均使用单列自增 `BIGINT` 主键。数据库外键数为 0。字段类型、可空性、默认值、约束和索引以 PostgreSQL 系统目录为准。表的用途及字段含义结合迁移和 Go 模型说明。Redis 会话、节点在线状态及对象存储中的源码归档属于其他存储路径。详见[技术文档](technical.md)。
 
@@ -9,7 +9,7 @@
 | 领域 | 表 |
 | --- | --- |
 | [工作空间与成员](#工作空间与成员) | [`users`](#users)、[`workspaces`](#workspaces)、[`workspace_members`](#workspace_members)、[`applications`](#applications)、[`application_members`](#application_members)、[`invitations`](#invitations) |
-| [访问凭据与审计](#访问凭据与审计) | [`access_tokens`](#access_tokens)、[`access_token_applications`](#access_token_applications)、[`password_resets`](#password_resets)、[`idempotency_keys`](#idempotency_keys)、[`audit_events`](#audit_events) |
+| [访问凭据与审计](#访问凭据与审计) | [`access_tokens`](#access_tokens)、[`password_resets`](#password_resets)、[`idempotency_keys`](#idempotency_keys)、[`audit_events`](#audit_events) |
 | [OAuth 与 OIDC](#oauth-与-oidc) | [`oauth_clients`](#oauth_clients)、[`oauth_requests`](#oauth_requests)、[`oauth_grants`](#oauth_grants)、[`oauth_sessions`](#oauth_sessions)、[`oauth_client_assertions`](#oauth_client_assertions)、[`oidc_identity_bindings`](#oidc_identity_bindings)、[`oidc_login_requests`](#oidc_login_requests) |
 | [实例策略与资源分配](#实例策略与资源分配) | [`instance_settings`](#instance_settings)、[`instance_data_keys`](#instance_data_keys)、[`execution_nodes`](#execution_nodes)、[`registries`](#registries)、[`registry_credential_versions`](#registry_credential_versions)、[`instance_execution_policies`](#instance_execution_policies)、[`workspace_allocations`](#workspace_allocations)、[`workspace_allocation_nodes`](#workspace_allocation_nodes) |
 | [Worker 登记与资格](#worker-登记与资格) | [`worker_registration_tokens`](#worker_registration_tokens)、[`worker_certificates`](#worker_certificates)、[`worker_credential_events`](#worker_credential_events)、[`node_qualifications`](#node_qualifications) |
@@ -259,7 +259,7 @@
 
 ### access_tokens
 
-个人访问令牌（PAT）的摘要、持有人、授权范围及生命周期。
+个人访问令牌（PAT）的摘要、持有人及生命周期。令牌权限与持有人当前实时角色一致，不再单独记录应用或 scope。
 
 | 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
@@ -267,7 +267,6 @@
 | `user_id` | `bigint` | 否 | — | 关联的本地用户 ID。 |
 | `name` | `text` | 否 | — | 资源或凭据的名称。 |
 | `token_hash` | `text` | 否 | — | 一次性令牌或 PAT 的摘要，用于比对原令牌。 |
-| `scopes` | `jsonb` | 否 | `'[]'::jsonb` | 允许执行的授权作用域列表。 |
 | `auth_version` | `bigint` | 否 | — | 账号鉴权版本，用于判断会话或凭据是否仍有效。 |
 | `expires_at` | `timestamp with time zone` | 否 | — | 凭据、请求状态或资源的到期时间。 |
 | `revoked_at` | `timestamp with time zone` | 是 | — | 凭据、邀请或资格被撤销的时间。 |
@@ -286,7 +285,6 @@
 | `access_tokens_auth_version_check` | `CHECK ((auth_version >= 1))` |
 | `access_tokens_check` | `CHECK ((expires_at > created_at))` |
 | `access_tokens_name_check` | `CHECK ((btrim(name) <> ''::text))` |
-| `access_tokens_scopes_check` | `CHECK ((jsonb_typeof(scopes) = 'array'::text))` |
 | `access_tokens_token_hash_check` | `CHECK ((token_hash <> ''::text))` |
 
 **应用层关联**
@@ -300,41 +298,6 @@
 | 名称 | 定义 |
 | --- | --- |
 | `access_tokens_user_created_idx` | `CREATE INDEX access_tokens_user_created_idx ON public.access_tokens USING btree (user_id, created_at DESC, id)` |
-
-### access_token_applications
-
-PAT 可访问的应用，每行记录一个目标应用。
-
-| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| `token_id` | `bigint` | 否 | — | 关联的个人访问令牌 ID。 |
-| `workspace_id` | `bigint` | 否 | — | 所属或目标工作空间 ID。 |
-| `application_id` | `bigint` | 否 | — | 所属或目标应用 ID。 |
-| `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-| `updated_at` | `timestamp with time zone` | 否 | `now()` | 记录最近修改时间。 |
-| `created_by` | `bigint` | 是 | — | 创建记录的用户 ID，无操作者时为 `NULL`。 |
-| `updated_by` | `bigint` | 是 | — | 最近修改记录的用户 ID，无操作者时为 `NULL`。 |
-
-**约束**
-
-| 名称 | 定义 |
-| --- | --- |
-| `access_token_applications_id_pkey` | `PRIMARY KEY (id)` |
-| `access_token_applications_business_key` | `UNIQUE (token_id, workspace_id, application_id)` |
-
-**应用层关联**
-
-| 本表字段 | 目标字段 |
-| --- | --- |
-| `(workspace_id, application_id)` | `applications(workspace_id, id)` |
-| `(token_id)` | `access_tokens(id)` |
-
-**独立索引**
-
-| 名称 | 定义 |
-| --- | --- |
-| `access_token_applications_application_idx` | `CREATE INDEX access_token_applications_application_idx ON public.access_token_applications USING btree (workspace_id, application_id)` |
 
 ### password_resets
 
@@ -510,16 +473,15 @@ OAuth 授权同意过程中的短期请求状态和参数。
 
 ### oauth_grants
 
-用户对客户端的授权记录，限定资源、应用及作用域。
+用户对客户端的授权记录，绑定目标规范资源（`/api` 或 `/mcp`）及协议作用域（`access`、`offline_access`）。
 
 | 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
 | `id` | `bigint` | 否 | 自增 | 行主键。 |
 | `user_id` | `bigint` | 否 | — | 关联的本地用户 ID。 |
 | `client_id` | `bigint` | 否 | — | 关联的 OAuth 客户端记录 ID。 |
-| `resource` | `text` | 否 | — | OAuth 授权绑定的资源 URI。 |
-| `application_ids` | `jsonb` | 否 | — | OAuth 授权范围内的应用 ID 列表，保存为 JSON 数字数组。 |
-| `scopes` | `jsonb` | 否 | — | 允许执行的授权作用域列表。 |
+| `resource` | `text` | 否 | — | OAuth 授权绑定的规范资源 URI（`/api` 或 `/mcp`）。 |
+| `scopes` | `jsonb` | 否 | — | 授权协议作用域列表（`access`、`offline_access`）。 |
 | `auth_version` | `bigint` | 否 | — | 账号鉴权版本，用于判断会话或凭据是否仍有效。 |
 | `expires_at` | `timestamp with time zone` | 否 | — | 凭据、请求状态或资源的到期时间。 |
 | `revoked_at` | `timestamp with time zone` | 是 | — | 凭据、邀请或资格被撤销的时间。 |

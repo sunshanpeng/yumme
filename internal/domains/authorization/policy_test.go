@@ -27,13 +27,21 @@ func TestFixedRoleMatrix(t *testing.T) {
 	}
 }
 
-func TestTokenHasNoImplicitWildcard(t *testing.T) {
-	p := Principal{UserID: "user", TokenID: "pat", InstanceAdmin: true, Scopes: []string{"build:read"}}
-	if p.AllowsScope("app", BuildRead) {
-		t.Fatal("空应用范围不能解释为全部")
+func TestPrincipalCapabilitiesConsistentAcrossEntrypoints(t *testing.T) {
+	p, err := NewPolicy()
+	if err != nil {
+		t.Fatal(err)
 	}
-	p.ApplicationIDs = []string{"app"}
-	if !p.AllowsScope("app", BuildRead) || p.AllowsScope("other", BuildRead) || p.AllowsScope("app", BuildWrite) {
-		t.Fatal("凭证范围未取交集")
+	sessionPrincipal := Principal{UserID: "user", InstanceAdmin: true}
+	patPrincipal := Principal{UserID: "user", TokenID: "pat", InstanceAdmin: true}
+	oauthPrincipal := Principal{UserID: "user", AuthKind: "oauth", OAuthGrantID: "1", InstanceAdmin: true}
+	if !patPrincipal.IsBearer() || !oauthPrincipal.IsBearer() || sessionPrincipal.IsBearer() {
+		t.Fatal("Bearer 判定错误")
+	}
+	want := p.Capabilities("maintainer", sessionPrincipal, "app")
+	gotPAT := p.Capabilities("maintainer", patPrincipal, "app")
+	gotOAuth := p.Capabilities("maintainer", oauthPrincipal, "app")
+	if len(want) == 0 || len(gotPAT) != len(want) || len(gotOAuth) != len(want) {
+		t.Fatalf("四端能力不一致: session=%v pat=%v oauth=%v", want, gotPAT, gotOAuth)
 	}
 }

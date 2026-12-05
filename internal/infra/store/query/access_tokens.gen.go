@@ -32,7 +32,6 @@ func newAccessToken(db *gorm.DB, opts ...gen.DOOption) accessToken {
 	_accessToken.UserID = field.NewString(tableName, "user_id")
 	_accessToken.Name = field.NewString(tableName, "name")
 	_accessToken.TokenHash = field.NewString(tableName, "token_hash")
-	_accessToken.Scopes = field.NewField(tableName, "scopes")
 	_accessToken.AuthVersion = field.NewInt64(tableName, "auth_version")
 	_accessToken.ExpiresAt = field.NewTime(tableName, "expires_at")
 	_accessToken.RevokedAt = field.NewTime(tableName, "revoked_at")
@@ -55,7 +54,6 @@ type accessToken struct {
 	UserID      field.String
 	Name        field.String
 	TokenHash   field.String
-	Scopes      field.Field
 	AuthVersion field.Int64
 	ExpiresAt   field.Time
 	RevokedAt   field.Time
@@ -84,7 +82,6 @@ func (a *accessToken) updateTableName(table string) *accessToken {
 	a.UserID = field.NewString(table, "user_id")
 	a.Name = field.NewString(table, "name")
 	a.TokenHash = field.NewString(table, "token_hash")
-	a.Scopes = field.NewField(table, "scopes")
 	a.AuthVersion = field.NewInt64(table, "auth_version")
 	a.ExpiresAt = field.NewTime(table, "expires_at")
 	a.RevokedAt = field.NewTime(table, "revoked_at")
@@ -119,12 +116,11 @@ func (a *accessToken) GetFieldByName(fieldName string) (field.OrderExpr, bool) {
 }
 
 func (a *accessToken) fillFieldMap() {
-	a.fieldMap = make(map[string]field.Expr, 13)
+	a.fieldMap = make(map[string]field.Expr, 12)
 	a.fieldMap["id"] = a.ID
 	a.fieldMap["user_id"] = a.UserID
 	a.fieldMap["name"] = a.Name
 	a.fieldMap["token_hash"] = a.TokenHash
-	a.fieldMap["scopes"] = a.Scopes
 	a.fieldMap["auth_version"] = a.AuthVersion
 	a.fieldMap["expires_at"] = a.ExpiresAt
 	a.fieldMap["revoked_at"] = a.RevokedAt

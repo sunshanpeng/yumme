@@ -11,14 +11,12 @@ type UserView struct {
 }
 
 type TokenView struct {
-	ID             string     `json:"id"`
-	Name           string     `json:"name"`
-	Scopes         []string   `json:"scopes"`
-	ApplicationIDs []string   `json:"applicationIds"`
-	ExpiresAt      time.Time  `json:"expiresAt"`
-	CreatedAt      time.Time  `json:"createdAt"`
-	RevokedAt      *time.Time `json:"revokedAt,omitempty"`
-	LastUsedAt     *time.Time `json:"lastUsedAt,omitempty"`
+	ID         string     `json:"id"`
+	Name       string     `json:"name"`
+	ExpiresAt  time.Time  `json:"expiresAt"`
+	CreatedAt  time.Time  `json:"createdAt"`
+	RevokedAt  *time.Time `json:"revokedAt,omitempty"`
+	LastUsedAt *time.Time `json:"lastUsedAt,omitempty"`
 }
 
 type NewToken struct {
@@ -27,10 +25,8 @@ type NewToken struct {
 }
 
 type CreateTokenInput struct {
-	Name           string
-	Scopes         []string
-	ApplicationIDs []string
-	ExpiresAt      time.Time
+	Name      string
+	ExpiresAt time.Time
 }
 
 type InvitationView struct {

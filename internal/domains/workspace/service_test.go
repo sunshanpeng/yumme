@@ -144,27 +144,28 @@ func TestWorkspaceListsFilterMembershipBearerScopeAndPagination(t *testing.T) {
 	if _, err := service.List(ctx, alice, 1, page.NextCursor); !errors.Is(err, authorization.ErrInvalid) {
 		t.Fatalf("跨用户游标=%v", err)
 	}
-	token := model.AccessToken{UserID: root.UserID, Name: "只读", TokenHash: "digest", Scopes: []string{"application:read"}, AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
+	token := model.AccessToken{UserID: root.UserID, Name: "管理员令牌", TokenHash: "digest", AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
 	if err := db.Create(&token).Error; err != nil {
 		t.Fatal(err)
 	}
 	bearer := authorization.Principal{UserID: root.UserID, AuthVersion: 1, TokenID: token.ID}
 	page, err = service.List(ctx, bearer, 20, "")
-	if err != nil || len(page.Items) != 0 {
-		t.Fatalf("空PAT范围=%#v,%v", page, err)
+	if err != nil || len(page.Items) != 2 || len(page.Items[0].Capabilities) < 2 {
+		t.Fatalf("PAT 应与会话空间视图一致=%#v,%v", page, err)
 	}
-	if err := db.Create(&model.AccessTokenApplication{TokenID: token.ID, WorkspaceID: first.ID, ApplicationID: firstAppID}).Error; err != nil {
+	if _, err := service.Get(ctx, bearer, second.ID, ""); err != nil {
+		t.Fatalf("管理员 PAT Get=%v", err)
+	}
+	if _, err := service.ListMembers(ctx, bearer, first.ID, 20, ""); err != nil {
+		t.Fatalf("管理员 PAT 空间成员管理=%v", err)
+	}
+	aliceToken := model.AccessToken{UserID: alice.UserID, Name: "普通成员令牌", TokenHash: "alice-digest", AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
+	if err := db.Create(&aliceToken).Error; err != nil {
 		t.Fatal(err)
 	}
-	page, err = service.List(ctx, bearer, 20, "")
-	if err != nil || len(page.Items) != 1 || len(page.Items[0].Capabilities) != 1 {
-		t.Fatalf("PAT只读空间=%#v,%v", page, err)
-	}
-	if _, err := service.Get(ctx, bearer, second.ID, ""); !errors.Is(err, authorization.ErrNotFound) {
-		t.Fatalf("跨PAT范围Get=%v", err)
-	}
-	if _, err := service.ListMembers(ctx, bearer, first.ID, 20, ""); !errors.Is(err, authorization.ErrDenied) {
-		t.Fatalf("PAT空间成员管理=%v", err)
+	aliceBearer := authorization.Principal{UserID: alice.UserID, AuthVersion: 1, TokenID: aliceToken.ID}
+	if _, err := service.ListMembers(ctx, aliceBearer, first.ID, 20, ""); !errors.Is(err, authorization.ErrNotFound) && !errors.Is(err, authorization.ErrDenied) {
+		t.Fatalf("无权成员 PAT 空间成员管理=%v", err)
 	}
 }
 

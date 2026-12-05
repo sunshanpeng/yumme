@@ -37,12 +37,12 @@ func (s *Service) RegisterClient(ctx context.Context, p authorization.Principal,
 		}
 	}
 	for _, scope := range input.Scopes {
-		if scope != OfflineAccess && !slices.Contains(authorization.TokenScopes, scope) {
+		if scope != OfflineAccess && !slices.Contains(authorization.OAuthScopes, scope) {
 			return ErrClient
 		}
 	}
 	for _, resource := range input.Resources {
-		if _, err := s.resourceApplications(resource); err != nil {
+		if err := s.validateResource(resource); err != nil {
 			return ErrClient
 		}
 	}
@@ -77,13 +77,12 @@ func (s *Service) ensureClient(ctx context.Context, id, resource string) error {
 			if client.Source != "cimd-unverified-publisher" {
 				return ErrClient
 			}
-			// CIMD 描述客户端身份与回调，不代表授权；只为本实例规范资源登记候选，
-			// 最终范围仍须用户同意并由当前应用权限校验。追加前校验目标应用存在并
-			// 收敛数组上限，阻断匿名写路径的悬空引用与无界增长。
+			// CIMD 描述客户端身份与回调，不代表授权；只为本实例规范资源（/api 或 /mcp）登记候选，
+			// 最终仍须用户同意并由当前账户角色校验。
 			if len(client.Resources) >= maxClientResources {
 				return ErrClient
 			}
-			if err := s.validateResourceApplication(ctx, resource); err != nil {
+			if err := s.validateResource(resource); err != nil {
 				return ErrClient
 			}
 			return appendClientResources(s.db.WithContext(ctx), id, resource)
@@ -97,8 +96,7 @@ func (s *Service) ensureClient(ctx context.Context, id, resource string) error {
 	if err != nil {
 		return err
 	}
-	// 首次登记同样只接受指向真实应用的资源，避免以自洽元数据批量制造客户端行。
-	if err := s.validateResourceApplication(ctx, resource); err != nil {
+	if err := s.validateResource(resource); err != nil {
 		return ErrClient
 	}
 	record := clientRecord{ClientID: id, Name: input.Name, Source: "cimd-unverified-publisher", RedirectURIs: input.RedirectURIs, Scopes: input.Scopes, Resources: []string{resource}, Active: true}
@@ -185,10 +183,10 @@ func parseCIMD(id string, raw []byte) (ClientInput, error) {
 	}
 	scopes := splitScopes(metadata.Scope)
 	if len(scopes) == 0 {
-		scopes = []string{"application:read", "build:read", "logs:read", "runtime:read"}
+		scopes = []string{authorization.OAuthAccessScope}
 	}
 	for _, scope := range scopes {
-		if scope != OfflineAccess && !slices.Contains(authorization.TokenScopes, scope) {
+		if scope != OfflineAccess && !slices.Contains(authorization.OAuthScopes, scope) {
 			return ClientInput{}, ErrClient
 		}
 	}

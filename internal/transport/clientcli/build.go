@@ -1,15 +1,18 @@
 package clientcli
 
 import (
+	"errors"
+	"os"
 	"time"
 
 	"github.com/spf13/cobra"
 	platformv1 "github.com/sunshanpeng/yumme/gen/go/platform/v1"
+	"google.golang.org/protobuf/encoding/protojson"
 )
 
 func (a *clientApp) buildCommand() *cobra.Command {
 	root := &cobra.Command{Use: "build", Short: "应用构建"}
-	config := &cobra.Command{Use: "config", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+	config := &cobra.Command{Use: "config", Short: "读取或保存应用构建配置", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		c, p, e := a.client()
 		if e != nil {
 			return e
@@ -24,6 +27,50 @@ func (a *clientApp) buildCommand() *cobra.Command {
 		}
 		return output(cmd, r.Msg)
 	}}
+	var configFile string
+	configSave := &cobra.Command{Use: "save", Short: "从 JSON 文件或标准输入保存构建配置", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+		c, p, e := a.client()
+		if e != nil {
+			return e
+		}
+		w, id, e := requireTarget(p)
+		if e != nil {
+			return e
+		}
+		if configFile == "" {
+			return fail("INVALID_ARGUMENT", 2, false, "必须使用 --file 指定 JSON 文件，或使用 - 从标准输入读取")
+		}
+		var data []byte
+		if configFile == "-" {
+			data, e = readBounded(cmd.InOrStdin(), 512<<10)
+		} else {
+			var f *os.File
+			f, e = os.Open(configFile)
+			if e == nil {
+				defer f.Close()
+				data, e = readBounded(f, 512<<10)
+			}
+		}
+		if e != nil {
+			return configError(errors.New("读取构建配置失败或内容过大"))
+		}
+		var input platformv1.SaveBuildConfigRequest
+		if e = (protojson.UnmarshalOptions{DiscardUnknown: false}).Unmarshal(data, &input); e != nil {
+			return fail("INVALID_ARGUMENT", 2, false, "构建配置 JSON 格式错误或含未知字段")
+		}
+		if (input.WorkspaceId != "" && input.WorkspaceId != w) || (input.ApplicationId != "" && input.ApplicationId != id) {
+			return fail("INVALID_ARGUMENT", 2, false, "配置中的资源身份与命令上下文不一致")
+		}
+		input.WorkspaceId = w
+		input.ApplicationId = id
+		r, e := c.build.SaveBuildConfig(cmd.Context(), auth(c.token, &input))
+		if e != nil {
+			return rpcError(e)
+		}
+		return output(cmd, r.Msg)
+	}}
+	configSave.Flags().StringVar(&configFile, "file", "", "构建配置 JSON 路径或 -")
+	config.AddCommand(configSave)
 	var limit int32
 	var cursor string
 	list := &cobra.Command{Use: "list", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {

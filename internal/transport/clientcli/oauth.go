@@ -196,7 +196,7 @@ func (a *clientApp) oauthLoginCommand() *cobra.Command {
 	}}
 	cmd.Flags().BoolVar(&noBrowser, "no-browser", false, "只输出授权地址，不启动浏览器")
 	cmd.Flags().BoolVar(&offline, "offline", false, "请求离线访问，需用户明确同意")
-	cmd.Flags().StringSliceVar(&scopes, "scope", []string{"application:read", "build:read", "logs:read", "runtime:read"}, "请求的权限，可覆盖默认只读权限")
+	cmd.Flags().StringSliceVar(&scopes, "scope", []string{"access"}, "请求的 OAuth 访问范围，默认为 access（实时等同当前账户权限）")
 	return cmd
 }
 func openBrowser(target string) error {

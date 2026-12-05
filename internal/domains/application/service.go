@@ -216,9 +216,6 @@ func (s *Service) Update(ctx context.Context, p authorization.Principal, workspa
 	}
 	var result View
 	err := s.Access.Do(ctx, p, false, func(tx *gorm.DB, current authorization.Principal) error {
-		if current.IsBearer() {
-			return authorization.ErrDenied
-		}
 		value, role, err := s.Access.Application(tx, current, workspaceID, id, authorization.ConfigWrite)
 		if err != nil {
 			return err

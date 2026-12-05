@@ -375,7 +375,7 @@ func TestProductHTTPSourceConfigurationBuildAndDeploymentBoundaries(t *testing.T
 	if _, err = materials.MaterializeDeployment(context.Background(), identityWorker, fakeCertificate, delivery); !errors.Is(err, authorization.ErrUnauthenticated) {
 		t.Fatalf("已撤销证书读取部署凭据: %v", err)
 	}
-	pat, err := identity.CreateAccessToken(context.Background(), connect.NewRequest(&platformv1.CreateAccessTokenRequest{Name: "readonly", ApplicationIds: []string{app}, Scopes: []string{"application:read", "config:read"}}))
+	pat, err := identity.CreateAccessToken(context.Background(), connect.NewRequest(&platformv1.CreateAccessTokenRequest{Name: "admin-pat"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -386,8 +386,13 @@ func TestProductHTTPSourceConfigurationBuildAndDeploymentBoundaries(t *testing.T
 		}
 	}))
 	patSecrets := platformv1connect.NewBuildSecretServiceClient(http.DefaultClient, base+"/api", bearer)
-	if _, err = patSecrets.ListBuildSecrets(context.Background(), connect.NewRequest(&platformv1.ListBuildSecretsRequest{WorkspaceId: ws, ApplicationId: app})); connect.CodeOf(err) != connect.CodePermissionDenied {
-		t.Fatalf("PAT管理密钥未拒绝: %v", err)
+	if _, err = patSecrets.ListBuildSecrets(context.Background(), connect.NewRequest(&platformv1.ListBuildSecretsRequest{WorkspaceId: ws, ApplicationId: app})); err != nil {
+		t.Fatalf("管理员 PAT 列出构建密钥失败: %v", err)
+	}
+	// 账户自举操作（用 PAT 创建新 PAT）仍保留在浏览器会话，拒绝 Bearer。
+	patIdentity := platformv1connect.NewIdentityServiceClient(http.DefaultClient, base+"/api", bearer)
+	if _, err = patIdentity.CreateAccessToken(context.Background(), connect.NewRequest(&platformv1.CreateAccessTokenRequest{Name: "nested"})); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatalf("PAT 创建新 PAT 未被拒绝: %v", err)
 	}
 	var hashes []model.AuditEvent
 	if err = db.Find(&hashes).Error; err != nil {

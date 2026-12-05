@@ -17,35 +17,33 @@ import (
 
 func Use(db *gorm.DB, opts ...gen.DOOption) *Query {
 	return &Query{
-		db:                     db,
-		AccessToken:            newAccessToken(db, opts...),
-		AccessTokenApplication: newAccessTokenApplication(db, opts...),
-		Application:            newApplication(db, opts...),
-		ApplicationMember:      newApplicationMember(db, opts...),
-		AuditEvent:             newAuditEvent(db, opts...),
-		IdempotencyKey:         newIdempotencyKey(db, opts...),
-		Invitation:             newInvitation(db, opts...),
-		PasswordReset:          newPasswordReset(db, opts...),
-		User:                   newUser(db, opts...),
-		Workspace:              newWorkspace(db, opts...),
-		WorkspaceMember:        newWorkspaceMember(db, opts...),
+		db:                db,
+		AccessToken:       newAccessToken(db, opts...),
+		Application:       newApplication(db, opts...),
+		ApplicationMember: newApplicationMember(db, opts...),
+		AuditEvent:        newAuditEvent(db, opts...),
+		IdempotencyKey:    newIdempotencyKey(db, opts...),
+		Invitation:        newInvitation(db, opts...),
+		PasswordReset:     newPasswordReset(db, opts...),
+		User:              newUser(db, opts...),
+		Workspace:         newWorkspace(db, opts...),
+		WorkspaceMember:   newWorkspaceMember(db, opts...),
 	}
 }
 
 type Query struct {
 	db *gorm.DB
 
-	AccessToken            accessToken
-	AccessTokenApplication accessTokenApplication
-	Application            application
-	ApplicationMember      applicationMember
-	AuditEvent             auditEvent
-	IdempotencyKey         idempotencyKey
-	Invitation             invitation
-	PasswordReset          passwordReset
-	User                   user
-	Workspace              workspace
-	WorkspaceMember        workspaceMember
+	AccessToken       accessToken
+	Application       application
+	ApplicationMember applicationMember
+	AuditEvent        auditEvent
+	IdempotencyKey    idempotencyKey
+	Invitation        invitation
+	PasswordReset     passwordReset
+	User              user
+	Workspace         workspace
+	WorkspaceMember   workspaceMember
 }
 
 func (q *Query) Available() bool { return q.db != nil }
@@ -54,18 +52,17 @@ func (q *Query) UnderlyingDB() *gorm.DB { return q.db }
 
 func (q *Query) clone(db *gorm.DB) *Query {
 	return &Query{
-		db:                     db,
-		AccessToken:            q.AccessToken.clone(db),
-		AccessTokenApplication: q.AccessTokenApplication.clone(db),
-		Application:            q.Application.clone(db),
-		ApplicationMember:      q.ApplicationMember.clone(db),
-		AuditEvent:             q.AuditEvent.clone(db),
-		IdempotencyKey:         q.IdempotencyKey.clone(db),
-		Invitation:             q.Invitation.clone(db),
-		PasswordReset:          q.PasswordReset.clone(db),
-		User:                   q.User.clone(db),
-		Workspace:              q.Workspace.clone(db),
-		WorkspaceMember:        q.WorkspaceMember.clone(db),
+		db:                db,
+		AccessToken:       q.AccessToken.clone(db),
+		Application:       q.Application.clone(db),
+		ApplicationMember: q.ApplicationMember.clone(db),
+		AuditEvent:        q.AuditEvent.clone(db),
+		IdempotencyKey:    q.IdempotencyKey.clone(db),
+		Invitation:        q.Invitation.clone(db),
+		PasswordReset:     q.PasswordReset.clone(db),
+		User:              q.User.clone(db),
+		Workspace:         q.Workspace.clone(db),
+		WorkspaceMember:   q.WorkspaceMember.clone(db),
 	}
 }
 
@@ -79,48 +76,45 @@ func (q *Query) WriteDB() *Query {
 
 func (q *Query) ReplaceDB(db *gorm.DB) *Query {
 	return &Query{
-		db:                     db,
-		AccessToken:            q.AccessToken.replaceDB(db),
-		AccessTokenApplication: q.AccessTokenApplication.replaceDB(db),
-		Application:            q.Application.replaceDB(db),
-		ApplicationMember:      q.ApplicationMember.replaceDB(db),
-		AuditEvent:             q.AuditEvent.replaceDB(db),
-		IdempotencyKey:         q.IdempotencyKey.replaceDB(db),
-		Invitation:             q.Invitation.replaceDB(db),
-		PasswordReset:          q.PasswordReset.replaceDB(db),
-		User:                   q.User.replaceDB(db),
-		Workspace:              q.Workspace.replaceDB(db),
-		WorkspaceMember:        q.WorkspaceMember.replaceDB(db),
+		db:                db,
+		AccessToken:       q.AccessToken.replaceDB(db),
+		Application:       q.Application.replaceDB(db),
+		ApplicationMember: q.ApplicationMember.replaceDB(db),
+		AuditEvent:        q.AuditEvent.replaceDB(db),
+		IdempotencyKey:    q.IdempotencyKey.replaceDB(db),
+		Invitation:        q.Invitation.replaceDB(db),
+		PasswordReset:     q.PasswordReset.replaceDB(db),
+		User:              q.User.replaceDB(db),
+		Workspace:         q.Workspace.replaceDB(db),
+		WorkspaceMember:   q.WorkspaceMember.replaceDB(db),
 	}
 }
 
 type queryCtx struct {
-	AccessToken            IAccessTokenDo
-	AccessTokenApplication IAccessTokenApplicationDo
-	Application            IApplicationDo
-	ApplicationMember      IApplicationMemberDo
-	AuditEvent             IAuditEventDo
-	IdempotencyKey         IIdempotencyKeyDo
-	Invitation             IInvitationDo
-	PasswordReset          IPasswordResetDo
-	User                   IUserDo
-	Workspace              IWorkspaceDo
-	WorkspaceMember        IWorkspaceMemberDo
+	AccessToken       IAccessTokenDo
+	Application       IApplicationDo
+	ApplicationMember IApplicationMemberDo
+	AuditEvent        IAuditEventDo
+	IdempotencyKey    IIdempotencyKeyDo
+	Invitation        IInvitationDo
+	PasswordReset     IPasswordResetDo
+	User              IUserDo
+	Workspace         IWorkspaceDo
+	WorkspaceMember   IWorkspaceMemberDo
 }
 
 func (q *Query) WithContext(ctx context.Context) *queryCtx {
 	return &queryCtx{
-		AccessToken:            q.AccessToken.WithContext(ctx),
-		AccessTokenApplication: q.AccessTokenApplication.WithContext(ctx),
-		Application:            q.Application.WithContext(ctx),
-		ApplicationMember:      q.ApplicationMember.WithContext(ctx),
-		AuditEvent:             q.AuditEvent.WithContext(ctx),
-		IdempotencyKey:         q.IdempotencyKey.WithContext(ctx),
-		Invitation:             q.Invitation.WithContext(ctx),
-		PasswordReset:          q.PasswordReset.WithContext(ctx),
-		User:                   q.User.WithContext(ctx),
-		Workspace:              q.Workspace.WithContext(ctx),
-		WorkspaceMember:        q.WorkspaceMember.WithContext(ctx),
+		AccessToken:       q.AccessToken.WithContext(ctx),
+		Application:       q.Application.WithContext(ctx),
+		ApplicationMember: q.ApplicationMember.WithContext(ctx),
+		AuditEvent:        q.AuditEvent.WithContext(ctx),
+		IdempotencyKey:    q.IdempotencyKey.WithContext(ctx),
+		Invitation:        q.Invitation.WithContext(ctx),
+		PasswordReset:     q.PasswordReset.WithContext(ctx),
+		User:              q.User.WithContext(ctx),
+		Workspace:         q.Workspace.WithContext(ctx),
+		WorkspaceMember:   q.WorkspaceMember.WithContext(ctx),
 	}
 }
 

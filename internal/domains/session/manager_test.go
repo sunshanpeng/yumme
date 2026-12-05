@@ -414,7 +414,7 @@ func TestBearerDatabaseFailureIsUnavailableNotInvalidCredentials(t *testing.T) {
 	if err := f.manager.access.DB.Create(&model.Application{ID: "301", WorkspaceID: "201", Name: "pat-app"}).Error; err != nil {
 		t.Fatal(err)
 	}
-	token, err := f.manager.identity.CreateToken(context.Background(), f.user, identity.CreateTokenInput{Name: "test", Scopes: []string{"application:read"}, ApplicationIDs: []string{"301"}})
+	token, err := f.manager.identity.CreateToken(context.Background(), f.user, identity.CreateTokenInput{Name: "test"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -653,5 +653,70 @@ func TestBrowserOriginOverBehindTLSProxyPassesCSRF(t *testing.T) {
 	}
 	if code := send(true); code != http.StatusOK {
 		t.Fatalf("浏览器 Origin（与公开地址一致）的 POST 应通过: %d", code)
+	}
+}
+
+func TestTransferMiddlewareAllowsMCPOAuthOnlyOnUploadPut(t *testing.T) {
+	base, err := url.Parse("https://yumme.example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr := &Manager{
+		baseURL: base,
+		csrfKey: []byte("abcdefghijklmnopqrstuvwxzy123456"),
+		secure:  true,
+		oauth: func(_ context.Context, token, audience string) (authorization.Principal, error) {
+			if token == "tok_api" && audience == "https://yumme.example.com/api" {
+				return authorization.Principal{UserID: "1", AuthKind: "oauth", Audience: audience}, nil
+			}
+			if token == "tok_mcp" && audience == "https://yumme.example.com/mcp" {
+				return authorization.Principal{UserID: "1", AuthKind: "oauth", Audience: audience}, nil
+			}
+			return authorization.Principal{}, authorization.ErrUnauthenticated
+		},
+	}
+	echo := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p, err := authorization.FromContext(r.Context())
+		if err != nil {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("X-Audience", p.Audience)
+		w.WriteHeader(http.StatusOK)
+	})
+	apiHandler := mgr.Middleware(echo)
+	transferHandler := mgr.TransferMiddleware(echo)
+
+	cases := []struct {
+		name         string
+		handler      http.Handler
+		method       string
+		path         string
+		token        string
+		wantCode     int
+		wantAudience string
+	}{
+		{"API 令牌访问普通 API", apiHandler, http.MethodPost, "/api/platform.v1.WorkspaceService/ListWorkspaces", "tok_api", http.StatusOK, "https://yumme.example.com/api"},
+		{"MCP 令牌被普通 API 拒绝", apiHandler, http.MethodPost, "/api/platform.v1.WorkspaceService/ListWorkspaces", "tok_mcp", http.StatusUnauthorized, ""},
+		{"MCP 令牌在普通 Middleware 下即使 PUT uploads 也拒绝", apiHandler, http.MethodPut, "/transfer/w/1/apps/2/uploads/3", "tok_mcp", http.StatusUnauthorized, ""},
+		{"API 令牌 PUT 源码上传通过", transferHandler, http.MethodPut, "/transfer/w/1/apps/2/uploads/3", "tok_api", http.StatusOK, "https://yumme.example.com/api"},
+		{"MCP 令牌 PUT 源码上传通过", transferHandler, http.MethodPut, "/transfer/w/1/apps/2/uploads/3", "tok_mcp", http.StatusOK, "https://yumme.example.com/mcp"},
+		{"MCP 令牌 GET 下载快照仍被拒绝", transferHandler, http.MethodGet, "/transfer/w/1/apps/2/snapshots/3", "tok_mcp", http.StatusUnauthorized, ""},
+		{"API 令牌 GET 下载快照通过", transferHandler, http.MethodGet, "/transfer/w/1/apps/2/snapshots/3", "tok_api", http.StatusOK, "https://yumme.example.com/api"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, "https://yumme.example.com"+tc.path, nil)
+			req.Host = "yumme.example.com"
+			req.Header.Set("Authorization", "Bearer "+tc.token)
+			rec := httptest.NewRecorder()
+			tc.handler.ServeHTTP(rec, req)
+			if rec.Code != tc.wantCode {
+				t.Fatalf("状态 = %d, 期望 %d", rec.Code, tc.wantCode)
+			}
+			if tc.wantAudience != "" && rec.Header().Get("X-Audience") != tc.wantAudience {
+				t.Fatalf("受众 = %q, 期望 %q", rec.Header().Get("X-Audience"), tc.wantAudience)
+			}
+		})
 	}
 }

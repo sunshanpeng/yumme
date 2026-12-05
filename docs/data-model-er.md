@@ -81,8 +81,6 @@ erDiagram
 ```mermaid
 erDiagram
     users ||..o{ access_tokens : "user_id"
-    applications ||..o{ access_token_applications : "workspace_id, application_id"
-    access_tokens ||..o{ access_token_applications : "token_id"
     users ||..o{ password_resets : "user_id"
     users ||..o{ idempotency_keys : "actor_id"
     workspaces ||..o{ idempotency_keys : "workspace_id"
@@ -93,12 +91,6 @@ erDiagram
     access_tokens {
         bigint id PK
         bigint user_id
-    }
-    access_token_applications {
-        bigint token_id
-        bigint workspace_id
-        bigint application_id
-        bigint id PK
     }
     password_resets {
         bigint id PK

@@ -212,10 +212,10 @@ func TestBusinessConstraintsRemainEnforced(t *testing.T) {
 	requirePostgresCode(t, db.Create(&model.User{Username: "alice", PasswordHash: "hash"}).Error, "23505")
 }
 
-func TestAccessTokenScopesRoundTripAndGrantUniqueness(t *testing.T) {
+func TestAccessTokenRoundTripAndUniqueness(t *testing.T) {
 	db := openIsolatedStore(t)
 	createFixture(t, db)
-	token := model.AccessToken{ID: "501", UserID: "101", Name: "测试凭证", TokenHash: "test-digest", Scopes: []string{"build:read", "logs:read"}, AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
+	token := model.AccessToken{ID: "501", UserID: "101", Name: "测试凭证", TokenHash: "test-digest", AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
 	if err := db.Create(&token).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -223,13 +223,10 @@ func TestAccessTokenScopesRoundTripAndGrantUniqueness(t *testing.T) {
 	if err := db.First(&got, "id = ?", token.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Scopes) != 2 || got.Scopes[0] != "build:read" {
-		t.Fatalf("scope JSONB 未正确回读: %#v", got.Scopes)
+	if got.Name != "测试凭证" || got.AuthVersion != 1 {
+		t.Fatalf("AccessToken 未正确回读: %#v", got)
 	}
-	if err := db.Create(&model.AccessTokenApplication{TokenID: token.ID, WorkspaceID: "201", ApplicationID: "301"}).Error; err != nil {
-		t.Fatal(err)
-	}
-	requirePostgresCode(t, db.Create(&model.AccessTokenApplication{TokenID: token.ID, WorkspaceID: "201", ApplicationID: "301"}).Error, "23505")
+	requirePostgresCode(t, db.Create(&model.AccessToken{ID: "503", UserID: "101", Name: "重复摘要", TokenHash: "test-digest", AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}).Error, "23505")
 }
 
 func TestGeneratedQueryKeepsSerializationAndTransactionBoundary(t *testing.T) {
@@ -237,13 +234,13 @@ func TestGeneratedQueryKeepsSerializationAndTransactionBoundary(t *testing.T) {
 	createFixture(t, db)
 	ctx := context.Background()
 	queries := query.Use(db)
-	token := &model.AccessToken{ID: "502", UserID: "101", Name: "生成查询", TokenHash: "gen-token-digest", Scopes: []string{"build:read"}, AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
+	token := &model.AccessToken{ID: "502", UserID: "101", Name: "生成查询", TokenHash: "gen-token-digest", AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
 	if err := queries.AccessToken.WithContext(ctx).Create(token); err != nil {
 		t.Fatal(err)
 	}
 	got, err := queries.AccessToken.WithContext(ctx).Where(queries.AccessToken.ID.Eq(token.ID)).First()
-	if err != nil || len(got.Scopes) != 1 || got.Scopes[0] != "build:read" {
-		t.Fatalf("生成 DAO 的 JSONB 回读错误: %#v, %v", got, err)
+	if err != nil || got.Name != "生成查询" {
+		t.Fatalf("生成 DAO 回读错误: %#v, %v", got, err)
 	}
 	rollback := errors.New("撤销事务")
 	err = queries.Transaction(func(tx *query.Query) error {

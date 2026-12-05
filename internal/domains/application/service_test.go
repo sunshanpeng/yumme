@@ -198,27 +198,28 @@ func TestApplicationListsAndCapabilitiesRespectMembershipAndTokenScope(t *testin
 	if _, err := service.List(ctx, root, spaceBID, 1, page.NextCursor); !errors.Is(err, authorization.ErrInvalid) {
 		t.Fatalf("cross scope cursor=%v", err)
 	}
-	token := model.AccessToken{UserID: rootUserID, Name: "read", TokenHash: "digest", Scopes: []string{"application:read", "build:write"}, AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
+	token := model.AccessToken{UserID: rootUserID, Name: "admin-pat", TokenHash: "digest", AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
 	if err := db.Create(&token).Error; err != nil {
 		t.Fatal(err)
 	}
 	bearer := authorization.Principal{UserID: rootUserID, AuthVersion: 1, TokenID: token.ID}
 	page, err = service.List(ctx, bearer, spaceAID, 20, "")
-	if err != nil || len(page.Items) != 0 {
-		t.Fatalf("empty token scope=%#v,%v", page, err)
+	if err != nil || len(page.Items) != 2 {
+		t.Fatalf("PAT 列表应与会话一致=%#v,%v", page, err)
 	}
-	if err := db.Create(&model.AccessTokenApplication{TokenID: token.ID, WorkspaceID: spaceAID, ApplicationID: one.ID}).Error; err != nil {
+	if !slices.Contains(page.Items[0].Capabilities, "member:write") || !slices.Contains(page.Items[0].Capabilities, "config:write") {
+		t.Fatal("管理员 PAT 应具备与会话一致的能力")
+	}
+	if _, err := service.Create(ctx, bearer, spaceAID, application.CreateInput{Name: "from-pat", IdempotencyKey: "from-pat"}); err != nil {
+		t.Fatalf("管理员 PAT 创建应用失败=%v", err)
+	}
+	aliceToken := model.AccessToken{UserID: aliceUserID, Name: "alice-pat", TokenHash: "alice-digest", AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
+	if err := db.Create(&aliceToken).Error; err != nil {
 		t.Fatal(err)
 	}
-	page, err = service.List(ctx, bearer, spaceAID, 20, "")
-	if err != nil || len(page.Items) != 1 || page.Items[0].ID != one.ID {
-		t.Fatalf("token scope=%#v,%v", page, err)
-	}
-	if slices.Contains(page.Items[0].Capabilities, "member:write") || slices.Contains(page.Items[0].Capabilities, "config:write") {
-		t.Fatal("PAT不能继承管理员能力")
-	}
-	if _, err := service.Create(ctx, bearer, spaceAID, application.CreateInput{Name: "blocked", IdempotencyKey: "blocked"}); !errors.Is(err, authorization.ErrDenied) {
-		t.Fatalf("PAT create=%v", err)
+	aliceBearer := authorization.Principal{UserID: aliceUserID, AuthVersion: 1, TokenID: aliceToken.ID}
+	if _, err := service.Create(ctx, aliceBearer, spaceAID, application.CreateInput{Name: "blocked", IdempotencyKey: "blocked"}); !errors.Is(err, authorization.ErrDenied) {
+		t.Fatalf("普通成员 PAT 越权创建应用=%v", err)
 	}
 }
 

@@ -155,7 +155,6 @@ type AccessToken struct {
 	UserID      string     `gorm:"column:user_id"`
 	Name        string     `gorm:"column:name"`
 	TokenHash   string     `gorm:"column:token_hash" json:"-"`
-	Scopes      []string   `gorm:"column:scopes;type:jsonb;serializer:json"`
 	AuthVersion int64      `gorm:"column:auth_version"`
 	ExpiresAt   time.Time  `gorm:"column:expires_at"`
 	RevokedAt   *time.Time `gorm:"column:revoked_at"`
@@ -167,20 +166,6 @@ type AccessToken struct {
 }
 
 func (AccessToken) TableName() string { return "access_tokens" }
-
-// AccessTokenApplication 是授权上限，不代替每次调用时的用户角色和状态校验。
-type AccessTokenApplication struct {
-	ID            string    `gorm:"column:id;primaryKey;autoIncrement"`
-	TokenID       string    `gorm:"column:token_id"`
-	WorkspaceID   string    `gorm:"column:workspace_id"`
-	ApplicationID string    `gorm:"column:application_id"`
-	CreatedAt     time.Time `gorm:"column:created_at"`
-	UpdatedAt     time.Time `gorm:"column:updated_at"`
-	CreatedBy     string    `gorm:"column:created_by;default:null"`
-	UpdatedBy     string    `gorm:"column:updated_by;default:null"`
-}
-
-func (AccessTokenApplication) TableName() string { return "access_token_applications" }
 
 // AuditEvent 只记录可公开的操作事实，禁止放入密码、凭证明文或请求正文。
 type AuditEvent struct {

@@ -1,49 +1,105 @@
-// Package mcp 把受授权的应用业务服务适配为 MCP 工具，不启动独立服务。
+// Package mcp 把受授权的平台业务服务适配为统一实例级远程 MCP 工具，不启动独立服务。
 package mcp
 
 import (
 	"context"
+	"io"
 	"time"
 
 	"github.com/sunshanpeng/yumme/internal/domains/application"
+	"github.com/sunshanpeng/yumme/internal/domains/audit"
 	"github.com/sunshanpeng/yumme/internal/domains/authorization"
 	"github.com/sunshanpeng/yumme/internal/domains/build"
+	"github.com/sunshanpeng/yumme/internal/domains/buildsecret"
 	"github.com/sunshanpeng/yumme/internal/domains/deployment"
+	"github.com/sunshanpeng/yumme/internal/domains/enrollment"
+	"github.com/sunshanpeng/yumme/internal/domains/identity"
+	"github.com/sunshanpeng/yumme/internal/domains/inventory"
+	"github.com/sunshanpeng/yumme/internal/domains/oauth"
+	runtimeconfigdomain "github.com/sunshanpeng/yumme/internal/domains/runtimeconfig"
 	"github.com/sunshanpeng/yumme/internal/domains/source"
+	"github.com/sunshanpeng/yumme/internal/domains/workspace"
 	"github.com/sunshanpeng/yumme/internal/lib/runtimeconfig"
 )
 
-// Authenticate 必须验证 OAuth token 的签名、有效期、撤销及精确 resource。
-// 远程入口额外拒绝 PAT、浏览器会话和无应用范围的 Principal。
+// Authenticate 验证 Bearer 凭证（PAT 或 OAuth）与目标资源受众。
+// 远程 MCP 入口接受 PAT 与 OAuth，拒绝浏览器 Cookie 会话。
 type Authenticate func(context.Context, string, string) (authorization.Principal, error)
 
 type Config struct {
-	// PublicBaseURL 为公开 OAuth issuer 根地址，不使用 Host 或转发头拼接。
+	// PublicBaseURL 为公开实例根地址，不使用 Host 或转发头拼接。
 	PublicBaseURL string
-	Authenticate  Authenticate
+	// AuthenticatePAT 验证 ym_pat_ 前缀的个人访问令牌。
+	AuthenticatePAT Authenticate
+	// AuthenticateOAuth 验证 OAuth 访问令牌（实例未启用 OAuth 时可为 nil）。
+	AuthenticateOAuth Authenticate
 	// 仅供显式指定本机 HTTP 的开发环境；生产地址必须使用 HTTPS。
 	AllowInsecureLoopback bool
 	// 请求和工具都有独立超时；超时不隐式取消已经持久化受理的任务。
 	RequestTimeout time.Duration
 }
 
-// Applications 的 ResolveWorkspace 必须从数据库查找归属并复核应用读取权限。
+type Identity interface {
+	Current(context.Context, authorization.Principal) (identity.UserView, error)
+	ListUsers(context.Context, authorization.Principal) ([]identity.UserView, error)
+	SetUserStatus(context.Context, authorization.Principal, string, string) error
+	CreatePasswordReset(context.Context, authorization.Principal, string) (string, error)
+	CreateInvitation(context.Context, authorization.Principal, string, string, string) (identity.NewInvitation, error)
+	ListInvitations(context.Context, authorization.Principal, string) ([]identity.InvitationView, error)
+	RevokeInvitation(context.Context, authorization.Principal, string, string) error
+}
+
+type Workspaces interface {
+	List(context.Context, authorization.Principal, int, string) (workspace.Page, error)
+	Get(context.Context, authorization.Principal, string, string) (workspace.View, error)
+	Create(context.Context, authorization.Principal, workspace.CreateInput) (workspace.View, error)
+	Update(context.Context, authorization.Principal, string, workspace.UpdateInput) (workspace.View, error)
+	Archive(context.Context, authorization.Principal, string, int64) error
+	ListMembers(context.Context, authorization.Principal, string, int, string) (workspace.MemberPage, error)
+	ChangeMemberRole(context.Context, authorization.Principal, string, string, string) error
+	RemoveMember(context.Context, authorization.Principal, string, string) error
+}
+
 type Applications interface {
-	ResolveWorkspace(context.Context, authorization.Principal, string) (string, error)
+	List(context.Context, authorization.Principal, string, int, string) (application.Page, error)
+	ListArchived(context.Context, authorization.Principal, string, int, string) (application.Page, error)
 	Get(context.Context, authorization.Principal, string, string, string) (application.View, error)
+	Create(context.Context, authorization.Principal, string, application.CreateInput) (application.View, error)
+	Update(context.Context, authorization.Principal, string, string, application.UpdateInput) (application.View, error)
+	Archive(context.Context, authorization.Principal, string, string, int64) error
+	Delete(context.Context, authorization.Principal, string, string, int64) (string, error)
+	DeleteVolumes(context.Context, authorization.Principal, string, string, int64, string) (string, error)
+	ListMembers(context.Context, authorization.Principal, string, string, int, string) (application.MemberPage, error)
+	SetMember(context.Context, authorization.Principal, string, string, string, string) error
+	RemoveMember(context.Context, authorization.Principal, string, string, string) error
+}
+
+type BuildSecrets interface {
+	List(context.Context, authorization.Principal, string, string, int, string) (buildsecret.Page, error)
+	Create(context.Context, authorization.Principal, string, string, buildsecret.CreateInput) (buildsecret.View, error)
+	Replace(context.Context, authorization.Principal, string, string, string, buildsecret.ReplaceInput) (buildsecret.View, error)
+	Deactivate(context.Context, authorization.Principal, string, string, string, int64) error
 }
 
 type RuntimeConfigs interface {
 	Get(context.Context, authorization.Principal, string, string) (runtimeconfig.View, error)
+	GetRevision(context.Context, authorization.Principal, string, string, int64) (runtimeconfig.View, error)
 	Save(context.Context, authorization.Principal, string, string, runtimeconfig.Input) (runtimeconfig.View, error)
+	Compare(context.Context, authorization.Principal, string, string, int64, int64) ([]runtimeconfigdomain.Change, error)
+	RestoreRevision(context.Context, authorization.Principal, string, string, int64, int64, string) (runtimeconfig.View, error)
 }
 
 type Sources interface {
+	CreateUpload(context.Context, authorization.Principal, string, string, source.CreateInput) (source.Upload, error)
+	Upload(context.Context, authorization.Principal, string, string, string, io.Reader) (source.Upload, error)
+	Complete(context.Context, authorization.Principal, string, string, string) (source.Snapshot, error)
 	GetSnapshot(context.Context, authorization.Principal, string, string, string) (source.Snapshot, error)
 }
 
 type Builds interface {
 	GetConfig(context.Context, authorization.Principal, string, string) (build.ConfigView, error)
+	GetConfigRevision(context.Context, authorization.Principal, string, string, int64) (build.ConfigView, error)
+	SaveConfig(context.Context, authorization.Principal, string, string, int64, build.Config) (int64, error)
 	CreatePreview(context.Context, authorization.Principal, string, string, build.CreateInput) (build.Preview, error)
 	CreateBuild(context.Context, authorization.Principal, string, string, build.CreateInput) (build.View, error)
 	Get(context.Context, authorization.Principal, string, string, string) (build.View, error)
@@ -54,6 +110,7 @@ type Builds interface {
 }
 
 type Deployments interface {
+	Preview(context.Context, authorization.Principal, string, string, deployment.CreateInput, string) (deployment.PreviewResult, error)
 	GetStatus(context.Context, authorization.Principal, string, string) (deployment.Status, error)
 	ListRuntimeLogs(context.Context, authorization.Principal, string, string, deployment.RuntimeLogQuery) (deployment.RuntimeLogPage, error)
 	ListRuntimeMetrics(context.Context, authorization.Principal, string, string, time.Time, time.Time) ([]deployment.RuntimeMetricSample, error)
@@ -66,12 +123,61 @@ type Deployments interface {
 	Restart(context.Context, authorization.Principal, string, string, deployment.ChangeInput) (deployment.Result, error)
 }
 
-// Services 为已装配的业务服务；业务服务必须在每次操作内重查授权。
-// 未配置的功能不会暴露为可成功调用的假能力。
+type Inventory interface {
+	ResolveBuild(context.Context, authorization.Principal, string, string, int64) (inventory.ExecutionSummary, error)
+	ResolveRuntime(context.Context, authorization.Principal, string, string, int64) (inventory.ExecutionSummary, error)
+	GetInstanceSettings(context.Context, authorization.Principal) (bool, error)
+	SetWorkspaceSelfCreate(context.Context, authorization.Principal, bool) (bool, error)
+	ListNodes(context.Context, authorization.Principal, int, string) (inventory.NodePage, error)
+	GetNode(context.Context, authorization.Principal, string) (inventory.NodeView, error)
+	CreateNode(context.Context, authorization.Principal, inventory.NodeInput) (inventory.NodeView, error)
+	UpdateNode(context.Context, authorization.Principal, string, inventory.UpdateNodeInput) (inventory.NodeView, error)
+	ListQualifications(context.Context, authorization.Principal, int, string) (inventory.QualificationPage, error)
+	RegisterQualification(context.Context, authorization.Principal, inventory.QualificationInput) (inventory.QualificationView, error)
+	RevokeQualification(context.Context, authorization.Principal, string) (inventory.QualificationView, error)
+	ListRegistries(context.Context, authorization.Principal, int, string) (inventory.RegistryPage, error)
+	GetRegistry(context.Context, authorization.Principal, string) (inventory.RegistryView, error)
+	CreateRegistry(context.Context, authorization.Principal, inventory.RegistryInput) (inventory.RegistryView, error)
+	UpdateRegistry(context.Context, authorization.Principal, string, inventory.UpdateRegistryInput) (inventory.RegistryView, error)
+	VerifyRegistry(context.Context, authorization.Principal, string, int64, string) (inventory.RegistryView, inventory.RegistryProbeView, bool, error)
+	GetPolicy(context.Context, authorization.Principal, int64) (inventory.PolicyView, error)
+	SavePolicy(context.Context, authorization.Principal, inventory.PolicyInput) (inventory.PolicyView, error)
+	GetAllocation(context.Context, authorization.Principal, string) (inventory.AllocationView, error)
+	SetAllocation(context.Context, authorization.Principal, string, inventory.AllocationInput) (inventory.AllocationView, error)
+	GetDomainTLSSecret(context.Context, authorization.Principal, string) (inventory.DomainTLSView, error)
+	SetDomainTLSSecret(context.Context, authorization.Principal, string, string) (inventory.DomainTLSView, error)
+}
+
+type Enrollment interface {
+	CreateRegistration(context.Context, authorization.Principal, string) (enrollment.Registration, error)
+	RevokeCertificate(context.Context, authorization.Principal, string) error
+	DisableNode(context.Context, authorization.Principal, string) error
+	EnableNode(context.Context, authorization.Principal, string) error
+}
+
+type Audit interface {
+	List(context.Context, authorization.Principal, string, int, string) (audit.Page, error)
+}
+
+type OAuthAdmin interface {
+	ListClients(context.Context, authorization.Principal, int, string) (oauth.ClientPage, error)
+	RegisterClientView(context.Context, authorization.Principal, oauth.ClientInput) (oauth.ClientView, error)
+	SetClientActiveView(context.Context, authorization.Principal, string, bool) (oauth.ClientView, error)
+}
+
+// Services 为已装配的业务服务；业务服务必须在每次操作内重查实时权限。
+// 未配置的服务不会暴露为可成功调用的假能力。
 type Services struct {
+	Identity       Identity
+	Workspaces     Workspaces
 	Applications   Applications
+	BuildSecrets   BuildSecrets
 	RuntimeConfigs RuntimeConfigs
 	Sources        Sources
 	Builds         Builds
 	Deployments    Deployments
+	Inventory      Inventory
+	Enrollment     Enrollment
+	Audit          Audit
+	OAuthAdmin     OAuthAdmin
 }

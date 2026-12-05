@@ -560,18 +560,15 @@ func TestPATRefreshReadScopesCancelQueuedAndStopActor(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
 	b := create(t, e, "queued")
-	token := model.AccessToken{ID: "501", UserID: "102", Name: "token", TokenHash: "hash", Scopes: []string{"build:read"}, AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
+	token := model.AccessToken{ID: "501", UserID: "102", Name: "token", TokenHash: "hash", AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
 	if err := e.db.Create(&token).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := e.db.Create(&model.AccessTokenApplication{TokenID: "501", WorkspaceID: "201", ApplicationID: "301"}).Error; err != nil {
 		t.Fatal(err)
 	}
 	p := authorization.Principal{UserID: "102", AuthVersion: 1, TokenID: "501"}
 	if _, err := e.service.Get(ctx, p, "201", "301", b.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.service.ReadLogs(ctx, p, "201", "301", b.ID, 0, 10); !errors.Is(err, authorization.ErrNotFound) {
+	if _, err := e.service.ReadLogs(ctx, p, "201", "301", b.ID, 0, 10); err != nil {
 		t.Fatal(err)
 	}
 	mustExec(t, e.db, "UPDATE access_tokens SET revoked_at=NOW() WHERE id='501'")

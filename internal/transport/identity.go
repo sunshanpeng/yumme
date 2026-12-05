@@ -87,7 +87,7 @@ func optionalTimestamp(value *time.Time) string {
 	return timestamp(*value)
 }
 func tokenMessage(value identity.TokenView) *platformv1.AccessToken {
-	return &platformv1.AccessToken{Id: value.ID, Name: value.Name, Scopes: value.Scopes, ApplicationIds: value.ApplicationIDs, ExpiresAt: timestamp(value.ExpiresAt), CreatedAt: timestamp(value.CreatedAt), RevokedAt: optionalTimestamp(value.RevokedAt), LastUsedAt: optionalTimestamp(value.LastUsedAt)}
+	return &platformv1.AccessToken{Id: value.ID, Name: value.Name, ExpiresAt: timestamp(value.ExpiresAt), CreatedAt: timestamp(value.CreatedAt), RevokedAt: optionalTimestamp(value.RevokedAt), LastUsedAt: optionalTimestamp(value.LastUsedAt)}
 }
 func invitationMessage(value identity.InvitationView) *platformv1.Invitation {
 	return &platformv1.Invitation{Id: value.ID, WorkspaceId: value.WorkspaceID, Username: value.Username, Role: value.Role, ExpiresAt: timestamp(value.ExpiresAt), ConsumedAt: optionalTimestamp(value.ConsumedAt), RevokedAt: optionalTimestamp(value.RevokedAt)}
@@ -233,7 +233,7 @@ func (h *IdentityHandler) CreateAccessToken(ctx context.Context, req *connect.Re
 			return nil, RPCError(h.Log, authorization.ErrInvalid)
 		}
 	}
-	value, err := h.Service.CreateToken(ctx, p, identity.CreateTokenInput{Name: req.Msg.Name, Scopes: req.Msg.Scopes, ApplicationIDs: req.Msg.ApplicationIds, ExpiresAt: expires})
+	value, err := h.Service.CreateToken(ctx, p, identity.CreateTokenInput{Name: req.Msg.Name, ExpiresAt: expires})
 	if err != nil {
 		return nil, RPCError(h.Log, err)
 	}

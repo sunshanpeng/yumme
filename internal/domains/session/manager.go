@@ -150,9 +150,27 @@ func CSRFToken(ctx context.Context) string {
 }
 
 func (m *Manager) APIAudience() string { return strings.TrimSuffix(m.baseURL.String(), "/") + "/api" }
+func (m *Manager) MCPAudience() string { return strings.TrimSuffix(m.baseURL.String(), "/") + "/mcp" }
+
+func isSourceUploadPut(r *http.Request) bool {
+	return r.Method == http.MethodPut &&
+		strings.HasPrefix(r.URL.Path, "/transfer/w/") &&
+		strings.Contains(r.URL.Path, "/uploads/")
+}
 
 // Middleware 不信任 Host 或转发头；有 Authorization 的请求绝不借用 Cookie 身份。
 func (m *Manager) Middleware(next http.Handler) http.Handler {
+	return m.middleware(next, false)
+}
+
+// TransferMiddleware 用于 /transfer/ 用户传输路由：除 /api 受众外，仅对源码上传 PUT
+// 放行 /mcp 受众的 OAuth 令牌，以便远程 MCP 的 source_upload_create 与 HTTP PUT 复用同一凭证；
+// GET 快照下载与其他 API 仍严格绑定 /api 受众。
+func (m *Manager) TransferMiddleware(next http.Handler) http.Handler {
+	return m.middleware(next, true)
+}
+
+func (m *Manager) middleware(next http.Handler, allowMCPUpload bool) http.Handler {
 	// 浏览器的 POST 总是携带 Origin: <https 主机>；而反向代理转发到本进程的请求
 	// 没有 TLS，gorilla/csrf 的 sameOrigin 会因 scheme 不一致误判为跨站（实机发现
 	// ⑪）。Middleware 自身已严格校验 Origin 必须等于 PUBLIC_BASE_URL，这里把控制台
@@ -185,6 +203,9 @@ func (m *Manager) Middleware(next http.Handler) http.Handler {
 				p, err = m.identity.AuthenticatePAT(ctx, token, m.APIAudience())
 			} else if m.oauth != nil {
 				p, err = m.oauth(ctx, token, m.APIAudience())
+				if errors.Is(err, authorization.ErrUnauthenticated) && allowMCPUpload && isSourceUploadPut(r) {
+					p, err = m.oauth(ctx, token, m.MCPAudience())
+				}
 			} else {
 				err = authorization.ErrUnauthenticated
 			}

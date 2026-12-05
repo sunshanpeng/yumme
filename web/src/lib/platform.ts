@@ -11,7 +11,7 @@ import { BuildService } from "../gen/platform/v1/build_pb";
 import { BuildSecretService } from "../gen/platform/v1/build_secret_pb";
 import { DeploymentService } from "../gen/platform/v1/deployment_pb";
 
-export type OAuthConnection = { id: string; clientId: string; resource: string; applicationIds: string[]; scopes: string[]; createdAt: string; expiresAt: string; revoked: boolean };
+export type OAuthConnection = { id: string; clientId: string; resource: string; scopes: string[]; createdAt: string; expiresAt: string; revoked: boolean };
 
 // CSRF 只放在内存；会话由 HttpOnly Cookie 保存，不向浏览器存储写入秘密。
 export function createPlatformConnection(fetcher: typeof fetch = (...args) => fetch(...args)) {
@@ -110,8 +110,7 @@ export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "请求未完成，请重试。";
 }
 
-export const tokenScopes = ["application:read", "source:read", "source:upload", "build:read", "build:write", "logs:read", "deployment:read", "deployment:write", "runtime:read", "runtime:write", "config:read", "config:write"];
-export const defaultTokenScopes = ["application:read", "build:read", "logs:read", "deployment:read", "runtime:read", "config:read"];
+export const oauthScopes = ["access", "offline_access"];
 export const can = (resource: { capabilities: string[] } | undefined, capability: string) => resource?.capabilities.includes(capability) ?? false;
 export const formatTime = (value: string) => value && Number.isFinite(Date.parse(value)) ? new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value)) : "—";
 export const roleLabel = (value: string) => ({ admin: "空间管理员", member: "普通成员", instance_admin: "全局管理员", workspace_admin: "空间管理员", viewer: "查看者", developer: "开发者", maintainer: "应用管理员" }[value] ?? value);

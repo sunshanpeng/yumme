@@ -40,16 +40,15 @@ type consentRecord struct {
 func (consentRecord) TableName() string { return "oauth_requests" }
 
 type grantRecord struct {
-	ID             int64 `gorm:"column:id;primaryKey;autoIncrement"`
-	UserID         int64
-	ClientID       int64
-	Resource       string
-	ApplicationIDs []int64  `gorm:"serializer:json;type:jsonb"`
-	Scopes         []string `gorm:"serializer:json;type:jsonb"`
-	AuthVersion    int64
-	ExpiresAt      time.Time
-	RevokedAt      *time.Time
-	CreatedAt      time.Time
+	ID          int64 `gorm:"column:id;primaryKey;autoIncrement"`
+	UserID      int64
+	ClientID    int64
+	Resource    string
+	Scopes      []string `gorm:"serializer:json;type:jsonb"`
+	AuthVersion int64
+	ExpiresAt   time.Time
+	RevokedAt   *time.Time
+	CreatedAt   time.Time
 }
 
 func (grantRecord) TableName() string { return "oauth_grants" }
@@ -114,17 +113,6 @@ func parseResourceID(value string) int64 {
 		return 0
 	}
 	return id
-}
-
-func applicationIDStrings(ids []int64) []string {
-	if ids == nil {
-		return nil
-	}
-	result := make([]string, len(ids))
-	for i, id := range ids {
-		result[i] = strconv.FormatInt(id, 10)
-	}
-	return result
 }
 
 func (s *session) Clone() fosite.Session {

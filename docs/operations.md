@@ -76,11 +76,11 @@ OAuth、worker TLS、可观测性），键名与命令行 flag 一致，完整�
 ### 身份接入
 
 - 网页默认使用本地账号密码。启用团队登录时，配置 `oauth-key`、`oidc-issuer`、`oidc-client-id` 和 `oidc-client-secret`，并在身份提供方注册准确的回调地址 `https://<控制台域名>/auth/oidc/callback`。全局管理员在「全局管理 → 用户」为已有用户绑定身份提供方返回的 `sub`。绑定以 issuer 和 `sub` 为键，邮箱变化不影响绑定；账号创建与空间成员资格仍由 Yumme 管理。
-- CLI 可在个人「访问令牌」页创建限定应用、权限和有效期的 PAT，随后用 `yumme auth token --server <控制台地址> --token-stdin` 保存。启用 `oauth-key` 后也可执行 `yumme auth login --server <控制台地址>`，通过浏览器确认授权。个人「Agent 接入」可查询和撤销已有连接。
+- CLI 可在个人「访问令牌」页创建个人访问令牌（PAT，只需名称与有效期，权限与当前账户角色实时一致），随后用 `yumme auth token --server <控制台地址> --token-stdin` 保存。启用 `oauth-key` 后也可执行 `yumme auth login --server <控制台地址>`，通过浏览器确认授权。个人「Agent 连接」可复制统一 MCP 地址并查询、撤销已有连接。
 - 在本地项目目录执行 `yumme use <空间名>/<应用名>`。确认运行配置后，`yumme deploy --dry-run` 预览文件与目标，`yumme deploy` 上传、构建、部署并等待结果。`--build-only` 停在构建阶段，`--no-wait` 返回构建 ID。两者可组合，异步且只构建。未加 `--build-only` 的异步发布由控制面在构建成功后受理，配置或运行版本在此期间发生变化时会拒绝覆盖。用 `--timeout` 调整本地等待时限。
-- 已关联的目录可用 `yumme status` 查看运行状态、`yumme logs --follow` 追踪运行日志、`yumme logs --release <发布 ID>` 筛选来源发布、`yumme logs --build <构建 ID>` 查询构建日志，`yumme metrics` 查询 CPU 与内存采样。日志读取使用 `logs:read`，状态与指标使用 `runtime:read`。远程 MCP 提供 `runtime_status`、`runtime_logs`（可选 `release_id`）和 `runtime_metrics`。
-- 远程 MCP 地址为 `https://<控制台域名>/mcp/apps/<应用 ID>`，可从个人「Agent 接入」复制。授权绑定单个应用和已授予的权限，成员权限变更后以当前权限为准。CLI 负责本地源码上传，MCP 可使用已有快照。
-- OAuth 端点包括 `/.well-known/oauth-authorization-server`、`/oauth/authorize`、`/oauth/token` 和 `/oauth/revoke`。应用 MCP 发布 `/.well-known/oauth-protected-resource/mcp/apps/<应用 ID>`，支持受管客户端与 CIMD。依赖匿名动态注册的客户端需要预先确认兼容性。真实外部身份提供方与目标 MCP 客户端的兼容性仍需逐一验收。
+- 已关联的目录可用 `yumme status` 查看运行状态、`yumme logs --follow` 追踪运行日志、`yumme logs --release <发布 ID>` 筛选来源发布、`yumme logs --build <构建 ID>` 查询构建日志，`yumme metrics` 查询 CPU 与内存采样。远程 MCP 同样提供 `runtime_status`、`runtime_logs`（支持 `releaseId`/`podUid`/`container`/`since`/`until`）和 `runtime_metrics`（支持 `since`/`until`）。
+- 远程 MCP 统一地址为 `https://<控制台域名>/mcp`，可从个人「Agent 连接」复制。同时支持 PAT Bearer 与 OAuth 登录（即使未启用 OAuth，仍可用 PAT 接入），权限实时等同于当前用户在控制台上的角色权限（不含改密码与个人凭证管理）。MCP 可通过 `source_upload_files` 直接提交小规模源码文件（最多 200 个文件、总计 2 MiB），或通过 `source_upload_create` + `HTTP PUT` + `source_upload_complete` 上传大归档，也可使用 CLI 上传的已有快照，并按模块操作工作空间、应用、配置、构建、发布观测及平台管理。
+- OAuth 端点包括 `/.well-known/oauth-authorization-server`、`/oauth/authorize`、`/oauth/token` 和 `/oauth/revoke`，支持的 scope 为 `access` 与 `offline_access`，规范资源为 `<base>/api` 与 `<base>/mcp`。远程 MCP 发布 `/.well-known/oauth-protected-resource/mcp`，支持受管客户端与 CIMD。依赖匿名动态注册的客户端需要预先确认兼容性。真实外部身份提供方与目标 MCP 客户端的兼容性仍需逐一验收。
 
 ## 3. worker 登记与运行
 
@@ -105,7 +105,7 @@ OAuth、worker TLS、可观测性），键名与命令行 flag 一致，完整�
 ## 5. 运行配置与数据保留
 
 - 登录与匿名端点频控：20 次/15 分钟/账号与来源 IP（Redis `yumme:login:*`；`yumme:endpoint:*` 限 `/oauth/authorize`）。来源地址按可信代理配置解析（见 §4），未配置时按直连对端计数。自动化测试连续全量运行前需清理这两个前缀键或等待窗口。
-- OAuth 客户端收敛：CIMD 未验证发布者客户端追加资源前校验目标应用存在，单客户端资源数组上限 100；从未建立授权的激活客户端保留 24 小时，由控制面后台清理循环随过期授权请求一并删除。被停用或有授权记录（含已撤销）的客户端保留——停用是管理员意志，删除会被 CIMD 再登记复活。
+- OAuth 客户端收敛：CIMD 未验证发布者客户端追加资源前校验为实例规范资源（`/api` 或 `/mcp`），单客户端资源数组上限 100；从未建立授权的激活客户端保留 24 小时，由控制面后台清理循环随过期授权请求一并删除。被停用或有授权记录（含已撤销）的客户端保留——停用是管理员意志，删除会被 CIMD 再登记复活。
 - 源码保留：快照与上传各自有到期时间；控制面后台循环每 10 分钟清理过期上传与无引用快照；被构建引用的快照仅删除对象、保留墓碑行；在途构建引用的对象绝不删除。收包临时对象（`source/part/` 前缀）超过 1 小时仍在，视为进程崩溃遗留并回收。数据库是源码清单的事实源：对象丢失后，对应快照读取返回「源码存储不可用，请重新上传」。
 - 运行日志每应用最多 4 MiB、2,000 块，指标采样保留 24 小时，均在写入时收敛。升级前缺少来源发布标识的日志仍可按应用读取；按发布筛选需要升级后的控制面与 worker。
 - 构建日志：单构建 ≤20MiB（协议/journal 分块 16KiB）。

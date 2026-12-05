@@ -4,64 +4,278 @@ import (
 	"context"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/sunshanpeng/yumme/internal/domains/authorization"
-	"github.com/sunshanpeng/yumme/internal/lib/runtimeconfig"
+	"github.com/sunshanpeng/yumme/internal/domains/application"
+	"github.com/sunshanpeng/yumme/internal/domains/buildsecret"
 )
 
-type configInput struct {
-	Config runtimeconfig.Input `json:"config" jsonschema:"完整运行配置；必须包含 expectedRevision 和 idempotencyKey"`
+type appListInput struct {
+	workspaceTarget
+	pageInput
+	Archived bool `json:"archived,omitempty" jsonschema:"是否列出已归档应用，默认列出活跃应用"`
 }
 
-func safeConfig(v runtimeconfig.View) runtimeconfig.View {
-	// 不信任下游 DTO 对敏感值的处理，边界再次清空。
-	for i := range v.Variables {
-		if v.Variables[i].Sensitive {
-			v.Variables[i].Value = ""
-		}
-	}
-	for i := range v.Files {
-		if v.Files[i].Sensitive {
-			v.Files[i].Content = ""
-		}
-	}
-	return v
+type appGetInput struct {
+	workspaceTarget
+	ApplicationID   string `json:"applicationId,omitempty" jsonschema:"应用 ID，与 applicationName 二选一"`
+	ApplicationName string `json:"applicationName,omitempty" jsonschema:"应用名称，与 applicationId 二选一"`
+}
+
+type appCreateInput struct {
+	workspaceTarget
+	Name           string `json:"name" jsonschema:"应用名称，创建后不可修改"`
+	IdempotencyKey string `json:"idempotencyKey" jsonschema:"幂等键，相同键只能重试相同请求"`
+}
+
+type appUpdateInput struct {
+	appTarget
+	Description      string `json:"description" jsonschema:"应用说明"`
+	ExpectedRevision int64  `json:"expectedRevision" jsonschema:"预期版本号"`
+}
+
+type appRevisionInput struct {
+	appTarget
+	ExpectedRevision int64 `json:"expectedRevision" jsonschema:"预期版本号"`
+}
+
+type appDeleteVolumesInput struct {
+	appTarget
+	ExpectedRevision int64  `json:"expectedRevision" jsonschema:"预期版本号"`
+	ConfirmationName string `json:"confirmationName" jsonschema:"须与当前应用名完全一致以确认删除持久卷"`
+}
+
+type appMemberListInput struct {
+	appTarget
+	pageInput
+}
+
+type appMemberSetInput struct {
+	appTarget
+	UserID string `json:"userId" jsonschema:"成员用户 ID"`
+	Role   string `json:"role" jsonschema:"应用角色：maintainer、developer 或 viewer"`
+}
+
+type appMemberRemoveInput struct {
+	appTarget
+	UserID string `json:"userId" jsonschema:"成员用户 ID"`
+}
+
+type buildSecretListInput struct {
+	appTarget
+	pageInput
+}
+
+type buildSecretCreateInput struct {
+	appTarget
+	Name    string `json:"name" jsonschema:"构建密钥名称"`
+	Purpose string `json:"purpose,omitempty" jsonschema:"用途说明"`
+	Value   string `json:"value" jsonschema:"密钥值（写入后加密保存，不再返回明文）"`
+}
+
+type buildSecretReplaceInput struct {
+	appTarget
+	SecretID        string `json:"secretId" jsonschema:"构建密钥 ID"`
+	ExpectedVersion int64  `json:"expectedVersion" jsonschema:"当前密钥版本号"`
+	Value           string `json:"value" jsonschema:"新的密钥值"`
+}
+
+type buildSecretDeactivateInput struct {
+	appTarget
+	SecretID        string `json:"secretId" jsonschema:"构建密钥 ID"`
+	ExpectedVersion int64  `json:"expectedVersion" jsonschema:"当前密钥版本号"`
 }
 
 func registerApplicationTools(server *sdk.Server, s scope) {
-	typedTool(server, "app_get", "读取当前应用和当前权限能力。", annotations(true, false, true, false), func(ctx context.Context, _ emptyInput) (any, *sdk.CallToolResult) {
-		if err := s.check(authorization.ApplicationRead); err != nil {
-			return nil, err
-		}
-		out, err := s.services.Applications.Get(ctx, s.principal, s.workspaceID, s.applicationID, "")
-		if err != nil {
-			return nil, failure(err)
-		}
-		return out, nil
-	})
-	if s.services.RuntimeConfigs == nil {
-		return
+	if s.services.Applications != nil {
+		typedTool(server, "app_list", "分页列出工作空间内的活跃应用或已归档应用。", annotations(true, false, true, false), func(ctx context.Context, in appListInput) (any, *sdk.CallToolResult) {
+			if err := s.checkAuth(); err != nil {
+				return nil, err
+			}
+			if !validID(in.WorkspaceID) || !validPage(in.pageInput) {
+				return nil, toolError("INVALID_ARGUMENT", "工作空间 ID 或分页参数无效")
+			}
+			var (
+				out application.Page
+				err error
+			)
+			if in.Archived {
+				out, err = s.services.Applications.ListArchived(ctx, s.principal, in.WorkspaceID, in.Limit, in.Cursor)
+			} else {
+				out, err = s.services.Applications.List(ctx, s.principal, in.WorkspaceID, in.Limit, in.Cursor)
+			}
+			if err != nil {
+				return nil, failure(err)
+			}
+			return out, nil
+		})
+		typedTool(server, "app_get", "读取指定应用详情和当前权限能力。", annotations(true, false, true, false), func(ctx context.Context, in appGetInput) (any, *sdk.CallToolResult) {
+			if err := s.checkAuth(); err != nil {
+				return nil, err
+			}
+			if !validID(in.WorkspaceID) || (in.ApplicationID == "" && in.ApplicationName == "") {
+				return nil, toolError("INVALID_ARGUMENT", "必须提供 workspaceId 以及 applicationId 或 applicationName")
+			}
+			if in.ApplicationID != "" && !validID(in.ApplicationID) {
+				return nil, toolError("INVALID_ARGUMENT", "应用 ID 无效")
+			}
+			out, err := s.services.Applications.Get(ctx, s.principal, in.WorkspaceID, in.ApplicationID, in.ApplicationName)
+			if err != nil {
+				return nil, failure(err)
+			}
+			return out, nil
+		})
+		typedTool(server, "app_create", "在工作空间内创建新应用，不触发构建或部署。", annotations(false, false, true, false), func(ctx context.Context, in appCreateInput) (any, *sdk.CallToolResult) {
+			if err := s.checkAuth(); err != nil {
+				return nil, err
+			}
+			if !validID(in.WorkspaceID) || !validKey(in.IdempotencyKey) {
+				return nil, toolError("INVALID_ARGUMENT", "工作空间 ID 或幂等键无效")
+			}
+			out, err := s.services.Applications.Create(ctx, s.principal, in.WorkspaceID, application.CreateInput{Name: in.Name, IdempotencyKey: in.IdempotencyKey})
+			if err != nil {
+				return nil, failure(err)
+			}
+			return out, nil
+		})
+		typedTool(server, "app_update", "修改应用说明（应用名创建后不可修改）。", annotations(false, true, true, false), func(ctx context.Context, in appUpdateInput) (any, *sdk.CallToolResult) {
+			if err := s.checkAuth(); err != nil {
+				return nil, err
+			}
+			if !validApp(in.appTarget) || in.ExpectedRevision < 1 {
+				return nil, toolError("INVALID_ARGUMENT", "应用定位或版本号无效")
+			}
+			out, err := s.services.Applications.Update(ctx, s.principal, in.WorkspaceID, in.ApplicationID, application.UpdateInput{Description: in.Description, ExpectedRevision: in.ExpectedRevision})
+			if err != nil {
+				return nil, failure(err)
+			}
+			return out, nil
+		})
+		typedTool(server, "app_archive", "归档已停止运行且无在途发布的应用。", annotations(false, true, true, false), func(ctx context.Context, in appRevisionInput) (any, *sdk.CallToolResult) {
+			if err := s.checkAuth(); err != nil {
+				return nil, err
+			}
+			if !validApp(in.appTarget) || in.ExpectedRevision < 1 {
+				return nil, toolError("INVALID_ARGUMENT", "应用定位或版本号无效")
+			}
+			if err := s.services.Applications.Archive(ctx, s.principal, in.WorkspaceID, in.ApplicationID, in.ExpectedRevision); err != nil {
+				return nil, failure(err)
+			}
+			return map[string]any{"archived": true, "applicationId": in.ApplicationID}, nil
+		})
+		typedTool(server, "app_delete", "删除已归档应用并触发集群工作负载清理（若有 PVC 会进入等待删卷确认状态）。", annotations(false, true, true, true), func(ctx context.Context, in appRevisionInput) (any, *sdk.CallToolResult) {
+			if err := s.checkAuth(); err != nil {
+				return nil, err
+			}
+			if !validApp(in.appTarget) || in.ExpectedRevision < 1 {
+				return nil, toolError("INVALID_ARGUMENT", "应用定位或版本号无效")
+			}
+			status, err := s.services.Applications.Delete(ctx, s.principal, in.WorkspaceID, in.ApplicationID, in.ExpectedRevision)
+			if err != nil {
+				return nil, failure(err)
+			}
+			return map[string]any{"applicationId": in.ApplicationID, "status": status}, nil
+		})
+		typedTool(server, "app_delete_volumes", "输入应用名确认删除待清理应用的持久卷。", annotations(false, true, true, true), func(ctx context.Context, in appDeleteVolumesInput) (any, *sdk.CallToolResult) {
+			if err := s.checkAuth(); err != nil {
+				return nil, err
+			}
+			if !validApp(in.appTarget) || in.ExpectedRevision < 1 || in.ConfirmationName == "" {
+				return nil, toolError("INVALID_ARGUMENT", "应用定位、版本号或确认名无效")
+			}
+			status, err := s.services.Applications.DeleteVolumes(ctx, s.principal, in.WorkspaceID, in.ApplicationID, in.ExpectedRevision, in.ConfirmationName)
+			if err != nil {
+				return nil, failure(err)
+			}
+			return map[string]any{"applicationId": in.ApplicationID, "status": status}, nil
+		})
+		typedTool(server, "app_member_list", "分页列出应用的成员授权。", annotations(true, false, true, false), func(ctx context.Context, in appMemberListInput) (any, *sdk.CallToolResult) {
+			if err := s.checkAuth(); err != nil {
+				return nil, err
+			}
+			if !validApp(in.appTarget) || !validPage(in.pageInput) {
+				return nil, toolError("INVALID_ARGUMENT", "应用定位或分页参数无效")
+			}
+			out, err := s.services.Applications.ListMembers(ctx, s.principal, in.WorkspaceID, in.ApplicationID, in.Limit, in.Cursor)
+			if err != nil {
+				return nil, failure(err)
+			}
+			return out, nil
+		})
+		typedTool(server, "app_member_set", "设置成员在应用内的角色（maintainer、developer 或 viewer）。", annotations(false, true, true, false), func(ctx context.Context, in appMemberSetInput) (any, *sdk.CallToolResult) {
+			if err := s.checkAuth(); err != nil {
+				return nil, err
+			}
+			if !validApp(in.appTarget) || !validID(in.UserID) {
+				return nil, toolError("INVALID_ARGUMENT", "应用定位或用户 ID 无效")
+			}
+			if err := s.services.Applications.SetMember(ctx, s.principal, in.WorkspaceID, in.ApplicationID, in.UserID, in.Role); err != nil {
+				return nil, failure(err)
+			}
+			return map[string]any{"updated": true, "applicationId": in.ApplicationID, "userId": in.UserID, "role": in.Role}, nil
+		})
+		typedTool(server, "app_member_remove", "撤销成员在指定应用的授权。", annotations(false, true, true, false), func(ctx context.Context, in appMemberRemoveInput) (any, *sdk.CallToolResult) {
+			if err := s.checkAuth(); err != nil {
+				return nil, err
+			}
+			if !validApp(in.appTarget) || !validID(in.UserID) {
+				return nil, toolError("INVALID_ARGUMENT", "应用定位或用户 ID 无效")
+			}
+			if err := s.services.Applications.RemoveMember(ctx, s.principal, in.WorkspaceID, in.ApplicationID, in.UserID); err != nil {
+				return nil, failure(err)
+			}
+			return map[string]any{"removed": true, "applicationId": in.ApplicationID, "userId": in.UserID}, nil
+		})
 	}
-	typedTool(server, "config_get", "读取应用运行配置，敏感值只显示已配置状态。", annotations(true, false, true, false), func(ctx context.Context, _ emptyInput) (any, *sdk.CallToolResult) {
-		if err := s.check(authorization.ConfigRead); err != nil {
-			return nil, err
-		}
-		out, err := s.services.RuntimeConfigs.Get(ctx, s.principal, s.workspaceID, s.applicationID)
-		if err != nil {
-			return nil, failure(err)
-		}
-		return safeConfig(out), nil
-	})
-	typedTool(server, "config_save", "保存完整运行配置草稿；不自动部署。相同幂等键只能重试相同请求。", annotations(false, true, true, false), func(ctx context.Context, in configInput) (any, *sdk.CallToolResult) {
-		if err := s.check(authorization.ConfigWrite); err != nil {
-			return nil, err
-		}
-		if !validKey(in.Config.IdempotencyKey) || in.Config.ExpectedRevision < 0 {
-			return nil, toolError("INVALID_ARGUMENT", "必须提供有效幂等键与非负 expectedRevision")
-		}
-		out, err := s.services.RuntimeConfigs.Save(ctx, s.principal, s.workspaceID, s.applicationID, in.Config)
-		if err != nil {
-			return nil, failure(err)
-		}
-		return safeConfig(out), nil
-	})
+	if s.services.BuildSecrets != nil {
+		typedTool(server, "build_secret_list", "分页列出应用的构建密钥元数据（不包含明文）。", annotations(true, false, true, false), func(ctx context.Context, in buildSecretListInput) (any, *sdk.CallToolResult) {
+			if err := s.checkAuth(); err != nil {
+				return nil, err
+			}
+			if !validApp(in.appTarget) || !validPage(in.pageInput) {
+				return nil, toolError("INVALID_ARGUMENT", "应用定位或分页参数无效")
+			}
+			out, err := s.services.BuildSecrets.List(ctx, s.principal, in.WorkspaceID, in.ApplicationID, in.Limit, in.Cursor)
+			if err != nil {
+				return nil, failure(err)
+			}
+			return out, nil
+		})
+		typedTool(server, "build_secret_create", "为应用创建构建密钥，值加密落库且响应不含明文。", annotations(false, false, false, false), func(ctx context.Context, in buildSecretCreateInput) (any, *sdk.CallToolResult) {
+			if err := s.checkAuth(); err != nil {
+				return nil, err
+			}
+			if !validApp(in.appTarget) {
+				return nil, toolError("INVALID_ARGUMENT", "应用定位无效")
+			}
+			out, err := s.services.BuildSecrets.Create(ctx, s.principal, in.WorkspaceID, in.ApplicationID, buildsecret.CreateInput{Name: in.Name, Purpose: in.Purpose, Value: in.Value})
+			if err != nil {
+				return nil, failure(err)
+			}
+			return out, nil
+		})
+		typedTool(server, "build_secret_replace", "轮换更新应用构建密钥版本；已受理构建继续使用原冻结版本。", annotations(false, true, false, false), func(ctx context.Context, in buildSecretReplaceInput) (any, *sdk.CallToolResult) {
+			if err := s.checkAuth(); err != nil {
+				return nil, err
+			}
+			if !validApp(in.appTarget) || !validID(in.SecretID) || in.ExpectedVersion < 1 {
+				return nil, toolError("INVALID_ARGUMENT", "应用定位、密钥 ID 或版本号无效")
+			}
+			out, err := s.services.BuildSecrets.Replace(ctx, s.principal, in.WorkspaceID, in.ApplicationID, in.SecretID, buildsecret.ReplaceInput{ExpectedVersion: in.ExpectedVersion, Value: in.Value})
+			if err != nil {
+				return nil, failure(err)
+			}
+			return out, nil
+		})
+		typedTool(server, "build_secret_deactivate", "停用指定应用的构建密钥。", annotations(false, true, true, false), func(ctx context.Context, in buildSecretDeactivateInput) (any, *sdk.CallToolResult) {
+			if err := s.checkAuth(); err != nil {
+				return nil, err
+			}
+			if !validApp(in.appTarget) || !validID(in.SecretID) || in.ExpectedVersion < 1 {
+				return nil, toolError("INVALID_ARGUMENT", "应用定位、密钥 ID 或版本号无效")
+			}
+			if err := s.services.BuildSecrets.Deactivate(ctx, s.principal, in.WorkspaceID, in.ApplicationID, in.SecretID, in.ExpectedVersion); err != nil {
+				return nil, failure(err)
+			}
+			return map[string]any{"deactivated": true, "secretId": in.SecretID}, nil
+		})
+	}
 }

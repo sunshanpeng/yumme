@@ -72,16 +72,13 @@ func TestInitializeAndAuthenticate(t *testing.T) {
 	}
 }
 
-func TestTokenIntersectionRevocationAndOwner(t *testing.T) {
+func TestTokenLifecycleRevocationAndOwner(t *testing.T) {
 	f := setup(t)
 	ctx := context.Background()
-	if _, err := f.service.CreateToken(ctx, f.viewer, CreateTokenInput{Name: "too-powerful", Scopes: []string{"build:write"}, ApplicationIDs: []string{"301"}}); !errors.Is(err, authorization.ErrDenied) {
-		t.Fatalf("查看者扩大scope: %v", err)
+	if _, err := f.service.CreateToken(ctx, f.admin, CreateTokenInput{Name: "   "}); !errors.Is(err, authorization.ErrInvalid) {
+		t.Fatalf("空名称未被拒绝: %v", err)
 	}
-	if _, err := f.service.CreateToken(ctx, f.admin, CreateTokenInput{Name: "wildcard", Scopes: []string{"build:read"}}); !errors.Is(err, authorization.ErrInvalid) {
-		t.Fatalf("空应用范围: %v", err)
-	}
-	created, err := f.service.CreateToken(ctx, f.viewer, CreateTokenInput{Name: "read-only", Scopes: []string{"build:read"}, ApplicationIDs: []string{"301"}})
+	created, err := f.service.CreateToken(ctx, f.viewer, CreateTokenInput{Name: "viewer-pat"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,14 +86,21 @@ func TestTokenIntersectionRevocationAndOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !p.AllowsScope("301", authorization.BuildRead) || p.AllowsScope("301", authorization.BuildWrite) {
-		t.Fatal("scope交集错误")
+	// Bearer 凭证不能再创建/查看/撤销 PAT 或修改密码。
+	if _, err := f.service.CreateToken(ctx, p, CreateTokenInput{Name: "nested"}); !errors.Is(err, authorization.ErrDenied) {
+		t.Fatalf("Bearer 创建 PAT 未被拒绝: %v", err)
 	}
 	if err := f.access.Do(ctx, p, false, func(tx *gorm.DB, current authorization.Principal) error {
 		_, _, err := f.access.Application(tx, current, "201", "301", authorization.BuildRead)
 		return err
 	}); err != nil {
 		t.Fatal(err)
+	}
+	if err := f.access.Do(ctx, p, false, func(tx *gorm.DB, current authorization.Principal) error {
+		_, _, err := f.access.Application(tx, current, "201", "301", authorization.BuildWrite)
+		return err
+	}); !errors.Is(err, authorization.ErrNotFound) {
+		t.Fatalf("查看者 PAT 越权写构建: %v", err)
 	}
 	if err := f.service.RevokeToken(ctx, f.admin, created.Token.ID); !errors.Is(err, authorization.ErrNotFound) {
 		t.Fatalf("全局管理员能撤销他人凭证: %v", err)
@@ -121,7 +125,7 @@ func TestTokenIntersectionRevocationAndOwner(t *testing.T) {
 func TestUserDisableAndPasswordChangeInvalidateCredentials(t *testing.T) {
 	f := setup(t)
 	ctx := context.Background()
-	created, err := f.service.CreateToken(ctx, f.viewer, CreateTokenInput{Name: "read-only", Scopes: []string{"build:read"}, ApplicationIDs: []string{"301"}, ExpiresAt: time.Now().Add(time.Hour)})
+	created, err := f.service.CreateToken(ctx, f.viewer, CreateTokenInput{Name: "read-only", ExpiresAt: time.Now().Add(time.Hour)})
 	if err != nil {
 		t.Fatal(err)
 	}

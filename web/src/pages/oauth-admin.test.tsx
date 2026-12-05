@@ -15,7 +15,7 @@ type Handler = (message: Message) => unknown;
 
 // OAuth 客户端管理走 Connect 传输层；handlers 按方法名拦截，未处理的直接失败，避免测试悄悄拿到假数据。
 function makeClient(overrides: Partial<Message> = {}): Message {
-  return { clientId: "partner-app", name: "合作伙伴客户端", source: "pre-registered", redirectUris: ["https://client.example/callback", "http://127.0.0.1:8765/callback"], scopes: ["application:read", "offline_access"], resources: ["https://api.example.test/api"], active: true, createdAt: "2026-11-01T08:00:00Z", ...overrides };
+  return { clientId: "partner-app", name: "合作伙伴客户端", source: "pre-registered", redirectUris: ["https://client.example/callback", "http://127.0.0.1:8765/callback"], scopes: ["access", "offline_access"], resources: ["https://api.example.test/api"], active: true, createdAt: "2026-11-01T08:00:00Z", ...overrides };
 }
 
 function mount(handlers: Record<string, Handler>, admin = true) {
@@ -56,7 +56,7 @@ describe("全局管理 OAuth 客户端", () => {
     expect(screen.getByText("预登记")).toBeTruthy();
     expect(screen.getByText("https://client.example/callback")).toBeTruthy();
     expect(screen.getByText("http://127.0.0.1:8765/callback")).toBeTruthy();
-    expect(screen.getByText("application:read · offline_access")).toBeTruthy();
+    expect(screen.getByText("access · offline_access")).toBeTruthy();
     expect(screen.getByText("https://api.example.test/api")).toBeTruthy();
     expect(screen.getByText("已启用")).toBeTruthy();
     // created_at 按会话时区格式化；这里用同一 Intl 逻辑推导期望文本，不硬编码时区相关字面量。
@@ -106,12 +106,12 @@ describe("全局管理 OAuth 客户端", () => {
     await screen.findByText("partner-app");
     await user.click(screen.getByRole("button", { name: "注册客户端" }));
     await fillRegistration(user, "http://127.0.0.1:9/redirect");
-    await user.type(screen.getByLabelText("授权范围（空格或逗号分隔，可留空）"), "application:read");
+    await user.type(screen.getByLabelText("授权范围（空格或逗号分隔，可留空）"), "access");
     await user.click(screen.getByRole("button", { name: "登记客户端" }));
     expect(await screen.findByText("CLI 客户端")).toBeTruthy();
     expect(calls.ListOAuthClients.length).toBeGreaterThan(1);
     expect(calls.RegisterOAuthClient).toHaveLength(1);
-    expect(calls.RegisterOAuthClient?.[0]).toEqual({ clientId: "cli-agent", name: "CLI 客户端", redirectUris: ["http://127.0.0.1:9/redirect"], scopes: ["application:read"], resources: ["https://api.example.test/api"] });
+    expect(calls.RegisterOAuthClient?.[0]).toEqual({ clientId: "cli-agent", name: "CLI 客户端", redirectUris: ["http://127.0.0.1:9/redirect"], scopes: ["access"], resources: ["https://api.example.test/api"] });
   });
 
   it("停用客户端需要二次确认，取消不生效，确认后明确撤销全部授权并刷新", async () => {

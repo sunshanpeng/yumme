@@ -82,6 +82,52 @@ func (a *clientApp) runtimeConfigCommand() *cobra.Command {
 	}}
 	save.Flags().StringVar(&file, "file", "", "配置 JSON 路径或 -；敏感配置请使用安全管道")
 	save.Flags().StringVar(&key, "idempotency-key", "", "固定幂等键")
-	root.AddCommand(get, save)
+	var baseRev, targetRev int64
+	compare := &cobra.Command{Use: "compare", Short: "对比两个运行配置版本差异", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+		c, p, err := a.client()
+		if err != nil {
+			return err
+		}
+		w, id, err := requireTarget(p)
+		if err != nil {
+			return err
+		}
+		r, err := c.runtime.CompareRuntimeConfigs(cmd.Context(), auth(c.token, &platformv1.CompareRuntimeConfigsRequest{WorkspaceId: w, ApplicationId: id, BaseRevision: baseRev, TargetRevision: targetRev}))
+		if err != nil {
+			return rpcError(err)
+		}
+		return output(cmd, r.Msg)
+	}}
+	compare.Flags().Int64Var(&baseRev, "base", 0, "基准版本号")
+	compare.Flags().Int64Var(&targetRev, "target", 0, "目标版本号")
+	_ = compare.MarkFlagRequired("base")
+	_ = compare.MarkFlagRequired("target")
+	var sourceRev, expectedRev int64
+	var restoreKey string
+	restore := &cobra.Command{Use: "restore", Short: "恢复历史运行配置为新版本（不会自动部署）", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+		c, p, err := a.client()
+		if err != nil {
+			return err
+		}
+		w, id, err := requireTarget(p)
+		if err != nil {
+			return err
+		}
+		k, err := mutationKey(cmd, restoreKey)
+		if err != nil {
+			return err
+		}
+		r, err := c.runtime.RestoreRuntimeConfig(cmd.Context(), auth(c.token, &platformv1.RestoreRuntimeConfigRequest{WorkspaceId: w, ApplicationId: id, SourceRevision: sourceRev, ExpectedRevision: expectedRev, IdempotencyKey: k}))
+		if err != nil {
+			return rpcError(err)
+		}
+		return output(cmd, r.Msg)
+	}}
+	restore.Flags().Int64Var(&sourceRev, "source-revision", 0, "要恢复的历史配置版本号")
+	restore.Flags().Int64Var(&expectedRev, "expected-revision", 0, "当前最新配置版本号")
+	restore.Flags().StringVar(&restoreKey, "idempotency-key", "", "固定幂等键")
+	_ = restore.MarkFlagRequired("source-revision")
+	_ = restore.MarkFlagRequired("expected-revision")
+	root.AddCommand(get, save, compare, restore)
 	return root
 }

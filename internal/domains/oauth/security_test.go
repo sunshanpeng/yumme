@@ -49,14 +49,13 @@ func TestCIMDMetadataValidationWithoutCustomResourceExtension(t *testing.T) {
 		})
 	}
 }
-func TestMCPResourceGrantCannotCrossAppOrAPI(t *testing.T) {
+func TestMCPResourceGrantCannotCrossAPI(t *testing.T) {
 	e := setup(t)
-	resource := baseURL + "/mcp/apps/" + appID
-	if err := e.service.RegisterClient(context.Background(), e.root, ClientInput{ID: "mcp-client", Name: "受控MCP", RedirectURIs: []string{callbackURL}, Scopes: []string{"application:read", "build:read", "offline_access"}, Resources: []string{resource}}); err != nil {
+	resource := baseURL + "/mcp"
+	if err := e.service.RegisterClient(context.Background(), e.root, ClientInput{ID: "mcp-client", Name: "受控MCP", RedirectURIs: []string{callbackURL}, Scopes: []string{"access", "offline_access"}, Resources: []string{resource}}); err != nil {
 		t.Fatal(err)
 	}
-	// 复用同一浏览器流程，客户端及资源都固定在服务端请求。
-	query := authorizeQuery(resource, "application:read build:read offline_access")
+	query := authorizeQuery(resource, "access offline_access")
 	query.Set("client_id", "mcp-client")
 	first := httptest.NewRecorder()
 	e.service.Authorize(first, request(e.p, "GET", baseURL+"/oauth/authorize?"+query.Encode(), nil))
@@ -71,14 +70,6 @@ func TestMCPResourceGrantCannotCrossAppOrAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	form := url.Values{"request_id": {view.RequestID}, "csrf_token": {view.CSRFToken}, "decision": {"allow"}, "offline_access": {"true"}}
-	// 企图在同意页扩应用必须拒绝，且不得消费合法请求。
-	form.Set("application_id", otherAppID)
-	denied := httptest.NewRecorder()
-	e.service.Consent(denied, request(e.p, "POST", baseURL+"/oauth/consent", form))
-	if denied.Code == 302 && strings.Contains(denied.Header().Get("Location"), "code=") {
-		t.Fatal("扩MCP应用成功")
-	}
-	form.Set("application_id", appID)
 	approved := httptest.NewRecorder()
 	e.service.Consent(approved, request(e.p, "POST", baseURL+"/oauth/consent", form))
 	callback, _ := url.Parse(approved.Header().Get("Location"))
@@ -95,15 +86,13 @@ func TestMCPResourceGrantCannotCrossAppOrAPI(t *testing.T) {
 	if _, err := e.service.Authenticate(context.Background(), tokens.AccessToken, resource); err != nil {
 		t.Fatal(err)
 	}
-	for _, wrong := range []string{baseURL + "/api", baseURL + "/mcp/apps/" + otherAppID} {
-		if _, err := e.service.Authenticate(context.Background(), tokens.AccessToken, wrong); !errors.Is(err, authorization.ErrUnauthenticated) {
-			t.Fatalf("跨资源成功:%s %v", wrong, err)
-		}
+	if _, err := e.service.Authenticate(context.Background(), tokens.AccessToken, baseURL+"/api"); !errors.Is(err, authorization.ErrUnauthenticated) {
+		t.Fatalf("跨资源成功:%v", err)
 	}
 }
 func TestConsentCSRFOwnerAndTamperedParameters(t *testing.T) {
 	e := setup(t)
-	query := authorizeQuery(baseURL+"/api", "application:read build:read")
+	query := authorizeQuery(baseURL+"/api", "access")
 	first := httptest.NewRecorder()
 	e.service.Authorize(first, request(e.p, "GET", baseURL+"/oauth/authorize?"+query.Encode(), nil))
 	response := httptest.NewRecorder()
@@ -113,7 +102,7 @@ func TestConsentCSRFOwnerAndTamperedParameters(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &view); err != nil {
 		t.Fatal(err)
 	}
-	form := url.Values{"request_id": {view.RequestID}, "csrf_token": {"wrong"}, "decision": {"allow"}, "application_id": {appID}}
+	form := url.Values{"request_id": {view.RequestID}, "csrf_token": {"wrong"}, "decision": {"allow"}}
 	denied := httptest.NewRecorder()
 	e.service.Consent(denied, request(e.p, "POST", baseURL+"/oauth/consent", form))
 	if denied.Code != 403 {
@@ -126,8 +115,8 @@ func TestConsentCSRFOwnerAndTamperedParameters(t *testing.T) {
 		t.Fatalf("其他owner同意:%d", denied.Code)
 	}
 	form.Set("client_id", "attacker")
-	form.Set("resource", baseURL+"/mcp/apps/"+otherAppID)
-	form.Set("scope", "config:write")
+	form.Set("resource", baseURL+"/mcp")
+	form.Set("scope", "offline_access")
 	form.Set("redirect_uri", "https://attacker.example/callback")
 	approved := httptest.NewRecorder()
 	e.service.Consent(approved, request(e.p, "POST", baseURL+"/oauth/consent", form))
@@ -136,19 +125,19 @@ func TestConsentCSRFOwnerAndTamperedParameters(t *testing.T) {
 		t.Fatalf("客户端参数覆盖服务端请求:%s", callback)
 	}
 	_, tokens := e.token(t, exchange(callback.Query().Get("code"), baseURL+"/api"))
-	p, err := e.service.Authenticate(context.Background(), tokens.AccessToken, baseURL+"/api")
-	if err != nil {
+	if tokens.RefreshToken != "" {
+		t.Fatal("篡改参数获发 refresh_token")
+	}
+	if _, err := e.service.Authenticate(context.Background(), tokens.AccessToken, baseURL+"/api"); err != nil {
 		t.Fatal(err)
 	}
-	for _, scope := range p.Scopes {
-		if scope == "config:write" {
-			t.Fatal("CSRF表单扩scope")
-		}
+	if _, err := e.service.Authenticate(context.Background(), tokens.AccessToken, baseURL+"/mcp"); !errors.Is(err, authorization.ErrUnauthenticated) {
+		t.Fatalf("篡改表单 resource 生效:%v", err)
 	}
 }
 func TestRevokeRequiresWholeTokenAndClientDisableImmediate(t *testing.T) {
 	e := setup(t)
-	code := e.code(t, e.p, baseURL+"/api", "application:read offline_access", true)
+	code := e.code(t, e.p, baseURL+"/api", "access offline_access", true)
 	_, tokens := e.token(t, exchange(code, baseURL+"/api"))
 	// token签名后缀不秘密，伪造随机前段不能触发撤销。
 	parts := strings.Split(tokens.AccessToken, ".")
@@ -166,7 +155,7 @@ func TestRevokeRequiresWholeTokenAndClientDisableImmediate(t *testing.T) {
 	if _, err := e.service.Authenticate(context.Background(), tokens.AccessToken, baseURL+"/api"); !errors.Is(err, authorization.ErrUnauthenticated) {
 		t.Fatalf("合法撤销无效:%v", err)
 	}
-	code = e.code(t, e.p, baseURL+"/api", "application:read offline_access", true)
+	code = e.code(t, e.p, baseURL+"/api", "access offline_access", true)
 	_, tokens = e.token(t, exchange(code, baseURL+"/api"))
 	if err := e.service.SetClientActive(context.Background(), e.root, CLIClientID, false); err != nil {
 		t.Fatal(err)
@@ -183,7 +172,7 @@ func TestRevokeRequiresWholeTokenAndClientDisableImmediate(t *testing.T) {
 }
 func TestAuthVersionRevokesAndRefreshAbsoluteLifetime(t *testing.T) {
 	e := setup(t)
-	code := e.code(t, e.p, baseURL+"/api", "application:read offline_access", true)
+	code := e.code(t, e.p, baseURL+"/api", "access offline_access", true)
 	_, tokens := e.token(t, exchange(code, baseURL+"/api"))
 	if err := e.db.Model(&model.User{}).Where("id=?", e.p.UserID).Update("auth_version", 2).Error; err != nil {
 		t.Fatal(err)

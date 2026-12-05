@@ -10,7 +10,7 @@ import { WorkspaceService } from "../gen/platform/v1/resources_pb";
 import { Button } from "../components/ui/button";
 import { Badge } from "../components/ui/badge";
 import { ConfirmAction, DataForm, DataTable, Empty, Heading, Notice, Pager, QueryState, SecretOnce, required, resourceName } from "../components/console-kit";
-import { formatTime, platform, roleLabel, tokenScopes } from "../lib/platform";
+import { formatTime, oauthScopes, platform, roleLabel } from "../lib/platform";
 import { invalidateMethods, useExternalLogin, useRPC, useUser } from "../lib/queries";
 import { useCursor } from "./workspaces";
 import { AuditEvents } from "./audit";
@@ -88,7 +88,7 @@ const advisoryRedirect = (raw: string) => {
   } catch { return false; }
 };
 const redirectUrisField = z.string().trim().min(1, "请至少填写一个回调地址").refine((value) => splitLines(value).length <= 20, "回调地址最多 20 个").refine((value) => splitLines(value).every(advisoryRedirect), "每个回调地址必须是 https，或 http 环回地址（127.x / [::1]），且不含账号信息或片段；以服务端校验为准");
-const scopesField = z.string().refine((value) => splitTokens(value).every((scope) => scope === "offline_access" || tokenScopes.includes(scope)), "包含实例未发放的授权范围；可留空，范围合法性以服务端校验为准");
+const scopesField = z.string().refine((value) => splitTokens(value).every((scope) => oauthScopes.includes(scope)), "仅支持 access 与 offline_access；可留空，范围合法性以服务端校验为准");
 const resourcesField = z.string().trim().min(1, "请至少填写一个资源标识");
 // 来源仅区分预登记与 CIMD 自动登记；未知值原样展示，不在前端编造语义。
 const sourceLabel = (source: string) => source === "pre-registered" ? "预登记" : source === "cimd-unverified-publisher" ? "CIMD 自动登记（发布者未验证）" : source;
@@ -99,8 +99,8 @@ function OAuthClientsPage() {
     { name: "clientId", label: "客户端 ID（client_id）", schema: required.max(2048, "客户端 ID 最长 2048 字符"), hint: "客户端在授权请求中提交的唯一标识，重复登记返回冲突。" },
     { name: "name", label: "客户端名称", schema: required.max(200, "名称最长 200 字符") },
     { name: "redirectUris", label: "回调地址（每行一个）", type: "textarea", schema: redirectUrisField, hint: "https 或 http 环回地址；此处为提示性校验，服务端强制为准。" },
-    { name: "scopes", label: "授权范围（空格或逗号分隔，可留空）", type: "textarea", schema: scopesField, hint: "仅接受实例令牌范围及 offline_access；以服务端校验为准。" },
-    { name: "resources", label: "资源（每行一个）", type: "textarea", schema: resourcesField, hint: "本实例 API 资源或应用 MCP 规范地址；以服务端校验为准。" },
+    { name: "scopes", label: "授权范围（空格或逗号分隔，可留空）", type: "textarea", schema: scopesField, hint: "仅接受 access 及 offline_access；以服务端校验为准。" },
+    { name: "resources", label: "资源（每行一个）", type: "textarea", schema: resourcesField, hint: "本实例 API（/api）或统一远程 MCP（/mcp）规范地址；以服务端校验为准。" },
   ]} submitLabel="登记客户端" onSubmit={async (value) => { await platform.oauthAdmin.registerOAuthClient({ clientId: value.clientId, name: value.name, redirectUris: splitLines(value.redirectUris), scopes: splitTokens(value.scopes), resources: splitLines(value.resources) }); setCreating(false); await invalidateMethods(client, ["ListOAuthClients"]); }} /></section>}<QueryState query={query}>{query.data?.clients.length ? <><DataTable label="OAuth 客户端" rows={query.data.clients} columns={[
     { id: "clientId", title: "client_id", cell: (row) => <code className="block max-w-xs break-all text-xs">{row.clientId}</code> },
     { id: "name", title: "名称", cell: (row) => <p className="font-medium">{row.name}</p> },

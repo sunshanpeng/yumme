@@ -3,7 +3,6 @@ package authorization
 import (
 	"context"
 	"errors"
-	"slices"
 
 	"github.com/casbin/casbin/v2"
 	casbinmodel "github.com/casbin/casbin/v2/model"
@@ -34,10 +33,12 @@ var applicationActions = []Action{
 	LogsRead, DeploymentRead, DeploymentWrite, RuntimeRead, RuntimeWrite, ConfigRead, ConfigWrite, SecretWrite, MemberWrite,
 }
 
-var TokenScopes = []string{
-	"application:read", "source:read", "source:upload", "build:read", "build:write", "logs:read",
-	"deployment:read", "deployment:write", "runtime:read", "runtime:write", "config:read", "config:write",
-}
+// OAuthAccessScope 是 OAuth 客户端访问业务接口与远程 MCP 的统一访问范围；
+// 令牌权限与当前登录用户的实时角色权限一致，不再按应用或细粒度动作拆分。
+const OAuthAccessScope = "access"
+
+// OAuthScopes 是 OAuth 协议层支持的业务访问范围集合（不含 offline_access）。
+var OAuthScopes = []string{OAuthAccessScope}
 
 var (
 	ErrUnauthenticated = errors.New("请先登录")
@@ -48,6 +49,8 @@ var (
 )
 
 // Principal 由认证层构造；HTTP/MCP 请求不能直接提交角色或可信身份。
+// PAT 与 OAuth 凭证在业务与平台管理上直接等同于当前用户的实时权限；
+// IsBearer 仅用于将改密码、PAT 与 OAuth 连接管理等账户自举操作限定在浏览器会话。
 type Principal struct {
 	UserID              string
 	AuthVersion         int64
@@ -57,18 +60,9 @@ type Principal struct {
 	OAuthGrantID        string
 	OAuthTokenSignature string
 	Audience            string
-	Scopes              []string
-	ApplicationIDs      []string
 }
 
 func (p Principal) IsBearer() bool { return p.TokenID != "" || p.AuthKind == "oauth" }
-
-func (p Principal) AllowsScope(applicationID string, action Action) bool {
-	if !p.IsBearer() {
-		return true
-	}
-	return slices.Contains(p.ApplicationIDs, applicationID) && slices.Contains(p.Scopes, string(action))
-}
 
 type principalKey struct{}
 
@@ -125,10 +119,10 @@ func (p *Policy) Allows(role string, action Action) bool {
 	return err == nil && allowed
 }
 
-func (p *Policy) Capabilities(role string, principal Principal, applicationID string) []string {
+func (p *Policy) Capabilities(role string, _ Principal, _ string) []string {
 	result := make([]string, 0)
 	for _, action := range applicationActions {
-		if p.Allows(role, action) && principal.AllowsScope(applicationID, action) {
+		if p.Allows(role, action) {
 			result = append(result, string(action))
 		}
 	}

@@ -118,7 +118,32 @@ func (a *clientApp) deploymentCommand() *cobra.Command {
 		return output(cmd, r.Msg)
 	}}
 	rb.bind(rollback, true)
-	root.AddCommand(status, get, list, create, rollback)
+	var pv expectedFlags
+	var previewArtifact, previewTargetRelease string
+	var previewRuntimeRev int64
+	preview := &cobra.Command{Use: "preview", Short: "预检发布或回滚，不创建发布", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+		c, p, e := a.client()
+		if e != nil {
+			return e
+		}
+		w, id, e := requireTarget(p)
+		if e != nil {
+			return e
+		}
+		r, e := c.deployment.PreviewDeployment(cmd.Context(), auth(c.token, &platformv1.PreviewDeploymentRequest{
+			WorkspaceId: w, ApplicationId: id, ArtifactId: previewArtifact, RuntimeConfigRevision: previewRuntimeRev,
+			TargetReleaseId: previewTargetRelease, ExpectedPolicyRevision: pv.policy, Expected: pv.expected(),
+		}))
+		if e != nil {
+			return rpcError(e)
+		}
+		return output(cmd, r.Msg)
+	}}
+	pv.bind(preview, true)
+	preview.Flags().StringVar(&previewArtifact, "artifact", "", "新发布预检的产物 ID")
+	preview.Flags().Int64Var(&previewRuntimeRev, "runtime-revision", 0, "新发布预检的运行配置版本")
+	preview.Flags().StringVar(&previewTargetRelease, "target-release", "", "回滚预检的目标 release ID")
+	root.AddCommand(status, get, list, preview, create, rollback)
 	for _, action := range []string{"start", "stop", "restart"} {
 		action := action
 		var eflags expectedFlags

@@ -123,21 +123,13 @@ func (a *Access) Refresh(tx *gorm.DB, supplied Principal) (Principal, error) {
 		if token.RevokedAt != nil || !token.ExpiresAt.After(time.Now()) || token.AuthVersion != user.AuthVersion {
 			return Principal{}, ErrUnauthenticated
 		}
-		var links []model.AccessTokenApplication
-		if err := tx.Where("token_id = ?", token.ID).Find(&links).Error; err != nil {
-			return Principal{}, err
-		}
-		current.TokenID, current.Audience, current.Scopes = token.ID, supplied.Audience, token.Scopes
-		for _, link := range links {
-			current.ApplicationIDs = append(current.ApplicationIDs, link.ApplicationID)
-		}
+		current.TokenID, current.Audience = token.ID, supplied.Audience
 	}
 	return current, nil
 }
 
 func (a *Access) RequireInstance(principal Principal) error {
-	// 应用范围凭证不继承实例管理权限，即便其所有者是全局管理员。
-	if !principal.InstanceAdmin || principal.IsBearer() {
+	if !principal.InstanceAdmin {
 		return ErrDenied
 	}
 	return nil
@@ -171,9 +163,6 @@ func (a *Access) WorkspaceRole(tx *gorm.DB, principal Principal, workspaceID str
 }
 
 func (a *Access) RequireWorkspaceAdmin(tx *gorm.DB, principal Principal, workspaceID string) error {
-	if principal.IsBearer() {
-		return ErrDenied
-	}
 	role, err := a.WorkspaceRole(tx, principal, workspaceID)
 	if err != nil {
 		return err
@@ -209,7 +198,7 @@ func (a *Access) Application(tx *gorm.DB, principal Principal, workspaceID, appl
 		}
 		role = member.Role
 	}
-	if !a.Policy.Allows(role, action) || !principal.AllowsScope(applicationID, action) {
+	if !a.Policy.Allows(role, action) {
 		return application, role, ErrNotFound
 	}
 	return application, role, nil
@@ -225,20 +214,5 @@ func (a *Access) ApplicationQuery(tx *gorm.DB, principal Principal, workspaceID 
 	if role == "member" {
 		query = query.Where("EXISTS (SELECT 1 FROM application_members am WHERE am.application_id = applications.id AND am.workspace_id = applications.workspace_id AND am.user_id = ?)", principal.UserID)
 	}
-	if principal.IsBearer() {
-		if !principal.AllowsAnyApplicationRead() {
-			return query.Where("FALSE"), nil
-		}
-		query = query.Where("applications.id IN ?", principal.ApplicationIDs)
-	}
 	return query, nil
-}
-
-func (p Principal) AllowsAnyApplicationRead() bool {
-	for _, scope := range p.Scopes {
-		if scope == string(ApplicationRead) {
-			return true
-		}
-	}
-	return false
 }

@@ -17,20 +17,23 @@ function mount(path: string) {
   render(<QueryClientProvider client={client}><RouterProvider router={instance} /></QueryClientProvider>);
 }
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
-it("授权页明确展示客户端和权限，未选择应用不发送允许请求", async () => {
-  const fetcher = vi.spyOn(window, "fetch").mockResolvedValue(new Response(JSON.stringify({ requestId: "req_abcdefghijklmnopqrstuv", csrfToken: "grant-csrf", formCsrfToken: "session-csrf", clientName: "Agent A", clientId: "client-a", clientSource: "pre-registered", resource: "https://example.test/api", scopes: ["application:read", "offline_access"], applications: [], availableApplications: [{ id: "app_1", workspaceId: "ws_1", name: "gateway" }], offlineAccess: true }), { status: 200, headers: { "Content-Type": "application/json" } }));
+it("授权页明确展示客户端、目标资源与权限说明，点击拒绝提交 deny 决定", async () => {
+  const fetcher = vi.spyOn(window, "fetch")
+    .mockResolvedValueOnce(new Response(JSON.stringify({ requestId: "req_abcdefghijklmnopqrstuv", csrfToken: "grant-csrf", formCsrfToken: "session-csrf", clientName: "Agent A", clientId: "client-a", clientSource: "pre-registered", resource: "https://example.test/mcp", scopes: ["access", "offline_access"], offlineAccess: true }), { status: 200, headers: { "Content-Type": "application/json" } }))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ redirect: "https://client.example/callback?error=access_denied" }), { status: 200, headers: { "Content-Type": "application/json" } }));
   mount("/authorize?request_id=req_abcdefghijklmnopqrstuv");
   expect(await screen.findByText(/Agent A/)).toBeTruthy();
-  expect(screen.getByText("application:read")).toBeTruthy();
-  await userEvent.click(screen.getByRole("button", { name: "允许授权" }));
-  expect(await screen.findByRole("alert")).toHaveProperty("textContent", "请至少选择一个应用，或拒绝本次授权。");
-  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(screen.getByText("https://example.test/mcp")).toBeTruthy();
+  expect(screen.getByText("access")).toBeTruthy();
+  await userEvent.click(screen.getByRole("button", { name: "拒绝" }));
+  expect(fetcher).toHaveBeenCalledTimes(2);
 });
-it("普通用户可进入自己 Agent 连接页面，撤销需要确认", async () => {
-  vi.spyOn(platform, "listConnections").mockResolvedValue({ connections: [{ id: "grt_1", clientId: "agent-a", resource: "https://example.test/api", applicationIds: ["app_1"], scopes: ["application:read"], createdAt: "2026-01-01T00:00:00Z", expiresAt: "2026-12-01T00:00:00Z", revoked: false }] });
+it("普通用户可进入自己 Agent 连接页面，展示统一 MCP 地址且撤销需要确认", async () => {
+  vi.spyOn(platform, "listConnections").mockResolvedValue({ connections: [{ id: "grt_1", clientId: "agent-a", resource: "https://example.test/mcp", scopes: ["access"], createdAt: "2026-01-01T00:00:00Z", expiresAt: "2026-12-01T00:00:00Z", revoked: false }] });
   const revoke = vi.spyOn(platform, "revokeConnection").mockResolvedValue();
   mount("/account/connections");
   expect(await screen.findByText("agent-a")).toBeTruthy();
+  expect(screen.getByText(`${window.location.origin}/mcp`)).toBeTruthy();
   expect(screen.queryByRole("button", { name: "切换工作空间" })).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "撤销连接" }));
   expect(revoke).not.toHaveBeenCalled();

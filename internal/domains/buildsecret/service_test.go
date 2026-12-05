@@ -162,22 +162,27 @@ func TestResolveIsApplicationBoundAndOldVersionSurvivesRotationAndDisable(t *tes
 		t.Fatalf("停用后应保留两个密钥版本: %d, %v", versions, err)
 	}
 }
-func TestApplicationScopedPATNeverGainsSecretManagement(t *testing.T) {
+func TestPATMatchesUserRoleForSecretManagement(t *testing.T) {
 	env := setup(t)
 	ctx := context.Background()
-	token := model.AccessToken{ID: "501", UserID: "101", Name: "限定凭证", TokenHash: "digest", AuthVersion: 1, Scopes: []string{"application:read", "config:write"}, ExpiresAt: time.Now().Add(time.Hour)}
-	if err := env.db.Create(&token).Error; err != nil {
+	adminToken := model.AccessToken{ID: "501", UserID: "101", Name: "管理员凭证", TokenHash: "digest", AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
+	if err := env.db.Create(&adminToken).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := env.db.Create(&model.AccessTokenApplication{TokenID: token.ID, WorkspaceID: "201", ApplicationID: "301"}).Error; err != nil {
+	adminBearer := authorization.Principal{UserID: "101", AuthVersion: 1, TokenID: adminToken.ID}
+	if _, err := env.service.Create(ctx, adminBearer, "201", "301", CreateInput{Name: "TOKEN", Value: "secret"}); err != nil {
+		t.Fatalf("管理员 PAT 创建密钥失败=%v", err)
+	}
+	if page, err := env.service.List(ctx, adminBearer, "201", "301", 20, ""); err != nil || len(page.Items) != 1 {
+		t.Fatalf("管理员 PAT 列出密钥失败=%#v,%v", page, err)
+	}
+	devToken := model.AccessToken{ID: "502", UserID: env.developer.UserID, Name: "开发者凭证", TokenHash: "dev-digest", AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
+	if err := env.db.Create(&devToken).Error; err != nil {
 		t.Fatal(err)
 	}
-	bearer := authorization.Principal{UserID: "101", AuthVersion: 1, TokenID: token.ID}
-	if _, err := env.service.Create(ctx, bearer, "201", "301", CreateInput{Name: "TOKEN", Value: "secret"}); !errors.Is(err, authorization.ErrDenied) {
-		t.Fatalf("PAT管理密钥=%v", err)
-	}
-	if _, err := env.service.List(ctx, bearer, "201", "301", 20, ""); !errors.Is(err, authorization.ErrDenied) {
-		t.Fatalf("PAT列出密钥管理=%v", err)
+	devBearer := authorization.Principal{UserID: env.developer.UserID, AuthVersion: 1, TokenID: devToken.ID}
+	if _, err := env.service.Create(ctx, devBearer, "201", "301", CreateInput{Name: "BLOCKED", Value: "secret"}); !errors.Is(err, authorization.ErrNotFound) {
+		t.Fatalf("开发者 PAT 不应有密钥管理权=%v", err)
 	}
 }
 

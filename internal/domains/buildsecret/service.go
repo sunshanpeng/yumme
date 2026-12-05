@@ -43,9 +43,6 @@ func validateValue(value string) error {
 	return nil
 }
 func (s *Service) authorized(tx *gorm.DB, p authorization.Principal, space, app string) error {
-	if p.IsBearer() {
-		return authorization.ErrDenied
-	}
 	_, _, err := s.access.Application(tx, p, space, app, authorization.SecretWrite)
 	return err
 }

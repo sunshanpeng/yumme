@@ -16,7 +16,6 @@ import (
 	"github.com/sunshanpeng/yumme/internal/domains/audit"
 	"github.com/sunshanpeng/yumme/internal/domains/authorization"
 	platformsession "github.com/sunshanpeng/yumme/internal/domains/session"
-	"github.com/sunshanpeng/yumme/internal/infra/store/model"
 	"github.com/sunshanpeng/yumme/internal/lib/security"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -37,13 +36,13 @@ func (s *Service) Authorize(w http.ResponseWriter, r *http.Request) {
 		writeAuthorizeFailure(w, fosite.ErrInvalidRequest)
 		return
 	}
-	if _, err := s.resourceApplications(values.Get("resource")); err != nil {
+	if err := s.validateResource(values.Get("resource")); err != nil {
 		writeAuthorizeFailure(w, err)
 		return
 	}
-	// scope 缺省只读，写权限必须由客户端明确请求、用户再次同意。
+	// scope 缺省为统一访问范围 access；离线刷新须客户端显式请求并由用户同意。
 	if values.Get("scope") == "" {
-		values.Set("scope", "application:read build:read logs:read runtime:read")
+		values.Set("scope", authorization.OAuthAccessScope)
 	}
 	if err := s.ensureClient(r.Context(), values.Get("client_id"), values.Get("resource")); err != nil {
 		writeAuthorizeFailure(w, fosite.ErrInvalidClient)
@@ -102,26 +101,19 @@ func browserPrincipal(ctx context.Context) (authorization.Principal, error) {
 }
 
 type ConsentView struct {
-	RequestID             string              `json:"requestId"`
-	CSRFToken             string              `json:"csrfToken"`
-	FormCSRFToken         string              `json:"formCsrfToken"`
-	ClientID              string              `json:"clientId"`
-	ClientName            string              `json:"clientName"`
-	ClientSource          string              `json:"clientSource"`
-	Resource              string              `json:"resource"`
-	Scopes                []string            `json:"scopes"`
-	Applications          []string            `json:"applications"`
-	OfflineAccess         bool                `json:"offlineAccess"`
-	AvailableApplications []ApplicationChoice `json:"availableApplications"`
-}
-type ApplicationChoice struct {
-	ID          string `json:"id"`
-	WorkspaceID string `json:"workspaceId"`
-	Name        string `json:"name"`
+	RequestID     string   `json:"requestId"`
+	CSRFToken     string   `json:"csrfToken"`
+	FormCSRFToken string   `json:"formCsrfToken"`
+	ClientID      string   `json:"clientId"`
+	ClientName    string   `json:"clientName"`
+	ClientSource  string   `json:"clientSource"`
+	Resource      string   `json:"resource"`
+	Scopes        []string `json:"scopes"`
+	OfflineAccess bool     `json:"offlineAccess"`
 }
 
-// Consent GET 返回审查DTO供正式前端渲染；POST 只接受 requestID/CSRF/decision/offlineAccess/
-// app IDs，client/resource/redirect/scopes 均从服务端保存的已验证请求恢复。
+// Consent GET 返回审查DTO供正式前端渲染；POST 只接受 requestID/CSRF/decision/offlineAccess，
+// client/resource/redirect/scopes 均从服务端保存的已验证请求恢复。
 func (s *Service) Consent(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	// fetch 默认会跟随 OAuth 成功后的跨站回调；返回地址前先确认客户端已明确请求手动跳转。
@@ -178,22 +170,18 @@ func (s *Service) Consent(w http.ResponseWriter, r *http.Request) {
 			}
 			return nil
 		}
-		appIDs, err := s.selectApplications(tx, current, stored.Parameters.Get("resource"), r.Form["application_id"])
-		if err != nil {
-			return err
-		}
 		scopes := slices.Clone(authorize.GetRequestedScopes())
 		if slices.Contains(scopes, OfflineAccess) && r.Form.Get("offline_access") != "true" {
 			scopes = slices.DeleteFunc(scopes, func(value string) bool { return value == OfflineAccess })
 		}
-		if err := s.checkScopePermission(tx, current, appIDs, scopes); err != nil {
+		if err := validateOAuthScopes(scopes); err != nil {
 			return err
 		}
 		var client clientRecord
 		if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).First(&client, "client_id = ? AND active = TRUE", authorize.GetClient().GetID()).Error; err != nil {
 			return err
 		}
-		grant := grantRecord{UserID: userID, ClientID: client.ID, Resource: stored.Parameters.Get("resource"), ApplicationIDs: appIDs, Scopes: scopes, AuthVersion: current.AuthVersion, CreatedAt: now, ExpiresAt: now.Add(30 * 24 * time.Hour)}
+		grant := grantRecord{UserID: userID, ClientID: client.ID, Resource: stored.Parameters.Get("resource"), Scopes: scopes, AuthVersion: current.AuthVersion, CreatedAt: now, ExpiresAt: now.Add(30 * 24 * time.Hour)}
 		if err := tx.Create(&grant).Error; err != nil {
 			return err
 		}
@@ -251,24 +239,11 @@ func (s *Service) consentView(w http.ResponseWriter, r *http.Request, p authoriz
 		if err := tx.First(&client, "client_id = ? AND active = TRUE", stored.Parameters.Get("client_id")).Error; err != nil {
 			return err
 		}
-		apps, err := s.selectApplications(tx, current, stored.Parameters.Get("resource"), nil)
-		if err != nil && stored.Parameters.Get("resource") != s.base+"/api" {
-			return err
+		if err := s.validateResource(stored.Parameters.Get("resource")); err != nil {
+			return authorization.ErrDenied
 		}
-		view = ConsentView{RequestID: stored.Token, CSRFToken: csrf, ClientID: client.ClientID, ClientName: client.Name, ClientSource: client.Source, Resource: stored.Parameters.Get("resource"), Scopes: splitScopes(stored.Parameters.Get("scope")), Applications: applicationIDStrings(apps), OfflineAccess: slices.Contains(splitScopes(stored.Parameters.Get("scope")), OfflineAccess), FormCSRFToken: platformsession.CSRFToken(r.Context())}
-		if stored.Parameters.Get("resource") == s.base+"/api" {
-			query := tx.Model(&model.Application{}).Where("applications.status = ?", model.ResourceActive)
-			if !current.InstanceAdmin {
-				query = query.Where("EXISTS (SELECT 1 FROM workspace_members wm WHERE wm.workspace_id=applications.workspace_id AND wm.user_id=? AND (wm.role='admin' OR EXISTS(SELECT 1 FROM application_members am WHERE am.workspace_id=applications.workspace_id AND am.application_id=applications.id AND am.user_id=wm.user_id)))", current.UserID)
-			}
-			var values []model.Application
-			if err := query.Order("applications.id").Limit(100).Find(&values).Error; err != nil {
-				return err
-			}
-			for _, app := range values {
-				view.AvailableApplications = append(view.AvailableApplications, ApplicationChoice{ID: app.ID, WorkspaceID: app.WorkspaceID, Name: app.Name})
-			}
-		}
+		scopes := splitScopes(stored.Parameters.Get("scope"))
+		view = ConsentView{RequestID: stored.Token, CSRFToken: csrf, ClientID: client.ClientID, ClientName: client.Name, ClientSource: client.Source, Resource: stored.Parameters.Get("resource"), Scopes: scopes, OfflineAccess: slices.Contains(scopes, OfflineAccess), FormCSRFToken: platformsession.CSRFToken(r.Context())}
 		return nil
 	})
 	if err != nil {
@@ -278,55 +253,13 @@ func (s *Service) consentView(w http.ResponseWriter, r *http.Request, p authoriz
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(view)
 }
-func (s *Service) selectApplications(tx *gorm.DB, p authorization.Principal, resource string, selected []string) ([]int64, error) {
-	fixed, err := s.resourceApplications(resource)
-	if err != nil {
-		return nil, err
+func validateOAuthScopes(scopes []string) error {
+	if !slices.Contains(scopes, authorization.OAuthAccessScope) {
+		return authorization.ErrDenied
 	}
-	if len(fixed) > 0 {
-		if len(selected) > 0 && !slices.Equal(selected, fixed) {
-			return nil, authorization.ErrDenied
-		}
-		selected = fixed
-	}
-	if len(selected) == 0 || len(selected) > 100 {
-		return nil, authorization.ErrInvalid
-	}
-	result := []int64{}
-	for _, id := range selected {
-		applicationID := parseResourceID(id)
-		if applicationID == 0 {
-			return nil, authorization.ErrInvalid
-		}
-		var app model.Application
-		if err := tx.First(&app, "id = ?", applicationID).Error; err != nil {
-			return nil, authorization.ErrNotFound
-		}
-		if _, _, err := s.access.Application(tx, p, app.WorkspaceID, id, authorization.ApplicationRead); err != nil {
-			return nil, err
-		}
-		if !slices.Contains(result, applicationID) {
-			result = append(result, applicationID)
-		}
-	}
-	return result, nil
-}
-func (s *Service) checkScopePermission(tx *gorm.DB, p authorization.Principal, apps []int64, scopes []string) error {
 	for _, scope := range scopes {
-		if scope == OfflineAccess {
-			continue
-		}
-		if !slices.Contains(authorization.TokenScopes, scope) {
+		if scope != OfflineAccess && !slices.Contains(authorization.OAuthScopes, scope) {
 			return authorization.ErrDenied
-		}
-		for _, id := range apps {
-			var app model.Application
-			if err := tx.First(&app, "id = ?", id).Error; err != nil {
-				return err
-			}
-			if _, _, err := s.access.Application(tx, p, app.WorkspaceID, app.ID, authorization.Action(scope)); err != nil {
-				return err
-			}
 		}
 	}
 	return nil

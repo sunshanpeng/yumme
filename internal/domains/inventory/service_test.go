@@ -94,13 +94,13 @@ func TestInstanceIDIsPersistentAndManagementRejectsWorkspaceAdminAndPAT(t *testi
 	if err != nil || next != id {
 		t.Fatalf("实例ID重启变化=%s,%s,%v", id, next, err)
 	}
-	token := model.AccessToken{ID: "501", UserID: "101", Name: "限定凭证", TokenHash: "token-digest", Scopes: []string{"application:read"}, AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
+	token := model.AccessToken{ID: "501", UserID: "101", Name: "管理员凭证", TokenHash: "token-digest", AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
 	if err := env.db.Create(&token).Error; err != nil {
 		t.Fatal(err)
 	}
 	bearer := authorization.Principal{UserID: "101", AuthVersion: 1, TokenID: "501"}
-	if _, err := env.service.ListNodes(ctx, bearer, 20, ""); !errors.Is(err, authorization.ErrDenied) {
-		t.Fatalf("PAT继承实例管理=%v", err)
+	if _, err := env.service.ListNodes(ctx, bearer, 20, ""); err != nil {
+		t.Fatalf("全局管理员 PAT 列出节点失败=%v", err)
 	}
 	if _, err := env.service.InstanceID(ctx, env.admin); !errors.Is(err, authorization.ErrDenied) {
 		t.Fatal(err)

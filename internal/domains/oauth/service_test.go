@@ -130,7 +130,7 @@ func (e *environment) code(t *testing.T, p authorization.Principal, resource, sc
 	if err := json.Unmarshal(viewResponse.Body.Bytes(), &view); err != nil {
 		t.Fatal(err)
 	}
-	form := url.Values{"request_id": {view.RequestID}, "csrf_token": {view.CSRFToken}, "decision": {"allow"}, "application_id": {appID}}
+	form := url.Values{"request_id": {view.RequestID}, "csrf_token": {view.CSRFToken}, "decision": {"allow"}}
 	if offline {
 		form.Set("offline_access", "true")
 	}
@@ -175,16 +175,16 @@ func refresh(token, resource string) url.Values {
 
 func TestPKCEAuthorizationPersistenceAndAudience(t *testing.T) {
 	e := setup(t)
-	code := e.code(t, e.p, baseURL+"/api", "application:read build:read source:upload offline_access", true)
+	code := e.code(t, e.p, baseURL+"/api", "access offline_access", true)
 	status, tokens := e.token(t, exchange(code, baseURL+"/api"))
 	if status != 200 || tokens.AccessToken == "" || tokens.RefreshToken == "" {
 		t.Fatalf("token=%d %+v", status, tokens)
 	}
 	p, err := e.service.Authenticate(context.Background(), tokens.AccessToken, baseURL+"/api")
-	if err != nil || p.UserID != developerID || p.AuthKind != "oauth" || len(p.ApplicationIDs) != 1 || p.ApplicationIDs[0] != appID {
+	if err != nil || p.UserID != developerID || p.AuthKind != "oauth" {
 		t.Fatalf("principal=%+v %v", p, err)
 	}
-	if _, err := e.service.Authenticate(context.Background(), tokens.AccessToken, baseURL+"/mcp/apps/"+appID); !errors.Is(err, authorization.ErrUnauthenticated) {
+	if _, err := e.service.Authenticate(context.Background(), tokens.AccessToken, baseURL+"/mcp"); !errors.Is(err, authorization.ErrUnauthenticated) {
 		t.Fatalf("API token可用于MCP: %v", err)
 	}
 	restarted, err := NewService(e.db, e.access, e.identity, Config{PublicBaseURL: baseURL, HMACSecret: bytes.Repeat([]byte{7}, 32)})
@@ -216,7 +216,7 @@ func TestPKCEAndResourceNegativeCases(t *testing.T) {
 	e := setup(t)
 	for _, kind := range []string{"缺失verifier", "错误verifier", "resource", "redirect", "scope"} {
 		t.Run(kind, func(t *testing.T) {
-			code := e.code(t, e.p, baseURL+"/api", "application:read build:read", false)
+			code := e.code(t, e.p, baseURL+"/api", "access", false)
 			form := exchange(code, baseURL+"/api")
 			switch kind {
 			case "缺失verifier":
@@ -224,11 +224,11 @@ func TestPKCEAndResourceNegativeCases(t *testing.T) {
 			case "错误verifier":
 				form.Set("code_verifier", strings.Repeat("z", 60))
 			case "resource":
-				form.Set("resource", baseURL+"/mcp/apps/"+appID)
+				form.Set("resource", baseURL+"/mcp")
 			case "redirect":
 				form.Set("redirect_uri", "http://127.0.0.1:45678/other")
 			case "scope":
-				form.Set("scope", "config:write")
+				form.Set("scope", "offline_access")
 			}
 			status, response := e.token(t, form)
 			if status == 200 || response.Error == "" {
@@ -246,17 +246,17 @@ func TestPKCEAndResourceNegativeCases(t *testing.T) {
 }
 func TestRefreshReuseConcurrentFamilyAndNoExpansion(t *testing.T) {
 	e := setup(t)
-	code := e.code(t, e.p, baseURL+"/api", "application:read build:read offline_access", true)
+	code := e.code(t, e.p, baseURL+"/api", "access offline_access", true)
 	status, first := e.token(t, exchange(code, baseURL+"/api"))
 	if status != 200 {
 		t.Fatalf("initial %+v", first)
 	}
 	expanded := refresh(first.RefreshToken, baseURL+"/api")
-	expanded.Set("scope", "build:write")
+	expanded.Set("scope", "unknown:scope")
 	if status, _ := e.token(t, expanded); status == 200 {
 		t.Fatal("refresh扩大scope")
 	}
-	if status, _ := e.token(t, refresh(first.RefreshToken, baseURL+"/mcp/apps/"+appID)); status == 200 {
+	if status, _ := e.token(t, refresh(first.RefreshToken, baseURL+"/mcp")); status == 200 {
 		t.Fatal("refresh扩大resource")
 	}
 	status, second := e.token(t, refresh(first.RefreshToken, baseURL+"/api"))
@@ -270,7 +270,7 @@ func TestRefreshReuseConcurrentFamilyAndNoExpansion(t *testing.T) {
 		t.Fatalf("重用未全族吊销: %v", err)
 	}
 	// 新授权的同一刷新并发只能一次成功，重用检测使新值也失效。
-	code = e.code(t, e.p, baseURL+"/api", "application:read offline_access", true)
+	code = e.code(t, e.p, baseURL+"/api", "access offline_access", true)
 	_, initial := e.token(t, exchange(code, baseURL+"/api"))
 	start := make(chan struct{})
 	out := make(chan int, 2)
@@ -299,7 +299,7 @@ func TestRefreshReuseConcurrentFamilyAndNoExpansion(t *testing.T) {
 }
 func TestOwnershipRevocationAndCurrentRole(t *testing.T) {
 	e := setup(t)
-	code := e.code(t, e.p, baseURL+"/api", "application:read build:write", false)
+	code := e.code(t, e.p, baseURL+"/api", "access", false)
 	_, tokens := e.token(t, exchange(code, baseURL+"/api"))
 	p, err := e.service.Authenticate(context.Background(), tokens.AccessToken, baseURL+"/api")
 	if err != nil {
@@ -332,7 +332,7 @@ func TestOwnershipRevocationAndCurrentRole(t *testing.T) {
 func TestAuthorizeDoesNotTrustHostOrInvalidCallback(t *testing.T) {
 	e := setup(t)
 	for _, kind := range []string{"缺PKCE", "plain", "无state", "回调"} {
-		query := authorizeQuery(baseURL+"/api", "application:read")
+		query := authorizeQuery(baseURL+"/api", "access")
 		switch kind {
 		case "缺PKCE":
 			query.Del("code_challenge")
@@ -356,7 +356,7 @@ func TestAuthorizeDoesNotTrustHostOrInvalidCallback(t *testing.T) {
 		t.Fatalf("Host污染元数据:%s", w.Body.String())
 	}
 	anonymous := httptest.NewRecorder()
-	e.service.Authorize(anonymous, request(authorization.Principal{}, "GET", baseURL+"/oauth/authorize?"+authorizeQuery(baseURL+"/api", "application:read").Encode(), nil))
+	e.service.Authorize(anonymous, request(authorization.Principal{}, "GET", baseURL+"/oauth/authorize?"+authorizeQuery(baseURL+"/api", "access").Encode(), nil))
 	if !strings.HasPrefix(anonymous.Header().Get("Location"), "/login?return_request=") {
 		t.Fatalf("未保存登录请求:%s", anonymous.Header().Get("Location"))
 	}

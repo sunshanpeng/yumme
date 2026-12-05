@@ -19,7 +19,6 @@ func main() {
 		model.ApplicationMember{},
 		model.Invitation{},
 		model.AccessToken{},
-		model.AccessTokenApplication{},
 		model.PasswordReset{},
 		model.AuditEvent{},
 		model.IdempotencyKey{},

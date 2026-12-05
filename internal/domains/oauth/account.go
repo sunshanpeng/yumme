@@ -19,14 +19,13 @@ import (
 const cimdClientRetention = 24 * time.Hour
 
 type Connection struct {
-	ID             string    `json:"id"`
-	ClientID       string    `json:"clientId"`
-	Resource       string    `json:"resource"`
-	ApplicationIDs []string  `json:"applicationIds"`
-	Scopes         []string  `json:"scopes"`
-	CreatedAt      time.Time `json:"createdAt"`
-	ExpiresAt      time.Time `json:"expiresAt"`
-	Revoked        bool      `json:"revoked"`
+	ID        string    `json:"id"`
+	ClientID  string    `json:"clientId"`
+	Resource  string    `json:"resource"`
+	Scopes    []string  `json:"scopes"`
+	CreatedAt time.Time `json:"createdAt"`
+	ExpiresAt time.Time `json:"expiresAt"`
+	Revoked   bool      `json:"revoked"`
 }
 
 type connectionRecord struct {
@@ -46,7 +45,7 @@ func (s *Service) ListConnections(ctx context.Context, p authorization.Principal
 		}
 		for _, row := range grants {
 			value := row.Grant
-			result = append(result, Connection{ID: strconv.FormatInt(value.ID, 10), ClientID: row.ClientProtocol, Resource: value.Resource, ApplicationIDs: applicationIDStrings(value.ApplicationIDs), Scopes: value.Scopes, CreatedAt: value.CreatedAt, ExpiresAt: value.ExpiresAt, Revoked: value.RevokedAt != nil})
+			result = append(result, Connection{ID: strconv.FormatInt(value.ID, 10), ClientID: row.ClientProtocol, Resource: value.Resource, Scopes: value.Scopes, CreatedAt: value.CreatedAt, ExpiresAt: value.ExpiresAt, Revoked: value.RevokedAt != nil})
 		}
 		return nil
 	})
@@ -102,23 +101,14 @@ func (s *Service) SetClientActive(ctx context.Context, p authorization.Principal
 
 func (s *Service) Metadata(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"issuer": s.base, "authorization_endpoint": s.base + "/oauth/authorize", "token_endpoint": s.base + "/oauth/token", "revocation_endpoint": s.base + "/oauth/revoke", "response_types_supported": []string{"code"}, "grant_types_supported": []string{"authorization_code", "refresh_token"}, "token_endpoint_auth_methods_supported": []string{"none"}, "code_challenge_methods_supported": []string{"S256"}, "scopes_supported": append(append([]string{}, authorization.TokenScopes...), OfflineAccess), "authorization_response_iss_parameter_supported": true, "client_id_metadata_document_supported": true})
+	_ = json.NewEncoder(w).Encode(map[string]any{"issuer": s.base, "authorization_endpoint": s.base + "/oauth/authorize", "token_endpoint": s.base + "/oauth/token", "revocation_endpoint": s.base + "/oauth/revoke", "response_types_supported": []string{"code"}, "grant_types_supported": []string{"authorization_code", "refresh_token"}, "token_endpoint_auth_methods_supported": []string{"none"}, "code_challenge_methods_supported": []string{"S256"}, "scopes_supported": []string{authorization.OAuthAccessScope, OfflineAccess}, "authorization_response_iss_parameter_supported": true, "client_id_metadata_document_supported": true})
 }
-func (s *Service) ProtectedResourceMetadata(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("applicationID")
-	if id == "" {
-		id = r.PathValue("applicationId")
-	}
-	resource := s.base + "/mcp/apps/" + id
-	if _, err := s.resourceApplications(resource); err != nil {
-		http.Error(w, "resource invalid", 400)
-		return
-	}
+func (s *Service) ProtectedResourceMetadata(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"resource": resource, "authorization_servers": []string{s.base}, "scopes_supported": []string{"build:read", "logs:read", "build:write", "deployment:read", "deployment:write", "runtime:read", "runtime:write", "config:read", "config:write"}, "bearer_methods_supported": []string{"header"}})
+	_ = json.NewEncoder(w).Encode(map[string]any{"resource": s.base + "/mcp", "authorization_servers": []string{s.base}, "scopes_supported": []string{authorization.OAuthAccessScope, OfflineAccess}, "bearer_methods_supported": []string{"header"}})
 }
-func (s *Service) WWWAuthenticate(applicationID string) string {
-	return fmt.Sprintf(`Bearer resource_metadata="%s/.well-known/oauth-protected-resource/mcp/apps/%s"`, s.base, applicationID)
+func (s *Service) WWWAuthenticate() string {
+	return fmt.Sprintf(`Bearer resource_metadata="%s/.well-known/oauth-protected-resource/mcp"`, s.base)
 }
 
 // CleanupExpiredRequests 批量删除已过期的授权请求记录。授权端点允许匿名发起

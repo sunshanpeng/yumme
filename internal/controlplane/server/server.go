@@ -179,7 +179,7 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 			_ = store.Close(db)
 			return nil, errors.New("OAuth 密钥必须是独立的 Base64 编码32字节随机值")
 		}
-		oauthService, err = oauth.NewService(db, access, identityService, oauth.Config{PublicBaseURL: config.PublicBaseURL, HMACSecret: oauthKey, AllowInsecureLoopback: config.AllowLocalHTTP, OIDCProviders: oidcProviders, Applications: applicationService})
+		oauthService, err = oauth.NewService(db, access, identityService, oauth.Config{PublicBaseURL: config.PublicBaseURL, HMACSecret: oauthKey, AllowInsecureLoopback: config.AllowLocalHTTP, OIDCProviders: oidcProviders})
 		if err != nil {
 			_ = store.Close(db)
 			return nil, err
@@ -257,7 +257,8 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 	workspaceService.ApplicationCleanup = applicationService
 	mount(transport.NewWorkspaceHandler(workspaceService, log, rpcOptions...))
 	mount(transport.NewApplicationHandler(applicationService, log, rpcOptions...))
-	mount(transport.NewAuditHandler(audit.NewService(access), log, rpcOptions...))
+	auditService := audit.NewService(access)
+	mount(transport.NewAuditHandler(auditService, log, rpcOptions...))
 	mount(transport.NewRuntimeConfigHandler(configService, log, rpcOptions...))
 	mount(transport.NewSourceHandler(sources, log, rpcOptions...))
 	var readClusterMachines func(string) (*platformv1.ClusterMachinesReport, time.Time)
@@ -277,7 +278,6 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 	router.GET("/auth/oidc/status", gin.WrapF(oidcLogin.Status))
 	router.POST("/auth/oidc/start", gin.WrapF(oidcLogin.Start))
 	router.GET(transport.OIDCCallbackPath, gin.WrapF(oidcLogin.Callback))
-	var remoteMCP http.Handler
 	if oauthService != nil {
 		router.GET("/.well-known/oauth-authorization-server", gin.WrapF(oauthService.Metadata))
 		router.GET("/oauth/authorize", gin.WrapF(authorizeEntrypoint(oauthService, sessions)))
@@ -285,17 +285,44 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 		router.POST("/oauth/consent", gin.WrapF(consentHandler(oauthService)))
 		router.GET("/oauth/connections", gin.WrapF(connectionsHandler(oauthService)))
 		router.POST("/oauth/connections/revoke", gin.WrapF(connectionsHandler(oauthService)))
-		remoteMCP, err = mcp.NewHTTPHandler(mcp.Config{PublicBaseURL: config.PublicBaseURL, Authenticate: oauthService.Authenticate, AllowInsecureLoopback: config.AllowLocalHTTP}, mcp.Services{Applications: applicationService, RuntimeConfigs: configService, Sources: sources, Builds: buildService, Deployments: deploymentService})
-		if err != nil {
-			if gateway != nil {
-				gateway.Close()
-			}
-			_ = sources.Close()
-			closeOwnedStore()
-			_ = sessions.Close()
-			_ = store.Close(db)
-			return nil, err
+	}
+	mcpServices := mcp.Services{
+		Identity:       identityService,
+		Workspaces:     workspaceService,
+		Applications:   applicationService,
+		BuildSecrets:   secretService,
+		RuntimeConfigs: configService,
+		Sources:        sources,
+		Builds:         buildService,
+		Deployments:    deploymentService,
+		Inventory:      inventoryService,
+		Audit:          auditService,
+	}
+	if enrollmentService != nil {
+		mcpServices.Enrollment = enrollmentService
+	}
+	if oauthService != nil {
+		mcpServices.OAuthAdmin = oauthService
+	}
+	var mcpOAuth mcp.Authenticate
+	if oauthService != nil {
+		mcpOAuth = oauthService.Authenticate
+	}
+	remoteMCP, err := mcp.NewHTTPHandler(mcp.Config{
+		PublicBaseURL:         config.PublicBaseURL,
+		AuthenticatePAT:       identityService.AuthenticatePAT,
+		AuthenticateOAuth:     mcpOAuth,
+		AllowInsecureLoopback: config.AllowLocalHTTP,
+	}, mcpServices)
+	if err != nil {
+		if gateway != nil {
+			gateway.Close()
 		}
+		_ = sources.Close()
+		closeOwnedStore()
+		_ = sessions.Close()
+		_ = store.Close(db)
+		return nil, err
 	}
 	if assets != nil {
 		files := http.FileServer(http.FS(assets))
@@ -318,19 +345,22 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 		})
 	}
 	protected := sessions.Middleware(router)
-	// token/revoke 为无 Cookie 的 OAuth 协议端点；MCP 自行验证每次请求的应用受众。
+	// token/revoke 为无 Cookie 的 OAuth 协议端点；MCP 为无 Cookie 的实例级 Bearer 入口（PAT 与 OAuth）。
 	// 同意页仍通过会话、同源与 CSRF 中间件，不允许协议端点借用浏览器身份。
+	publicHost := strings.TrimPrefix(strings.TrimPrefix(strings.TrimRight(config.PublicBaseURL, "/"), "https://"), "http://")
 	entry := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if oauthService != nil && r.Host == strings.TrimPrefix(strings.TrimPrefix(strings.TrimRight(config.PublicBaseURL, "/"), "https://"), "http://") {
-			switch r.URL.Path {
-			case "/oauth/token":
-				oauthService.Token(w, r)
-				return
-			case "/oauth/revoke":
-				oauthService.Revoke(w, r)
-				return
+		if r.Host == publicHost {
+			if oauthService != nil {
+				switch r.URL.Path {
+				case "/oauth/token":
+					oauthService.Token(w, r)
+					return
+				case "/oauth/revoke":
+					oauthService.Revoke(w, r)
+					return
+				}
 			}
-			if strings.HasPrefix(r.URL.Path, "/mcp/apps/") || strings.HasPrefix(r.URL.Path, "/.well-known/oauth-protected-resource/mcp/apps/") {
+			if r.URL.Path == mcp.ResourcePath || r.URL.Path == mcp.MetadataPath {
 				remoteMCP.ServeHTTP(w, r)
 				return
 			}
@@ -349,7 +379,7 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 		entry.ServeHTTP(w, r)
 	})
 	handler = observability.TraceResponseHeader(handler)
-	userTransfer := sessions.Middleware(transport.TransferHandler(sources, log))
+	userTransfer := sessions.TransferMiddleware(transport.TransferHandler(sources, log))
 	buildTransfer := transport.BuildGrantHandler(sources)
 	transfer := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/transfer/build-grants/") {

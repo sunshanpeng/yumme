@@ -3,21 +3,57 @@ package mcp
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/sunshanpeng/yumme/internal/domains/application"
+	"github.com/sunshanpeng/yumme/internal/domains/audit"
 	"github.com/sunshanpeng/yumme/internal/domains/authorization"
 	"github.com/sunshanpeng/yumme/internal/domains/build"
+	"github.com/sunshanpeng/yumme/internal/domains/inventory"
+	runtimeconfigdomain "github.com/sunshanpeng/yumme/internal/domains/runtimeconfig"
+	"github.com/sunshanpeng/yumme/internal/domains/source"
+	"github.com/sunshanpeng/yumme/internal/domains/workspace"
+	"github.com/sunshanpeng/yumme/internal/infra/sourcearchive"
 	"github.com/sunshanpeng/yumme/internal/lib/runtimeconfig"
 )
+
+type fakeWorkspaces struct{}
+
+func (*fakeWorkspaces) List(context.Context, authorization.Principal, int, string) (workspace.Page, error) {
+	return workspace.Page{Items: []workspace.View{{ID: "ws_a", Slug: "alpha", Name: "空间甲"}}}, nil
+}
+func (*fakeWorkspaces) Get(context.Context, authorization.Principal, string, string) (workspace.View, error) {
+	return workspace.View{ID: "ws_a", Slug: "alpha", Name: "空间甲"}, nil
+}
+func (*fakeWorkspaces) Create(context.Context, authorization.Principal, workspace.CreateInput) (workspace.View, error) {
+	return workspace.View{ID: "ws_new", Slug: "new-space", Name: "新空间"}, nil
+}
+func (*fakeWorkspaces) Update(context.Context, authorization.Principal, string, workspace.UpdateInput) (workspace.View, error) {
+	return workspace.View{}, nil
+}
+func (*fakeWorkspaces) Archive(context.Context, authorization.Principal, string, int64) error {
+	return nil
+}
+func (*fakeWorkspaces) ListMembers(context.Context, authorization.Principal, string, int, string) (workspace.MemberPage, error) {
+	return workspace.MemberPage{}, nil
+}
+func (*fakeWorkspaces) ChangeMemberRole(context.Context, authorization.Principal, string, string, string) error {
+	return nil
+}
+func (*fakeWorkspaces) RemoveMember(context.Context, authorization.Principal, string, string) error {
+	return nil
+}
 
 type fakeApplications struct {
 	mu                     sync.Mutex
@@ -25,15 +61,13 @@ type fakeApplications struct {
 	lastApp, lastWorkspace string
 }
 
-func (f *fakeApplications) ResolveWorkspace(_ context.Context, p authorization.Principal, app string) (string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.revoked || p.UserID != "user" || app != "app_a" {
-		return "", authorization.ErrNotFound
-	}
-	return "ws_a", nil
+func (*fakeApplications) List(context.Context, authorization.Principal, string, int, string) (application.Page, error) {
+	return application.Page{Items: []application.View{{ID: "app_a", WorkspaceID: "ws_a", Name: "test"}}}, nil
 }
-func (f *fakeApplications) Get(_ context.Context, p authorization.Principal, ws, app, name string) (application.View, error) {
+func (*fakeApplications) ListArchived(context.Context, authorization.Principal, string, int, string) (application.Page, error) {
+	return application.Page{}, nil
+}
+func (f *fakeApplications) Get(_ context.Context, _ authorization.Principal, ws, app, _ string) (application.View, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.lastApp = app
@@ -43,20 +77,48 @@ func (f *fakeApplications) Get(_ context.Context, p authorization.Principal, ws,
 	}
 	return application.View{ID: app, WorkspaceID: ws, Name: "test", Capabilities: []string{"application:read"}}, nil
 }
+func (*fakeApplications) Create(_ context.Context, p authorization.Principal, ws string, in application.CreateInput) (application.View, error) {
+	if !p.InstanceAdmin {
+		return application.View{}, authorization.ErrDenied
+	}
+	return application.View{ID: "app_new", WorkspaceID: ws, Name: in.Name}, nil
+}
+func (*fakeApplications) Update(context.Context, authorization.Principal, string, string, application.UpdateInput) (application.View, error) {
+	return application.View{}, nil
+}
+func (*fakeApplications) Archive(context.Context, authorization.Principal, string, string, int64) error {
+	return nil
+}
+func (*fakeApplications) Delete(context.Context, authorization.Principal, string, string, int64) (string, error) {
+	return "DELETED", nil
+}
+func (*fakeApplications) DeleteVolumes(context.Context, authorization.Principal, string, string, int64, string) (string, error) {
+	return "DELETED", nil
+}
+func (*fakeApplications) ListMembers(context.Context, authorization.Principal, string, string, int, string) (application.MemberPage, error) {
+	return application.MemberPage{}, nil
+}
+func (*fakeApplications) SetMember(context.Context, authorization.Principal, string, string, string, string) error {
+	return nil
+}
+func (*fakeApplications) RemoveMember(context.Context, authorization.Principal, string, string, string) error {
+	return nil
+}
 
 type fakeConfig struct {
 	mu    sync.Mutex
-	calls int
 	saved map[string]runtimeconfig.Input
 }
 
-func (f *fakeConfig) Get(context.Context, authorization.Principal, string, string) (runtimeconfig.View, error) {
-	return runtimeconfig.View{Variables: []runtimeconfig.Variable{{Name: "SECRET", Value: "do-not-return", Sensitive: true, Configured: true}}, Files: []runtimeconfig.ConfigFile{{Path: "/app/secret", Content: "do-not-return", Sensitive: true, Configured: true}}}, nil
+func (*fakeConfig) Get(context.Context, authorization.Principal, string, string) (runtimeconfig.View, error) {
+	return runtimeconfig.View{Revision: 2, Variables: []runtimeconfig.Variable{{Name: "SECRET", Value: "do-not-return", Sensitive: true, Configured: true}}, Files: []runtimeconfig.ConfigFile{{Path: "/app/secret", Content: "do-not-return", Sensitive: true, Configured: true}}}, nil
+}
+func (*fakeConfig) GetRevision(_ context.Context, _ authorization.Principal, _, _ string, rev int64) (runtimeconfig.View, error) {
+	return runtimeconfig.View{Revision: rev}, nil
 }
 func (f *fakeConfig) Save(_ context.Context, _ authorization.Principal, _, _ string, in runtimeconfig.Input) (runtimeconfig.View, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.calls++
 	if f.saved == nil {
 		f.saved = map[string]runtimeconfig.Input{}
 	}
@@ -66,11 +128,23 @@ func (f *fakeConfig) Save(_ context.Context, _ authorization.Principal, _, _ str
 	f.saved[in.IdempotencyKey] = in
 	return runtimeconfig.View{Revision: 1}, nil
 }
+func (*fakeConfig) Compare(context.Context, authorization.Principal, string, string, int64, int64) ([]runtimeconfigdomain.Change, error) {
+	return []runtimeconfigdomain.Change{{Field: "port", Operation: "UPDATED"}}, nil
+}
+func (*fakeConfig) RestoreRevision(context.Context, authorization.Principal, string, string, int64, int64, string) (runtimeconfig.View, error) {
+	return runtimeconfig.View{Revision: 3}, nil
+}
 
 type fakeBuild struct{ last build.CreateInput }
 
 func (*fakeBuild) GetConfig(context.Context, authorization.Principal, string, string) (build.ConfigView, error) {
-	return build.ConfigView{}, nil
+	return build.ConfigView{Revision: 1}, nil
+}
+func (*fakeBuild) GetConfigRevision(_ context.Context, _ authorization.Principal, _, _ string, rev int64) (build.ConfigView, error) {
+	return build.ConfigView{Revision: rev}, nil
+}
+func (*fakeBuild) SaveConfig(context.Context, authorization.Principal, string, string, int64, build.Config) (int64, error) {
+	return 2, nil
 }
 func (*fakeBuild) CreatePreview(context.Context, authorization.Principal, string, string, build.CreateInput) (build.Preview, error) {
 	return build.Preview{}, nil
@@ -94,9 +168,173 @@ func (*fakeBuild) ReadLogs(context.Context, authorization.Principal, string, str
 func (*fakeBuild) Cancel(_ context.Context, _ authorization.Principal, _, _, id string) (build.View, error) {
 	return build.View{ID: id, State: build.Canceling}, nil
 }
-func (f *fakeBuild) Retry(_ context.Context, _ authorization.Principal, _, _, id string, v build.CreateInput) (build.View, error) {
+func (f *fakeBuild) Retry(_ context.Context, _ authorization.Principal, _, _, _ string, v build.CreateInput) (build.View, error) {
 	f.last = v
 	return build.View{ID: "bld_retry", State: build.Queued}, nil
+}
+
+type fakeInventory struct{}
+
+func (*fakeInventory) ResolveBuild(context.Context, authorization.Principal, string, string, int64) (inventory.ExecutionSummary, error) {
+	return inventory.ExecutionSummary{PolicyRevision: 5, Platform: inventory.Platform, Ready: true}, nil
+}
+func (*fakeInventory) ResolveRuntime(context.Context, authorization.Principal, string, string, int64) (inventory.ExecutionSummary, error) {
+	return inventory.ExecutionSummary{PolicyRevision: 5, Platform: inventory.Platform, Ready: true}, nil
+}
+func (*fakeInventory) GetInstanceSettings(context.Context, authorization.Principal) (bool, error) {
+	return true, nil
+}
+func (*fakeInventory) SetWorkspaceSelfCreate(context.Context, authorization.Principal, bool) (bool, error) {
+	return true, nil
+}
+func (*fakeInventory) ListNodes(_ context.Context, p authorization.Principal, _ int, _ string) (inventory.NodePage, error) {
+	if !p.InstanceAdmin {
+		return inventory.NodePage{}, authorization.ErrDenied
+	}
+	return inventory.NodePage{}, nil
+}
+func (*fakeInventory) GetNode(context.Context, authorization.Principal, string) (inventory.NodeView, error) {
+	return inventory.NodeView{}, nil
+}
+func (*fakeInventory) CreateNode(context.Context, authorization.Principal, inventory.NodeInput) (inventory.NodeView, error) {
+	return inventory.NodeView{}, nil
+}
+func (*fakeInventory) UpdateNode(context.Context, authorization.Principal, string, inventory.UpdateNodeInput) (inventory.NodeView, error) {
+	return inventory.NodeView{}, nil
+}
+func (*fakeInventory) ListQualifications(context.Context, authorization.Principal, int, string) (inventory.QualificationPage, error) {
+	return inventory.QualificationPage{}, nil
+}
+func (*fakeInventory) RegisterQualification(context.Context, authorization.Principal, inventory.QualificationInput) (inventory.QualificationView, error) {
+	return inventory.QualificationView{}, nil
+}
+func (*fakeInventory) RevokeQualification(context.Context, authorization.Principal, string) (inventory.QualificationView, error) {
+	return inventory.QualificationView{}, nil
+}
+func (*fakeInventory) ListRegistries(context.Context, authorization.Principal, int, string) (inventory.RegistryPage, error) {
+	return inventory.RegistryPage{}, nil
+}
+func (*fakeInventory) GetRegistry(context.Context, authorization.Principal, string) (inventory.RegistryView, error) {
+	return inventory.RegistryView{}, nil
+}
+func (*fakeInventory) CreateRegistry(context.Context, authorization.Principal, inventory.RegistryInput) (inventory.RegistryView, error) {
+	return inventory.RegistryView{}, nil
+}
+func (*fakeInventory) UpdateRegistry(context.Context, authorization.Principal, string, inventory.UpdateRegistryInput) (inventory.RegistryView, error) {
+	return inventory.RegistryView{}, nil
+}
+func (*fakeInventory) VerifyRegistry(context.Context, authorization.Principal, string, int64, string) (inventory.RegistryView, inventory.RegistryProbeView, bool, error) {
+	return inventory.RegistryView{}, inventory.RegistryProbeView{}, true, nil
+}
+func (*fakeInventory) GetPolicy(context.Context, authorization.Principal, int64) (inventory.PolicyView, error) {
+	return inventory.PolicyView{Revision: 5}, nil
+}
+func (*fakeInventory) SavePolicy(context.Context, authorization.Principal, inventory.PolicyInput) (inventory.PolicyView, error) {
+	return inventory.PolicyView{Revision: 6}, nil
+}
+func (*fakeInventory) GetAllocation(context.Context, authorization.Principal, string) (inventory.AllocationView, error) {
+	return inventory.AllocationView{}, nil
+}
+func (*fakeInventory) SetAllocation(context.Context, authorization.Principal, string, inventory.AllocationInput) (inventory.AllocationView, error) {
+	return inventory.AllocationView{}, nil
+}
+func (*fakeInventory) GetDomainTLSSecret(context.Context, authorization.Principal, string) (inventory.DomainTLSView, error) {
+	return inventory.DomainTLSView{}, nil
+}
+func (*fakeInventory) SetDomainTLSSecret(context.Context, authorization.Principal, string, string) (inventory.DomainTLSView, error) {
+	return inventory.DomainTLSView{}, nil
+}
+
+type fakeAudit struct{}
+
+func (*fakeAudit) List(context.Context, authorization.Principal, string, int, string) (audit.Page, error) {
+	return audit.Page{}, nil
+}
+
+type fakeSources struct {
+	mu      sync.Mutex
+	seq     int
+	uploads map[string]source.Upload
+	blobs   map[string][]byte
+	snaps   map[string]source.Snapshot
+}
+
+func (f *fakeSources) CreateUpload(_ context.Context, _ authorization.Principal, ws, app string, in source.CreateInput) (source.Upload, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.uploads == nil {
+		f.uploads = map[string]source.Upload{}
+		f.blobs = map[string][]byte{}
+		f.snaps = map[string]source.Snapshot{}
+	}
+	f.seq++
+	u := source.Upload{
+		ID: fmt.Sprintf("upl_%d", f.seq), WorkspaceID: ws, ApplicationID: app, State: "PENDING",
+		ExpectedSize: in.Size, ExpectedSHA256: in.SHA256, Dockerfile: in.Dockerfile,
+		ExpiresAt: time.Now().Add(10 * time.Minute),
+	}
+	f.uploads[u.ID] = u
+	return u, nil
+}
+
+func (f *fakeSources) Upload(_ context.Context, _ authorization.Principal, _, _, uploadID string, r io.Reader) (source.Upload, error) {
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return source.Upload{}, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	u, ok := f.uploads[uploadID]
+	if !ok {
+		return source.Upload{}, authorization.ErrNotFound
+	}
+	u.State = "UPLOADED"
+	f.uploads[uploadID] = u
+	f.blobs[uploadID] = data
+	return u, nil
+}
+
+func (f *fakeSources) Complete(ctx context.Context, _ authorization.Principal, ws, app, uploadID string) (source.Snapshot, error) {
+	f.mu.Lock()
+	u, ok := f.uploads[uploadID]
+	blob := f.blobs[uploadID]
+	f.mu.Unlock()
+	if !ok {
+		return source.Snapshot{}, authorization.ErrNotFound
+	}
+	if len(blob) == 0 {
+		// 模拟外部 PUT 已完成场景（供 source_upload_complete 单测）。
+		snap := source.Snapshot{ID: "src_1", WorkspaceID: ws, ApplicationID: app, State: "READY", SHA256: u.ExpectedSHA256, Dockerfile: u.Dockerfile}
+		f.mu.Lock()
+		f.snaps[snap.ID] = snap
+		f.mu.Unlock()
+		return snap, nil
+	}
+	inspected, err := sourcearchive.Inspect(ctx, bytes.NewReader(blob), sourcearchive.ArchiveOptions{Dockerfile: u.Dockerfile, ExpectedSHA256: u.ExpectedSHA256})
+	if err != nil {
+		return source.Snapshot{}, err
+	}
+	snap := source.Snapshot{
+		ID: "src_inline_1", WorkspaceID: ws, ApplicationID: app, State: "READY",
+		SHA256: inspected.SHA256, CompressedBytes: inspected.CompressedBytes,
+		ExpandedBytes: inspected.ExpandedBytes, FileBytes: inspected.FileBytes,
+		EntryCount: int64(len(inspected.Entries)), Dockerfile: inspected.Dockerfile,
+		CreatedAt: time.Now(), ExpiresAt: time.Now().Add(24 * time.Hour),
+	}
+	f.mu.Lock()
+	f.snaps[snap.ID] = snap
+	f.mu.Unlock()
+	return snap, nil
+}
+
+func (f *fakeSources) GetSnapshot(_ context.Context, _ authorization.Principal, _, _, id string) (source.Snapshot, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	v, ok := f.snaps[id]
+	if !ok {
+		return source.Snapshot{}, authorization.ErrNotFound
+	}
+	return v, nil
 }
 
 type authRoundTripper struct {
@@ -111,23 +349,48 @@ func (t authRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	return t.base.RoundTrip(r)
 }
 
-func fixture(t *testing.T, scopeList []string) (*httptest.Server, *fakeApplications, *fakeConfig, *fakeBuild) {
+func fixture(t *testing.T, enableOAuth bool) (*httptest.Server, *fakeApplications, *fakeConfig, *fakeBuild) {
 	t.Helper()
 	apps := &fakeApplications{}
 	configs := &fakeConfig{}
 	builds := &fakeBuild{}
-	auth := func(_ context.Context, token, resource string) (authorization.Principal, error) {
-		if token != "good" || resource != "https://public.example/mcp/apps/app_a" {
+	patAuth := func(_ context.Context, token, resource string) (authorization.Principal, error) {
+		if resource != "https://public.example/mcp" {
 			return authorization.Principal{}, authorization.ErrUnauthenticated
 		}
-		return authorization.Principal{UserID: "user", AuthKind: "oauth", OAuthGrantID: "grant", OAuthTokenSignature: "signature", Audience: resource, ApplicationIDs: []string{"app_a"}, Scopes: scopeList}, nil
+		switch token {
+		case "ym_pat_admin":
+			return authorization.Principal{UserID: "admin", InstanceAdmin: true, TokenID: "pat_1", Audience: resource}, nil
+		case "ym_pat_member":
+			return authorization.Principal{UserID: "member", InstanceAdmin: false, TokenID: "pat_2", Audience: resource}, nil
+		default:
+			return authorization.Principal{}, authorization.ErrUnauthenticated
+		}
 	}
-	h, err := NewHTTPHandler(Config{PublicBaseURL: "https://public.example", Authenticate: auth}, Services{Applications: apps, RuntimeConfigs: configs, Builds: builds})
+	var oauthAuth Authenticate
+	if enableOAuth {
+		oauthAuth = func(_ context.Context, token, resource string) (authorization.Principal, error) {
+			if token != "oauth_good" || resource != "https://public.example/mcp" {
+				return authorization.Principal{}, authorization.ErrUnauthenticated
+			}
+			return authorization.Principal{UserID: "admin", InstanceAdmin: true, AuthKind: "oauth", OAuthGrantID: "grant_1", OAuthTokenSignature: "sig_1", Audience: resource}, nil
+		}
+	}
+	h, err := NewHTTPHandler(Config{PublicBaseURL: "https://public.example", AuthenticatePAT: patAuth, AuthenticateOAuth: oauthAuth}, Services{
+		Workspaces:     &fakeWorkspaces{},
+		Applications:   apps,
+		RuntimeConfigs: configs,
+		Sources:        &fakeSources{},
+		Builds:         builds,
+		Inventory:      &fakeInventory{},
+		Audit:          &fakeAudit{},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return httptest.NewServer(h), apps, configs, builds
 }
+
 func connectClient(t *testing.T, url, token string) *sdk.ClientSession {
 	t.Helper()
 	c := sdk.NewClient(&sdk.Implementation{Name: "test", Version: "1"}, nil)
@@ -138,6 +401,7 @@ func connectClient(t *testing.T, url, token string) *sdk.ClientSession {
 	t.Cleanup(func() { _ = s.Close() })
 	return s
 }
+
 func call(t *testing.T, s *sdk.ClientSession, name string, args any) *sdk.CallToolResult {
 	t.Helper()
 	v, err := s.CallTool(context.Background(), &sdk.CallToolParams{Name: name, Arguments: args})
@@ -146,6 +410,7 @@ func call(t *testing.T, s *sdk.ClientSession, name string, args any) *sdk.CallTo
 	}
 	return v
 }
+
 func contentJSON(t *testing.T, v *sdk.CallToolResult) string {
 	t.Helper()
 	b, err := json.Marshal(v)
@@ -154,32 +419,36 @@ func contentJSON(t *testing.T, v *sdk.CallToolResult) string {
 	}
 	return string(b)
 }
-func allScopes() []string {
-	return []string{"application:read", "config:read", "config:write", "source:read", "build:read", "build:write", "logs:read", "deployment:read", "deployment:write", "runtime:read", "runtime:write"}
-}
 
-func TestHTTPAuthenticateResourceAndMetadata(t *testing.T) {
-	ts, _, _, _ := fixture(t, allScopes())
+func TestHTTPAuthenticatePATAndOAuthAndMetadata(t *testing.T) {
+	ts, _, _, _ := fixture(t, true)
 	defer ts.Close()
-	resp, err := http.Get(ts.URL + metadataPrefix + "app_a")
+	resp, err := http.Get(ts.URL + MetadataPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != 200 || !bytes.Contains(body, []byte(`"resource":"https://public.example/mcp/apps/app_a"`)) {
+	if resp.StatusCode != 200 || !bytes.Contains(body, []byte(`"resource":"https://public.example/mcp"`)) || !bytes.Contains(body, []byte(`"access"`)) {
 		t.Fatalf("metadata: %d %s", resp.StatusCode, body)
 	}
 	for _, tc := range []struct {
-		path, auth string
-		code       int
+		path, auth, origin string
+		code               int
 	}{
-		{resourcePrefix + "app_a", "", 401}, {resourcePrefix + "app_a", "Bearer bad", 401}, {resourcePrefix + "app_b", "Bearer good", 401},
-		{resourcePrefix + "app_a?access_token=good", "Bearer good", 400}, {resourcePrefix + "bad%25path", "Bearer good", 400},
+		{ResourcePath, "", "", 401},
+		{ResourcePath, "Bearer bad", "", 401},
+		{ResourcePath, "Bearer ym_pat_bad", "", 401},
+		{"/mcp/apps/app_a", "Bearer oauth_good", "", 404},
+		{ResourcePath + "?access_token=good", "Bearer oauth_good", "", 400},
+		{ResourcePath, "Bearer ym_pat_admin", "https://evil.example", 403},
 	} {
 		req, _ := http.NewRequest("POST", ts.URL+tc.path, strings.NewReader("{}"))
 		if tc.auth != "" {
 			req.Header.Set("Authorization", tc.auth)
+		}
+		if tc.origin != "" {
+			req.Header.Set("Origin", tc.origin)
 		}
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
@@ -190,93 +459,158 @@ func TestHTTPAuthenticateResourceAndMetadata(t *testing.T) {
 		if resp.StatusCode != tc.code {
 			t.Errorf("%s: got %d want %d", tc.path, resp.StatusCode, tc.code)
 		}
-		if tc.code == 401 && !strings.Contains(resp.Header.Get("WWW-Authenticate"), metadataPrefix) {
+		if tc.code == 401 && !strings.Contains(resp.Header.Get("WWW-Authenticate"), MetadataPath) {
 			t.Error("缺少 resource_metadata")
 		}
 	}
-}
-func TestSDKToolsIsolationSchemaAndRevocation(t *testing.T) {
-	ts, apps, _, _ := fixture(t, allScopes())
-	defer ts.Close()
-	s := connectClient(t, ts.URL+resourcePrefix+"app_a", "good")
-	list, err := s.ListTools(context.Background(), nil)
+	// 未启用 OAuth 时，PAT 仍可接入 /mcp，OAuth 元数据返回 404。
+	patOnly, _, _, _ := fixture(t, false)
+	defer patOnly.Close()
+	resp, err = http.Get(patOnly.URL + MetadataPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	seen := map[string]*sdk.Tool{}
-	for _, tool := range list.Tools {
-		seen[tool.Name] = tool
+	resp.Body.Close()
+	if resp.StatusCode != 404 {
+		t.Fatalf("未启用 OAuth 元数据状态=%d", resp.StatusCode)
 	}
-	for _, name := range []string{"app_get", "config_get", "config_save", "build_create", "build_cancel", "build_retry", "build_logs"} {
-		if seen[name] == nil {
-			t.Errorf("缺少工具 %s", name)
+	s := connectClient(t, patOnly.URL+ResourcePath, "ym_pat_admin")
+	if got := call(t, s, "workspace_list", map[string]any{}); got.IsError || !strings.Contains(contentJSON(t, got), "ws_a") {
+		t.Fatalf("PAT-only MCP 调用失败: %s", contentJSON(t, got))
+	}
+}
+
+func TestSDKModularToolsSecurityAndParity(t *testing.T) {
+	ts, apps, _, builds := fixture(t, true)
+	defer ts.Close()
+	for _, token := range []string{"ym_pat_admin", "oauth_good"} {
+		s := connectClient(t, ts.URL+ResourcePath, token)
+		list, err := s.ListTools(context.Background(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen := map[string]*sdk.Tool{}
+		for _, tool := range list.Tools {
+			seen[tool.Name] = tool
+		}
+		for _, name := range []string{"workspace_list", "workspace_create", "app_get", "app_create", "runtime_config_get", "runtime_config_save", "runtime_config_compare", "runtime_config_restore", "source_snapshot_get", "source_upload_create", "source_upload_complete", "source_upload_files", "build_config_save", "build_create", "build_cancel", "build_retry", "build_logs", "execution_resolve", "audit_list", "platform_node_list"} {
+			if seen[name] == nil {
+				t.Errorf("缺少工具 %s", name)
+			}
+		}
+		if seen["source_preview"] != nil {
+			t.Fatal("远程不允许读取本地文件")
+		}
+		got := call(t, s, "app_get", map[string]any{"workspaceId": "ws_a", "applicationId": "app_a"})
+		if got.IsError || !strings.Contains(contentJSON(t, got), "app_a") {
+			t.Fatalf("app_get: %+v", got)
+		}
+		if apps.lastApp != "app_a" || apps.lastWorkspace != "ws_a" {
+			t.Fatal("应用或空间未透传")
+		}
+		if got = call(t, s, "app_get", map[string]any{"workspaceId": "ws_a", "applicationId": "app_a", "unknown": 1}); !got.IsError {
+			t.Fatal("未知参数必须拒绝")
+		}
+		got = call(t, s, "runtime_config_get", map[string]any{"workspaceId": "ws_a", "applicationId": "app_a"})
+		if got.IsError || strings.Contains(contentJSON(t, got), "do-not-return") {
+			t.Fatal("敏感配置泄漏")
+		}
+		got = call(t, s, "runtime_config_get", map[string]any{"workspaceId": "ws_a", "applicationId": "app_a", "revision": 1})
+		if got.IsError || !strings.Contains(contentJSON(t, got), `"revision":1`) {
+			t.Fatalf("历史运行配置查询失败: %s", contentJSON(t, got))
+		}
+		got = call(t, s, "execution_resolve", map[string]any{"workspaceId": "ws_a", "applicationId": "app_a"})
+		if got.IsError || !strings.Contains(contentJSON(t, got), `"policyRevision":5`) {
+			t.Fatalf("策略解析失败: %s", contentJSON(t, got))
+		}
+		gen := int64(3)
+		in := map[string]any{
+			"workspaceId": "ws_a", "applicationId": "app_a", "sourceSnapshotId": "src_1",
+			"configRevision": 0, "expectedPolicyRevision": 5, "overrides": map[string]any{},
+			"idempotencyKey": "key-1", "autoDeploy": true, "runtimeConfigRevision": 2,
+			"expectedServingRelease": "", "expectedRuntimeGeneration": gen,
+		}
+		if v := call(t, s, "build_create", in); v.IsError || builds.last.IdempotencyKey != "key-1" || builds.last.ExpectedRuntimeGeneration == nil || *builds.last.ExpectedRuntimeGeneration != 3 {
+			t.Fatalf("创建构建参数绑定错误: %s %+v", contentJSON(t, v), builds.last)
 		}
 	}
-	if seen["source_preview"] != nil {
-		t.Fatal("远程不允许读取本地文件")
-	}
-	if a := seen["build_create"].Annotations; a == nil || a.ReadOnlyHint || !a.IdempotentHint || a.OpenWorldHint == nil || !*a.OpenWorldHint {
-		t.Fatalf("不正确标注: %+v", a)
-	}
-	got := call(t, s, "app_get", map[string]any{})
-	if got.IsError || !strings.Contains(contentJSON(t, got), "app_a") {
-		t.Fatalf("app_get: %+v", got)
-	}
-	if got = call(t, s, "app_get", map[string]any{"applicationId": "app_b"}); !got.IsError {
-		t.Fatal("未知参数必须拒绝")
-	}
-	if apps.lastApp != "app_a" || apps.lastWorkspace != "ws_a" {
-		t.Fatal("应用或空间未固定")
-	}
-	got = call(t, s, "config_get", map[string]any{})
-	if got.IsError || strings.Contains(contentJSON(t, got), "do-not-return") {
-		t.Fatal("敏感配置泄漏")
-	}
-	apps.mu.Lock()
-	apps.revoked = true
-	apps.mu.Unlock()
-	_, err = s.CallTool(context.Background(), &sdk.CallToolParams{Name: "app_get", Arguments: map[string]any{}})
-	if err == nil {
-		t.Fatal("撤权后下一 HTTP 请求必须失败")
+	// 普通成员 PAT 在平台管理接口应收到 PERMISSION_DENIED（与页面一致，不提权）。
+	memberSession := connectClient(t, ts.URL+ResourcePath, "ym_pat_member")
+	denied := call(t, memberSession, "platform_node_list", map[string]any{})
+	if !denied.IsError || !strings.Contains(contentJSON(t, denied), "PERMISSION_DENIED") {
+		t.Fatalf("普通成员越权访问平台节点未拒绝: %s", contentJSON(t, denied))
 	}
 }
-func TestScopesAndWriteInputs(t *testing.T) {
-	ts, _, _, _ := fixture(t, []string{"application:read"})
+
+func TestMCPSourceUploadFilesAndSessionFlow(t *testing.T) {
+	ts, _, _, _ := fixture(t, true)
 	defer ts.Close()
-	s := connectClient(t, ts.URL+resourcePrefix+"app_a", "good")
-	got := call(t, s, "build_cancel", map[string]any{"id": "bld_1"})
-	if !got.IsError || !strings.Contains(contentJSON(t, got), "INSUFFICIENT_SCOPE") {
-		t.Fatalf("未报告缺失范围: %s", contentJSON(t, got))
+	s := connectClient(t, ts.URL+ResourcePath, "ym_pat_admin")
+
+	// 1. 远程 MCP 小规模直传（utf8 + base64）并通过真实 sourcearchive.Inspect 校验。
+	res := call(t, s, "source_upload_files", map[string]any{
+		"workspaceId":   "ws_a",
+		"applicationId": "app_a",
+		"files": []map[string]any{
+			{"path": "Dockerfile", "content": "FROM scratch\n"},
+			{"path": "main.go", "content": "package main\nfunc main() {}\n"},
+			{"path": "assets/logo.bin", "content": base64.StdEncoding.EncodeToString([]byte{0x89, 0x50, 0x4e, 0x47}), "encoding": "base64"},
+		},
+	})
+	if res.IsError || !strings.Contains(contentJSON(t, res), `"id":"src_inline_1"`) || !strings.Contains(contentJSON(t, res), `"dockerfile":"Dockerfile"`) {
+		t.Fatalf("source_upload_files 失败: %s", contentJSON(t, res))
 	}
-	ts2, _, _, builds := fixture(t, allScopes())
-	defer ts2.Close()
-	s2 := connectClient(t, ts2.URL+resourcePrefix+"app_a", "good")
-	in := map[string]any{"sourceSnapshotId": "src_1", "configRevision": 0, "expectedPolicyRevision": 1, "overrides": map[string]any{}, "idempotencyKey": "key-1", "autoDeploy": false, "runtimeConfigRevision": 0, "expectedServingRelease": ""}
-	if v := call(t, s2, "build_create", in); v.IsError || builds.last.IdempotencyKey != "key-1" {
-		t.Fatalf("创建未传入完整绑定: %s", contentJSON(t, v))
+
+	// 2. 敏感文件与非法路径在服务端被拦截。
+	badSensitive := call(t, s, "source_upload_files", map[string]any{
+		"workspaceId":   "ws_a",
+		"applicationId": "app_a",
+		"files":         []map[string]any{{"path": ".env", "content": "SECRET=1"}},
+	})
+	if !badSensitive.IsError || !strings.Contains(contentJSON(t, badSensitive), "INVALID_ARGUMENT") {
+		t.Fatalf("敏感文件未被拦截: %s", contentJSON(t, badSensitive))
 	}
-	if v := call(t, s2, "build_retry", map[string]any{"id": "bld_1", "input": in}); v.IsError {
-		t.Fatalf("重试失败: %s", contentJSON(t, v))
+	badBase64 := call(t, s, "source_upload_files", map[string]any{
+		"workspaceId":   "ws_a",
+		"applicationId": "app_a",
+		"files":         []map[string]any{{"path": "a.bin", "content": "not-valid-base64!!!", "encoding": "base64"}},
+	})
+	if !badBase64.IsError || !strings.Contains(contentJSON(t, badBase64), "INVALID_ARGUMENT") {
+		t.Fatalf("无效 base64 未被拦截: %s", contentJSON(t, badBase64))
 	}
-	if v := call(t, s2, "build_cancel", map[string]any{"id": "bld_1"}); v.IsError || !strings.Contains(contentJSON(t, v), "CANCELING") {
-		t.Fatalf("取消状态错误: %s", contentJSON(t, v))
+
+	// 3. 大文件上传会话：source_upload_create 返回 transferPath 与 transferUrl，source_upload_complete 返回快照。
+	created := call(t, s, "source_upload_create", map[string]any{
+		"workspaceId":   "ws_a",
+		"applicationId": "app_a",
+		"size":          1024,
+		"sha256":        strings.Repeat("a", 64),
+	})
+	createdJSON := contentJSON(t, created)
+	if created.IsError || !strings.Contains(createdJSON, `"/transfer/w/ws_a/apps/app_a/uploads/upl_2"`) || !strings.Contains(createdJSON, `"https://public.example/transfer/w/ws_a/apps/app_a/uploads/upl_2"`) {
+		t.Fatalf("source_upload_create 异常: %s", createdJSON)
 	}
-	delete(in, "expectedServingRelease")
-	if v := call(t, s2, "build_create", in); !v.IsError {
-		t.Fatal("缺失预期 serving 不应允许")
+	completed := call(t, s, "source_upload_complete", map[string]any{
+		"workspaceId":   "ws_a",
+		"applicationId": "app_a",
+		"uploadId":      "upl_2",
+	})
+	if completed.IsError || !strings.Contains(contentJSON(t, completed), `"id":"src_1"`) {
+		t.Fatalf("source_upload_complete 异常: %s", contentJSON(t, completed))
 	}
 }
+
 func TestNewHandlerRejectsInvalidConfiguration(t *testing.T) {
 	apps := &fakeApplications{}
 	auth := func(context.Context, string, string) (authorization.Principal, error) {
 		return authorization.Principal{}, errors.New("invalid")
 	}
 	for _, base := range []string{"http://public.example", "https://user:pass@example.com", "https://example.com/sub", "https://example.com?token=x"} {
-		if _, err := NewHTTPHandler(Config{PublicBaseURL: base, Authenticate: auth}, Services{Applications: apps}); err == nil {
+		if _, err := NewHTTPHandler(Config{PublicBaseURL: base, AuthenticatePAT: auth}, Services{Applications: apps}); err == nil {
 			t.Fatalf("错误接受 %s", base)
 		}
 	}
 	if _, err := NewHTTPHandler(Config{PublicBaseURL: "https://example.com"}, Services{Applications: apps}); err == nil {
-		t.Fatal("必须提供认证器")
+		t.Fatal("必须至少提供一种认证器")
 	}
 }
