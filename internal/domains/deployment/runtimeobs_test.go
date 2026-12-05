@@ -352,8 +352,8 @@ func TestClaimPendingSynthesizesObservationResume(t *testing.T) {
 	if dispatch.Action != Reconcile || dispatch.OperationID != r.Operation.ID || dispatch.ReleaseID != r.Release.ID || dispatch.Generation != r.Operation.Generation || dispatch.NextEventSeq != 2 {
 		t.Fatalf("恢复命令字段不符: %+v", dispatch)
 	}
-	if dispatch.Config.View.Revision < 1 || dispatch.SpaceSlug != "space" || dispatch.AppName != "one" {
-		t.Fatalf("恢复命令配置不完整: %+v", dispatch)
+	if dispatch.Config.View.Revision < 1 || dispatch.SpaceSlug != "space" || dispatch.AppName != "one" || len(dispatch.Config.View.Domains) == 0 || len(dispatch.Config.View.Domains) != len(dispatch.Domains) {
+		t.Fatalf("恢复命令配置或入口域名不完整: %+v", dispatch)
 	}
 	// 退避窗口内不重复合成，恢复完成前（LastObservedAt 刷新）的周期轮询安静。
 	if _, err := e.service.ClaimPending(ctx, e.worker); !errors.Is(err, ErrNoPending) {

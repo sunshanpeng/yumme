@@ -27,5 +27,19 @@ func NewFromRESTConfig(config *rest.Config, options Config) (*Adapter, error) {
 	if err != nil {
 		return nil, err
 	}
-	return New(client, options)
+	// FollowLogs 长连接流若共用带 Timeout 的 http.Client，会被 net/http 在超时点强制中断，
+	// 导致运行日志按固定周期断流重连并重复回放历史日志，或 Pod 模式长构建日志中途截断。
+	// 流式客户端不设全局请求 Timeout，由调用方 ctx 控制生命周期。
+	streamCopy := rest.CopyConfig(copy)
+	streamCopy.Timeout = 0
+	streamClient, err := kubernetes.NewForConfig(streamCopy)
+	if err != nil {
+		return nil, err
+	}
+	adapter, err := New(client, options)
+	if err != nil {
+		return nil, err
+	}
+	adapter.streamClient = streamClient
+	return adapter, nil
 }

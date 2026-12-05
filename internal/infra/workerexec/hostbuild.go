@@ -19,6 +19,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	platformv1 "github.com/sunshanpeng/yumme/gen/go/platform/v1"
 	"github.com/sunshanpeng/yumme/internal/infra/buildrunner"
@@ -68,8 +69,14 @@ func (e *Executor) runHostBuild(ctx context.Context, command *platformv1.WorkerB
 	}
 	hostBuildMu.Lock()
 	// 受理后控制面可能同时下发 RECONCILE，已有执行会自行上报，不重复操作固定工作目录。
-	if hostBuildExecutions[task.AttemptID] != nil {
+	if existing := hostBuildExecutions[task.AttemptID]; existing != nil {
+		runningJobUID := existing.jobUID
 		hostBuildMu.Unlock()
+		if command.Action == "RECONCILE" {
+			// 在途任务若长时间无新日志（如拉取基础镜像或规划阶段联网），控制面在 90s 后会下发 RECONCILE；
+			// 上报 RUNNING 刷新活跃时间并退出 RECONCILING，避免仍在执行的构建 5 分钟后被误判为 LOST。
+			return emitter.BuildEvent(&platformv1.WorkerBuildEvent{AttemptId: command.AttemptId, Kind: "RUNNING", JobUid: runningJobUID})
+		}
 		return nil
 	}
 	ctx, cancel := context.WithCancel(ctx)
@@ -205,6 +212,16 @@ type hostLogWriter struct{ emit func([]byte) }
 func (w hostLogWriter) Write(p []byte) (int, error) {
 	for rest := p; len(rest) > 0; {
 		n := min(len(rest), maxLogChunk)
+		// 切块时尽量不从多字节 UTF-8 字符中间劈断，最多回退 3 字节。
+		if n < len(rest) {
+			trimmed := n
+			for back := 0; back < utf8.UTFMax-1 && trimmed > 0 && !utf8.RuneStart(rest[trimmed]); back++ {
+				trimmed--
+			}
+			if trimmed > 0 {
+				n = trimmed
+			}
+		}
 		w.emit(rest[:n])
 		rest = rest[n:]
 	}

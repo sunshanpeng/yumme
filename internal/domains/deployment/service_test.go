@@ -341,6 +341,28 @@ func TestRollbackFrozenConfigAndDraftPreserved(t *testing.T) {
 		t.Fatal("回滚错误使用最新秘密")
 	}
 }
+
+func TestSamePlacementIgnoresTimestampPrecisionAndTimezone(t *testing.T) {
+	shanghai := time.FixedZone("CST", 8*3600)
+	base := Placement{
+		ID: "1", WorkspaceID: "1", ApplicationID: "2", InstanceID: "1",
+		NodeID: "1", WorkerID: "worker-1", ClusterNodeUID: "node-uid-1",
+		PolicyRevision: 1, RuntimeType: runtimeconfig.TypeHTTP, DefaultDomain: "app-abc123.example.com",
+		CreatedAt: time.Date(2026, 12, 5, 13, 47, 17, 775586304, shanghai),
+		UpdatedAt: time.Date(2026, 12, 5, 13, 47, 17, 775586304, shanghai),
+	}
+	fromPG := base
+	fromPG.CreatedAt = base.CreatedAt.UTC().Truncate(time.Microsecond)
+	fromPG.UpdatedAt = base.UpdatedAt.UTC().Truncate(time.Microsecond)
+	if !samePlacement(base, fromPG) {
+		t.Fatal("时间戳纳秒截断与时区差异不应判定为运行位置不一致")
+	}
+	moved := fromPG
+	moved.NodeID = "2"
+	if samePlacement(base, moved) {
+		t.Fatal("节点变化必须判定为运行位置不一致")
+	}
+}
 func TestCredentialVerificationFailureLeavesCurrentServiceUntouched(t *testing.T) {
 	e := setup(t)
 	one := create(t, e, "one")

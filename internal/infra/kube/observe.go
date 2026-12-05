@@ -290,6 +290,15 @@ type LogStream struct {
 	Previous     bool
 }
 
+func podLogOptions(request LogRequest) *corev1.PodLogOptions {
+	options := &corev1.PodLogOptions{Container: request.Container, Follow: true, Previous: request.Previous, Timestamps: true, SinceTime: request.SinceTime}
+	// TailLines==0 表示不限制历史行数；若显式传入 &0，Kubernetes API 会跳过建流前已写入的全部日志（含容器启动日志）。
+	if request.TailLines > 0 {
+		options.TailLines = ptr(request.TailLines)
+	}
+	return options
+}
+
 func (a *Adapter) followPodLogs(ctx context.Context, p *corev1.Pod, request LogRequest) (*LogStream, error) {
 	if p.UID != request.PodUID || p.UID == "" || request.TailLines < 0 || request.TailLines > 10000 {
 		return nil, ErrOwnership
@@ -302,7 +311,11 @@ func (a *Adapter) followPodLogs(ctx context.Context, p *corev1.Pod, request LogR
 	if status.RestartCount != request.RestartCount || request.Previous && status.RestartCount < 1 {
 		return nil, ErrOwnership
 	}
-	stream, err := a.client.CoreV1().Pods(p.Namespace).GetLogs(p.Name, &corev1.PodLogOptions{Container: request.Container, Follow: true, Previous: request.Previous, Timestamps: true, SinceTime: request.SinceTime, TailLines: ptr(request.TailLines)}).Stream(ctx)
+	logClient := a.streamClient
+	if logClient == nil {
+		logClient = a.client
+	}
+	stream, err := logClient.CoreV1().Pods(p.Namespace).GetLogs(p.Name, podLogOptions(request)).Stream(ctx)
 	if err != nil {
 		return nil, err
 	}

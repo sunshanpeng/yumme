@@ -276,7 +276,11 @@ func (r *Runtime) objects(c RuntimeChange, m runtimeconfig.Materialized, route R
 			return objects, fmt.Errorf("%w: 未配置固定StorageClass", ErrNotReady)
 		}
 		claimName := name + "-pvc-" + volume.Name
-		claim := &corev1.PersistentVolumeClaim{ObjectMeta: runtimeMeta(claimName, ns, c), Spec: corev1.PersistentVolumeClaimSpec{AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}, StorageClassName: ptr(a.config.StorageClass), Resources: corev1.VolumeResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse(fmt.Sprintf("%dGi", volume.SizeGiB))}}}}
+		claimMeta := runtimeMeta(claimName, ns, c)
+		// Pod 显式固定 NodeName 会绕过 kube-scheduler，WaitForFirstConsumer 存储类（如 k3s 默认 local-path）
+		// 无法自动获得 selected-node 注解而卡在 Pending；直接写入冻结放置节点触发卷制备。
+		claimMeta.Annotations = map[string]string{"volume.kubernetes.io/selected-node": c.Release.Placement.Name}
+		claim := &corev1.PersistentVolumeClaim{ObjectMeta: claimMeta, Spec: corev1.PersistentVolumeClaimSpec{AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}, StorageClassName: ptr(a.config.StorageClass), Resources: corev1.VolumeResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse(fmt.Sprintf("%dGi", volume.SizeGiB))}}}}
 		objects.pvcs = append(objects.pvcs, claim)
 		pod.Volumes = append(pod.Volumes, corev1.Volume{Name: "pvc-" + volume.Name, VolumeSource: corev1.VolumeSource{PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: claimName}}})
 		container.VolumeMounts = append(container.VolumeMounts, corev1.VolumeMount{Name: "pvc-" + volume.Name, MountPath: volume.MountPath})

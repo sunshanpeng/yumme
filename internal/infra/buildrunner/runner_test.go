@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func testPaths(t *testing.T) paths {
@@ -309,5 +310,41 @@ func TestBuildFixedProcessMetadataRedactionAndCancellation(t *testing.T) {
 	err = runBuildKit(ctx, args, false, &out, &errOut, p)
 	if err == nil || time.Since(started) > 8*time.Second {
 		t.Fatal("取消未有界收敛", err, time.Since(started))
+	}
+}
+
+type chunkCollector [][]byte
+
+func (c *chunkCollector) Write(p []byte) (int, error) {
+	*c = append(*c, append([]byte(nil), p...))
+	return len(p), nil
+}
+
+func TestRedactingWriterPreservesUTF8Boundaries(t *testing.T) {
+	var chunks chunkCollector
+	secret := []byte("SUPER-SECRET-TOKEN-123456")
+	w := NewRedactingWriter(&chunks, [][]byte{secret})
+	sample := "╭─────────────────╮\n│ Railpack 0.43.0 │ 计划已生成：SUPER-SECRET-TOKEN-123456\n╰─────────────────╯\n"
+	// 逐段按刻意对齐到多字节字符中间的长度写入，验证每个输出块均为合法 UTF-8 且秘密仍完整脱敏。
+	raw := []byte(sample)
+	for offset := 0; offset < len(raw); offset += 11 {
+		end := min(offset+11, len(raw))
+		if _, err := w.Write(raw[offset:end]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var joined strings.Builder
+	for i, chunk := range chunks {
+		if !utf8.Valid(chunk) {
+			t.Fatalf("第 %d 块不是合法 UTF-8: %x", i, chunk)
+		}
+		joined.Write(chunk)
+	}
+	want := strings.ReplaceAll(sample, string(secret), "[REDACTED]")
+	if joined.String() != want {
+		t.Fatalf("拼接结果不符:\nactual=%q\nwant  =%q", joined.String(), want)
 	}
 }

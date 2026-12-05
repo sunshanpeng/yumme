@@ -193,7 +193,7 @@ func (s *Service) create(ctx context.Context, p authorization.Principal, ws, app
 		if err != nil {
 			return err
 		}
-		if action == Rollback && selected.PlacementSnapshot != placement {
+		if action == Rollback && !samePlacement(selected.PlacementSnapshot, placement) {
 			return invalid("历史发布运行位置与已固定位置不一致")
 		}
 		if placement.ID == "" {

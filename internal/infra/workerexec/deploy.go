@@ -45,10 +45,11 @@ func (e *Executor) Deploy(ctx context.Context, command *platformv1.WorkerDeploym
 	if err != nil {
 		return err
 	}
-	// DEPLOY/ROLLBACK/RECOVERY/START 走幂等 Apply；RESTART/STOP 只做幂等 scale。
+	// DEPLOY/ROLLBACK/RECOVERY/START 走幂等 Apply；RESTART/STOP 只做幂等 scale；
+	// RECONCILE 为控制面合成的观察恢复命令，不动集群资源且不携带仓库凭据，直接进入观察循环重建采集器。
 	// STOP 仅缩容 replicas=0，不删除模板与 PVC；HTTP 改后台的路由清理由适配器负责。
 	switch command.Action {
-	case "DEPLOY", "ROLLBACK", "RECOVERY", "START", "RECONCILE":
+	case "DEPLOY", "ROLLBACK", "RECOVERY", "START":
 		route := kube.Route{}
 		if material.View.Type == runtimeconfig.TypeHTTP {
 			// 域名属冻结发布快照；TLS 绑定是实例级运行设施的当下事实，控制面领取时
@@ -65,6 +66,8 @@ func (e *Executor) Deploy(ctx context.Context, command *platformv1.WorkerDeploym
 		if _, err := e.runtime.Apply(ctx, change, material, route); err != nil {
 			return err
 		}
+	case "RECONCILE":
+		// 仅恢复观察与运行采集器，避免在无仓库凭据下触发 Apply 与集群写入。
 	case "RESTART":
 		if err := e.runtime.Restart(ctx, change); err != nil {
 			return err
@@ -99,11 +102,14 @@ func (e *Executor) runtimeChange(command *platformv1.WorkerDeploymentCommand) (k
 	}
 	registry, credentialVersion := []byte(nil), int64(0)
 	if command.Registry != nil {
-		var err error
-		if registry, err = dockerConfigJSON(command.Registry); err != nil {
-			return kube.RuntimeChange{}, runtimeconfig.Materialized{}, err
-		}
 		credentialVersion = command.Registry.GetVersion()
+		// 观察恢复（RECONCILE）仅携带凭据版本号以核对冻结快照指纹，不携带仓库地址与明文凭据。
+		if command.Action != "RECONCILE" || command.Registry.GetOrigin() != "" {
+			var err error
+			if registry, err = dockerConfigJSON(command.Registry); err != nil {
+				return kube.RuntimeChange{}, runtimeconfig.Materialized{}, err
+			}
+		}
 	}
 	change := kube.RuntimeChange{
 		Release: kube.Release{

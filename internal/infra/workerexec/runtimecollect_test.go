@@ -10,6 +10,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"runtime"
@@ -389,5 +390,44 @@ func TestRuntimeCollectorReplacedOnGenerationChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	executor.stopRuntimeCollector(testWorkspace, testApplication)
+	waitFor(t, 2*time.Second, func() bool { return runtime.NumGoroutine() <= before })
+}
+
+func TestFollowRuntimeStreamFlushesQuietShortLogOnInterval(t *testing.T) {
+	executor, _, _, emitter := sidecarExecutor(t, func(o *Options) {
+		o.ObserveInterval = 100 * time.Millisecond
+		o.LogChunkBytes = 4096
+	})
+	sidecar := &runtimeSidecar{
+		exec:    executor,
+		command: deployCommand("DEPLOY", "op-quiet", 1, false),
+		emitter: emitter,
+		chunks:  make(chan runtimeLogChunk, 8),
+	}
+	pr, pw := io.Pipe()
+	defer pw.Close()
+	stream := &kube.LogStream{ReadCloser: pr, PodUID: "pod-quiet", PodReleaseID: "rel-1", Container: "app"}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	before := runtime.NumGoroutine()
+	go func() {
+		defer close(done)
+		sidecar.followRuntimeStream(ctx, stream, "pod-quiet", 0, emitter)
+	}()
+	// 只写入一行远小于 LogChunkBytes 的启动日志后保持流静默，不关闭写端。
+	if _, err := pw.Write([]byte("started quiet app\n")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case chunk := <-sidecar.chunks:
+		if string(chunk.content) != "started quiet app\n" {
+			t.Fatalf("刷出内容不符: %q", chunk.content)
+		}
+	case <-time.After(2 * time.Second):
+		cancel()
+		t.Fatal("低频短日志未在观察周期内刷出")
+	}
+	cancel()
+	<-done
 	waitFor(t, 2*time.Second, func() bool { return runtime.NumGoroutine() <= before })
 }

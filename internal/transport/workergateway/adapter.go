@@ -183,7 +183,10 @@ func (g *Gateway) sendDeployment(ctx context.Context, s *session, value deployme
 	message := deploymentCommand(value)
 	// RECONCILE 只重建观察循环与采集器，不触碰集群资源与镜像拉取，与 STOP 同样
 	// 不需要仓库凭据；绝不因恢复路径多做一次凭据物化。
-	if value.Action != deployment.Stop && value.Action != deployment.Reconcile {
+	if value.Action == deployment.Reconcile && value.Artifact.CredentialVersion > 0 {
+		// 仅透传非敏感凭据版本号，使 worker 观察时的 Release 快照指纹与运行中 Deployment 注解一致。
+		message.Registry = &platformv1.WorkerRegistryCredential{Version: value.Artifact.CredentialVersion}
+	} else if value.Action != deployment.Stop && value.Action != deployment.Reconcile {
 		if g.config.DeploymentMaterial == nil {
 			return workerprotocol.ErrQualification
 		}

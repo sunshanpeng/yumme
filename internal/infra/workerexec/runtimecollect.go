@@ -213,15 +213,13 @@ func (s *runtimeSidecar) startFollower(ctx context.Context, key string, pod kube
 	}()
 }
 
-// followRuntimeStream 读取跟随流并按 LogChunkBytes 切块入队：排空（EOF）时补发
-// 尾块并返回 true；ctx 取消或读取失败丢弃残余并返回 false（交由重试语义处理，
-// 流内已发序号仍连续，尾部缺失不产生断号）。
+// followRuntimeStream 读取跟随流并按 LogChunkBytes 或观察间隔切块入队：
+// 单独读协程避免低频日志阻塞在 stream.Read 上导致已到达的半满 buffer 无法按时刷出；
+// 排空（EOF）时补发尾块并返回 true；ctx 取消或读取失败丢弃残余并返回 false。
 func (s *runtimeSidecar) followRuntimeStream(ctx context.Context, stream *kube.LogStream, podUID types.UID, restarts int32, emitter Emitter) bool {
-	defer stream.Close()
 	chunkSize := s.exec.options.LogChunkBytes
 	identity := runtimeLogChunk{podUID: podUID, podReleaseID: stream.PodReleaseID, restarts: restarts}
 	buffer := make([]byte, 0, chunkSize)
-	readBuf := make([]byte, 4096)
 	emitDirect := func(content []byte) bool {
 		// 取消/排空路径的同步尾块：管理循环可能已退出（不再消费 chunks 队列），
 		// 残余日志直接经 emitter 发射；失败按旁路语义丢弃。
@@ -240,52 +238,91 @@ func (s *runtimeSidecar) followRuntimeStream(ctx context.Context, stream *kube.L
 		}
 		return emitter.RuntimeLog(value) == nil
 	}
-	lastFlush := time.Now()
-	for {
-		n, readErr := stream.Read(readBuf)
-		if n > 0 {
-			buffer = append(buffer, readBuf[:n]...)
-			// 时间刷出（发现⑨剩余部分）：分块阈值 16KiB 对低频日志永远凑不满，
-			// 按观察间隔把半满 buffer 刷成小块，保证运行日志按时间可见。
-			if len(buffer) > 0 && time.Since(lastFlush) >= s.exec.options.ObserveInterval {
-				content := append([]byte(nil), buffer...)
-				buffer = buffer[:0]
-				select {
-				case s.chunks <- runtimeLogChunk{podUID: identity.podUID, podReleaseID: identity.podReleaseID, restarts: identity.restarts, content: content}:
-				default:
-				}
-				lastFlush = time.Now()
+	type readResult struct {
+		data []byte
+		err  error
+	}
+	reads := make(chan readResult, 1)
+	readerDone := make(chan struct{})
+	go func() {
+		defer close(readerDone)
+		readBuf := make([]byte, 4096)
+		for {
+			n, err := stream.Read(readBuf)
+			var data []byte
+			if n > 0 {
+				data = append([]byte(nil), readBuf[:n]...)
 			}
-			for len(buffer) >= chunkSize {
-				chunk := append([]byte(nil), buffer[:chunkSize]...)
-				select {
-				case s.chunks <- runtimeLogChunk{podUID: identity.podUID, podReleaseID: identity.podReleaseID, restarts: identity.restarts, content: chunk}:
-					buffer = buffer[chunkSize:]
-				case <-ctx.Done():
-					return false
-				}
+			select {
+			case reads <- readResult{data: data, err: err}:
+			case <-ctx.Done():
+				return
+			}
+			if err != nil {
+				return
 			}
 		}
-		if readErr != nil {
-			// 尾块策略：EOF（pod 终止/排空）与取消/超时（部署跟踪结束）都把残余
-			// buffer 作为尾块同步发射——Follow=true 的流永不 EOF，若无尾块发射，
-			// 快速收敛的部署与低频日志应用将永远凑不满分块阈值而零产出（发现⑨）。
-			if errors.Is(readErr, io.EOF) || errors.Is(readErr, context.Canceled) || errors.Is(readErr, context.DeadlineExceeded) {
-				if len(buffer) > 0 {
+	}()
+	// 先关闭底层流再等待读协程退出，确保阻塞中的 Read 立即返回，不遗留 goroutine。
+	defer func() {
+		_ = stream.Close()
+		<-readerDone
+	}()
+	flushInterval := s.exec.options.ObserveInterval
+	if flushInterval <= 0 {
+		flushInterval = time.Second
+	}
+	ticker := time.NewTicker(flushInterval)
+	defer ticker.Stop()
+	flushBuffer := func() {
+		if len(buffer) == 0 {
+			return
+		}
+		content := append([]byte(nil), buffer...)
+		buffer = buffer[:0]
+		select {
+		case s.chunks <- runtimeLogChunk{podUID: identity.podUID, podReleaseID: identity.podReleaseID, restarts: identity.restarts, content: content}:
+		default:
+		}
+	}
+	for {
+		select {
+		case res := <-reads:
+			if len(res.data) > 0 {
+				buffer = append(buffer, res.data...)
+				for len(buffer) >= chunkSize {
+					chunk := append([]byte(nil), buffer[:chunkSize]...)
 					select {
-					case s.chunks <- runtimeLogChunk{podUID: identity.podUID, podReleaseID: identity.podReleaseID, restarts: identity.restarts, content: append([]byte(nil), buffer...)}:
+					case s.chunks <- runtimeLogChunk{podUID: identity.podUID, podReleaseID: identity.podReleaseID, restarts: identity.restarts, content: chunk}:
+						buffer = buffer[chunkSize:]
 					case <-ctx.Done():
-						emitDirect(append([]byte(nil), buffer...))
+						return false
 					}
 				}
-				return errors.Is(readErr, io.EOF)
 			}
-			if len(buffer) > 0 {
-				emitDirect(append([]byte(nil), buffer...))
+			if res.err != nil {
+				// 尾块策略：EOF（pod 终止/排空）与取消/超时（部署跟踪结束）都把残余
+				// buffer 作为尾块同步发射——Follow=true 的流永不 EOF，若无尾块发射，
+				// 快速收敛的部署与低频日志应用将永远凑不满分块阈值而零产出（发现⑨）。
+				if errors.Is(res.err, io.EOF) || errors.Is(res.err, context.Canceled) || errors.Is(res.err, context.DeadlineExceeded) {
+					if len(buffer) > 0 {
+						select {
+						case s.chunks <- runtimeLogChunk{podUID: identity.podUID, podReleaseID: identity.podReleaseID, restarts: identity.restarts, content: append([]byte(nil), buffer...)}:
+						case <-ctx.Done():
+							emitDirect(append([]byte(nil), buffer...))
+						}
+					}
+					return errors.Is(res.err, io.EOF)
+				}
+				if len(buffer) > 0 {
+					emitDirect(append([]byte(nil), buffer...))
+				}
+				return false
 			}
-			return false
-		}
-		if ctx.Err() != nil {
+		case <-ticker.C:
+			// 定时刷出低频短日志（如应用仅输出启动日志后静默等待请求），避免卡在 Read 阻塞中永不可见。
+			flushBuffer()
+		case <-ctx.Done():
 			if len(buffer) > 0 {
 				emitDirect(append([]byte(nil), buffer...))
 			}

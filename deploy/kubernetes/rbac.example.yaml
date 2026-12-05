@@ -20,8 +20,17 @@ rules:
     resources: [jobs]
     verbs: [get, list, create, delete]
   - apiGroups: [""]
-    resources: [pods, secrets, services, configmaps, persistentvolumeclaims, events]
+    resources: [pods]
+    verbs: [get, list, delete]
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [list]
+  - apiGroups: [""]
+    resources: [secrets, configmaps, persistentvolumeclaims]
     verbs: [get, list, create, delete]
+  - apiGroups: [""]
+    resources: [services]
+    verbs: [get, list, create, update, delete]
   - apiGroups: [""]
     resources: [pods/log]
     verbs: [get]
@@ -34,6 +43,7 @@ rules:
   - apiGroups: [discovery.k8s.io]
     resources: [endpointslices]
     verbs: [list]
+---
 apiVersion: v1
 kind: Namespace
 metadata:

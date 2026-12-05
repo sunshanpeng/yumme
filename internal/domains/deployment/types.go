@@ -99,6 +99,20 @@ type Placement struct {
 
 func (Placement) TableName() string { return "application_placements" }
 
+// samePlacement 比较两份冻结运行位置的业务身份字段；忽略审计时间戳与自增主键，
+// 避免 PostgreSQL timestamptz 截断纳秒或 JSON 反序列化时区差异导致回滚首版时误判。
+func samePlacement(a, b Placement) bool {
+	return a.WorkspaceID == b.WorkspaceID &&
+		a.ApplicationID == b.ApplicationID &&
+		a.InstanceID == b.InstanceID &&
+		a.NodeID == b.NodeID &&
+		a.WorkerID == b.WorkerID &&
+		a.ClusterNodeUID == b.ClusterNodeUID &&
+		a.PolicyRevision == b.PolicyRevision &&
+		a.RuntimeType == b.RuntimeType &&
+		a.DefaultDomain == b.DefaultDomain
+}
+
 type ArtifactSnapshot struct {
 	ID                string `json:"id"`
 	WorkspaceID       string `json:"workspaceId"`

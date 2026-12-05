@@ -5,6 +5,7 @@ import (
 	"io"
 	"slices"
 	"sync"
+	"unicode/utf8"
 )
 
 // redactingWriter保留最长秘密的尾部，避免跨Write边界直接泄露已知值。
@@ -51,6 +52,13 @@ func (r *redactingWriter) emit(final bool) error {
 	}
 	if cutoff < 0 {
 		cutoff = 0
+	}
+	// 非终结冲刷时避免从多字节 UTF-8 字符中间切开（如 Railpack 框线或中文），
+	// 最多多保留 3 字节在 pending 中，不影响秘密脱敏窗口下界。
+	if !final && cutoff > 0 && cutoff < len(r.pending) {
+		for back := 0; back < utf8.UTFMax-1 && cutoff > 0 && !utf8.RuneStart(r.pending[cutoff]); back++ {
+			cutoff--
+		}
 	}
 	position := 0
 	output := make([]byte, 0, cutoff)

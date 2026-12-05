@@ -98,7 +98,7 @@ OAuth、worker TLS、可观测性），键名与命令行 flag 一致，完整�
 ## 4. 反向代理与 HTTPS（生产必须）
 
 - 公网入口必须由可信反向代理以 HTTPS 终止，并把全部路径（包括 `/auth/`、`/api/`、`/transfer/`、`/oauth/`、`/mcp/`、`/.well-known/`）转发到 `--public-addr` 且保留原始 Host 头（传输与会话校验 Host 必须等于 `--public-base-url` host，防 DNS 重绑定）；`/transfer/` 的大文件上传需放宽反代的 body 上限（源码上限见运行配置）。管理监听 `--admin-addr`（/healthz、/metrics）不进反向代理，Prometheus 抓取走管理网络或带访问控制的内部通道。
-- 反向代理须设置 `X-Forwarded-For`，并用 `--trusted-proxy-cidrs`（配置文件键同名）把代理地址声明为可信：命中时登录与匿名端点频控按转发链右起第一个不可信地址计数。代理必须把对端地址追加到已有转发链（nginx 的 `$proxy_add_x_forwarded_for`；HAProxy `option forwardfor` 追加的独立头行会被合并成一条链处理），不能原样透传客户端自带的头。网段只列代理自身的地址，不要写客户端所在的网段，前缀长度 0 会被拒绝；还要用网络策略或安全组限制只有代理能访问 `--public-addr`，否则同网段的其他主机可以自带转发头。未配置时按直连对端地址计数：代理后全部请求共享同一计数器，登录成败、邀请接受、密码重置共用一个计数，`/oauth/authorize` 单独计数，各自在 15 分钟内第 21 次起被拒。代理未携带转发头或链路畸形时回退对端地址计数。解析结果只用于频控，不参与身份与授权判断。真实反向代理链路（nginx、HAProxy、云负载均衡）下的来源解析尚未实机验证，目前由单元测试和 Redis 层测试覆盖。
+- 反向代理须设置 `X-Forwarded-For`，并用 `--trusted-proxy-cidrs`（配置文件键同名）把代理地址声明为可信：命中时登录与匿名端点频控按转发链右起第一个不可信地址计数。代理必须把对端地址追加到已有转发链（nginx 的 `$proxy_add_x_forwarded_for`；HAProxy `option forwardfor` 追加的独立头行会被合并成一条链处理），不能原样透传客户端自带的头。网段只列代理自身的地址，不要写客户端所在的网段，前缀长度 0 会被拒绝；还要用网络策略或安全组限制只有代理能访问 `--public-addr`，否则同网段的其他主机可以自带转发头。未配置时按直连对端地址计数：代理后全部请求共享同一计数器，登录成败、邀请接受、密码重置共用一个计数，`/oauth/authorize` 单独计数，各自在 15 分钟内第 21 次起被拒。代理未携带转发头或链路畸形时回退对端地址计数。解析结果只用于频控，不参与身份与授权判断。2026-12-05 已在 `tencent-sh` 真实 Traefik 与 Nginx（`$proxy_add_x_forwarded_for`）反代链路上实机验收来源解析、伪造头折叠、`/oauth/authorize` 独立计数及缺失网段时的连带拒绝；HAProxy 与云负载均衡链路仍待实机验证。
 - 应用自定义域名 HTTPS：管理员预置 TLS Secret 并通过 `SetDomainTLSSecret` 绑定到域名声明；发布领取时全部域名绑定同一非空 Secret 才下发 HTTPS，否则失败关闭。Traefik/ACME 编排属安装侧职责。
 - 本地开发可用 `--allow-local-http`。
 
@@ -127,7 +127,13 @@ OAuth、worker TLS、可观测性），键名与命令行 flag 一致，完整�
 
 恢复演练使用隔离实例和测试域名。检查工作空间与权限、源码下载、配置解密、日志、worker 重连，以及一个带卷应用的历史数据。保留演练结果和恢复耗时。
 
-2026-11-25 在本机两个独立 PostgreSQL 数据库、两份源码目录和分别使用 Redis 逻辑库的控制面上完成恢复。该演练发生在源码归档迁到对象存储之前，源码部分用的是本地目录；改用对象存储后的恢复（桶的备份与恢复、源码下载校验）尚未重新演练。用 `pg_dump -Fc`、`pg_restore --exit-on-error` 和源码目录归档恢复后，实测重新登录、查找原应用及历史审计、下载并校验源码 SHA-256、解密并复制历史敏感配置、拒绝错误空间下的应用访问。使用备份的 worker CA、服务端 TLS 和登记状态，通过原证书连接恢复实例并收到 HTTP/2 mTLS 网关的欢迎消息。本机样例的备份至恢复验收用时 2 秒。k3s 工作负载、运行日志与应用卷的数据恢复仍待集群演练。
+2026-11-25 在本机两个独立 PostgreSQL 数据库、两份源码目录和分别使用 Redis 逻辑库的控制面上完成早期本机恢复演练（备份至恢复 2 秒）。
+
+2026-12-05 在 `tencent-sh`（Linux/AMD64，k3s v1.34.5 + PostgreSQL 18 + Redis 7 + RustFS 1.0.0 HTTPS）完成覆盖全部三个位置的实机恢复演练：
+
+- **备份（用时 1 秒）**：先对带 PVC 与加密变量的演练应用 `dr-vault-app` 执行 `STOP` 暂停卷写入，再成套备份 PostgreSQL（`pg_dump -Fc`）、`control.yaml`（含 `master-key`）、RustFS `yumme-source` 桶全部 8 个对象、worker CA/服务端 TLS/状态目录与 journal，以及 `local-path` 宿主卷归档。
+- **控制面与对象存储隔离恢复（用时约 9 秒）**：在同机隔离库 `yumme_dr`（`pg_restore --exit-on-error`）、独立 RustFS 桶 `yumme-source-dr`（最小权限恢复凭据回传全部对象）和 Redis 逻辑库 2 上拉起隔离控制面，实测通过登录、应用查询、跨空间越权 404 拒绝、审计历史读取、经恢复后的 RustFS 桶下载源码并精确匹配 SHA-256、`master-key` 解密恢复历史敏感运行配置（`RestoreRuntimeConfig` 与 `keepExisting`）、历史运行日志读取，以及使用从备份解包的原 `worker-cert.pem`/`worker-key.pem` 通过恢复实例 mTLS 网关 `VerifyPeer`（无客户端证书返回 401）。
+- **k3s 应用卷灾难恢复（用时 50 秒，含停启核验）**：清空 `dr-vault-app` 对应 `local-path` 宿主卷目录，重启后确认 `GET /read` 返回 404；再次 `STOP`、从备份 tar 还原目录并恢复 `1000:1000` 属主后 `START`，公网 HTTPS 读回原持久数据与加密敏感变量校验结果一致。演练后已清理临时库与临时桶。
 
 ### 空库重建
 
@@ -148,10 +154,23 @@ OAuth、worker TLS、可观测性），键名与命令行 flag 一致，完整�
 - 带端口的私有仓库：凭据 auths 键为完整 host:port（缺陷⑤修复后行为）。
 - k3s 1.34 已知坑：config.yaml 的 tls-san 占位符会在证书重签时导致启动循环失败；registries.yaml 生成的 hosts.toml 丢弃 auth（需手工恢复）；certs.d 目录名必须为字面 host（含冒号）。
 
-- 已在真实环境验证：PostgreSQL/Redis 集成测试全绿；真实控制面浏览器 e2e（登录/OAuth 全协议/上传/邀请权限/管理页）；worker mTLS 登记真实链路；`make smoke`。
-- 历史 Linux/AMD64 实机验收覆盖 Dockerfile 构建推拉、公网 HTTPS、运行日志、Kubelet CPU/内存、worker 断线重传、Pod 重建后 PVC 数据保留，以及跨命名空间入站隔离。示例应用见 [部署示例](../examples/README.md)。
-- 仍需验收 Railpack 纯源码构建到 HTTPS 的完整流程，并补做 k3s 工作负载、运行日志和应用卷的恢复演练，以及真实集群确认删卷和名称释放的验证。规划器固定为官方 Railpack v0.43.0，前端镜像用 `--railpack-frontend-image` 指定同版本 digest，宿主构建另需 `--railpack-path` 指向该版本二进制。Pod 模式目前通过日志查看规划阶段，任务失败对外仍使用通用构建失败码。
-- 发版时需用目标远程 MCP 客户端完成登录和实际应用操作，并补验控制台读屏和 WCAG AA。已有协议及浏览器自动化证据见 [技术验证清单](technical.md#8-测试与实机验收)。
+### 7.2 一期收口实机验收（2026-12-05，tencent-sh）
+
+在同一台 `tencent-sh`（Ubuntu 24.04 x86_64，k3s v1.34.5+k3s1）上按 [空库重建](#空库重建) 清空旧版并部署 PostgreSQL 18、Redis 7、RustFS 1.0.0（HTTPS + 私有 CA）、`yumme-server` 与 `yumme-worker`，完成以下实机验收（保留同机非 Yumme 业务不变）：
+
+- **对象存储（RustFS 1.0.0）**：HTTPS + 私有 CA（`SSL_CERT_FILE`）与最小权限 IAM 用户（`ListBucket`/`Get`/`Put`/`Delete`/`AbortMultipartUpload` 通过，建桶与跨桶 403）及 `AbortIncompleteMultipartUpload`（1 天）生命周期规则实测通过；验证未信任 CA 与无权限桶启动失败关闭且不泄露端点/凭据；经 Traefik HTTPS 完成 18 MiB（>16 MiB 分片阈值）源码上传且无 `source/part/` 残留；重启 `yumme-control` 后无状态下载并校验 SHA-256 一致；将 `yumme-rustfs` 缩容至 0 后确认登录与常规列表查询不受影响、源码读写返回 503「源码存储不可用，请重新上传」且不泄露底层地址，恢复后同上传会话重试成功。
+- **真实反向代理频控**：在真实 Traefik（`trusted-proxy-cidrs` 配集群 Pod 网段）下验证 20 个伪造 `X-Forwarded-For` 折叠为同一真实源 IP、第 21 次登录 429，且 `/oauth/authorize` 独立计数 429；在真实 Nginx（`$proxy_add_x_forwarded_for`）下完成对照实验：未配代理网段时客户端 B 被客户端 A 连带 429，配置后客户端 A 429 而客户端 B 经同一代理正常 200 登录。
+- **Railpack v0.43.0 纯源码构建到 HTTPS 与回滚**：无 Dockerfile 的纯 Go 源码自动识别为 `RAILPACK`，宿主 rootless BuildKit 构建推入私有仓库并校验 digest（72 秒），`ReadBuildLogs` 返回完整含框线字符的构建日志；自动发布到默认域名 `*.122.51.59.201.sslip.io` 通过公网 HTTPS（`runAsNonRoot` uid 1000 及加密敏感变量注入生效）；核验按 `releaseId` 筛选的运行日志与 Kubelet CPU/内存采样；验证 worker 重启后 `claimResume`（`RECONCILE`）自动恢复运行态、日志与指标采集；绑定自定义域名与预置 TLS Secret（`SetDomainTLSSecret`）后经严格 `--cacert`（无 `-k`）验证真实证书链 HTTPS；`RollbackDeployment` 回滚首版后公网 HTTPS 与单块运行日志恢复正常。
+- **Railpack 宿主构建运维要点**：worker 以 `nobody` 执行 `railpack`，因此 `/opt/yumme` 及 `--railpack-path` 指向的二进制须具备 `0755` 可执行权限；`railpack v0.43.0` 默认将 `mise` 安装到 `/tmp/railpack/mise/mise-2026.10.14`，在访问 GitHub 受限的网络需预置该二进制（`0755`）；同时应在 `buildkitd.toml` 为 `ghcr.io` 配置可用镜像或本地回环镜像缓存 `railpack-frontend:v0.43.0`、`railpack-builder:mise-2026.10.14` 与 `railpack-runtime:mise-2026.10.14`，并通过 `--railpack-frontend-image` 固定同版本 linux/amd64 digest。
+- **PVC 停启保卷、确认删卷、最小 RBAC 与隔离**：带 `local-path`（`WaitForFirstConsumer`）PVC 应用写入数据后 `STOP` 保卷、`START` 恢复数据完整；归档后退出常规列表并可在归档列表查询；`DeleteApplication` 清理 Deployment/Service/Ingress 并保留 PVC 进入 `WAITING_VOLUMES`；错误确认名返回 400 拒绝，输入准确应用名 `DeleteApplicationVolumes` 后彻底删卷并释放名称，重建同名应用获得新 ID（`3 → 4`）。使用 worker 真实 SA token（`--kubeconfig=/dev/null`）核验 [RBAC 配置](../deploy/kubernetes/rbac.example.yaml)：允许 `get/list nodes` 与本节点 `nodes/metrics`（Kubelet `/metrics/resource` 200），拒绝跨节点 `nodes/metrics`、`nodes/proxy`、`pods/exec`、`pods/attach`、`delete namespaces` 与 `*/*`。实测 `kube-router` CNI 下的 `yumme-workspace-isolation` `NetworkPolicy`：同命名空间探针 200，跨命名空间探针连接被拒。
+- **三位置与 PVC 灾备恢复**：已按 §6 在隔离库、隔离 RustFS 桶、原 worker 证书与真实 k3s PVC 上全链演练通过。
+- **本轮实机收口顺带修复并入库的缺陷**：① `yumme-worker` 忽略 `--server-ca-file`；② 宿主长构建期间收到 `RECONCILE` 未续租导致误判 `LOST`；③ 多字节 UTF-8 日志跨分块截断导致 `ReadBuildLogs` 500；④ `ClusterRole/yumme-worker-cluster` 缺 `services:update`（并收紧 `pods`/`events` 权限与补齐 YAML 分隔符）；⑤ `claimResume` 漏填 `Domains`/`TLS` 且 `RECONCILE` 误走 `Apply` 与凭据版本指纹不一致；⑥ 低频运行日志阻塞读流未定时刷出、`PodLogOptions.TailLines=0` 跳过启动日志，以及 K8s 30 秒全局客户端超时导致日志流每 30 秒断流重复回放；⑦ 回滚首版时 `Placement` 结构体直接 `!=` 触发 PostgreSQL `timestamptz` 纳秒截断与时区误判；⑧ Pod 固定 `NodeName` 绕过 scheduler 导致 `WaitForFirstConsumer`（k3s 默认 `local-path`）PVC 永久 `Pending`（改为建 PVC 时预写 `volume.kubernetes.io/selected-node`）。
+
+### 7.3 剩余待验收与限制
+
+- 已在真实环境验证：PostgreSQL/Redis 集成测试全绿；真实控制面浏览器 e2e（登录/OAuth 全协议/上传/邀请权限/管理页）；worker mTLS 登记与证书校验真实链路；`make smoke`；Linux/AMD64 实机上的 Dockerfile 与 Railpack 构建推拉、RustFS 对象存储、Traefik/Nginx 反代频控、公网 HTTPS 与自定义域名预置 TLS、运行日志、Kubelet 监控、回滚、停启保卷、确认删卷与名称释放、最小 RBAC、CNI 跨空间隔离及三位置灾备恢复。示例应用见 [部署示例](../examples/README.md)。
+- 发版前仍需验收：目标远程 MCP 客户端的登录与实际应用操作、真实外部 OIDC 身份提供方登录、HAProxy/云负载均衡反代链路、RustFS 生命周期规则到期后的实际清理与多节点/纠删码部署，以及控制台读屏和 WCAG AA。已有协议及浏览器自动化证据见 [技术验证清单](technical.md#8-测试与实机验收)。
+- Railpack Pod 模式目前通过日志查看规划阶段，任务失败对外仍使用通用构建失败码。
 - 第一期不含：多副本、跨节点自动迁移、Git 自动部署、多容器编排、托管数据库、复杂告警/APM/Trace、计费、跨实例自动迁移。
-- rootless BuildKit 不构成对任意陌生租户代码的强隔离承诺；节点权限最小 RBAC 与 NetworkPolicy 是否生效取决于安装侧 CNI，需专项验证。
+- rootless BuildKit 不构成对任意陌生租户代码的强隔离承诺；节点权限最小 RBAC 与 NetworkPolicy 是否生效仍取决于安装侧 CNI 与集群配置。
 - 已知权衡：e2e 连续全量运行需管理登录频控窗口。

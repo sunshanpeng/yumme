@@ -90,7 +90,7 @@ func (s *Service) Preview(ctx context.Context, p authorization.Principal, ws, ap
 		if err != nil {
 			return err
 		}
-		if target != "" && selected.PlacementSnapshot != placement {
+		if target != "" && !samePlacement(selected.PlacementSnapshot, placement) {
 			return invalid("历史发布运行位置与已固定位置不一致")
 		}
 		artifact = snapshot

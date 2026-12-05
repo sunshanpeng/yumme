@@ -77,8 +77,9 @@ type Config struct {
 }
 
 type Adapter struct {
-	client kubernetes.Interface
-	config Config
+	client       kubernetes.Interface
+	streamClient kubernetes.Interface
+	config       Config
 }
 
 // New 不创建默认fake，也不隐式读取环境或本机认证材料。

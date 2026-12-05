@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/sunshanpeng/yumme/internal/domains/audit"
 	"github.com/sunshanpeng/yumme/internal/domains/authorization"
@@ -119,7 +120,9 @@ func (s *Service) ReadLogs(ctx context.Context, p authorization.Principal, ws, a
 			return err
 		}
 		for _, v := range records {
-			out.Items = append(out.Items, LogChunk{Seq: v.Seq, Content: string(v.Content), Truncated: v.Truncated, CreatedAt: v.CreatedAt})
+			// BuildLogChunk.content 为 protobuf string 字段，要求合法 UTF-8；
+			// 对任意非 UTF-8 构建输出或截断边界做替代收敛，防止序列化返回 500。
+			out.Items = append(out.Items, LogChunk{Seq: v.Seq, Content: strings.ToValidUTF8(string(v.Content), "\uFFFD"), Truncated: v.Truncated, CreatedAt: v.CreatedAt})
 			out.NextSeq = v.Seq
 		}
 		out.Truncated = b.LogsTruncated

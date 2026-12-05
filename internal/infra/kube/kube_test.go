@@ -18,7 +18,9 @@ import (
 	kruntime "k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/fake"
+	"k8s.io/client-go/rest"
 	ktesting "k8s.io/client-go/testing"
 )
 
@@ -360,6 +362,9 @@ func TestRuntimePVCAndIdempotentRestartStop(t *testing.T) {
 	if len(pvcs.Items) != 1 {
 		t.Fatal("Stop删除了PVC")
 	}
+	if pvcs.Items[0].Annotations["volume.kubernetes.io/selected-node"] != c.Release.Placement.Name {
+		t.Fatalf("PVC 必须预写 selected-node 注解以兼容 WaitForFirstConsumer 存储类: %v", pvcs.Items[0].Annotations)
+	}
 	c.ExpectedGeneration = 4
 	c.OperationID = "start-4"
 	if err := r.Start(ctx, c); err != nil {
@@ -517,5 +522,38 @@ func TestLogsRejectWrongUIDBeforeRequest(t *testing.T) {
 	_, err := a.FollowLogs(ctx, task, LogRequest{Namespace: "build", PodName: p.Name, PodUID: "wrong", Container: "build", RestartCount: 1, TailLines: 100})
 	if !errors.Is(err, ErrOwnership) {
 		t.Fatal(err)
+	}
+}
+
+func TestPodLogOptionsOmitsZeroTailLines(t *testing.T) {
+	unbounded := podLogOptions(LogRequest{Container: "app"})
+	if unbounded.TailLines != nil {
+		t.Fatalf("未指定 TailLines 时必须保持 nil 以免 Kubernetes 跳过既有启动日志: %v", *unbounded.TailLines)
+	}
+	bounded := podLogOptions(LogRequest{Container: "app", TailLines: 200})
+	if bounded.TailLines == nil || *bounded.TailLines != 200 {
+		t.Fatalf("正数 TailLines 必须原样透传: %v", bounded.TailLines)
+	}
+}
+
+func TestNewFromRESTConfigSeparatesUnlimitedStreamClient(t *testing.T) {
+	adapter, err := NewFromRESTConfig(&rest.Config{Host: "https://127.0.0.1:6443"}, Config{
+		Node:             NodeTarget{Name: "node-1", UID: "node-uid-1"},
+		BuildNamespace:   "build",
+		RuntimeNamespace: "runtime",
+	})
+	if err != nil {
+		t.Fatalf("NewFromRESTConfig 失败: %v", err)
+	}
+	if adapter.streamClient == nil || adapter.streamClient == adapter.client {
+		t.Fatal("流式日志必须使用独立的无全局 Timeout 客户端")
+	}
+	unaryClient := adapter.client.(*kubernetes.Clientset).CoreV1().RESTClient().(*rest.RESTClient).Client
+	streamClient := adapter.streamClient.(*kubernetes.Clientset).CoreV1().RESTClient().(*rest.RESTClient).Client
+	if unaryClient.Timeout <= 0 {
+		t.Fatalf("普通 K8s API 客户端必须保留默认超时: %v", unaryClient.Timeout)
+	}
+	if streamClient.Timeout != 0 {
+		t.Fatalf("日志跟随客户端不得设置全局 http.Client.Timeout，避免 30s 周期断流: %v", streamClient.Timeout)
 	}
 }

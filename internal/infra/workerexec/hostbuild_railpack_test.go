@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	platformv1 "github.com/sunshanpeng/yumme/gen/go/platform/v1"
 	"github.com/sunshanpeng/yumme/internal/infra/buildrunner"
@@ -337,5 +338,60 @@ func TestSecretIDsKeepsOrder(t *testing.T) {
 	ids := secretIDs([]kube.BuildSecret{{ID: "B"}, {ID: "A"}})
 	if strings.Join(ids, ",") != "B,A" {
 		t.Fatalf("顺序不符: %v", ids)
+	}
+}
+
+func TestHostBuildReconcileWhileRunningReportsRunning(t *testing.T) {
+	executor, _, _, _ := newExecutorFixture(t)
+	executor.options.Installed.HostBuild = true
+	executor.options.BuildKitAddr = "unix:///tmp/test-buildkit.sock"
+	executor.options.HostBuildCtl = "/usr/local/bin/buildctl"
+	attemptID := "attempt-reconcile-running"
+	runningJobUID := "host-stable-job-1"
+
+	hostBuildMu.Lock()
+	hostBuildExecutions[attemptID] = &hostBuildExecution{cancel: func() {}, done: make(chan struct{}), jobUID: runningJobUID}
+	hostBuildMu.Unlock()
+	t.Cleanup(func() {
+		hostBuildMu.Lock()
+		delete(hostBuildExecutions, attemptID)
+		hostBuildMu.Unlock()
+	})
+
+	emitter := newRecordingEmitter()
+	cmd := &platformv1.WorkerBuildCommand{AttemptId: attemptID, Action: "RECONCILE", JobUid: runningJobUID}
+	task := kube.BuildTask{AttemptID: attemptID, StableJobName: "stable-job-1"}
+	if err := executor.runHostBuild(context.Background(), cmd, task, emitter); err != nil {
+		t.Fatalf("在途构建收到 RECONCILE 不应失败: %v", err)
+	}
+	events := emitter.buildEvents()
+	if len(events) != 1 || events[0].Kind != "RUNNING" || events[0].JobUid != runningJobUID {
+		t.Fatalf("应只上报一次 RUNNING 以刷新活跃时间，实际: %+v", events)
+	}
+}
+
+func TestHostLogWriterPreservesUTF8Boundaries(t *testing.T) {
+	var chunks [][]byte
+	w := hostLogWriter{emit: func(b []byte) { chunks = append(chunks, append([]byte(nil), b...)) }}
+	// 构造刚好在 maxLogChunk 处落于 3 字节中文字符中间的载荷。
+	payload := strings.Repeat("a", maxLogChunk-1) + "计划完成"
+	if _, err := w.Write([]byte(payload)); err != nil {
+		t.Fatal(err)
+	}
+	if len(chunks) < 2 {
+		t.Fatalf("应切分为多个块，实际 %d", len(chunks))
+	}
+	var joined strings.Builder
+	for i, chunk := range chunks {
+		if len(chunk) > maxLogChunk {
+			t.Fatalf("第 %d 块超过上限: %d", i, len(chunk))
+		}
+		if !utf8.Valid(chunk) {
+			t.Fatalf("第 %d 块不是合法 UTF-8: %x", i, chunk)
+		}
+		joined.Write(chunk)
+	}
+	if joined.String() != payload {
+		t.Fatalf("拼接内容不符")
 	}
 }

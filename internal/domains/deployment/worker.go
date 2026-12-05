@@ -233,6 +233,13 @@ func (s *Service) claimResume(tx *gorm.DB, worker WorkerIdentity) (Dispatch, err
 	if err != nil {
 		return result, err
 	}
+	// 默认域名属于冻结发布，恢复观察命令同样必须回填 Config.View.Domains 与当前 TLS 绑定，
+	// 否则 HTTP 应用在 worker 重启恢复采集时因缺少已分配入口域名被拒绝或丢失 TLS 期望。
+	material.View.Domains = append([]string{}, release.Domains...)
+	tls, err := convergeTLS(tx, release.Domains)
+	if err != nil {
+		return result, err
+	}
 	var spaceSlug, appName string
 	if err := tx.Table("workspaces").Select("slug").Where("id = ?", candidate.WorkspaceID).Take(&spaceSlug).Error; err != nil {
 		return result, err
@@ -240,7 +247,7 @@ func (s *Service) claimResume(tx *gorm.DB, worker WorkerIdentity) (Dispatch, err
 	if err := tx.Model(&model.Application{}).Select("name").Where("workspace_id = ? AND id = ?", candidate.WorkspaceID, candidate.ApplicationID).Take(&appName).Error; err != nil {
 		return result, err
 	}
-	result = Dispatch{WorkspaceID: candidate.WorkspaceID, ApplicationID: candidate.ApplicationID, SpaceSlug: spaceSlug, AppName: appName, OperationID: op.ID, ReleaseID: release.ID, Action: Reconcile, Generation: op.Generation, NextEventSeq: op.EventSeq + 1, Placement: release.PlacementSnapshot, Artifact: releaseView(release).Artifact, Config: material, Domains: release.Domains}
+	result = Dispatch{WorkspaceID: candidate.WorkspaceID, ApplicationID: candidate.ApplicationID, SpaceSlug: spaceSlug, AppName: appName, OperationID: op.ID, ReleaseID: release.ID, Action: Reconcile, Generation: op.Generation, NextEventSeq: op.EventSeq + 1, Placement: release.PlacementSnapshot, Artifact: releaseView(release).Artifact, Config: material, Domains: release.Domains, TLS: tls}
 	return result, nil
 }
 

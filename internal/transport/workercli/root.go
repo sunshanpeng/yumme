@@ -172,9 +172,9 @@ func newRoot(settings map[string]any) *cobra.Command {
 			return err
 		}
 		defer journal.Close()
-		rootCAs := x509.NewCertPool()
-		if !rootCAs.AppendCertsFromPEM(caPEM) {
-			return errors.New("worker状态目录CA无效，请重新执行 yumme-worker register")
+		rootCAs, err := workerRootCAs(caPEM, runServerCA)
+		if err != nil {
+			return err
 		}
 		workerClient, err := workerclient.NewWorkerClient(workerclient.WorkerConfig{
 			URL: runServer, NodeID: identity.NodeID, WorkerID: identity.WorkerID, Version: workerVersion,
@@ -250,4 +250,25 @@ func newRoot(settings map[string]any) *cobra.Command {
 	}
 	worker.AddCommand(register, run)
 	return worker
+}
+
+// workerRootCAs 构造 worker 长连接校验控制面服务端证书时使用的根证书池：
+// 显式指定 --server-ca-file 时仅信任状态目录 CA 与该文件，未指定时在系统根证书池上追加状态目录 CA。
+func workerRootCAs(stateCAPEM, serverCAPEM []byte) (*x509.CertPool, error) {
+	check := x509.NewCertPool()
+	if !check.AppendCertsFromPEM(stateCAPEM) {
+		return nil, errors.New("worker状态目录CA无效，请重新执行 yumme-worker register")
+	}
+	if len(serverCAPEM) > 0 {
+		if !check.AppendCertsFromPEM(serverCAPEM) {
+			return nil, errors.New("--server-ca-file 内容不是有效的 PEM 证书")
+		}
+		return check, nil
+	}
+	pool, err := x509.SystemCertPool()
+	if err != nil || pool == nil {
+		pool = x509.NewCertPool()
+	}
+	pool.AppendCertsFromPEM(stateCAPEM)
+	return pool, nil
 }
