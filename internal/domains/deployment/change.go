@@ -78,10 +78,12 @@ func (s *Service) change(ctx context.Context, p authorization.Principal, ws, app
 			return err
 		}
 		if err = s.checkExpected(tx, ws, app, state, in.Expected); err != nil {
+			result, duplicate, err = resolveIdempotentConflict(tx, ws, app, current.UserID, in.IdempotencyKey, hash, err)
 			return err
 		}
 		if action != Stop && state.ActiveOperationID != nil {
-			return authorization.ErrConflict
+			result, duplicate, err = resolveIdempotentConflict(tx, ws, app, current.UserID, in.IdempotencyKey, hash, authorization.ErrConflict)
+			return err
 		}
 		id := text(state.ServingReleaseID)
 		if action == Stop {

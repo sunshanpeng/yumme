@@ -32,8 +32,10 @@ func OpenDatabase(t *testing.T) *gorm.DB {
 		t.Fatal(err)
 	}
 	admin := sql.OpenDB(stdlib.GetConnector(*config))
+	admin.SetMaxOpenConns(2)
+	admin.SetMaxIdleConns(1)
 	t.Cleanup(func() { _ = admin.Close() })
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	if err := admin.PingContext(ctx); err != nil {
 		t.Fatal(err)

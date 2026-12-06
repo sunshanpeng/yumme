@@ -25,7 +25,7 @@ PostgreSQL 的表关系见 [数据模型 ER 图](data-model-er.md)，字段、�
 - PostgreSQL 保存用户、成员和授权、集群与登记、工作空间与应用、源码清单、构建及尝试、产物、配置版本、发布、操作、观测及审计（默认连接池上限 `MaxOpenConns=25`、`MaxIdleConns=min(10, maxOpen)`，可通过环境变量 `YUMME_DB_MAX_OPEN_CONNS` 在 `5..200` 之间覆盖）。Redis 负责会话、登录与匿名端点频控和在线状态；源码归档字节保存在 S3 兼容对象存储（默认 RustFS，见 [源码归档存储](#源码归档存储)），控制面不使用本地磁盘。Goose 通过前向迁移演进 schema，常用访问使用 GORM 与生成 DAO。
 - 数据库使用自增 `BIGINT` 主键和 `BIGINT` 资源引用。控制台、CLI、API、Worker 协议中的资源 ID 使用十进制表示，以完整传递 64 位值。OAuth 客户端标识、证书序列号和 Pod UID 等外部业务键按各自协议保存。
 - 数据库禁止外键。成员、源码、构建和发布等关系由领域服务在事务中校验记录、作用域和状态。业务键通过唯一约束管理。删除释放应用名称并保留历史对应的原 ID。发布输入、镜像摘要和运行配置版本可追溯。
-- 开发期使用单份 [Goose 基线](../migrations/031_init.sql) 初始化空库。已有部署按 [空库重建](operations.md#空库重建) 操作。
+- 开发期使用单份 [Goose 基线](../migrations/031_init.sql) 初始化空库。已有部署按 [空库重建](operations.md#空库重建) 操作。`migrations.ApplySQL` 在生产 `public` schema 上保留 Goose 默认全局会话锁，为非 `public` 隔离测试 schema 派生按 schema 名称隔离的咨询锁键，避免并行集成测试互相等待。
 - 业务请求进入授权服务后校验数据库中的当前成员关系，使用 Casbin 匹配角色动作。Cookie 会话受 CSRF 与来源保护；PAT 与 OAuth 令牌采用极简全权模型，仅校验受众（`/api` 或 `/mcp`）、撤销状态、有效期与 `AuthVersion`，在业务与平台管理上与当前账户的实时角色权限完全一致；仅账户自举与凭证防提权操作（登录/登出、改密码、PAT 增删查、OAuth 授权同意与个人连接管理、账号联系方式）限定在浏览器会话。全局管理员可通过 `IdentityService.SetUserInstanceAdmin` 授予或取消其他用户的全局管理员身份：事务内通过咨询锁（`lockAdminMutation`）保护最后一位正常状态的全局管理员，记录 `instance.user.admin` 审计，且不递增 `auth_version`——由每次请求内的 `Access.Refresh`（以及实时读取最新用户的 `GetSession.WorkspaceSelfCreate`）从 PostgreSQL 读取最新 `instance_admin` 在 Web/API/CLI/MCP 四端即时生效。OAuth 授权使用授权码和 PKCE，支持 `access` 与 `offline_access` 两个 scope，规范资源限定为 `<base>/api` 与 `<base>/mcp`，支持受管客户端与 CIMD；未建立授权的激活 CIMD 客户端保留 24 小时后由清理循环回收。`/oauth/authorize` 与登录使用同一套来源解析和同样的 20 次/15 分钟上限（授权端点单独计数），来源地址按可信代理网段配置从 `X-Forwarded-For` 解析，解析结果只进频控键。OIDC 登录以 issuer 和 subject 绑定本地账号。
 - 构建密钥、运行敏感值和仓库凭据由主密钥保护，查询 DTO 不含明文。worker 只在执行需要的阶段取得该任务所需凭据。数据库与主密钥必须按同一恢复点备份；源码桶建议同点备份，丢失只需重新上传（见 [运维手册](operations.md#6-升级与备份)）。
 - 连接、监听、密钥和证书属于启动配置。优先级为显式命令行 > 配置文件 > 环境变量 > 默认值。运行期平台策略写入数据库的 `instance_settings`，由全局管理员修改并记录审计。配置项及启动方式见 [运维手册](operations.md#2-控制面安装与启动)。
@@ -88,7 +88,7 @@ CLI 解析用户授权的本地根路径、构建上下文与忽略规则，预�
 
 ## 4. 运行、发布与资源回收
 
-运行配置保存为独立版本，发布选择已验证镜像和固定配置创建记录。期望运行状态、当前提供服务版本及观测事实分别维护。发布和运行动作带 generation，控制面与 worker 校验当前执行代次；停止请求取代在途发布，旧代次无法恢复实例。失败或回滚后的旧版本、配置与持久卷按对应生命周期处理。关键路径见 [产品操作](product.md#5-配置发布与恢复)。
+运行配置保存为独立版本，发布选择已验证镜像和固定配置创建记录。期望运行状态、当前提供服务版本及观测事实分别维护。发布和运行动作带 generation，控制面与 worker 校验当前执行代次，同幂等键并发重复提交在 PostgreSQL `READ COMMITTED` 下如遇预期版本/在途状态冲突会复查已受理幂等记录并返回原结果，停止请求取代在途发布且旧代次无法恢复实例。失败或回滚后的旧版本、配置与持久卷按对应生命周期处理。关键路径见 [产品操作](product.md#5-配置发布与恢复)。
 
 | 对象 | 命名或边界 |
 | --- | --- |

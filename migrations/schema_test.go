@@ -1,9 +1,18 @@
 package migrations_test
 
 import (
+	"context"
+	"database/sql"
+	"fmt"
+	"os"
+	"sync"
 	"testing"
+	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/sunshanpeng/yumme/internal/infra/testkit"
+	"github.com/sunshanpeng/yumme/migrations"
 )
 
 func TestSchemaUsesBigintIdentityAndNoForeignKeys(t *testing.T) {
@@ -49,5 +58,60 @@ func TestSchemaUsesBigintIdentityAndNoForeignKeys(t *testing.T) {
 	}
 	if len(ids) != 2 || ids[0] < 1 || ids[1] <= ids[0] {
 		t.Errorf("数据库分配的 ID = %v，期望两个递增的正整数", ids)
+	}
+}
+
+func TestIsolatedSchemasMigrateConcurrently(t *testing.T) {
+	databaseURL := os.Getenv("TEST_DATABASE_URL")
+	if databaseURL == "" {
+		t.Skip("未设置 TEST_DATABASE_URL")
+	}
+	baseCfg, err := pgx.ParseConfig(databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := sql.OpenDB(stdlib.GetConnector(*baseCfg))
+	admin.SetMaxOpenConns(2)
+	defer func() { _ = admin.Close() }()
+
+	const workers = 6
+	schemas := make([]string, workers)
+	base := time.Now().UnixNano()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	for i := range workers {
+		schema := fmt.Sprintf("yumme_goose_conc_%d_%d", base, i)
+		schemas[i] = schema
+		id := pgx.Identifier{schema}.Sanitize()
+		if _, err := admin.ExecContext(ctx, "CREATE SCHEMA "+id); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			cleanCtx, cleanCancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cleanCancel()
+			_, _ = admin.ExecContext(cleanCtx, "DROP SCHEMA IF EXISTS "+id+" CASCADE")
+		})
+	}
+
+	var wg sync.WaitGroup
+	errs := make(chan error, workers)
+	for _, schema := range schemas {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			cfg := baseCfg.Copy()
+			cfg.RuntimeParams["search_path"] = schema
+			db := sql.OpenDB(stdlib.GetConnector(*cfg))
+			db.SetMaxOpenConns(2)
+			defer func() { _ = db.Close() }()
+			errs <- migrations.ApplySQL(ctx, db)
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("并发隔离 schema 迁移失败: %v", err)
+		}
 	}
 }

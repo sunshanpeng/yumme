@@ -106,6 +106,20 @@ func existing(tx *gorm.DB, ws, app, actor, key, hash string) (Result, bool, erro
 	release, err := readRelease(tx, ws, app, op.ReleaseID)
 	return Result{Release: releaseView(release), Operation: operationView(op)}, true, err
 }
+
+func resolveIdempotentConflict(tx *gorm.DB, ws, app, actor, key, hash string, conflictErr error) (Result, bool, error) {
+	if !errors.Is(conflictErr, authorization.ErrConflict) {
+		return Result{}, false, conflictErr
+	}
+	// READ COMMITTED 下同幂等键的并发请求可能在 existing 与状态校验之间提交，
+	// 复查一次幂等记录，避免将并发重复提交误判为状态冲突。
+	if dupResult, found, dupErr := existing(tx, ws, app, actor, key, hash); dupErr != nil {
+		return Result{}, false, dupErr
+	} else if found {
+		return dupResult, true, nil
+	}
+	return Result{}, false, conflictErr
+}
 func (s *Service) materialize(tx *gorm.DB, ws, app string, revision int64) (runtimeconfig.Materialized, error) {
 	if s.configs == nil {
 		return runtimeconfig.Materialized{}, ErrNotReady
@@ -145,6 +159,9 @@ func (s *Service) create(ctx context.Context, p authorization.Principal, ws, app
 			return err
 		}
 		selected, snapshot, _, err = s.prepareRelease(tx, ws, app, &in, target)
+		if err != nil {
+			result, duplicate, err = resolveIdempotentConflict(tx, ws, app, current.UserID, in.IdempotencyKey, hash, err)
+		}
 		return err
 	}
 	if err := s.access.Do(ctx, p, false, read); err != nil {
