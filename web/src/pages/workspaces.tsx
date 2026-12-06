@@ -1,185 +1,1692 @@
-import { createContext, useContext, useState } from "react";
-import { Link, Outlet, useNavigate, useParams, useSearch } from "@tanstack/react-router";
+import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
+import { Link, Outlet, useNavigate, useParams, useRouterState, useSearch } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, Box, Plus, Settings2 } from "lucide-react";
+import {
+  Activity,
+  ArrowRight,
+  Box,
+  ExternalLink,
+  FileClock,
+  FolderKanban,
+  Hammer,
+  LayoutDashboard,
+  LayoutGrid,
+  List,
+  MailPlus,
+  Plus,
+  Rocket,
+  Search,
+  Settings2,
+  SlidersHorizontal,
+  UserPlus,
+  Users,
+} from "lucide-react";
+import { toast } from "sonner";
 import { z } from "zod";
 import { WorkspaceService, ApplicationService, type Workspace, type Application } from "../gen/platform/v1/resources_pb";
 import { IdentityService } from "../gen/platform/v1/identity_pb";
 import { Button } from "../components/ui/button";
 import { Badge } from "../components/ui/badge";
-import { ConfirmAction, DataForm, DataTable, Empty, Heading, Notice, Pager, QueryState, SecretOnce, required, resourceName } from "../components/console-kit";
-import { can, formatTime, platform, roleLabel } from "../lib/platform";
+import { Input } from "../components/ui/input";
+import { Label } from "../components/ui/label";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "../components/ui/dialog";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../components/ui/tooltip";
+import {
+  ConfirmAction,
+  DataForm,
+  DataTable,
+  Empty,
+  Heading,
+  Notice,
+  Pager,
+  QueryState,
+  SecretOnce,
+  required,
+  resourceName,
+} from "../components/console-kit";
+import { CopyableValue } from "../components/copyable-value";
+import { DangerSection } from "../components/danger-section";
+import { RelativeTime } from "../components/relative-time";
+import { SidebarLayout } from "../components/sidebar-layout";
+import { CardsSkeleton, TableSkeleton } from "../components/skeletons";
+import { StatusBadge, StatusFromMeta } from "../components/status-badge";
+import { entityInitial, suggestSlug } from "../lib/format";
+import { can, errorMessage, platform, roleLabel } from "../lib/platform";
 import { invalidateMethods, useRPC } from "../lib/queries";
+import { activeStatusMeta, runtimeStateMeta, runtimeTypeLabel } from "../lib/status";
 import { AuditEvents } from "./audit";
 
 const WorkspaceContext = createContext<Workspace | undefined>(undefined);
 const ApplicationContext = createContext<Application | undefined>(undefined);
-export function useWorkspace() { const value = useContext(WorkspaceContext); if (!value) throw new Error("未加载工作空间"); return value; }
-export function useApplication() { const value = useContext(ApplicationContext); if (!value) throw new Error("未加载应用"); return value; }
+export function useWorkspace() {
+  const value = useContext(WorkspaceContext);
+  if (!value) throw new Error("未加载工作空间");
+  return value;
+}
+export function useApplication() {
+  const value = useContext(ApplicationContext);
+  if (!value) throw new Error("未加载应用");
+  return value;
+}
 export function useCursor() {
   const search = useSearch({ strict: false }) as { cursor?: string };
   const navigate = useNavigate();
-  return { cursor: search.cursor ?? "", onPage: (cursor: string) => void navigate({ to: ".", search: { cursor } as never }) };
+  return {
+    cursor: search.cursor ?? "",
+    onPage: (cursor: string) => void navigate({ to: ".", search: { cursor: cursor || undefined } as never }),
+  };
 }
+
+export function CreateWorkspaceDialog({
+  open,
+  onOpenChange,
+  trigger,
+  onCreated,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  trigger?: ReactNode;
+  onCreated?: () => Promise<void> | void;
+}) {
+  const client = useQueryClient();
+  const [name, setName] = useState("");
+  const [slug, setSlug] = useState("");
+  const [slugEdited, setSlugEdited] = useState(false);
+  const [description, setDescription] = useState("");
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+
+  function reset() {
+    setName("");
+    setSlug("");
+    setSlugEdited(false);
+    setDescription("");
+    setError("");
+  }
+
+  async function submit(event: React.FormEvent) {
+    event.preventDefault();
+    if (pending) return;
+    const nameCheck = required.max(100, "名称最多 100 字符").safeParse(name);
+    if (!nameCheck.success) {
+      setError(nameCheck.error.issues[0]?.message ?? "请填写工作空间名称");
+      return;
+    }
+    const slugCheck = resourceName.safeParse(slug);
+    if (!slugCheck.success) {
+      setError(slugCheck.error.issues[0]?.message ?? "空间标识格式不符合要求");
+      return;
+    }
+    if (description.length > 2000) {
+      setError("说明最多 2000 字符");
+      return;
+    }
+    setPending(true);
+    setError("");
+    try {
+      await platform.workspaces.createWorkspace({
+        name: name.trim(),
+        slug: slug.trim(),
+        description,
+      });
+      await invalidateMethods(client, ["ListWorkspaces"]);
+      await onCreated?.();
+      toast.success(`已创建工作空间「${name.trim()}」`);
+      reset();
+      onOpenChange(false);
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!pending) {
+          onOpenChange(next);
+          if (!next) reset();
+        }
+      }}
+    >
+      {trigger && <DialogTrigger asChild>{trigger}</DialogTrigger>}
+      <DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>创建工作空间</DialogTitle>
+          <DialogDescription>
+            空间用于组织团队成员与归属应用。空间标识创建后不可修改，将用于 URL 与命令行。
+          </DialogDescription>
+        </DialogHeader>
+        <form className="space-y-4" noValidate onSubmit={(event) => void submit(event)}>
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-1">
+              <Label htmlFor="create-ws-name">工作空间名称</Label>
+              <span aria-hidden="true" className="text-sm leading-none text-destructive">
+                *
+              </span>
+            </div>
+            <Input
+              id="create-ws-name"
+              aria-required="true"
+              value={name}
+              placeholder="例如 核心业务"
+              disabled={pending}
+              onChange={(event) => {
+                const next = event.target.value;
+                setName(next);
+                if (!slugEdited) setSlug(suggestSlug(next));
+              }}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-1">
+              <Label htmlFor="create-ws-slug">空间标识</Label>
+              <span aria-hidden="true" className="text-sm leading-none text-destructive">
+                *
+              </span>
+            </div>
+            <Input
+              id="create-ws-slug"
+              aria-required="true"
+              value={slug}
+              placeholder="例如 core-apps"
+              disabled={pending}
+              className="font-mono text-sm"
+              onChange={(event) => {
+                setSlug(event.target.value);
+                setSlugEdited(true);
+              }}
+            />
+            <p className="text-xs text-muted-foreground">
+              小写字母开头，支持小写字母、数字与中划线，最长 30 位且全局唯一。
+            </p>
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="create-ws-desc">空间说明</Label>
+            <textarea
+              id="create-ws-desc"
+              rows={3}
+              value={description}
+              disabled={pending}
+              placeholder="选填；简要说明此空间的业务职责"
+              className="flex min-h-[72px] w-full rounded-md border border-input bg-card px-3 py-2 text-sm shadow-xs placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50"
+              onChange={(event) => setDescription(event.target.value)}
+            />
+          </div>
+          {error && <Notice tone="error">{error}</Notice>}
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="outline" disabled={pending} onClick={() => onOpenChange(false)}>
+              取消
+            </Button>
+            <Button type="submit" disabled={pending}>
+              {pending ? "正在创建…" : "创建工作空间"}
+            </Button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export function WorkspaceHome() {
   const { cursor, onPage } = useCursor();
   const query = useRPC(WorkspaceService.method.listWorkspaces, { limit: 24, cursor });
-  const client = useQueryClient();
   const session = useRPC(IdentityService.method.getSession, {});
   const canCreate = session.data?.workspaceSelfCreate === true || session.data?.user?.instanceAdmin === true;
-  const [creating, setCreating] = useState(false);
-  return <div className="page"><div className="flex items-center justify-between gap-4"><Heading title="你的工作空间" description="选择一个工作空间，开始管理你的应用。" />{canCreate && <Button onClick={() => setCreating(!creating)} variant={creating ? "outline" : "default"}><Plus />{creating ? "取消创建" : "创建工作空间"}</Button>}</div>{creating && <section className="section max-w-2xl"><DataForm fields={[{ name: "name", label: "工作空间名称", schema: required.max(100, "名称最多 100 字符") }, { name: "slug", label: "空间标识", schema: resourceName, hint: "将用于访问地址与命令行，创建后不可修改；小写字母、数字和中划线，最长 30 位，需保持唯一。" }, { name: "description", label: "空间说明", type: "textarea", schema: z.string().max(2000, "说明最多 2000 字符") }]} submitLabel="创建工作空间" onSubmit={async (value) => { await platform.workspaces.createWorkspace({ name: value.name, slug: value.slug, description: value.description }); setCreating(false); await invalidateMethods(client, ["ListWorkspaces"]); }} /></section>}<QueryState query={query}>{query.data?.workspaces.length ? <><div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">{query.data.workspaces.map((workspace) => <Link key={workspace.id} to="/w/$workspaceSlug/apps" params={{ workspaceSlug: workspace.slug }} className="group rounded-lg border bg-card p-6 transition-colors hover:border-input hover:bg-muted/40"><div className="flex items-start justify-between gap-4"><h2 className="break-all text-lg font-semibold">{workspace.name}</h2><ArrowRight className="mt-1 size-4 shrink-0 text-muted-foreground group-hover:text-foreground" /></div><p className="mt-3 line-clamp-2 min-h-10 text-sm text-muted-foreground">{workspace.description || "在此空间组织应用与团队协作。"}</p><p className="mt-5 border-t pt-4 text-xs text-muted-foreground">{roleLabel(workspace.role)} · {workspace.slug}</p></Link>)}</div><Pager cursor={cursor} nextCursor={query.data.nextCursor} onPage={onPage} /></> : <Empty title="还没有可访问的工作空间" description={canCreate ? "创建你的第一个工作空间，开始管理应用。" : "请联系管理员获取邀请。"} />}</QueryState></div>;
+  const [createOpen, setCreateOpen] = useState(false);
+  const [search, setSearch] = useState("");
+
+  const workspaces = query.data?.workspaces ?? [];
+  const filtered = useMemo(() => {
+    const term = search.trim().toLocaleLowerCase();
+    if (!term) return workspaces;
+    return workspaces.filter((ws) =>
+      `${ws.name} ${ws.slug} ${ws.description}`.toLocaleLowerCase().includes(term),
+    );
+  }, [workspaces, search]);
+
+  return (
+    <div className="page">
+      <Heading
+        title="你的工作空间"
+        description="选择一个工作空间，开始管理你的应用与团队协作。"
+        action={
+          canCreate && (
+            <CreateWorkspaceDialog
+              open={createOpen}
+              onOpenChange={setCreateOpen}
+              trigger={
+                <Button size="sm">
+                  <Plus />
+                  创建工作空间
+                </Button>
+              }
+            />
+          )
+        }
+      />
+
+      {workspaces.length > 0 && (
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+          <div className="relative w-full max-w-sm">
+            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="按名称或标识筛选工作空间…"
+              aria-label="筛选工作空间"
+              className="pl-9"
+            />
+          </div>
+        </div>
+      )}
+
+      <QueryState query={query} fallback={<CardsSkeleton count={3} />}>
+        {workspaces.length ? (
+          filtered.length ? (
+            <>
+              <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+                {filtered.map((workspace) => (
+                  <Link
+                    key={workspace.id}
+                    to="/w/$workspaceSlug/apps"
+                    params={{ workspaceSlug: workspace.slug }}
+                    className="group flex min-w-0 flex-col rounded-lg border bg-card p-5 shadow-[0_1px_2px_rgba(0,0,0,0.025)] transition-all hover:border-border-strong hover:shadow-xs"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border bg-surface-subtle text-sm font-semibold">
+                          {entityInitial(workspace.name)}
+                        </span>
+                        <div className="min-w-0">
+                          <h2 className="truncate text-base font-semibold tracking-tight group-hover:text-link">
+                            {workspace.name}
+                          </h2>
+                          <p className="truncate font-mono text-xs text-muted-foreground">{workspace.slug}</p>
+                        </div>
+                      </div>
+                      <ArrowRight className="mt-1 size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-foreground" />
+                    </div>
+                    <p className="mt-3.5 line-clamp-2 min-h-10 text-sm text-muted-foreground">
+                      {workspace.description || "在此空间组织应用、交付记录与成员权限。"}
+                    </p>
+                    <div className="mt-4 flex items-center justify-between gap-2 border-t pt-3.5 text-xs text-muted-foreground">
+                      <Badge variant="outline">{roleLabel(workspace.role)}</Badge>
+                      <RelativeTime value={workspace.updatedAt} prefix="更新于 " />
+                    </div>
+                  </Link>
+                ))}
+              </div>
+              <Pager cursor={cursor} nextCursor={query.data?.nextCursor} onPage={onPage} />
+            </>
+          ) : (
+            <Empty title="没有匹配的工作空间" description="尝试更换关键词，或清空搜索条件查看全部空间。" />
+          )
+        ) : (
+          <Empty
+            icon={<FolderKanban className="size-5" />}
+            title="还没有可访问的工作空间"
+            description={canCreate ? "创建你的第一个工作空间，开始组织和部署应用。" : "请联系管理员获取工作空间邀请。"}
+          >
+            {canCreate && (
+              <Button size="sm" onClick={() => setCreateOpen(true)}>
+                <Plus />
+                创建工作空间
+              </Button>
+            )}
+          </Empty>
+        )}
+      </QueryState>
+    </div>
+  );
 }
+
 export function WorkspaceLayout() {
-  // URL 以唯一且不可变的空间名（slug）定位工作空间；内部引用继续用资源 ID。
   const { workspaceSlug } = useParams({ strict: false }) as { workspaceSlug: string };
   const query = useRPC(WorkspaceService.method.getWorkspace, { slug: workspaceSlug });
-  return <QueryState query={query} empty={!query.data?.workspace}><WorkspaceContext.Provider value={query.data?.workspace}><Outlet /></WorkspaceContext.Provider></QueryState>;
+  return (
+    <QueryState query={query} empty={!query.data?.workspace}>
+      <WorkspaceContext.Provider value={query.data?.workspace}>
+        <Outlet />
+      </WorkspaceContext.Provider>
+    </QueryState>
+  );
 }
+
 export function ApplicationsPage() {
-  const workspace = useWorkspace(); const { cursor, onPage } = useCursor();
-  const query = useRPC(ApplicationService.method.listApplications, { workspaceId: workspace.id, limit: 24, cursor });
-  const [creating, setCreating] = useState(false); const [key, setKey] = useState(() => crypto.randomUUID()); const [submittedName, setSubmittedName] = useState("");
-  const client = useQueryClient(); const navigate = useNavigate();
-  return <div className="page"><Heading title="应用" description={`${workspace.name} 的应用与配置。`} action={<div className="flex flex-wrap gap-2">{can(workspace, "workspace:write") && <Button variant="outline" asChild><Link to="/w/$workspaceSlug/manage/settings" params={{ workspaceSlug: workspace.slug }}><Settings2 />空间管理</Link></Button>}{can(workspace, "application:create") && <Button onClick={() => { setCreating(!creating); if (!creating) { setKey(crypto.randomUUID()); setSubmittedName(""); } }}><Plus />{creating ? "取消创建" : "创建应用"}</Button>}</div>} />
-    {creating && <section className="section mb-8 max-w-xl"><h2 className="section-title">创建应用</h2><p className="mb-5 text-sm text-muted-foreground">归属「{workspace.name}」。只填写名称，创建后进入运行配置；不会触发构建或部署。</p><DataForm fields={[{ name: "name", label: "应用名称", schema: resourceName, hint: "例如 my-service。名称在当前空间内唯一。" }]} submitLabel="创建并配置" onSubmit={async (value) => {
-      const same = submittedName === value.name; const requestKey = !submittedName || same ? key : crypto.randomUUID();
-      setKey(requestKey); setSubmittedName(value.name);
-      const response = await platform.applications.createApplication({ workspaceId: workspace.id, name: value.name, idempotencyKey: requestKey });
-      if (!response.application) throw new Error("控制面没有返回应用，请刷新列表确认后再重试。");
-      await invalidateMethods(client, ["ListApplications"]);
-      await navigate({ to: "/w/$workspaceSlug/apps/$applicationSlug/settings/runtime", params: { workspaceSlug: workspace.slug, applicationSlug: response.application.name } });
-    }} /></section>}
-    <QueryState query={query}>{query.data?.applications.length ? <><div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{query.data.applications.map((application) => <Link key={application.id} to="/w/$workspaceSlug/apps/$applicationSlug" params={{ workspaceSlug: workspace.slug, applicationSlug: application.name }} className="group flex min-w-0 flex-col rounded-lg border bg-card p-6 transition-colors hover:border-input hover:bg-muted/40"><div className="mb-5 flex items-center justify-between gap-3"><Box className="size-5 text-muted-foreground" strokeWidth={1.5} /><Badge variant="outline">运行状态见详情</Badge></div><h2 className="truncate text-lg font-semibold">{application.name}</h2><p className="mt-2 line-clamp-2 min-h-10 text-sm text-muted-foreground">{application.description || "尚未填写应用说明"}</p><div className="mt-6 flex items-center justify-between gap-3 border-t pt-4 text-xs text-muted-foreground"><span>更新于 {formatTime(application.updatedAt)}</span><ArrowRight className="size-4 group-hover:text-foreground" /></div></Link>)}</div><Pager cursor={cursor} nextCursor={query.data.nextCursor} onPage={onPage} /></> : <Empty title="从你的第一个应用开始" description={can(workspace, "application:create") ? "创建只需一个名称。运行配置保存、构建与部署是不同步骤，不会自动执行。" : "当前没有已授权的应用。请联系空间管理员获得应用访问权限。"} />}</QueryState>
-    {can(workspace, "workspace:write") && <ArchivedApplications workspaceId={workspace.id} />}
-  </div>;
-}
-function ArchivedApplications({ workspaceId }: { workspaceId: string }) {
-  const [open, setOpen] = useState(false);
-  const [cursor, setCursor] = useState("");
-  const [feedback, setFeedback] = useState("");
+  const workspace = useWorkspace();
+  const { cursor, onPage } = useCursor();
+  const isAdmin = can(workspace, "workspace:write");
+  const canCreateApp = can(workspace, "application:create");
+  const [scopeTab, setScopeTab] = useState<"active" | "archived">("active");
+  const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
+  const [search, setSearch] = useState("");
+  const [createOpen, setCreateOpen] = useState(false);
+  const [key, setKey] = useState(() => crypto.randomUUID());
+  const [submittedName, setSubmittedName] = useState("");
   const client = useQueryClient();
-  const query = useRPC(ApplicationService.method.listApplications, { workspaceId, archivedOnly: true, limit: 24, cursor }, { enabled: open, refetchInterval: open ? 5000 : false });
+  const navigate = useNavigate();
+
+  const query = useRPC(
+    ApplicationService.method.listApplications,
+    { workspaceId: workspace.id, limit: 24, cursor },
+    { enabled: scopeTab === "active" },
+  );
+
+  const apps = query.data?.applications ?? [];
+  const filtered = useMemo(() => {
+    const term = search.trim().toLocaleLowerCase();
+    if (!term) return apps;
+    return apps.filter((app) =>
+      `${app.name} ${app.description} ${app.summary?.defaultDomain ?? ""}`.toLocaleLowerCase().includes(term),
+    );
+  }, [apps, search]);
+
+  return (
+    <div className="page">
+      <Heading
+        title="应用"
+        description={`${workspace.name}（${workspace.slug}）下的所有应用与交付入口。`}
+        action={
+          <>
+            {isAdmin && (
+              <Button variant="outline" size="sm" asChild>
+                <Link to="/w/$workspaceSlug/manage/settings" params={{ workspaceSlug: workspace.slug }}>
+                  <Settings2 />
+                  空间管理
+                </Link>
+              </Button>
+            )}
+            {canCreateApp && (
+              <Dialog
+                open={createOpen}
+                onOpenChange={(next) => {
+                  setCreateOpen(next);
+                  if (next) {
+                    setKey(crypto.randomUUID());
+                    setSubmittedName("");
+                  }
+                }}
+              >
+                <DialogTrigger asChild>
+                  <Button size="sm">
+                    <Plus />
+                    创建应用
+                  </Button>
+                </DialogTrigger>
+                <DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] overflow-y-auto">
+                  <DialogHeader>
+                    <DialogTitle>创建应用</DialogTitle>
+                    <DialogDescription>
+                      归属「{workspace.name}」。只需填写名称，创建后直接进入运行配置页，不会自动触发构建或部署。
+                    </DialogDescription>
+                  </DialogHeader>
+                  <DataForm
+                    fields={[
+                      {
+                        name: "name",
+                        label: "应用名称",
+                        placeholder: "例如 my-service",
+                        required: true,
+                        schema: resourceName,
+                        hint: "小写字母开头，支持小写字母、数字和中划线，最长 30 位，创建后不可修改。",
+                      },
+                    ]}
+                    submitLabel="创建并配置"
+                    onSubmit={async (value) => {
+                      const same = submittedName === value.name;
+                      const requestKey = !submittedName || same ? key : crypto.randomUUID();
+                      setKey(requestKey);
+                      setSubmittedName(value.name);
+                      const response = await platform.applications.createApplication({
+                        workspaceId: workspace.id,
+                        name: value.name,
+                        idempotencyKey: requestKey,
+                      });
+                      if (!response.application) {
+                        throw new Error("控制面没有返回应用，请刷新列表确认后再重试。");
+                      }
+                      setCreateOpen(false);
+                      toast.success(`已创建应用「${response.application.name}」，请确认运行配置`);
+                      await invalidateMethods(client, ["ListApplications"]);
+                      await navigate({
+                        to: "/w/$workspaceSlug/apps/$applicationSlug/deployments/runtime-config",
+                        params: { workspaceSlug: workspace.slug, applicationSlug: response.application.name },
+                      });
+                    }}
+                  />
+                </DialogContent>
+              </Dialog>
+            )}
+          </>
+        }
+      />
+
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          {scopeTab === "active" && apps.length > 0 && (
+            <div className="relative w-full sm:w-64">
+              <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="搜索应用名称、说明或域名…"
+                aria-label="搜索应用"
+                className="pl-9"
+              />
+            </div>
+          )}
+          {isAdmin && (
+            <div className="inline-flex rounded-lg border bg-surface-subtle p-0.5 text-xs font-medium">
+              <button
+                type="button"
+                onClick={() => setScopeTab("active")}
+                className={`rounded-md px-3 py-1.5 transition-colors ${
+                  scopeTab === "active" ? "bg-card text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                活跃应用
+              </button>
+              <button
+                type="button"
+                onClick={() => setScopeTab("archived")}
+                className={`rounded-md px-3 py-1.5 transition-colors ${
+                  scopeTab === "archived" ? "bg-card text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                已归档应用
+              </button>
+            </div>
+          )}
+        </div>
+
+        {scopeTab === "active" && apps.length > 0 && (
+          <div className="inline-flex rounded-lg border bg-surface-subtle p-0.5">
+            <button
+              type="button"
+              aria-label="卡片视图"
+              aria-pressed={viewMode === "grid"}
+              onClick={() => setViewMode("grid")}
+              className={`inline-flex size-7 items-center justify-center rounded-md transition-colors ${
+                viewMode === "grid" ? "bg-card text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <LayoutGrid className="size-3.5" />
+            </button>
+            <button
+              type="button"
+              aria-label="列表视图"
+              aria-pressed={viewMode === "list"}
+              onClick={() => setViewMode("list")}
+              className={`inline-flex size-7 items-center justify-center rounded-md transition-colors ${
+                viewMode === "list" ? "bg-card text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <List className="size-3.5" />
+            </button>
+          </div>
+        )}
+      </div>
+
+      {scopeTab === "archived" && isAdmin ? (
+        <ArchivedApplications workspaceId={workspace.id} />
+      ) : (
+        <QueryState query={query} fallback={<CardsSkeleton count={3} />}>
+          {apps.length ? (
+            filtered.length ? (
+              viewMode === "grid" ? (
+                <>
+                  <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+                    {filtered.map((application) => (
+                      <ApplicationCard key={application.id} workspaceSlug={workspace.slug} application={application} />
+                    ))}
+                  </div>
+                  <Pager cursor={cursor} nextCursor={query.data?.nextCursor} onPage={onPage} />
+                </>
+              ) : (
+                <>
+                  <DataTable
+                    label="应用列表"
+                    rows={filtered}
+                    columns={[
+                      {
+                        id: "name",
+                        title: "应用",
+                        cell: (application) => (
+                          <Link
+                            to="/w/$workspaceSlug/apps/$applicationSlug"
+                            params={{ workspaceSlug: workspace.slug, applicationSlug: application.name }}
+                            className="group flex items-center gap-2.5"
+                          >
+                            <span className="flex size-8 shrink-0 items-center justify-center rounded-md border bg-surface-subtle text-xs font-semibold">
+                              {entityInitial(application.name)}
+                            </span>
+                            <div className="min-w-0">
+                              <p className="truncate font-medium group-hover:text-link">{application.name}</p>
+                              <p className="truncate text-xs text-muted-foreground">
+                                {application.description || "未填写应用说明"}
+                              </p>
+                            </div>
+                          </Link>
+                        ),
+                      },
+                      {
+                        id: "status",
+                        title: "运行观察",
+                        cell: (application) =>
+                          application.summary?.observedState ? (
+                            <StatusFromMeta meta={runtimeStateMeta(application.summary.observedState)} />
+                          ) : (
+                            <span className="text-xs text-muted-foreground">—</span>
+                          ),
+                      },
+                      {
+                        id: "domain",
+                        title: "默认地址 / 形态",
+                        cell: (application) => (
+                          <div className="space-y-0.5 text-xs">
+                            <p className="text-muted-foreground">
+                              {runtimeTypeLabel(application.summary?.runtimeType)}
+                            </p>
+                            {application.summary?.defaultDomain && (
+                              <code className="text-foreground">{application.summary.defaultDomain}</code>
+                            )}
+                          </div>
+                        ),
+                      },
+                      {
+                        id: "updated",
+                        title: "更新时间",
+                        cell: (application) => (
+                          <RelativeTime value={application.updatedAt} className="text-xs text-muted-foreground" />
+                        ),
+                      },
+                    ]}
+                  />
+                  <Pager cursor={cursor} nextCursor={query.data?.nextCursor} onPage={onPage} />
+                </>
+              )
+            ) : (
+              <Empty title="没有匹配的应用" description="请尝试调整搜索词，或清空搜索条件查看全部应用。" />
+            )
+          ) : (
+            <Empty
+              icon={<Box className="size-5" />}
+              title="从你的第一个应用开始"
+              description={
+                canCreateApp
+                  ? "创建只需一个名称。配置保存、源码构建与部署上线相互独立，不会自动执行。"
+                  : "当前没有已授权的应用，请联系空间管理员授予应用访问权限。"
+              }
+            >
+              {canCreateApp && (
+                <Button size="sm" onClick={() => setCreateOpen(true)}>
+                  <Plus />
+                  创建应用
+                </Button>
+              )}
+            </Empty>
+          )}
+        </QueryState>
+      )}
+    </div>
+  );
+}
+
+function ApplicationCard({ workspaceSlug, application }: { workspaceSlug: string; application: Application }) {
+  const summary = application.summary;
+  const hasPendingConfig =
+    summary &&
+    summary.servingConfigRevision > 0n &&
+    summary.latestConfigRevision > summary.servingConfigRevision;
+
+  return (
+    <Link
+      to="/w/$workspaceSlug/apps/$applicationSlug"
+      params={{ workspaceSlug, applicationSlug: application.name }}
+      className="group flex min-w-0 flex-col rounded-lg border bg-card p-5 shadow-[0_1px_2px_rgba(0,0,0,0.025)] transition-all hover:border-border-strong hover:shadow-xs"
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-lg border bg-surface-subtle text-sm font-semibold">
+            {entityInitial(application.name)}
+          </span>
+          <div className="min-w-0">
+            <h2 className="truncate text-base font-semibold tracking-tight group-hover:text-link">
+              {application.name}
+            </h2>
+            <p className="truncate text-xs text-muted-foreground">
+              {summary?.runtimeType ? runtimeTypeLabel(summary.runtimeType) : "应用"}
+              {summary?.latestConfigRevision ? ` · 配置 v${summary.latestConfigRevision}` : ""}
+            </p>
+          </div>
+        </div>
+        {summary?.observedState && <StatusFromMeta meta={runtimeStateMeta(summary.observedState)} />}
+      </div>
+
+      {summary?.defaultDomain && (
+        <p className="mt-3 truncate font-mono text-xs text-muted-foreground">{summary.defaultDomain}</p>
+      )}
+
+      <p className="mt-2.5 line-clamp-2 min-h-10 text-sm text-muted-foreground">
+        {application.description || "尚未填写应用说明"}
+      </p>
+
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t pt-3.5 text-xs text-muted-foreground">
+        <div className="flex items-center gap-2">
+          <RelativeTime value={application.updatedAt} prefix="更新于 " />
+          {hasPendingConfig && <Badge variant="warning">有未部署更改</Badge>}
+        </div>
+        <ArrowRight className="size-4 shrink-0 transition-transform group-hover:translate-x-0.5 group-hover:text-foreground" />
+      </div>
+    </Link>
+  );
+}
+
+function ArchivedApplications({ workspaceId }: { workspaceId: string }) {
+  const [cursor, setCursor] = useState("");
+  const client = useQueryClient();
+  const query = useRPC(
+    ApplicationService.method.listApplications,
+    { workspaceId, archivedOnly: true, limit: 24, cursor },
+    { refetchInterval: 5000 },
+  );
   const request = async (app: Application, volumes: boolean) => {
     const input = { workspaceId, applicationId: app.id, expectedRevision: app.revision };
     const result = volumes
       ? await platform.applications.deleteApplicationVolumes({ ...input, confirmation: app.name })
       : await platform.applications.deleteApplication(input);
-    setFeedback(result.state === "DELETED" ? `已删除「${app.name}」，可重新使用该名称。` : `已受理「${app.name}」的清理请求。`);
+    toast.success(
+      result.state === "DELETED"
+        ? `已删除「${app.name}」，可重新使用该名称`
+        : `已受理「${app.name}」的清理请求`,
+    );
     await invalidateMethods(client, ["ListApplications", "ListAuditEvents"]);
   };
-  return <section className="section space-y-3">
-    <Button variant="outline" aria-expanded={open} aria-controls="archived-applications" onClick={() => setOpen(!open)}>已归档应用</Button>
-    <div id="archived-applications" className="space-y-3" hidden={!open}>
-      {open && <QueryState query={query}>
-        {feedback && <Notice tone="success">{feedback}</Notice>}
-        {query.data?.applications.length ? <DataTable rows={query.data.applications} label="已归档应用" columns={[
-          { id: "name", title: "应用", cell: (app) => <span className="break-all font-medium">{app.name}</span> },
-          { id: "updated", title: "归档时间", cell: (app) => formatTime(app.updatedAt) },
-          { id: "delete", title: "操作", cell: (app) => <ArchivedApplicationAction app={app} request={request} /> },
-        ]} /> : <p className="text-sm text-muted-foreground">没有已归档应用。</p>}
-        <Pager cursor={cursor} nextCursor={query.data?.nextCursor} onPage={setCursor} />
-      </QueryState>}
-    </div>
-  </section>;
+
+  return (
+    <QueryState query={query} fallback={<TableSkeleton rows={3} cols={3} />}>
+      {query.data?.applications.length ? (
+        <>
+          <DataTable
+            rows={query.data.applications}
+            label="已归档应用"
+            columns={[
+              {
+                id: "name",
+                title: "应用",
+                cell: (app) => <span className="break-all font-medium">{app.name}</span>,
+              },
+              {
+                id: "updated",
+                title: "归档时间",
+                cell: (app) => <RelativeTime value={app.updatedAt} className="text-xs text-muted-foreground" />,
+              },
+              {
+                id: "delete",
+                title: "清理状态与操作",
+                cell: (app) => <ArchivedApplicationAction app={app} request={request} />,
+              },
+            ]}
+          />
+          <Pager cursor={cursor} nextCursor={query.data?.nextCursor} onPage={setCursor} />
+        </>
+      ) : (
+        <Empty
+          icon={<Box className="size-5" />}
+          title="没有已归档应用"
+          description="已停止且归档的应用会显示在此处，支持清理集群资源与持久卷后释放名称。"
+        />
+      )}
+    </QueryState>
+  );
 }
+
 const deletionErrors: Record<string, string> = {
   OWNERSHIP_CONFLICT: "集群资源的归属核验失败。",
   PERMISSION_DENIED: "worker 缺少所需的 Kubernetes 权限。",
   KUBERNETES_UNAVAILABLE: "worker 无法完成 Kubernetes 资源清理。",
 };
-function ArchivedApplicationAction({ app, request }: { app: Application; request: (app: Application, volumes: boolean) => Promise<void> }) {
-  if (app.deletionState === "PENDING") return <span className="text-sm text-muted-foreground">{app.deletingVolumes ? "等待 worker 清理持久卷" : "等待 worker 清理集群资源"}</span>;
+
+function ArchivedApplicationAction({
+  app,
+  request,
+}: {
+  app: Application;
+  request: (app: Application, volumes: boolean) => Promise<void>;
+}) {
+  if (app.deletionState === "PENDING") {
+    return (
+      <StatusBadge
+        label={app.deletingVolumes ? "等待清理持久卷" : "等待清理集群资源"}
+        tone="info"
+        pulse
+      />
+    );
+  }
   const retry = app.deletionState === "FAILED";
   const volumes = app.deletionState === "WAITING_VOLUMES" || (retry && app.deletingVolumes);
-  if (!app.deletionReady && !volumes && !retry) return <span className="text-sm text-muted-foreground">等待应用构建结束</span>;
-  return <div className="space-y-2">
-    {retry && <p className="text-sm text-destructive">{deletionErrors[app.deletionError] ?? "清理失败。"}</p>}
-    {app.deletionState === "WAITING_VOLUMES" && <p className="text-sm text-muted-foreground">应用工作负载已清理，持久卷仍保留。</p>}
-    <ConfirmAction label={volumes ? "删除持久卷" : retry ? "重试清理" : "删除应用"} destructive title={`${volumes ? "删除持久卷" : "删除应用"}「${app.name}」`}
-      confirmationText={volumes ? app.name : undefined}
-      description={volumes ? "此操作删除应用保留的卷声明，底层数据按存储类的回收策略处理。完成后释放该应用名称。" : "删除应用资源。已有持久卷会保留并等待单独确认，审计和历史记录仍关联原应用。"}
-      onConfirm={() => request(app, volumes)} />
-  </div>;
+  if (!app.deletionReady && !volumes && !retry) {
+    return <StatusBadge label="等待在途构建结束" tone="warning" />;
+  }
+  return (
+    <div className="space-y-2">
+      {retry && <p className="text-xs text-destructive">{deletionErrors[app.deletionError] ?? "清理失败。"}</p>}
+      {app.deletionState === "WAITING_VOLUMES" && (
+        <p className="text-xs text-muted-foreground">应用工作负载已清理，持久卷仍保留。</p>
+      )}
+      <ConfirmAction
+        label={volumes ? "删除持久卷" : retry ? "重试清理" : "删除应用"}
+        destructive
+        title={`${volumes ? "删除持久卷" : "删除应用"}「${app.name}」`}
+        confirmationText={volumes ? app.name : undefined}
+        confirmationLabel="输入应用名称以确认删除持久卷"
+        description={
+          volumes
+            ? "此操作删除应用保留的卷声明，底层数据按存储类的回收策略处理。完成后释放该应用名称。"
+            : "删除应用资源。已有持久卷会保留并等待单独确认，审计和历史记录仍关联原应用。"
+        }
+        onConfirm={() => request(app, volumes)}
+      />
+    </div>
+  );
 }
+
+// 应用详情壳层：一体化 44px 附着导航条 + 高信噪比 App Identity Hero Header，消灭双下划线 Tab 堆叠。
 export function ApplicationLayout() {
-  const workspace = useWorkspace(); const { applicationSlug } = useParams({ strict: false }) as { applicationSlug: string };
-  const query = useRPC(ApplicationService.method.getApplication, { workspaceId: workspace.id, applicationName: applicationSlug });
+  const workspace = useWorkspace();
+  const { applicationSlug } = useParams({ strict: false }) as { applicationSlug: string };
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const query = useRPC(ApplicationService.method.getApplication, {
+    workspaceId: workspace.id,
+    applicationName: applicationSlug,
+  });
   const application = query.data?.application;
-  return <div className="page"><QueryState query={query} empty={!application}>{application && <ApplicationContext.Provider value={application}><nav className="tabs-nav" aria-label="应用导航"><Link to="/w/$workspaceSlug/apps/$applicationSlug" params={{ workspaceSlug: workspace.slug, applicationSlug: application.name }} activeOptions={{ exact: true }} activeProps={{ "aria-current": "page" }}>概览</Link>{can(application, "deployment:read") && <Link to="/w/$workspaceSlug/apps/$applicationSlug/deployments" params={{ workspaceSlug: workspace.slug, applicationSlug: application.name }} activeProps={{ "aria-current": "page" }}>部署</Link>}{can(application, "build:read") && <Link to="/w/$workspaceSlug/apps/$applicationSlug/builds" params={{ workspaceSlug: workspace.slug, applicationSlug: application.name }} activeProps={{ "aria-current": "page" }}>构建</Link>}<Link to="/w/$workspaceSlug/apps/$applicationSlug/settings/basic" params={{ workspaceSlug: workspace.slug, applicationSlug: application.name }} activeProps={{ "aria-current": "page" }}>基本信息</Link>{can(application, "member:write") && <Link to="/w/$workspaceSlug/apps/$applicationSlug/settings/access" params={{ workspaceSlug: workspace.slug, applicationSlug: application.name }} activeProps={{ "aria-current": "page" }}>成员与权限</Link>}</nav><Outlet key={application.id} /></ApplicationContext.Provider>}</QueryState></div>;
+  const basePath = `/w/${workspace.slug}/apps/${application?.name ?? applicationSlug}`;
+  const inSettings = pathname.startsWith(`${basePath}/settings`);
+  const inBuilds = pathname.startsWith(`${basePath}/builds`);
+  const inDeployments = pathname.startsWith(`${basePath}/deployments`);
+  const isOverview = pathname === basePath || pathname === `${basePath}/`;
+
+  return (
+    <QueryState query={query} empty={!application}>
+      {application && (
+        <ApplicationContext.Provider value={application}>
+          <div className="sticky top-13 z-20 border-b bg-card/95 backdrop-blur">
+            <div className="console-container">
+              <nav className="context-nav" aria-label="应用导航">
+                <Link
+                  to="/w/$workspaceSlug/apps/$applicationSlug"
+                  params={{ workspaceSlug: workspace.slug, applicationSlug: application.name }}
+                  activeOptions={{ exact: true }}
+                  aria-current={isOverview ? "page" : undefined}
+                >
+                  <LayoutDashboard className="size-3.5" aria-hidden="true" />
+                  概览
+                </Link>
+                {(can(application, "deployment:read") || can(application, "runtime:read") || can(application, "config:read")) && (
+                  <Link
+                    to="/w/$workspaceSlug/apps/$applicationSlug/deployments"
+                    params={{ workspaceSlug: workspace.slug, applicationSlug: application.name }}
+                    aria-current={inDeployments ? "page" : undefined}
+                  >
+                    <Activity className="size-3.5" aria-hidden="true" />
+                    部署与运行
+                  </Link>
+                )}
+                {can(application, "build:read") && (
+                  <Link
+                    to="/w/$workspaceSlug/apps/$applicationSlug/builds"
+                    params={{ workspaceSlug: workspace.slug, applicationSlug: application.name }}
+                    aria-current={inBuilds ? "page" : undefined}
+                  >
+                    <Hammer className="size-3.5" aria-hidden="true" />
+                    构建
+                  </Link>
+                )}
+                <Link
+                  to="/w/$workspaceSlug/apps/$applicationSlug/settings/basic"
+                  params={{ workspaceSlug: workspace.slug, applicationSlug: application.name }}
+                  aria-current={inSettings ? "page" : undefined}
+                >
+                  <Settings2 className="size-3.5" aria-hidden="true" />
+                  设置
+                </Link>
+              </nav>
+            </div>
+          </div>
+
+          <div className="page">
+            <AppIdentityHeader workspace={workspace} application={application} />
+            <div className="mt-6">
+              <Outlet key={application.id} />
+            </div>
+          </div>
+        </ApplicationContext.Provider>
+      )}
+    </QueryState>
+  );
 }
+
+function AppIdentityHeader({ workspace, application }: { workspace: Workspace; application: Application }) {
+  const summary = application.summary;
+  const domain = summary?.defaultDomain;
+  const isRunning = summary?.observedState === "RUNNING";
+  return (
+    <div className="flex flex-wrap items-start justify-between gap-4 border-b pb-5">
+      <div className="flex min-w-0 items-start gap-3.5">
+        <span className="mt-0.5 flex size-10 shrink-0 items-center justify-center rounded-lg border bg-card text-base font-semibold shadow-xs">
+          {entityInitial(application.name)}
+        </span>
+        <div className="min-w-0 space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="truncate text-xl font-semibold tracking-tight sm:text-2xl">{application.name}</h1>
+            {summary?.observedState && <StatusFromMeta meta={runtimeStateMeta(summary.observedState)} />}
+            {summary?.runtimeType && <Badge variant="outline">{runtimeTypeLabel(summary.runtimeType)}</Badge>}
+          </div>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+            {domain ? (
+              <span className="inline-flex max-w-full items-center gap-1">
+                <CopyableValue value={`https://${domain}`} display={domain} label="默认访问地址" truncate={false} />
+                {isRunning && (
+                  <a
+                    href={`https://${domain}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label="在新窗口打开应用地址"
+                    className="inline-flex size-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                  >
+                    <ExternalLink className="size-3.5" />
+                  </a>
+                )}
+              </span>
+            ) : (
+              <span>{application.description || `归属工作空间「${workspace.name}」`}</span>
+            )}
+            {summary && summary.latestConfigRevision > 0n && (
+              <span className="tabular-nums">
+                运行配置 v{summary.latestConfigRevision.toString()}（{summary.latestConfigConfirmed ? "已确认" : "未确认草稿"}）
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className="flex shrink-0 flex-wrap items-center gap-2">
+        {domain && isRunning && (
+          <Button variant="outline" size="sm" asChild>
+            <a href={`https://${domain}`} target="_blank" rel="noreferrer">
+              访问应用
+              <ExternalLink className="size-3.5" />
+            </a>
+          </Button>
+        )}
+        {can(application, "build:write") && (
+          <Button variant="outline" size="sm" asChild>
+            <Link
+              to="/w/$workspaceSlug/apps/$applicationSlug/builds/new"
+              params={{ workspaceSlug: workspace.slug, applicationSlug: application.name }}
+            >
+              <Hammer className="size-3.5" />
+              创建构建
+            </Link>
+          </Button>
+        )}
+        {can(application, "deployment:write") && (
+          <Button size="sm" asChild>
+            <Link
+              to="/w/$workspaceSlug/apps/$applicationSlug/deployments"
+              params={{ workspaceSlug: workspace.slug, applicationSlug: application.name }}
+              search={{ deploy: "1" } as never}
+            >
+              <Rocket className="size-3.5" />
+              部署新版本
+            </Link>
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function ApplicationSettingsShell({
+  active,
+  children,
+}: {
+  active: "basic" | "access";
+  children: ReactNode;
+}) {
+  const workspace = useWorkspace();
+  const app = useApplication();
+  const params = { workspaceSlug: workspace.slug, applicationSlug: app.name };
+  const items = [
+    {
+      to: "/w/$workspaceSlug/apps/$applicationSlug/settings/basic",
+      params,
+      label: "基本信息",
+      icon: SlidersHorizontal,
+      active: active === "basic",
+    },
+    ...(can(app, "member:write")
+      ? [
+          {
+            to: "/w/$workspaceSlug/apps/$applicationSlug/settings/access",
+            params,
+            label: "成员与权限",
+            icon: Users,
+            active: active === "access",
+          },
+        ]
+      : []),
+  ];
+
+  return (
+    <div className="grid items-start gap-6 lg:grid-cols-[200px_minmax(0,1fr)] lg:gap-8">
+      <nav aria-label="应用设置导航" className="lg:sticky lg:top-28">
+        <div className="segmented-nav w-full lg:hidden">
+          {items.map((item) => (
+            <Link key={item.to} to={item.to as never} params={item.params as never} aria-current={item.active ? "page" : undefined}>
+              {item.label}
+            </Link>
+          ))}
+        </div>
+        <div className="hidden space-y-1 lg:block">
+          {items.map((item) => {
+            const Icon = item.icon;
+            return (
+              <Link
+                key={item.to}
+                to={item.to as never}
+                params={item.params as never}
+                aria-current={item.active ? "page" : undefined}
+                className={`flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm font-medium transition-colors ${
+                  item.active ? "bg-accent text-foreground" : "text-muted-foreground hover:bg-accent/60 hover:text-foreground"
+                }`}
+              >
+                <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                {item.label}
+              </Link>
+            );
+          })}
+        </div>
+      </nav>
+      <div className="min-w-0">{children}</div>
+    </div>
+  );
+}
+
 export function ApplicationBasic() {
-  const app = useApplication(); const client = useQueryClient();
-  const workspace = useWorkspace(); const navigate = useNavigate();
-  return <div className="stack"><section className="section max-w-3xl"><h2 className="section-title">基本信息</h2><p className="mb-6 text-sm text-muted-foreground">此处只更新应用资料，不会修改运行配置或触发部署。</p><DataForm key={app.revision.toString()} disabled={!can(app, "config:write")} fields={[{ name: "name", label: "应用名称", value: app.name, readOnly: true, hint: "应用名创建后不可修改；用于访问地址与 URL。" }, { name: "description", label: "应用说明", value: app.description, type: "textarea", schema: z.string().max(2000, "说明最多 2000 字符") }]} successMessage="应用资料已保存。" onSubmit={async (value) => { await platform.applications.updateApplication({ workspaceId: app.workspaceId, applicationId: app.id, name: value.name, description: value.description, expectedRevision: app.revision }); await invalidateMethods(client, ["GetApplication", "ListApplications", "ListWorkspaceMembers"]); }} />{!can(app, "config:write") && <p className="mt-4 text-sm text-muted-foreground">你有查看权限，但不能修改应用资料。</p>}</section>
-    {can(workspace, "workspace:write") && <section className="section max-w-3xl space-y-3">
-      <h2 className="section-title">归档应用</h2>
-      <p className="text-sm text-muted-foreground">应用必须先停止运行，并等待在途部署结束。归档后保留名称、历史记录和持久卷。</p>
-      <ConfirmAction label="归档应用" destructive description={`确认归档「${app.name}」？归档后应用将从列表移除，并停止接受新操作。`} onConfirm={async () => {
-        await platform.applications.archiveApplication({ workspaceId: workspace.id, applicationId: app.id, expectedRevision: app.revision });
-        await navigate({ to: "/w/$workspaceSlug/apps", params: { workspaceSlug: workspace.slug } });
-        await invalidateMethods(client, ["GetApplication", "ListApplications", "ListWorkspaceMembers", "ListAuditEvents"]);
-      }} />
-    </section>}
-  </div>;
+  const app = useApplication();
+  const client = useQueryClient();
+  const workspace = useWorkspace();
+  const navigate = useNavigate();
+  return (
+    <ApplicationSettingsShell active="basic">
+      <div className="stack max-w-3xl">
+        <section className="section space-y-5">
+          <div>
+            <h2 className="section-title">基本信息</h2>
+            <p className="mt-1 text-sm text-muted-foreground">
+              此处只更新应用名称说明等资料，不会修改运行配置或触发部署。
+            </p>
+          </div>
+          <DataForm
+            key={app.revision.toString()}
+            disabled={!can(app, "config:write")}
+            toastSuccess="应用资料已保存"
+            fields={[
+              {
+                name: "name",
+                label: "应用名称",
+                value: app.name,
+                readOnly: true,
+                hint: "应用名创建后不可修改；用于访问地址与 URL。",
+              },
+              {
+                name: "description",
+                label: "应用说明",
+                value: app.description,
+                type: "textarea",
+                schema: z.string().max(2000, "说明最多 2000 字符"),
+              },
+            ]}
+            successMessage="应用资料已保存。"
+            onSubmit={async (value) => {
+              await platform.applications.updateApplication({
+                workspaceId: app.workspaceId,
+                applicationId: app.id,
+                name: value.name,
+                description: value.description,
+                expectedRevision: app.revision,
+              });
+              await invalidateMethods(client, ["GetApplication", "ListApplications", "ListWorkspaceMembers"]);
+            }}
+          />
+          {!can(app, "config:write") && (
+            <p className="text-sm text-muted-foreground">你有查看权限，但不能修改应用资料。</p>
+          )}
+        </section>
+
+        {can(workspace, "workspace:write") && (
+          <DangerSection
+            title="归档应用"
+            description="应用必须先停止运行，并等待在途部署结束。归档后应用从日常列表移除，保留名称、历史记录和持久卷。"
+          >
+            <ConfirmAction
+              label="归档应用"
+              destructive
+              successToast={`已归档应用「${app.name}」`}
+              description={`确认归档「${app.name}」？归档后应用将从活跃列表移除，并停止接受新操作。`}
+              onConfirm={async () => {
+                await platform.applications.archiveApplication({
+                  workspaceId: workspace.id,
+                  applicationId: app.id,
+                  expectedRevision: app.revision,
+                });
+                await navigate({ to: "/w/$workspaceSlug/apps", params: { workspaceSlug: workspace.slug } });
+                await invalidateMethods(client, [
+                  "GetApplication",
+                  "ListApplications",
+                  "ListWorkspaceMembers",
+                  "ListAuditEvents",
+                ]);
+              }}
+            />
+          </DangerSection>
+        )}
+      </div>
+    </ApplicationSettingsShell>
+  );
 }
+
+const applicationRoleOptions = [
+  { value: "viewer", label: "查看者（只读构建、产物、日志与监控）" },
+  { value: "developer", label: "开发者（源码、构建、发布、回滚与重启）" },
+  { value: "maintainer", label: "应用管理员（含运行/构建配置、构建密钥与启停）" },
+];
+
 export function ApplicationAccess() {
-  const app = useApplication(); const workspace = useWorkspace(); const { cursor, onPage } = useCursor(); const client = useQueryClient();
+  const app = useApplication();
+  const workspace = useWorkspace();
+  const { cursor, onPage } = useCursor();
+  const client = useQueryClient();
   const allowed = can(app, "member:write");
-  const members = useRPC(ApplicationService.method.listApplicationMembers, { workspaceId: workspace.id, applicationId: app.id, limit: 24, cursor }, { enabled: allowed });
-  const [memberCursor, setMemberCursor] = useState("");
-  const candidates = useRPC(WorkspaceService.method.listWorkspaceMembers, { workspaceId: workspace.id, limit: 24, cursor: memberCursor }, { enabled: allowed });
-  const refresh = () => invalidateMethods(client, ["ListApplicationMembers", "ListWorkspaceMembers", "GetApplication", "GetWorkspace", "ListApplications", "ListWorkspaces"]);
-  if (!allowed) return <Notice>当前账户没有管理此应用成员的权限。</Notice>;
-  return <div className="stack"><div><h2 className="text-lg font-semibold">成员与权限</h2><p className="mt-1 text-sm text-muted-foreground">授权仅作用于此应用。空间管理员与全局管理员继承访问，不能在应用中移除。</p></div><section className="section max-w-2xl"><h3 className="section-title mb-5">授予 / 更新应用权限</h3><QueryState query={candidates}><DataForm fields={[{ name: "userId", label: "空间成员", options: [{ value: "", label: "选择成员" }, ...(candidates.data?.members.filter((m) => m.role !== "admin").map((m) => ({ value: m.userId, label: `${m.username} · ${m.userId}` })) ?? [])], schema: required }, { name: "role", label: "应用角色", value: "viewer", options: applicationRoleOptions, schema: required }]} submitLabel="保存应用授权" successMessage="应用授权已保存。" onSubmit={async (value) => { await platform.applications.setApplicationMember({ workspaceId: workspace.id, applicationId: app.id, userId: value.userId, role: value.role }); await refresh(); }} /><Pager cursor={memberCursor} nextCursor={candidates.data?.nextCursor} onPage={setMemberCursor} /></QueryState></section><QueryState query={members}>{members.data?.members.length ? <><DataTable label="应用成员权限" rows={members.data.members} columns={[
-    { id: "user", title: "成员", cell: (member) => <div><p className="font-medium">{member.username}</p><p className="text-xs text-muted-foreground">{member.userStatus === "ACTIVE" ? "正常" : "已停用"}</p></div> },
-    { id: "role", title: "应用角色", cell: (member) => <span>{roleLabel(member.role)}{member.inherited && <Badge variant="secondary" className="ml-2">继承</Badge>}</span> },
-    { id: "action", title: "操作", cell: (member) => member.inherited ? <span className="text-xs text-muted-foreground">在所属管理域维护</span> : <ConfirmAction label="移除授权" destructive description={`移除 ${member.username} 对此应用的访问，不会将其移出工作空间。`} onConfirm={async () => { await platform.applications.removeApplicationMember({ workspaceId: workspace.id, applicationId: app.id, userId: member.userId }); await refresh(); }} /> },
-  ]} /><Pager cursor={cursor} nextCursor={members.data.nextCursor} onPage={onPage} /></> : <Empty title="没有显式应用成员" description="空间及全局管理员仍继承业务访问权限。可在上方授予空间成员应用权限。" />}</QueryState></div>;
+  const [grantOpen, setGrantOpen] = useState(false);
+  const members = useRPC(
+    ApplicationService.method.listApplicationMembers,
+    { workspaceId: workspace.id, applicationId: app.id, limit: 24, cursor },
+    { enabled: allowed },
+  );
+  const candidates = useRPC(
+    WorkspaceService.method.listWorkspaceMembers,
+    { workspaceId: workspace.id, limit: 100, cursor: "" },
+    { enabled: allowed && grantOpen },
+  );
+  const refresh = () =>
+    invalidateMethods(client, [
+      "ListApplicationMembers",
+      "ListWorkspaceMembers",
+      "GetApplication",
+      "GetWorkspace",
+      "ListApplications",
+      "ListWorkspaces",
+    ]);
+
+  if (!allowed) {
+    return (
+      <ApplicationSettingsShell active="access">
+        <Notice>当前账户没有管理此应用成员的权限。</Notice>
+      </ApplicationSettingsShell>
+    );
+  }
+
+  const selectableMembers = (candidates.data?.members ?? []).filter((m) => m.role !== "admin");
+
+  return (
+    <ApplicationSettingsShell active="access">
+      <div className="stack">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <h2 className="text-lg font-semibold">成员与权限</h2>
+            <p className="mt-1 text-sm text-muted-foreground">
+              授权仅作用于此应用；空间管理员与全局管理员自动继承业务权限，不能在此移除。
+            </p>
+          </div>
+          <Dialog open={grantOpen} onOpenChange={setGrantOpen}>
+            <DialogTrigger asChild>
+              <Button size="sm">
+                <UserPlus />
+                授予成员权限
+              </Button>
+            </DialogTrigger>
+            <DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] overflow-y-auto">
+              <DialogHeader>
+                <DialogTitle>授予 / 更新应用权限</DialogTitle>
+                <DialogDescription>为本空间的普通成员分配「{app.name}」的访问角色。</DialogDescription>
+              </DialogHeader>
+              <QueryState query={candidates}>
+                {selectableMembers.length === 0 ? (
+                  <Notice>
+                    本空间目前没有可单独授权的普通成员（空间管理员已自动继承所有应用权限）。请先在空间管理中邀请成员。
+                  </Notice>
+                ) : (
+                  <DataForm
+                    submitLabel="保存应用授权"
+                    toastSuccess="应用授权已保存"
+                    fields={[
+                      {
+                        name: "userId",
+                        label: "空间成员",
+                        required: true,
+                        options: [
+                          { value: "", label: "选择成员" },
+                          ...selectableMembers.map((m) => ({ value: m.userId, label: m.username })),
+                        ],
+                        schema: required,
+                      },
+                      {
+                        name: "role",
+                        label: "应用角色",
+                        value: "viewer",
+                        required: true,
+                        options: applicationRoleOptions,
+                        schema: required,
+                      },
+                    ]}
+                    onSubmit={async (value) => {
+                      await platform.applications.setApplicationMember({
+                        workspaceId: workspace.id,
+                        applicationId: app.id,
+                        userId: value.userId,
+                        role: value.role,
+                      });
+                      setGrantOpen(false);
+                      await refresh();
+                    }}
+                  />
+                )}
+              </QueryState>
+            </DialogContent>
+          </Dialog>
+        </div>
+
+        <QueryState query={members} fallback={<TableSkeleton rows={3} cols={3} />}>
+          {members.data?.members.length ? (
+            <>
+              <DataTable
+                label="应用成员权限"
+                rows={members.data.members}
+                columns={[
+                  {
+                    id: "user",
+                    title: "成员",
+                    cell: (member) => (
+                      <div className="flex items-center gap-2.5">
+                        <span className="flex size-7 shrink-0 items-center justify-center rounded-full border bg-surface-subtle text-xs font-semibold">
+                          {entityInitial(member.username)}
+                        </span>
+                        <div>
+                          <p className="font-medium">{member.username}</p>
+                          <div className="mt-0.5">
+                            <StatusFromMeta meta={activeStatusMeta(member.userStatus)} />
+                          </div>
+                        </div>
+                      </div>
+                    ),
+                  },
+                  {
+                    id: "role",
+                    title: "应用角色",
+                    cell: (member) => (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Badge variant="outline">{roleLabel(member.role)}</Badge>
+                        {member.inherited && <Badge variant="secondary">继承</Badge>}
+                      </div>
+                    ),
+                  },
+                  {
+                    id: "action",
+                    title: "操作",
+                    cell: (member) =>
+                      member.inherited ? (
+                        <span className="text-xs text-muted-foreground">在所属管理域维护</span>
+                      ) : (
+                        <ConfirmAction
+                          label="移除授权"
+                          destructive
+                          successToast={`已移除 ${member.username} 的应用访问权`}
+                          description={`移除 ${member.username} 对此应用的访问，不会将其移出工作空间。`}
+                          onConfirm={async () => {
+                            await platform.applications.removeApplicationMember({
+                              workspaceId: workspace.id,
+                              applicationId: app.id,
+                              userId: member.userId,
+                            });
+                            await refresh();
+                          }}
+                        />
+                      ),
+                  },
+                ]}
+              />
+              <Pager cursor={cursor} nextCursor={members.data.nextCursor} onPage={onPage} />
+            </>
+          ) : (
+            <Empty
+              icon={<Users className="size-5" />}
+              title="没有显式应用成员"
+              description="空间及全局管理员自动继承业务访问权限；点击上方按钮可为普通成员单独授权。"
+            >
+              <Button size="sm" onClick={() => setGrantOpen(true)}>
+                <UserPlus />
+                授予成员权限
+              </Button>
+            </Empty>
+          )}
+        </QueryState>
+      </div>
+    </ApplicationSettingsShell>
+  );
 }
-const applicationRoleOptions = [{ value: "viewer", label: "查看者" }, { value: "developer", label: "开发者" }, { value: "maintainer", label: "应用管理员" }];
+
 export function WorkspaceManagement({ tab }: { tab: "settings" | "members" | "invitations" | "audit" }) {
-  const workspace = useWorkspace(); const allowed = can(workspace, "workspace:write");
-  if (!allowed) return <div className="page"><Notice>当前账户没有管理此工作空间的权限。</Notice></div>;
-  return <div className="page"><Heading title="工作空间管理" description={`${workspace.name} · 仅管理本空间资料、团队身份与应用授权，不包含实例基础设施。`} /><nav className="tabs-nav" aria-label="工作空间管理导航">{([{ tab: "settings", name: "空间设置" }, { tab: "members", name: "成员与授权概览" }, { tab: "invitations", name: "邀请" }, { tab: "audit", name: "空间审计" }] as const).map((item) => <Link key={item.tab} to={`/w/$workspaceSlug/manage/${item.tab}`} params={{ workspaceSlug: workspace.slug }} aria-current={tab === item.tab ? "page" : undefined}>{item.name}</Link>)}</nav>{tab === "settings" ? <WorkspaceSettings /> : tab === "members" ? <WorkspaceMembers /> : tab === "invitations" ? <WorkspaceInvitations /> : <WorkspaceAudit workspaceId={workspace.id} />}</div>;
+  const workspace = useWorkspace();
+  const allowed = can(workspace, "workspace:write");
+  if (!allowed) {
+    return (
+      <div className="page">
+        <Notice>当前账户没有管理此工作空间的权限。</Notice>
+      </div>
+    );
+  }
+  const params = { workspaceSlug: workspace.slug };
+  return (
+    <SidebarLayout
+      navLabel="工作空间管理导航"
+      header={
+        <Heading
+          title="工作空间管理"
+          description={`${workspace.name} · 管理本空间资料、成员身份与应用授权概览。`}
+          action={
+            <Button variant="outline" size="sm" asChild>
+              <Link to="/w/$workspaceSlug/apps" params={params}>
+                返回应用列表
+              </Link>
+            </Button>
+          }
+        />
+      }
+      groups={[
+        {
+          items: [
+            { to: "/w/$workspaceSlug/manage/settings", params, label: "空间设置", icon: Settings2, active: tab === "settings" },
+            { to: "/w/$workspaceSlug/manage/members", params, label: "成员与授权", icon: Users, active: tab === "members" },
+            { to: "/w/$workspaceSlug/manage/invitations", params, label: "邀请成员", icon: MailPlus, active: tab === "invitations" },
+            { to: "/w/$workspaceSlug/manage/audit", params, label: "空间审计", icon: FileClock, active: tab === "audit" },
+          ],
+        },
+      ]}
+    >
+      {tab === "settings" ? (
+        <WorkspaceSettings />
+      ) : tab === "members" ? (
+        <WorkspaceMembers />
+      ) : tab === "invitations" ? (
+        <WorkspaceInvitations />
+      ) : (
+        <WorkspaceAudit workspaceId={workspace.id} />
+      )}
+    </SidebarLayout>
+  );
 }
+
 function WorkspaceAudit({ workspaceId }: { workspaceId: string }) {
   const pagination = useCursor();
   return <AuditEvents workspaceId={workspaceId} {...pagination} />;
 }
+
 function WorkspaceSettings() {
-  const workspace = useWorkspace(); const client = useQueryClient(); const navigate = useNavigate();
-  return <div className="stack"><section className="section max-w-3xl"><h2 className="section-title mb-6">空间资料</h2><DataForm key={workspace.revision.toString()} fields={[{ name: "name", label: "空间名称", value: workspace.name, schema: required.max(100, "名称最多 100 字符") }, { name: "slug", label: "空间标识", value: workspace.slug, readOnly: true, hint: "空间标识创建后不可修改；用于访问地址与命令行。" }, { name: "description", label: "空间说明", value: workspace.description, type: "textarea", schema: z.string().max(2000, "说明最多 2000 字符") }]} successMessage="工作空间资料已保存。" onSubmit={async (value) => { await platform.workspaces.updateWorkspace({ workspaceId: workspace.id, name: value.name, slug: value.slug, description: value.description, expectedRevision: workspace.revision }); await invalidateMethods(client, ["GetWorkspace", "ListWorkspaces"]); }} /></section>
-    <section className="section max-w-3xl space-y-3">
-      <h2 className="section-title">归档工作空间</h2>
-      <p className="text-sm text-muted-foreground">先归档空间中的全部应用，并完成已受理的应用清理。归档后保留原空间名称和审计记录。</p>
-      <ConfirmAction label="归档工作空间" destructive description={`确认归档「${workspace.name}」？归档后成员将无法进入此工作空间。`} onConfirm={async () => {
-        await platform.workspaces.archiveWorkspace({ workspaceId: workspace.id, expectedRevision: workspace.revision });
-        await navigate({ to: "/" });
-        await invalidateMethods(client, ["GetWorkspace", "ListWorkspaces", "ListAuditEvents"]);
-      }} />
-    </section>
-  </div>;
+  const workspace = useWorkspace();
+  const client = useQueryClient();
+  const navigate = useNavigate();
+  return (
+    <div className="stack max-w-3xl">
+      <section className="section space-y-5">
+        <div>
+          <h2 className="section-title">空间资料</h2>
+          <p className="mt-1 text-sm text-muted-foreground">修改空间显示名称与说明；空间标识创建后不可变更。</p>
+        </div>
+        <DataForm
+          key={workspace.revision.toString()}
+          toastSuccess="工作空间资料已保存"
+          fields={[
+            { name: "name", label: "空间名称", value: workspace.name, required: true, schema: required.max(100, "名称最多 100 字符") },
+            { name: "slug", label: "空间标识", value: workspace.slug, readOnly: true, hint: "空间标识创建后不可修改；用于访问地址与命令行。" },
+            { name: "description", label: "空间说明", value: workspace.description, type: "textarea", schema: z.string().max(2000, "说明最多 2000 字符") },
+          ]}
+          successMessage="工作空间资料已保存。"
+          onSubmit={async (value) => {
+            await platform.workspaces.updateWorkspace({
+              workspaceId: workspace.id,
+              name: value.name,
+              slug: value.slug,
+              description: value.description,
+              expectedRevision: workspace.revision,
+            });
+            await invalidateMethods(client, ["GetWorkspace", "ListWorkspaces"]);
+          }}
+        />
+      </section>
+
+      <DangerSection
+        title="归档工作空间"
+        description="归档前须先归档本空间的全部应用，并完成已受理的应用清理。归档后保留原空间名称与审计记录。"
+      >
+        <ConfirmAction
+          label="归档工作空间"
+          destructive
+          successToast={`已归档工作空间「${workspace.name}」`}
+          description={`确认归档「${workspace.name}」？归档后成员将无法进入此工作空间。`}
+          onConfirm={async () => {
+            await platform.workspaces.archiveWorkspace({
+              workspaceId: workspace.id,
+              expectedRevision: workspace.revision,
+            });
+            await navigate({ to: "/" });
+            await invalidateMethods(client, ["GetWorkspace", "ListWorkspaces", "ListAuditEvents"]);
+          }}
+        />
+      </DangerSection>
+    </div>
+  );
 }
+
 function WorkspaceMembers() {
-  const workspace = useWorkspace(); const { cursor, onPage } = useCursor(); const client = useQueryClient();
+  const workspace = useWorkspace();
+  const { cursor, onPage } = useCursor();
+  const client = useQueryClient();
   const query = useRPC(WorkspaceService.method.listWorkspaceMembers, { workspaceId: workspace.id, limit: 24, cursor });
-  const refresh = () => invalidateMethods(client, ["ListApplicationMembers", "ListWorkspaceMembers", "GetApplication", "GetWorkspace", "ListApplications", "ListWorkspaces"]);
-  return <div className="stack"><Notice>应用授权的主要操作入口在各应用的「成员与权限」。此处展示同一份授权概览，移出空间会收回该空间全部应用访问。</Notice><QueryState query={query}>{query.data?.members.length ? <><DataTable label="空间成员与应用授权" rows={query.data.members} columns={[
-    { id: "user", title: "成员", cell: (member) => <div><p className="font-medium">{member.username}</p><p className="mt-1 break-all text-xs text-muted-foreground">{member.userId} · {member.userStatus === "ACTIVE" ? "正常" : "已停用"}</p></div> },
-    { id: "role", title: "空间角色", cell: (member) => <span className="whitespace-nowrap">{roleLabel(member.role)}</span> },
-    { id: "grants", title: "应用访问权", cell: (member) => member.inheritsAllApplications ? <span className="text-sm text-muted-foreground">继承所有应用</span> : <div className="max-w-xs space-y-1">{member.applications.length ? member.applications.map((grant) => <Link className="text-link block text-xs" key={grant.applicationId} to="/w/$workspaceSlug/apps/$applicationSlug/settings/access" params={{ workspaceSlug: workspace.slug, applicationSlug: grant.applicationName }}>{grant.applicationName} · {roleLabel(grant.role)}</Link>) : <span className="text-xs text-muted-foreground">尚无应用授权</span>}{member.applicationsTruncated && <span className="block text-xs text-muted-foreground">仅显示部分授权；请进入各应用查看完整名单。</span>}</div> },
-    { id: "actions", title: "操作", cell: (member) => <div className="flex flex-wrap gap-2"><ConfirmAction label={member.role === "admin" ? "设为普通成员" : "设为空间管理员"} description={member.role === "admin" ? `将 ${member.username} 设为普通成员，会失去空间管理与继承应用权限。最后一位管理员不能被降级。` : `${member.username} 将获得本空间管理和所有应用业务权限，不会获得实例管理权限。`} onConfirm={async () => { await platform.workspaces.changeWorkspaceMemberRole({ workspaceId: workspace.id, userId: member.userId, role: member.role === "admin" ? "member" : "admin" }); await refresh(); }} /><ConfirmAction label="移出空间" destructive description={`移出 ${member.username} 将收回本空间所有应用访问，不删除个人账户或其个人凭证。`} onConfirm={async () => { await platform.workspaces.removeWorkspaceMember({ workspaceId: workspace.id, userId: member.userId }); await refresh(); }} /></div> },
-  ]} /><Pager cursor={cursor} nextCursor={query.data.nextCursor} onPage={onPage} /></> : <Empty title="暂无显式空间成员" description="全局管理员仍具备所有空间的业务权限，不需要单独加入成员。" />}</QueryState></div>;
+  const refresh = () =>
+    invalidateMethods(client, [
+      "ListApplicationMembers",
+      "ListWorkspaceMembers",
+      "GetApplication",
+      "GetWorkspace",
+      "ListApplications",
+      "ListWorkspaces",
+    ]);
+
+  const members = query.data?.members ?? [];
+  const adminCount = members.filter((m) => m.role === "admin").length;
+
+  return (
+    <div className="stack">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h2 className="text-lg font-semibold">成员与授权概览</h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            应用级授权的主要入口在各应用的「设置 → 成员与权限」；移出空间将同时收回本空间全部应用访问。
+          </p>
+        </div>
+        <Button size="sm" asChild>
+          <Link to="/w/$workspaceSlug/manage/invitations" params={{ workspaceSlug: workspace.slug }}>
+            <MailPlus />
+            邀请成员
+          </Link>
+        </Button>
+      </div>
+
+      <QueryState query={query} fallback={<TableSkeleton rows={4} cols={4} />}>
+        {members.length ? (
+          <>
+            <DataTable
+              label="空间成员与应用授权"
+              rows={members}
+              columns={[
+                {
+                  id: "user",
+                  title: "成员",
+                  cell: (member) => (
+                    <div className="flex items-center gap-2.5">
+                      <span className="flex size-7 shrink-0 items-center justify-center rounded-full border bg-surface-subtle text-xs font-semibold">
+                        {entityInitial(member.username)}
+                      </span>
+                      <div>
+                        <p className="font-medium">{member.username}</p>
+                        <div className="mt-0.5">
+                          <StatusFromMeta meta={activeStatusMeta(member.userStatus)} />
+                        </div>
+                      </div>
+                    </div>
+                  ),
+                },
+                {
+                  id: "role",
+                  title: "空间角色",
+                  cell: (member) => <Badge variant="outline">{roleLabel(member.role)}</Badge>,
+                },
+                {
+                  id: "grants",
+                  title: "应用访问权",
+                  cell: (member) =>
+                    member.inheritsAllApplications ? (
+                      <span className="text-xs text-muted-foreground">继承本空间全部应用</span>
+                    ) : (
+                      <div className="flex max-w-xs flex-wrap gap-1.5">
+                        {member.applications.length ? (
+                          member.applications.map((grant) => (
+                            <Link
+                              key={grant.applicationId}
+                              to="/w/$workspaceSlug/apps/$applicationSlug/settings/access"
+                              params={{ workspaceSlug: workspace.slug, applicationSlug: grant.applicationName }}
+                              className="inline-flex items-center rounded border bg-surface-subtle/70 px-2 py-0.5 text-xs hover:border-border-strong hover:text-link"
+                            >
+                              {grant.applicationName} · {roleLabel(grant.role)}
+                            </Link>
+                          ))
+                        ) : (
+                          <span className="text-xs text-muted-foreground">尚无应用授权</span>
+                        )}
+                        {member.applicationsTruncated && (
+                          <span className="block w-full text-[11px] text-muted-foreground">
+                            仅展示部分授权，请进入各应用查看完整名单。
+                          </span>
+                        )}
+                      </div>
+                    ),
+                },
+                {
+                  id: "actions",
+                  title: "操作",
+                  cell: (member) => {
+                    const isSoleAdmin = member.role === "admin" && adminCount <= 1 && !cursor && !query.data?.nextCursor;
+                    const buttons = (
+                      <div className="flex flex-wrap gap-2">
+                        <ConfirmAction
+                          label={member.role === "admin" ? "设为普通成员" : "设为空间管理员"}
+                          disabled={isSoleAdmin}
+                          successToast={`已更新 ${member.username} 的空间角色`}
+                          description={
+                            member.role === "admin"
+                              ? `将 ${member.username} 设为普通成员，会失去空间管理与继承应用权限。最后一位管理员不能被降级。`
+                              : `${member.username} 将获得本空间管理和所有应用业务权限，不会获得实例管理权限。`
+                          }
+                          onConfirm={async () => {
+                            await platform.workspaces.changeWorkspaceMemberRole({
+                              workspaceId: workspace.id,
+                              userId: member.userId,
+                              role: member.role === "admin" ? "member" : "admin",
+                            });
+                            await refresh();
+                          }}
+                        />
+                        <ConfirmAction
+                          label="移出空间"
+                          destructive
+                          disabled={isSoleAdmin}
+                          successToast={`已将 ${member.username} 移出空间`}
+                          description={`移出 ${member.username} 将收回本空间所有应用访问，不删除个人账户或其个人凭证。`}
+                          onConfirm={async () => {
+                            await platform.workspaces.removeWorkspaceMember({
+                              workspaceId: workspace.id,
+                              userId: member.userId,
+                            });
+                            await refresh();
+                          }}
+                        />
+                      </div>
+                    );
+                    if (!isSoleAdmin) return buttons;
+                    return (
+                      <Tooltip>
+                        <TooltipTrigger asChild>{buttons}</TooltipTrigger>
+                        <TooltipContent>最后一位空间管理员不能被降级或移出</TooltipContent>
+                      </Tooltip>
+                    );
+                  },
+                },
+              ]}
+            />
+            <Pager cursor={cursor} nextCursor={query.data?.nextCursor} onPage={onPage} />
+          </>
+        ) : (
+          <Empty
+            icon={<Users className="size-5" />}
+            title="暂无显式空间成员"
+            description="全局管理员仍具备所有空间的业务权限；点击右上角可邀请团队成员加入。"
+          >
+            <Button size="sm" asChild>
+              <Link to="/w/$workspaceSlug/manage/invitations" params={{ workspaceSlug: workspace.slug }}>
+                <MailPlus />
+                邀请成员
+              </Link>
+            </Button>
+          </Empty>
+        )}
+      </QueryState>
+    </div>
+  );
 }
+
 function WorkspaceInvitations() {
-  const workspace = useWorkspace(); const client = useQueryClient(); const [secret, setSecret] = useState("");
+  const workspace = useWorkspace();
+  const client = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [secret, setSecret] = useState("");
   const query = useRPC(IdentityService.method.listInvitations, { workspaceId: workspace.id });
   const refresh = () => invalidateMethods(client, ["ListInvitations"]);
-  return <div className="stack">{secret && <SecretOnce value={secret} title="邀请链接已创建" onDismiss={() => setSecret("")} />}<section className="section max-w-2xl"><h2 className="section-title">邀请成员</h2><p className="mb-6 text-sm text-muted-foreground">邀请 24 小时有效。已有用户名的成员必须使用该账户密码接受邀请。</p><DataForm fields={[{ name: "username", label: "受邀用户名", schema: required }, { name: "role", label: "空间角色", value: "member", options: [{ value: "member", label: "普通成员" }, { value: "admin", label: "空间管理员" }], schema: required }]} submitLabel="创建邀请链接" onSubmit={async (value) => { const response = await platform.identity.createInvitation({ workspaceId: workspace.id, username: value.username, role: value.role }); if (!response.token) throw new Error("控制面未返回邀请令牌"); setSecret(`${window.location.origin}/accept-invite#token=${encodeURIComponent(response.token)}`); await refresh(); }} /></section><QueryState query={query}>{query.data?.invitations.length ? <DataTable label="工作空间邀请" rows={query.data.invitations} columns={[
-    { id: "name", title: "受邀账户", cell: (invitation) => invitation.username },
-    { id: "role", title: "空间角色", cell: (invitation) => roleLabel(invitation.role) },
-    { id: "time", title: "到期时间", cell: (invitation) => <span className="whitespace-nowrap text-xs">{formatTime(invitation.expiresAt)}</span> },
-    { id: "action", title: "状态与操作", cell: (invitation) => invitation.consumedAt ? <Badge variant="secondary">已接受</Badge> : invitation.revokedAt ? <Badge variant="secondary">已撤销</Badge> : new Date(invitation.expiresAt).getTime() <= Date.now() ? <Badge variant="secondary">已过期</Badge> : <ConfirmAction label="撤销邀请" destructive description={`撤销发送给 ${invitation.username} 的邀请链接，之后将无法使用此链接加入。`} onConfirm={async () => { await platform.identity.revokeInvitation({ workspaceId: workspace.id, invitationId: invitation.id }); await refresh(); }} /> },
-  ]} /> : <Empty title="还没有邀请" description="在上方创建邀请，通过安全渠道将一次性链接发送给团队成员。" />}</QueryState></div>;
+
+  return (
+    <div className="stack">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h2 className="text-lg font-semibold">邀请成员</h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            一次性邀请链接 24 小时有效；已有账户的受邀人须使用原账户密码确认接受。
+          </p>
+        </div>
+        <Dialog open={open} onOpenChange={setOpen}>
+          <DialogTrigger asChild>
+            <Button size="sm">
+              <MailPlus />
+              创建邀请链接
+            </Button>
+          </DialogTrigger>
+          <DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] overflow-y-auto">
+            <DialogHeader>
+              <DialogTitle>创建工作空间邀请</DialogTitle>
+              <DialogDescription>邀请链接只展示一次，请通过可信渠道发送给团队成员。</DialogDescription>
+            </DialogHeader>
+            <DataForm
+              submitLabel="生成邀请链接"
+              toastSuccess="邀请链接已生成"
+              fields={[
+                { name: "username", label: "受邀用户名", required: true, schema: required },
+                {
+                  name: "role",
+                  label: "空间角色",
+                  value: "member",
+                  required: true,
+                  options: [
+                    { value: "member", label: "普通成员" },
+                    { value: "admin", label: "空间管理员" },
+                  ],
+                  schema: required,
+                },
+              ]}
+              onSubmit={async (value) => {
+                const response = await platform.identity.createInvitation({
+                  workspaceId: workspace.id,
+                  username: value.username,
+                  role: value.role,
+                });
+                if (!response.token) throw new Error("控制面未返回邀请令牌");
+                setSecret(`${window.location.origin}/accept-invite#token=${encodeURIComponent(response.token)}`);
+                setOpen(false);
+                await refresh();
+              }}
+            />
+          </DialogContent>
+        </Dialog>
+      </div>
+
+      {secret && <SecretOnce value={secret} title="邀请链接已创建" onDismiss={() => setSecret("")} />}
+
+      <QueryState query={query} fallback={<TableSkeleton rows={3} cols={4} />}>
+        {query.data?.invitations.length ? (
+          <DataTable
+            label="工作空间邀请"
+            rows={query.data.invitations}
+            columns={[
+              { id: "name", title: "受邀账户", cell: (invitation) => <span className="font-medium">{invitation.username}</span> },
+              { id: "role", title: "空间角色", cell: (invitation) => <Badge variant="outline">{roleLabel(invitation.role)}</Badge> },
+              { id: "time", title: "到期时间", cell: (invitation) => <RelativeTime value={invitation.expiresAt} className="text-xs text-muted-foreground" /> },
+              {
+                id: "action",
+                title: "状态与操作",
+                cell: (invitation) =>
+                  invitation.consumedAt ? (
+                    <StatusBadge label="已接受" tone="success" />
+                  ) : invitation.revokedAt ? (
+                    <StatusBadge label="已撤销" tone="neutral" />
+                  ) : new Date(invitation.expiresAt).getTime() <= Date.now() ? (
+                    <StatusBadge label="已过期" tone="neutral" />
+                  ) : (
+                    <div className="flex items-center gap-2">
+                      <StatusBadge label="待接受" tone="info" />
+                      <ConfirmAction
+                        label="撤销邀请"
+                        destructive
+                        successToast={`已撤销发给 ${invitation.username} 的邀请`}
+                        description={`撤销发送给 ${invitation.username} 的邀请链接，之后将无法使用此链接加入。`}
+                        onConfirm={async () => {
+                          await platform.identity.revokeInvitation({
+                            workspaceId: workspace.id,
+                            invitationId: invitation.id,
+                          });
+                          await refresh();
+                        }}
+                      />
+                    </div>
+                  ),
+              },
+            ]}
+          />
+        ) : (
+          <Empty
+            icon={<MailPlus className="size-5" />}
+            title="还没有邀请记录"
+            description="创建一次性邀请链接并通过安全渠道发送给团队成员。"
+          >
+            <Button size="sm" onClick={() => setOpen(true)}>
+              <MailPlus />
+              创建邀请链接
+            </Button>
+          </Empty>
+        )}
+      </QueryState>
+    </div>
+  );
 }

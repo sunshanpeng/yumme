@@ -64,12 +64,13 @@ test("邀请成员、一次性激活、登录与权限门控真实流", async ({
   await page.getByRole("menuitem", { name: "全局管理" }).click();
   await expect(page.getByRole("heading", { name: "全部工作空间" })).toBeVisible();
   await page.getByRole("button", { name: "创建空间" }).click();
-  await page.getByLabel("工作空间名称").fill(workspaceName);
-  await page.getByLabel("空间标识").fill(slug);
-  await page.getByLabel("空间说明").fill("E2E 邀请与权限用工作空间。");
-  await page.getByRole("button", { name: "创建工作空间" }).click();
-  // 表单关闭 = 创建 RPC 已真实成功返回；此后刷新才不会打断在途请求。
-  await expect(page.getByRole("button", { name: "取消创建" })).toHaveCount(0, { timeout: 10000 });
+  const wsDialog = page.getByRole("dialog");
+  await wsDialog.getByLabel("工作空间名称").fill(workspaceName);
+  await wsDialog.getByLabel("空间标识").fill(slug);
+  await wsDialog.getByLabel("空间说明").fill("E2E 邀请与权限用工作空间。");
+  await wsDialog.getByRole("button", { name: "创建工作空间" }).click();
+  // 弹窗关闭 = 创建 RPC 已真实成功返回；此后刷新才不会打断在途请求。
+  await expect(wsDialog).toHaveCount(0, { timeout: 10000 });
   // 刷新后列表与游标同代，跨页查找新空间才可靠（创建触发的局部刷新与
   // findRow 的翻页存在时序竞态，数据量跨过单页 24 条后不稳定，已如实记录）。
   await page.reload();
@@ -78,21 +79,24 @@ test("邀请成员、一次性激活、登录与权限门控真实流", async ({
 
   await page.goto("/");
   await page.getByRole("link").filter({ hasText: slug }).click();
-  await page.getByRole("button", { name: "创建应用" }).click();
-  await page.getByLabel("应用名称").fill(appName);
-  await page.getByRole("button", { name: "创建并配置" }).click();
-  await page.waitForURL(/\/settings\/runtime$/, { timeout: 15000 });
-  const appPath = page.url().replace(/\/settings\/runtime$/, "");
+  await page.getByRole("button", { name: "创建应用" }).first().click();
+  const appDialog = page.getByRole("dialog");
+  await appDialog.getByLabel("应用名称").fill(appName);
+  await appDialog.getByRole("button", { name: "创建并配置" }).click();
+  await page.waitForURL(/\/deployments\/runtime-config$/, { timeout: 15000 });
+  const appPath = page.url().replace(/\/deployments\/runtime-config$/, "");
 
-  // 管理员经空间管理「邀请」页创建真实邀请链接（UI 真实入口）。
-  await page.getByRole("link", { name: "返回应用" }).click();
-  await page.getByRole("link", { name: "空间管理" }).click();
+  // 管理员经顶栏工作空间切换菜单进入空间管理「邀请」页创建真实邀请链接。
+  await page.getByRole("button", { name: "切换工作空间" }).click();
+  await page.getByRole("menuitem", { name: "空间管理" }).click();
   await expect(page.getByRole("heading", { name: "工作空间管理" })).toBeVisible();
-  await page.getByRole("link", { name: "邀请", exact: true }).click();
+  await page.getByRole("link", { name: "邀请成员", exact: true }).click();
   await expect(page.getByRole("heading", { name: "邀请成员" })).toBeVisible();
-  await page.getByLabel("受邀用户名").fill(memberUsername);
-  await page.getByLabel("空间角色").selectOption({ label: "普通成员" });
-  await page.getByRole("button", { name: "创建邀请链接" }).click();
+  await page.getByRole("button", { name: "创建邀请链接" }).first().click();
+  const inviteDialog = page.getByRole("dialog");
+  await inviteDialog.getByLabel("受邀用户名").fill(memberUsername);
+  await inviteDialog.getByLabel("空间角色").selectOption({ label: "普通成员" });
+  await inviteDialog.getByRole("button", { name: "生成邀请链接" }).click();
 
   // 链接只展示一次：明文含一次性 ym_inv_ 令牌，关闭后不可再现。
   const secret = page.locator("section[aria-label='邀请链接已创建']");
@@ -134,7 +138,7 @@ test("邀请成员、一次性激活、登录与权限门控真实流", async ({
   // 权限门控：成员可见被邀请的空间，但看不到任何未授权应用（查询阶段过滤的空态）。
   await memberPage.getByRole("link").filter({ hasText: slug }).click();
   await expect(memberPage.getByRole("heading", { name: "从你的第一个应用开始" })).toBeVisible();
-  await expect(memberPage.getByText("当前没有已授权的应用。请联系空间管理员获得应用访问权限。")).toBeVisible();
+  await expect(memberPage.getByText("当前没有已授权的应用，请联系空间管理员授予应用访问权限。")).toBeVisible();
   await expect(memberPage.getByRole("button", { name: "创建应用" })).toHaveCount(0);
   await expect(memberPage.getByRole("link", { name: "空间管理" })).toHaveCount(0);
   // 直接访问应用详情 URL 同样被拒（服务端 NotFound，不是前端隐藏）。
@@ -150,13 +154,15 @@ test("邀请成员、一次性激活、登录与权限门控真实流", async ({
   // 管理员在应用「成员与权限」把新成员授为开发者（应用配置中的真实授权入口）。
   await page.goto(`${appPath}/settings/access`);
   await expect(page.getByRole("heading", { name: "成员与权限" })).toBeVisible();
-  const memberOption = page.getByLabel("空间成员").locator("option").filter({ hasText: memberUsername });
+  await page.getByRole("button", { name: "授予成员权限" }).first().click();
+  const grantDialog = page.getByRole("dialog");
+  const memberOption = grantDialog.getByLabel("空间成员").locator("option").filter({ hasText: memberUsername });
   const optionValue = await memberOption.getAttribute("value");
   expect(optionValue, "空间成员下拉应包含受邀新成员").toBeTruthy();
-  await page.getByLabel("空间成员").selectOption(optionValue!);
-  await page.getByLabel("应用角色").selectOption({ label: "开发者" });
-  await page.getByRole("button", { name: "保存应用授权" }).click();
-  await expect(page.getByText("应用授权已保存。")).toBeVisible();
+  await grantDialog.getByLabel("空间成员").selectOption(optionValue!);
+  await grantDialog.getByLabel("应用角色").selectOption("developer");
+  await grantDialog.getByRole("button", { name: "保存应用授权" }).click();
+  await expect(grantDialog).toHaveCount(0, { timeout: 10000 });
   const grantRow = await findRow(page, new RegExp(memberUsername), "应用成员授权行");
   await expect(grantRow.getByText("开发者")).toBeVisible();
 
@@ -169,7 +175,7 @@ test("邀请成员、一次性激活、登录与权限门控真实流", async ({
   await appCard.click();
   await expect(memberPage.getByRole("heading", { name: appName })).toBeVisible({ timeout: 10000 });
   await expect(memberPage.getByRole("link", { name: "构建", exact: true })).toBeVisible();
-  await expect(memberPage.getByRole("link", { name: "源码", exact: true })).toBeVisible();
+  await expect(memberPage.getByRole("link", { name: "部署与运行", exact: true })).toBeVisible();
   await expect(memberPage.getByRole("link", { name: "成员与权限" })).toHaveCount(0);
 
   await memberContext.close();

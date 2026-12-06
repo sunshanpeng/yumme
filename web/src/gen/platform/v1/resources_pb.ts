@@ -10,7 +10,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file platform/v1/resources.proto.
  */
 export const file_platform_v1_resources: GenFile = /*@__PURE__*/
-  fileDesc("ChtwbGF0Zm9ybS92MS9yZXNvdXJjZXMucHJvdG8SC3BsYXRmb3JtLnYxIrYBCglXb3Jrc3BhY2USCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIMCgRzbHVnGAMgASgJEhMKC2Rlc2NyaXB0aW9uGAQgASgJEg4KBnN0YXR1cxgFIAEoCRIQCghyZXZpc2lvbhgGIAEoAxIMCgRyb2xlGAcgASgJEhQKDGNhcGFiaWxpdGllcxgIIAMoCRISCgpjcmVhdGVkX2F0GAkgASgJEhIKCnVwZGF0ZWRfYXQYCiABKAkilAIKC0FwcGxpY2F0aW9uEgoKAmlkGAEgASgJEhQKDHdvcmtzcGFjZV9pZBgCIAEoCRIMCgRuYW1lGAMgASgJEhMKC2Rlc2NyaXB0aW9uGAQgASgJEg4KBnN0YXR1cxgFIAEoCRIQCghyZXZpc2lvbhgGIAEoAxIUCgxjYXBhYmlsaXRpZXMYByADKAkSEgoKY3JlYXRlZF9hdBgIIAEoCRISCgp1cGRhdGVkX2F0GAkgASgJEhYKDmRlbGV0aW9uX3JlYWR5GAogASgIEhYKDmRlbGV0aW9uX3N0YXRlGAsgASgJEhYKDmRlbGV0aW9uX2Vycm9yGAwgASgJEhgKEGRlbGV0aW5nX3ZvbHVtZXMYDSABKAgiUgoQQXBwbGljYXRpb25HcmFudBIWCg5hcHBsaWNhdGlvbl9pZBgBIAEoCRIYChBhcHBsaWNhdGlvbl9uYW1lGAIgASgJEgwKBHJvbGUYAyABKAkizwEKD1dvcmtzcGFjZU1lbWJlchIPCgd1c2VyX2lkGAEgASgJEhAKCHVzZXJuYW1lGAIgASgJEhMKC3VzZXJfc3RhdHVzGAMgASgJEgwKBHJvbGUYBCABKAkSMwoMYXBwbGljYXRpb25zGAUgAygLMh0ucGxhdGZvcm0udjEuQXBwbGljYXRpb25HcmFudBIhChlpbmhlcml0c19hbGxfYXBwbGljYXRpb25zGAYgASgIEh4KFmFwcGxpY2F0aW9uc190cnVuY2F0ZWQYByABKAgibAoRQXBwbGljYXRpb25NZW1iZXISDwoHdXNlcl9pZBgBIAEoCRIQCgh1c2VybmFtZRgCIAEoCRITCgt1c2VyX3N0YXR1cxgDIAEoCRIMCgRyb2xlGAQgASgJEhEKCWluaGVyaXRlZBgFIAEoCCI2ChVMaXN0V29ya3NwYWNlc1JlcXVlc3QSDQoFbGltaXQYASABKAUSDgoGY3Vyc29yGAIgASgJIlkKFkxpc3RXb3Jrc3BhY2VzUmVzcG9uc2USKgoKd29ya3NwYWNlcxgBIAMoCzIWLnBsYXRmb3JtLnYxLldvcmtzcGFjZRITCgtuZXh0X2N1cnNvchgCIAEoCSI5ChNHZXRXb3Jrc3BhY2VSZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCRIMCgRzbHVnGAIgASgJIkEKFEdldFdvcmtzcGFjZVJlc3BvbnNlEikKCXdvcmtzcGFjZRgBIAEoCzIWLnBsYXRmb3JtLnYxLldvcmtzcGFjZSJJChZDcmVhdGVXb3Jrc3BhY2VSZXF1ZXN0EgwKBG5hbWUYASABKAkSDAoEc2x1ZxgCIAEoCRITCgtkZXNjcmlwdGlvbhgDIAEoCSJEChdDcmVhdGVXb3Jrc3BhY2VSZXNwb25zZRIpCgl3b3Jrc3BhY2UYASABKAsyFi5wbGF0Zm9ybS52MS5Xb3Jrc3BhY2UiegoWVXBkYXRlV29ya3NwYWNlUmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkSDAoEbmFtZRgCIAEoCRIMCgRzbHVnGAMgASgJEhMKC2Rlc2NyaXB0aW9uGAQgASgJEhkKEWV4cGVjdGVkX3JldmlzaW9uGAUgASgDIkQKF1VwZGF0ZVdvcmtzcGFjZVJlc3BvbnNlEikKCXdvcmtzcGFjZRgBIAEoCzIWLnBsYXRmb3JtLnYxLldvcmtzcGFjZSJKChdBcmNoaXZlV29ya3NwYWNlUmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkSGQoRZXhwZWN0ZWRfcmV2aXNpb24YAiABKAMiGgoYQXJjaGl2ZVdvcmtzcGFjZVJlc3BvbnNlIlIKG0xpc3RXb3Jrc3BhY2VNZW1iZXJzUmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkSDQoFbGltaXQYAiABKAUSDgoGY3Vyc29yGAMgASgJImIKHExpc3RXb3Jrc3BhY2VNZW1iZXJzUmVzcG9uc2USLQoHbWVtYmVycxgBIAMoCzIcLnBsYXRmb3JtLnYxLldvcmtzcGFjZU1lbWJlchITCgtuZXh0X2N1cnNvchgCIAEoCSJXCiBDaGFuZ2VXb3Jrc3BhY2VNZW1iZXJSb2xlUmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkSDwoHdXNlcl9pZBgCIAEoCRIMCgRyb2xlGAMgASgJIiMKIUNoYW5nZVdvcmtzcGFjZU1lbWJlclJvbGVSZXNwb25zZSJFChxSZW1vdmVXb3Jrc3BhY2VNZW1iZXJSZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCRIPCgd1c2VyX2lkGAIgASgJIh8KHVJlbW92ZVdvcmtzcGFjZU1lbWJlclJlc3BvbnNlImUKF0xpc3RBcHBsaWNhdGlvbnNSZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCRINCgVsaW1pdBgCIAEoBRIOCgZjdXJzb3IYAyABKAkSFQoNYXJjaGl2ZWRfb25seRgEIAEoCCJfChhMaXN0QXBwbGljYXRpb25zUmVzcG9uc2USLgoMYXBwbGljYXRpb25zGAEgAygLMhgucGxhdGZvcm0udjEuQXBwbGljYXRpb24SEwoLbmV4dF9jdXJzb3IYAiABKAkiXwoVR2V0QXBwbGljYXRpb25SZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCRIWCg5hcHBsaWNhdGlvbl9pZBgCIAEoCRIYChBhcHBsaWNhdGlvbl9uYW1lGAMgASgJIkcKFkdldEFwcGxpY2F0aW9uUmVzcG9uc2USLQoLYXBwbGljYXRpb24YASABKAsyGC5wbGF0Zm9ybS52MS5BcHBsaWNhdGlvbiJXChhDcmVhdGVBcHBsaWNhdGlvblJlcXVlc3QSFAoMd29ya3NwYWNlX2lkGAEgASgJEgwKBG5hbWUYAiABKAkSFwoPaWRlbXBvdGVuY3lfa2V5GAMgASgJImYKGUNyZWF0ZUFwcGxpY2F0aW9uUmVzcG9uc2USLQoLYXBwbGljYXRpb24YASABKAsyGC5wbGF0Zm9ybS52MS5BcHBsaWNhdGlvbhIaChJjb25maWd1cmF0aW9uX3BhdGgYAiABKAkihgEKGFVwZGF0ZUFwcGxpY2F0aW9uUmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkSFgoOYXBwbGljYXRpb25faWQYAiABKAkSDAoEbmFtZRgDIAEoCRITCgtkZXNjcmlwdGlvbhgEIAEoCRIZChFleHBlY3RlZF9yZXZpc2lvbhgFIAEoAyJKChlVcGRhdGVBcHBsaWNhdGlvblJlc3BvbnNlEi0KC2FwcGxpY2F0aW9uGAEgASgLMhgucGxhdGZvcm0udjEuQXBwbGljYXRpb24iZAoZQXJjaGl2ZUFwcGxpY2F0aW9uUmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkSFgoOYXBwbGljYXRpb25faWQYAiABKAkSGQoRZXhwZWN0ZWRfcmV2aXNpb24YAyABKAMiHAoaQXJjaGl2ZUFwcGxpY2F0aW9uUmVzcG9uc2UiYwoYRGVsZXRlQXBwbGljYXRpb25SZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCRIWCg5hcHBsaWNhdGlvbl9pZBgCIAEoCRIZChFleHBlY3RlZF9yZXZpc2lvbhgDIAEoAyIqChlEZWxldGVBcHBsaWNhdGlvblJlc3BvbnNlEg0KBXN0YXRlGAEgASgJIoABCh9EZWxldGVBcHBsaWNhdGlvblZvbHVtZXNSZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCRIWCg5hcHBsaWNhdGlvbl9pZBgCIAEoCRIZChFleHBlY3RlZF9yZXZpc2lvbhgDIAEoAxIUCgxjb25maXJtYXRpb24YBCABKAkiMQogRGVsZXRlQXBwbGljYXRpb25Wb2x1bWVzUmVzcG9uc2USDQoFc3RhdGUYASABKAkibAodTGlzdEFwcGxpY2F0aW9uTWVtYmVyc1JlcXVlc3QSFAoMd29ya3NwYWNlX2lkGAEgASgJEhYKDmFwcGxpY2F0aW9uX2lkGAIgASgJEg0KBWxpbWl0GAMgASgFEg4KBmN1cnNvchgEIAEoCSJmCh5MaXN0QXBwbGljYXRpb25NZW1iZXJzUmVzcG9uc2USLwoHbWVtYmVycxgBIAMoCzIeLnBsYXRmb3JtLnYxLkFwcGxpY2F0aW9uTWVtYmVyEhMKC25leHRfY3Vyc29yGAIgASgJImoKG1NldEFwcGxpY2F0aW9uTWVtYmVyUmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkSFgoOYXBwbGljYXRpb25faWQYAiABKAkSDwoHdXNlcl9pZBgDIAEoCRIMCgRyb2xlGAQgASgJIh4KHFNldEFwcGxpY2F0aW9uTWVtYmVyUmVzcG9uc2UiXwoeUmVtb3ZlQXBwbGljYXRpb25NZW1iZXJSZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCRIWCg5hcHBsaWNhdGlvbl9pZBgCIAEoCRIPCgd1c2VyX2lkGAMgASgJIiEKH1JlbW92ZUFwcGxpY2F0aW9uTWVtYmVyUmVzcG9uc2UyuAYKEFdvcmtzcGFjZVNlcnZpY2USWQoOTGlzdFdvcmtzcGFjZXMSIi5wbGF0Zm9ybS52MS5MaXN0V29ya3NwYWNlc1JlcXVlc3QaIy5wbGF0Zm9ybS52MS5MaXN0V29ya3NwYWNlc1Jlc3BvbnNlElMKDEdldFdvcmtzcGFjZRIgLnBsYXRmb3JtLnYxLkdldFdvcmtzcGFjZVJlcXVlc3QaIS5wbGF0Zm9ybS52MS5HZXRXb3Jrc3BhY2VSZXNwb25zZRJcCg9DcmVhdGVXb3Jrc3BhY2USIy5wbGF0Zm9ybS52MS5DcmVhdGVXb3Jrc3BhY2VSZXF1ZXN0GiQucGxhdGZvcm0udjEuQ3JlYXRlV29ya3NwYWNlUmVzcG9uc2USXAoPVXBkYXRlV29ya3NwYWNlEiMucGxhdGZvcm0udjEuVXBkYXRlV29ya3NwYWNlUmVxdWVzdBokLnBsYXRmb3JtLnYxLlVwZGF0ZVdvcmtzcGFjZVJlc3BvbnNlEl8KEEFyY2hpdmVXb3Jrc3BhY2USJC5wbGF0Zm9ybS52MS5BcmNoaXZlV29ya3NwYWNlUmVxdWVzdBolLnBsYXRmb3JtLnYxLkFyY2hpdmVXb3Jrc3BhY2VSZXNwb25zZRJrChRMaXN0V29ya3NwYWNlTWVtYmVycxIoLnBsYXRmb3JtLnYxLkxpc3RXb3Jrc3BhY2VNZW1iZXJzUmVxdWVzdBopLnBsYXRmb3JtLnYxLkxpc3RXb3Jrc3BhY2VNZW1iZXJzUmVzcG9uc2USegoZQ2hhbmdlV29ya3NwYWNlTWVtYmVyUm9sZRItLnBsYXRmb3JtLnYxLkNoYW5nZVdvcmtzcGFjZU1lbWJlclJvbGVSZXF1ZXN0Gi4ucGxhdGZvcm0udjEuQ2hhbmdlV29ya3NwYWNlTWVtYmVyUm9sZVJlc3BvbnNlEm4KFVJlbW92ZVdvcmtzcGFjZU1lbWJlchIpLnBsYXRmb3JtLnYxLlJlbW92ZVdvcmtzcGFjZU1lbWJlclJlcXVlc3QaKi5wbGF0Zm9ybS52MS5SZW1vdmVXb3Jrc3BhY2VNZW1iZXJSZXNwb25zZTKyCAoSQXBwbGljYXRpb25TZXJ2aWNlEl8KEExpc3RBcHBsaWNhdGlvbnMSJC5wbGF0Zm9ybS52MS5MaXN0QXBwbGljYXRpb25zUmVxdWVzdBolLnBsYXRmb3JtLnYxLkxpc3RBcHBsaWNhdGlvbnNSZXNwb25zZRJZCg5HZXRBcHBsaWNhdGlvbhIiLnBsYXRmb3JtLnYxLkdldEFwcGxpY2F0aW9uUmVxdWVzdBojLnBsYXRmb3JtLnYxLkdldEFwcGxpY2F0aW9uUmVzcG9uc2USYgoRQ3JlYXRlQXBwbGljYXRpb24SJS5wbGF0Zm9ybS52MS5DcmVhdGVBcHBsaWNhdGlvblJlcXVlc3QaJi5wbGF0Zm9ybS52MS5DcmVhdGVBcHBsaWNhdGlvblJlc3BvbnNlEmIKEVVwZGF0ZUFwcGxpY2F0aW9uEiUucGxhdGZvcm0udjEuVXBkYXRlQXBwbGljYXRpb25SZXF1ZXN0GiYucGxhdGZvcm0udjEuVXBkYXRlQXBwbGljYXRpb25SZXNwb25zZRJlChJBcmNoaXZlQXBwbGljYXRpb24SJi5wbGF0Zm9ybS52MS5BcmNoaXZlQXBwbGljYXRpb25SZXF1ZXN0GicucGxhdGZvcm0udjEuQXJjaGl2ZUFwcGxpY2F0aW9uUmVzcG9uc2USYgoRRGVsZXRlQXBwbGljYXRpb24SJS5wbGF0Zm9ybS52MS5EZWxldGVBcHBsaWNhdGlvblJlcXVlc3QaJi5wbGF0Zm9ybS52MS5EZWxldGVBcHBsaWNhdGlvblJlc3BvbnNlEncKGERlbGV0ZUFwcGxpY2F0aW9uVm9sdW1lcxIsLnBsYXRmb3JtLnYxLkRlbGV0ZUFwcGxpY2F0aW9uVm9sdW1lc1JlcXVlc3QaLS5wbGF0Zm9ybS52MS5EZWxldGVBcHBsaWNhdGlvblZvbHVtZXNSZXNwb25zZRJxChZMaXN0QXBwbGljYXRpb25NZW1iZXJzEioucGxhdGZvcm0udjEuTGlzdEFwcGxpY2F0aW9uTWVtYmVyc1JlcXVlc3QaKy5wbGF0Zm9ybS52MS5MaXN0QXBwbGljYXRpb25NZW1iZXJzUmVzcG9uc2USawoUU2V0QXBwbGljYXRpb25NZW1iZXISKC5wbGF0Zm9ybS52MS5TZXRBcHBsaWNhdGlvbk1lbWJlclJlcXVlc3QaKS5wbGF0Zm9ybS52MS5TZXRBcHBsaWNhdGlvbk1lbWJlclJlc3BvbnNlEnQKF1JlbW92ZUFwcGxpY2F0aW9uTWVtYmVyEisucGxhdGZvcm0udjEuUmVtb3ZlQXBwbGljYXRpb25NZW1iZXJSZXF1ZXN0GiwucGxhdGZvcm0udjEuUmVtb3ZlQXBwbGljYXRpb25NZW1iZXJSZXNwb25zZUI8WjpnaXRodWIuY29tL3N1bnNoYW5wZW5nL3l1bW1lL2dlbi9nby9wbGF0Zm9ybS92MTtwbGF0Zm9ybXYxYgZwcm90bzM");
+  fileDesc("ChtwbGF0Zm9ybS92MS9yZXNvdXJjZXMucHJvdG8SC3BsYXRmb3JtLnYxIrYBCglXb3Jrc3BhY2USCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIMCgRzbHVnGAMgASgJEhMKC2Rlc2NyaXB0aW9uGAQgASgJEg4KBnN0YXR1cxgFIAEoCRIQCghyZXZpc2lvbhgGIAEoAxIMCgRyb2xlGAcgASgJEhQKDGNhcGFiaWxpdGllcxgIIAMoCRISCgpjcmVhdGVkX2F0GAkgASgJEhIKCnVwZGF0ZWRfYXQYCiABKAkiwQIKGUFwcGxpY2F0aW9uUnVudGltZVN1bW1hcnkSFAoMcnVudGltZV90eXBlGAEgASgJEhYKDmRlZmF1bHRfZG9tYWluGAIgASgJEhYKDm9ic2VydmVkX3N0YXRlGAMgASgJEhUKDWRlc2lyZWRfc3RhdGUYBCABKAkSGgoSc2VydmluZ19yZWxlYXNlX2lkGAUgASgJEh8KF3NlcnZpbmdfY29uZmlnX3JldmlzaW9uGAYgASgDEh4KFmxhdGVzdF9jb25maWdfcmV2aXNpb24YByABKAMSHwoXbGF0ZXN0X2NvbmZpZ19jb25maXJtZWQYCCABKAgSEgoKZ2VuZXJhdGlvbhgJIAEoAxIbChNvYnNlcnZlZF9nZW5lcmF0aW9uGAogASgDEhgKEGxhc3Rfb2JzZXJ2ZWRfYXQYCyABKAkizQIKC0FwcGxpY2F0aW9uEgoKAmlkGAEgASgJEhQKDHdvcmtzcGFjZV9pZBgCIAEoCRIMCgRuYW1lGAMgASgJEhMKC2Rlc2NyaXB0aW9uGAQgASgJEg4KBnN0YXR1cxgFIAEoCRIQCghyZXZpc2lvbhgGIAEoAxIUCgxjYXBhYmlsaXRpZXMYByADKAkSEgoKY3JlYXRlZF9hdBgIIAEoCRISCgp1cGRhdGVkX2F0GAkgASgJEhYKDmRlbGV0aW9uX3JlYWR5GAogASgIEhYKDmRlbGV0aW9uX3N0YXRlGAsgASgJEhYKDmRlbGV0aW9uX2Vycm9yGAwgASgJEhgKEGRlbGV0aW5nX3ZvbHVtZXMYDSABKAgSNwoHc3VtbWFyeRgOIAEoCzImLnBsYXRmb3JtLnYxLkFwcGxpY2F0aW9uUnVudGltZVN1bW1hcnkiUgoQQXBwbGljYXRpb25HcmFudBIWCg5hcHBsaWNhdGlvbl9pZBgBIAEoCRIYChBhcHBsaWNhdGlvbl9uYW1lGAIgASgJEgwKBHJvbGUYAyABKAkizwEKD1dvcmtzcGFjZU1lbWJlchIPCgd1c2VyX2lkGAEgASgJEhAKCHVzZXJuYW1lGAIgASgJEhMKC3VzZXJfc3RhdHVzGAMgASgJEgwKBHJvbGUYBCABKAkSMwoMYXBwbGljYXRpb25zGAUgAygLMh0ucGxhdGZvcm0udjEuQXBwbGljYXRpb25HcmFudBIhChlpbmhlcml0c19hbGxfYXBwbGljYXRpb25zGAYgASgIEh4KFmFwcGxpY2F0aW9uc190cnVuY2F0ZWQYByABKAgibAoRQXBwbGljYXRpb25NZW1iZXISDwoHdXNlcl9pZBgBIAEoCRIQCgh1c2VybmFtZRgCIAEoCRITCgt1c2VyX3N0YXR1cxgDIAEoCRIMCgRyb2xlGAQgASgJEhEKCWluaGVyaXRlZBgFIAEoCCI2ChVMaXN0V29ya3NwYWNlc1JlcXVlc3QSDQoFbGltaXQYASABKAUSDgoGY3Vyc29yGAIgASgJIlkKFkxpc3RXb3Jrc3BhY2VzUmVzcG9uc2USKgoKd29ya3NwYWNlcxgBIAMoCzIWLnBsYXRmb3JtLnYxLldvcmtzcGFjZRITCgtuZXh0X2N1cnNvchgCIAEoCSI5ChNHZXRXb3Jrc3BhY2VSZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCRIMCgRzbHVnGAIgASgJIkEKFEdldFdvcmtzcGFjZVJlc3BvbnNlEikKCXdvcmtzcGFjZRgBIAEoCzIWLnBsYXRmb3JtLnYxLldvcmtzcGFjZSJJChZDcmVhdGVXb3Jrc3BhY2VSZXF1ZXN0EgwKBG5hbWUYASABKAkSDAoEc2x1ZxgCIAEoCRITCgtkZXNjcmlwdGlvbhgDIAEoCSJEChdDcmVhdGVXb3Jrc3BhY2VSZXNwb25zZRIpCgl3b3Jrc3BhY2UYASABKAsyFi5wbGF0Zm9ybS52MS5Xb3Jrc3BhY2UiegoWVXBkYXRlV29ya3NwYWNlUmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkSDAoEbmFtZRgCIAEoCRIMCgRzbHVnGAMgASgJEhMKC2Rlc2NyaXB0aW9uGAQgASgJEhkKEWV4cGVjdGVkX3JldmlzaW9uGAUgASgDIkQKF1VwZGF0ZVdvcmtzcGFjZVJlc3BvbnNlEikKCXdvcmtzcGFjZRgBIAEoCzIWLnBsYXRmb3JtLnYxLldvcmtzcGFjZSJKChdBcmNoaXZlV29ya3NwYWNlUmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkSGQoRZXhwZWN0ZWRfcmV2aXNpb24YAiABKAMiGgoYQXJjaGl2ZVdvcmtzcGFjZVJlc3BvbnNlIlIKG0xpc3RXb3Jrc3BhY2VNZW1iZXJzUmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkSDQoFbGltaXQYAiABKAUSDgoGY3Vyc29yGAMgASgJImIKHExpc3RXb3Jrc3BhY2VNZW1iZXJzUmVzcG9uc2USLQoHbWVtYmVycxgBIAMoCzIcLnBsYXRmb3JtLnYxLldvcmtzcGFjZU1lbWJlchITCgtuZXh0X2N1cnNvchgCIAEoCSJXCiBDaGFuZ2VXb3Jrc3BhY2VNZW1iZXJSb2xlUmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkSDwoHdXNlcl9pZBgCIAEoCRIMCgRyb2xlGAMgASgJIiMKIUNoYW5nZVdvcmtzcGFjZU1lbWJlclJvbGVSZXNwb25zZSJFChxSZW1vdmVXb3Jrc3BhY2VNZW1iZXJSZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCRIPCgd1c2VyX2lkGAIgASgJIh8KHVJlbW92ZVdvcmtzcGFjZU1lbWJlclJlc3BvbnNlImUKF0xpc3RBcHBsaWNhdGlvbnNSZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCRINCgVsaW1pdBgCIAEoBRIOCgZjdXJzb3IYAyABKAkSFQoNYXJjaGl2ZWRfb25seRgEIAEoCCJfChhMaXN0QXBwbGljYXRpb25zUmVzcG9uc2USLgoMYXBwbGljYXRpb25zGAEgAygLMhgucGxhdGZvcm0udjEuQXBwbGljYXRpb24SEwoLbmV4dF9jdXJzb3IYAiABKAkiXwoVR2V0QXBwbGljYXRpb25SZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCRIWCg5hcHBsaWNhdGlvbl9pZBgCIAEoCRIYChBhcHBsaWNhdGlvbl9uYW1lGAMgASgJIkcKFkdldEFwcGxpY2F0aW9uUmVzcG9uc2USLQoLYXBwbGljYXRpb24YASABKAsyGC5wbGF0Zm9ybS52MS5BcHBsaWNhdGlvbiJXChhDcmVhdGVBcHBsaWNhdGlvblJlcXVlc3QSFAoMd29ya3NwYWNlX2lkGAEgASgJEgwKBG5hbWUYAiABKAkSFwoPaWRlbXBvdGVuY3lfa2V5GAMgASgJImYKGUNyZWF0ZUFwcGxpY2F0aW9uUmVzcG9uc2USLQoLYXBwbGljYXRpb24YASABKAsyGC5wbGF0Zm9ybS52MS5BcHBsaWNhdGlvbhIaChJjb25maWd1cmF0aW9uX3BhdGgYAiABKAkihgEKGFVwZGF0ZUFwcGxpY2F0aW9uUmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkSFgoOYXBwbGljYXRpb25faWQYAiABKAkSDAoEbmFtZRgDIAEoCRITCgtkZXNjcmlwdGlvbhgEIAEoCRIZChFleHBlY3RlZF9yZXZpc2lvbhgFIAEoAyJKChlVcGRhdGVBcHBsaWNhdGlvblJlc3BvbnNlEi0KC2FwcGxpY2F0aW9uGAEgASgLMhgucGxhdGZvcm0udjEuQXBwbGljYXRpb24iZAoZQXJjaGl2ZUFwcGxpY2F0aW9uUmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkSFgoOYXBwbGljYXRpb25faWQYAiABKAkSGQoRZXhwZWN0ZWRfcmV2aXNpb24YAyABKAMiHAoaQXJjaGl2ZUFwcGxpY2F0aW9uUmVzcG9uc2UiYwoYRGVsZXRlQXBwbGljYXRpb25SZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCRIWCg5hcHBsaWNhdGlvbl9pZBgCIAEoCRIZChFleHBlY3RlZF9yZXZpc2lvbhgDIAEoAyIqChlEZWxldGVBcHBsaWNhdGlvblJlc3BvbnNlEg0KBXN0YXRlGAEgASgJIoABCh9EZWxldGVBcHBsaWNhdGlvblZvbHVtZXNSZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCRIWCg5hcHBsaWNhdGlvbl9pZBgCIAEoCRIZChFleHBlY3RlZF9yZXZpc2lvbhgDIAEoAxIUCgxjb25maXJtYXRpb24YBCABKAkiMQogRGVsZXRlQXBwbGljYXRpb25Wb2x1bWVzUmVzcG9uc2USDQoFc3RhdGUYASABKAkibAodTGlzdEFwcGxpY2F0aW9uTWVtYmVyc1JlcXVlc3QSFAoMd29ya3NwYWNlX2lkGAEgASgJEhYKDmFwcGxpY2F0aW9uX2lkGAIgASgJEg0KBWxpbWl0GAMgASgFEg4KBmN1cnNvchgEIAEoCSJmCh5MaXN0QXBwbGljYXRpb25NZW1iZXJzUmVzcG9uc2USLwoHbWVtYmVycxgBIAMoCzIeLnBsYXRmb3JtLnYxLkFwcGxpY2F0aW9uTWVtYmVyEhMKC25leHRfY3Vyc29yGAIgASgJImoKG1NldEFwcGxpY2F0aW9uTWVtYmVyUmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkSFgoOYXBwbGljYXRpb25faWQYAiABKAkSDwoHdXNlcl9pZBgDIAEoCRIMCgRyb2xlGAQgASgJIh4KHFNldEFwcGxpY2F0aW9uTWVtYmVyUmVzcG9uc2UiXwoeUmVtb3ZlQXBwbGljYXRpb25NZW1iZXJSZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCRIWCg5hcHBsaWNhdGlvbl9pZBgCIAEoCRIPCgd1c2VyX2lkGAMgASgJIiEKH1JlbW92ZUFwcGxpY2F0aW9uTWVtYmVyUmVzcG9uc2UyuAYKEFdvcmtzcGFjZVNlcnZpY2USWQoOTGlzdFdvcmtzcGFjZXMSIi5wbGF0Zm9ybS52MS5MaXN0V29ya3NwYWNlc1JlcXVlc3QaIy5wbGF0Zm9ybS52MS5MaXN0V29ya3NwYWNlc1Jlc3BvbnNlElMKDEdldFdvcmtzcGFjZRIgLnBsYXRmb3JtLnYxLkdldFdvcmtzcGFjZVJlcXVlc3QaIS5wbGF0Zm9ybS52MS5HZXRXb3Jrc3BhY2VSZXNwb25zZRJcCg9DcmVhdGVXb3Jrc3BhY2USIy5wbGF0Zm9ybS52MS5DcmVhdGVXb3Jrc3BhY2VSZXF1ZXN0GiQucGxhdGZvcm0udjEuQ3JlYXRlV29ya3NwYWNlUmVzcG9uc2USXAoPVXBkYXRlV29ya3NwYWNlEiMucGxhdGZvcm0udjEuVXBkYXRlV29ya3NwYWNlUmVxdWVzdBokLnBsYXRmb3JtLnYxLlVwZGF0ZVdvcmtzcGFjZVJlc3BvbnNlEl8KEEFyY2hpdmVXb3Jrc3BhY2USJC5wbGF0Zm9ybS52MS5BcmNoaXZlV29ya3NwYWNlUmVxdWVzdBolLnBsYXRmb3JtLnYxLkFyY2hpdmVXb3Jrc3BhY2VSZXNwb25zZRJrChRMaXN0V29ya3NwYWNlTWVtYmVycxIoLnBsYXRmb3JtLnYxLkxpc3RXb3Jrc3BhY2VNZW1iZXJzUmVxdWVzdBopLnBsYXRmb3JtLnYxLkxpc3RXb3Jrc3BhY2VNZW1iZXJzUmVzcG9uc2USegoZQ2hhbmdlV29ya3NwYWNlTWVtYmVyUm9sZRItLnBsYXRmb3JtLnYxLkNoYW5nZVdvcmtzcGFjZU1lbWJlclJvbGVSZXF1ZXN0Gi4ucGxhdGZvcm0udjEuQ2hhbmdlV29ya3NwYWNlTWVtYmVyUm9sZVJlc3BvbnNlEm4KFVJlbW92ZVdvcmtzcGFjZU1lbWJlchIpLnBsYXRmb3JtLnYxLlJlbW92ZVdvcmtzcGFjZU1lbWJlclJlcXVlc3QaKi5wbGF0Zm9ybS52MS5SZW1vdmVXb3Jrc3BhY2VNZW1iZXJSZXNwb25zZTKyCAoSQXBwbGljYXRpb25TZXJ2aWNlEl8KEExpc3RBcHBsaWNhdGlvbnMSJC5wbGF0Zm9ybS52MS5MaXN0QXBwbGljYXRpb25zUmVxdWVzdBolLnBsYXRmb3JtLnYxLkxpc3RBcHBsaWNhdGlvbnNSZXNwb25zZRJZCg5HZXRBcHBsaWNhdGlvbhIiLnBsYXRmb3JtLnYxLkdldEFwcGxpY2F0aW9uUmVxdWVzdBojLnBsYXRmb3JtLnYxLkdldEFwcGxpY2F0aW9uUmVzcG9uc2USYgoRQ3JlYXRlQXBwbGljYXRpb24SJS5wbGF0Zm9ybS52MS5DcmVhdGVBcHBsaWNhdGlvblJlcXVlc3QaJi5wbGF0Zm9ybS52MS5DcmVhdGVBcHBsaWNhdGlvblJlc3BvbnNlEmIKEVVwZGF0ZUFwcGxpY2F0aW9uEiUucGxhdGZvcm0udjEuVXBkYXRlQXBwbGljYXRpb25SZXF1ZXN0GiYucGxhdGZvcm0udjEuVXBkYXRlQXBwbGljYXRpb25SZXNwb25zZRJlChJBcmNoaXZlQXBwbGljYXRpb24SJi5wbGF0Zm9ybS52MS5BcmNoaXZlQXBwbGljYXRpb25SZXF1ZXN0GicucGxhdGZvcm0udjEuQXJjaGl2ZUFwcGxpY2F0aW9uUmVzcG9uc2USYgoRRGVsZXRlQXBwbGljYXRpb24SJS5wbGF0Zm9ybS52MS5EZWxldGVBcHBsaWNhdGlvblJlcXVlc3QaJi5wbGF0Zm9ybS52MS5EZWxldGVBcHBsaWNhdGlvblJlc3BvbnNlEncKGERlbGV0ZUFwcGxpY2F0aW9uVm9sdW1lcxIsLnBsYXRmb3JtLnYxLkRlbGV0ZUFwcGxpY2F0aW9uVm9sdW1lc1JlcXVlc3QaLS5wbGF0Zm9ybS52MS5EZWxldGVBcHBsaWNhdGlvblZvbHVtZXNSZXNwb25zZRJxChZMaXN0QXBwbGljYXRpb25NZW1iZXJzEioucGxhdGZvcm0udjEuTGlzdEFwcGxpY2F0aW9uTWVtYmVyc1JlcXVlc3QaKy5wbGF0Zm9ybS52MS5MaXN0QXBwbGljYXRpb25NZW1iZXJzUmVzcG9uc2USawoUU2V0QXBwbGljYXRpb25NZW1iZXISKC5wbGF0Zm9ybS52MS5TZXRBcHBsaWNhdGlvbk1lbWJlclJlcXVlc3QaKS5wbGF0Zm9ybS52MS5TZXRBcHBsaWNhdGlvbk1lbWJlclJlc3BvbnNlEnQKF1JlbW92ZUFwcGxpY2F0aW9uTWVtYmVyEisucGxhdGZvcm0udjEuUmVtb3ZlQXBwbGljYXRpb25NZW1iZXJSZXF1ZXN0GiwucGxhdGZvcm0udjEuUmVtb3ZlQXBwbGljYXRpb25NZW1iZXJSZXNwb25zZUI8WjpnaXRodWIuY29tL3N1bnNoYW5wZW5nL3l1bW1lL2dlbi9nby9wbGF0Zm9ybS92MTtwbGF0Zm9ybXYxYgZwcm90bzM");
 
 /**
  * @generated from message platform.v1.Workspace
@@ -73,6 +73,73 @@ export type Workspace = Message<"platform.v1.Workspace"> & {
  */
 export const WorkspaceSchema: GenMessage<Workspace> = /*@__PURE__*/
   messageDesc(file_platform_v1_resources, 0);
+
+/**
+ * @generated from message platform.v1.ApplicationRuntimeSummary
+ */
+export type ApplicationRuntimeSummary = Message<"platform.v1.ApplicationRuntimeSummary"> & {
+  /**
+   * @generated from field: string runtime_type = 1;
+   */
+  runtimeType: string;
+
+  /**
+   * @generated from field: string default_domain = 2;
+   */
+  defaultDomain: string;
+
+  /**
+   * @generated from field: string observed_state = 3;
+   */
+  observedState: string;
+
+  /**
+   * @generated from field: string desired_state = 4;
+   */
+  desiredState: string;
+
+  /**
+   * @generated from field: string serving_release_id = 5;
+   */
+  servingReleaseId: string;
+
+  /**
+   * @generated from field: int64 serving_config_revision = 6;
+   */
+  servingConfigRevision: bigint;
+
+  /**
+   * @generated from field: int64 latest_config_revision = 7;
+   */
+  latestConfigRevision: bigint;
+
+  /**
+   * @generated from field: bool latest_config_confirmed = 8;
+   */
+  latestConfigConfirmed: boolean;
+
+  /**
+   * @generated from field: int64 generation = 9;
+   */
+  generation: bigint;
+
+  /**
+   * @generated from field: int64 observed_generation = 10;
+   */
+  observedGeneration: bigint;
+
+  /**
+   * @generated from field: string last_observed_at = 11;
+   */
+  lastObservedAt: string;
+};
+
+/**
+ * Describes the message platform.v1.ApplicationRuntimeSummary.
+ * Use `create(ApplicationRuntimeSummarySchema)` to create a new message.
+ */
+export const ApplicationRuntimeSummarySchema: GenMessage<ApplicationRuntimeSummary> = /*@__PURE__*/
+  messageDesc(file_platform_v1_resources, 1);
 
 /**
  * @generated from message platform.v1.Application
@@ -142,6 +209,11 @@ export type Application = Message<"platform.v1.Application"> & {
    * @generated from field: bool deleting_volumes = 13;
    */
   deletingVolumes: boolean;
+
+  /**
+   * @generated from field: platform.v1.ApplicationRuntimeSummary summary = 14;
+   */
+  summary?: ApplicationRuntimeSummary | undefined;
 };
 
 /**
@@ -149,7 +221,7 @@ export type Application = Message<"platform.v1.Application"> & {
  * Use `create(ApplicationSchema)` to create a new message.
  */
 export const ApplicationSchema: GenMessage<Application> = /*@__PURE__*/
-  messageDesc(file_platform_v1_resources, 1);
+  messageDesc(file_platform_v1_resources, 2);
 
 /**
  * @generated from message platform.v1.ApplicationGrant
@@ -176,7 +248,7 @@ export type ApplicationGrant = Message<"platform.v1.ApplicationGrant"> & {
  * Use `create(ApplicationGrantSchema)` to create a new message.
  */
 export const ApplicationGrantSchema: GenMessage<ApplicationGrant> = /*@__PURE__*/
-  messageDesc(file_platform_v1_resources, 2);
+  messageDesc(file_platform_v1_resources, 3);
 
 /**
  * @generated from message platform.v1.WorkspaceMember
@@ -223,7 +295,7 @@ export type WorkspaceMember = Message<"platform.v1.WorkspaceMember"> & {
  * Use `create(WorkspaceMemberSchema)` to create a new message.
  */
 export const WorkspaceMemberSchema: GenMessage<WorkspaceMember> = /*@__PURE__*/
-  messageDesc(file_platform_v1_resources, 3);
+  messageDesc(file_platform_v1_resources, 4);
 
 /**
  * @generated from message platform.v1.ApplicationMember
@@ -260,7 +332,7 @@ export type ApplicationMember = Message<"platform.v1.ApplicationMember"> & {
  * Use `create(ApplicationMemberSchema)` to create a new message.
  */
 export const ApplicationMemberSchema: GenMessage<ApplicationMember> = /*@__PURE__*/
-  messageDesc(file_platform_v1_resources, 4);
+  messageDesc(file_platform_v1_resources, 5);
 
 /**
  * @generated from message platform.v1.ListWorkspacesRequest
@@ -282,7 +354,7 @@ export type ListWorkspacesRequest = Message<"platform.v1.ListWorkspacesRequest">
  * Use `create(ListWorkspacesRequestSchema)` to create a new message.
  */
 export const ListWorkspacesRequestSchema: GenMessage<ListWorkspacesRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_resources, 5);
+  messageDesc(file_platform_v1_resources, 6);
 
 /**
  * @generated from message platform.v1.ListWorkspacesResponse
@@ -304,7 +376,7 @@ export type ListWorkspacesResponse = Message<"platform.v1.ListWorkspacesResponse
  * Use `create(ListWorkspacesResponseSchema)` to create a new message.
  */
 export const ListWorkspacesResponseSchema: GenMessage<ListWorkspacesResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_resources, 6);
+  messageDesc(file_platform_v1_resources, 7);
 
 /**
  * 工作空间定位：workspace_id 与 slug 二选一。URL 等面向用户的场景使用空间名
@@ -329,7 +401,7 @@ export type GetWorkspaceRequest = Message<"platform.v1.GetWorkspaceRequest"> & {
  * Use `create(GetWorkspaceRequestSchema)` to create a new message.
  */
 export const GetWorkspaceRequestSchema: GenMessage<GetWorkspaceRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_resources, 7);
+  messageDesc(file_platform_v1_resources, 8);
 
 /**
  * @generated from message platform.v1.GetWorkspaceResponse
@@ -346,7 +418,7 @@ export type GetWorkspaceResponse = Message<"platform.v1.GetWorkspaceResponse"> &
  * Use `create(GetWorkspaceResponseSchema)` to create a new message.
  */
 export const GetWorkspaceResponseSchema: GenMessage<GetWorkspaceResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_resources, 8);
+  messageDesc(file_platform_v1_resources, 9);
 
 /**
  * @generated from message platform.v1.CreateWorkspaceRequest
@@ -373,7 +445,7 @@ export type CreateWorkspaceRequest = Message<"platform.v1.CreateWorkspaceRequest
  * Use `create(CreateWorkspaceRequestSchema)` to create a new message.
  */
 export const CreateWorkspaceRequestSchema: GenMessage<CreateWorkspaceRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_resources, 9);
+  messageDesc(file_platform_v1_resources, 10);
 
 /**
  * @generated from message platform.v1.CreateWorkspaceResponse
@@ -390,7 +462,7 @@ export type CreateWorkspaceResponse = Message<"platform.v1.CreateWorkspaceRespon
  * Use `create(CreateWorkspaceResponseSchema)` to create a new message.
  */
 export const CreateWorkspaceResponseSchema: GenMessage<CreateWorkspaceResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_resources, 10);
+  messageDesc(file_platform_v1_resources, 11);
 
 /**
  * @generated from message platform.v1.UpdateWorkspaceRequest
@@ -427,7 +499,7 @@ export type UpdateWorkspaceRequest = Message<"platform.v1.UpdateWorkspaceRequest
  * Use `create(UpdateWorkspaceRequestSchema)` to create a new message.
  */
 export const UpdateWorkspaceRequestSchema: GenMessage<UpdateWorkspaceRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_resources, 11);
+  messageDesc(file_platform_v1_resources, 12);
 
 /**
  * @generated from message platform.v1.UpdateWorkspaceResponse
@@ -444,7 +516,7 @@ export type UpdateWorkspaceResponse = Message<"platform.v1.UpdateWorkspaceRespon
  * Use `create(UpdateWorkspaceResponseSchema)` to create a new message.
  */
 export const UpdateWorkspaceResponseSchema: GenMessage<UpdateWorkspaceResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_resources, 12);
+  messageDesc(file_platform_v1_resources, 13);
 
 /**
  * @generated from message platform.v1.ArchiveWorkspaceRequest
@@ -466,7 +538,7 @@ export type ArchiveWorkspaceRequest = Message<"platform.v1.ArchiveWorkspaceReque
  * Use `create(ArchiveWorkspaceRequestSchema)` to create a new message.
  */
 export const ArchiveWorkspaceRequestSchema: GenMessage<ArchiveWorkspaceRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_resources, 13);
+  messageDesc(file_platform_v1_resources, 14);
 
 /**
  * @generated from message platform.v1.ArchiveWorkspaceResponse
@@ -479,7 +551,7 @@ export type ArchiveWorkspaceResponse = Message<"platform.v1.ArchiveWorkspaceResp
  * Use `create(ArchiveWorkspaceResponseSchema)` to create a new message.
  */
 export const ArchiveWorkspaceResponseSchema: GenMessage<ArchiveWorkspaceResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_resources, 14);
+  messageDesc(file_platform_v1_resources, 15);
 
 /**
  * @generated from message platform.v1.ListWorkspaceMembersRequest
@@ -506,7 +578,7 @@ export type ListWorkspaceMembersRequest = Message<"platform.v1.ListWorkspaceMemb
  * Use `create(ListWorkspaceMembersRequestSchema)` to create a new message.
  */
 export const ListWorkspaceMembersRequestSchema: GenMessage<ListWorkspaceMembersRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_resources, 15);
+  messageDesc(file_platform_v1_resources, 16);
 
 /**
  * @generated from message platform.v1.ListWorkspaceMembersResponse
@@ -528,7 +600,7 @@ export type ListWorkspaceMembersResponse = Message<"platform.v1.ListWorkspaceMem
  * Use `create(ListWorkspaceMembersResponseSchema)` to create a new message.
  */
 export const ListWorkspaceMembersResponseSchema: GenMessage<ListWorkspaceMembersResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_resources, 16);
+  messageDesc(file_platform_v1_resources, 17);
 
 /**
  * @generated from message platform.v1.ChangeWorkspaceMemberRoleRequest
@@ -555,7 +627,7 @@ export type ChangeWorkspaceMemberRoleRequest = Message<"platform.v1.ChangeWorksp
  * Use `create(ChangeWorkspaceMemberRoleRequestSchema)` to create a new message.
  */
 export const ChangeWorkspaceMemberRoleRequestSchema: GenMessage<ChangeWorkspaceMemberRoleRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_resources, 17);
+  messageDesc(file_platform_v1_resources, 18);
 
 /**
  * @generated from message platform.v1.ChangeWorkspaceMemberRoleResponse
@@ -568,7 +640,7 @@ export type ChangeWorkspaceMemberRoleResponse = Message<"platform.v1.ChangeWorks
  * Use `create(ChangeWorkspaceMemberRoleResponseSchema)` to create a new message.
  */
 export const ChangeWorkspaceMemberRoleResponseSchema: GenMessage<ChangeWorkspaceMemberRoleResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_resources, 18);
+  messageDesc(file_platform_v1_resources, 19);
 
 /**
  * @generated from message platform.v1.RemoveWorkspaceMemberRequest
@@ -590,7 +662,7 @@ export type RemoveWorkspaceMemberRequest = Message<"platform.v1.RemoveWorkspaceM
  * Use `create(RemoveWorkspaceMemberRequestSchema)` to create a new message.
  */
 export const RemoveWorkspaceMemberRequestSchema: GenMessage<RemoveWorkspaceMemberRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_resources, 19);
+  messageDesc(file_platform_v1_resources, 20);
 
 /**
  * @generated from message platform.v1.RemoveWorkspaceMemberResponse
@@ -603,7 +675,7 @@ export type RemoveWorkspaceMemberResponse = Message<"platform.v1.RemoveWorkspace
  * Use `create(RemoveWorkspaceMemberResponseSchema)` to create a new message.
  */
 export const RemoveWorkspaceMemberResponseSchema: GenMessage<RemoveWorkspaceMemberResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_resources, 20);
+  messageDesc(file_platform_v1_resources, 21);
 
 /**
  * @generated from message platform.v1.ListApplicationsRequest
@@ -637,7 +709,7 @@ export type ListApplicationsRequest = Message<"platform.v1.ListApplicationsReque
  * Use `create(ListApplicationsRequestSchema)` to create a new message.
  */
 export const ListApplicationsRequestSchema: GenMessage<ListApplicationsRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_resources, 21);
+  messageDesc(file_platform_v1_resources, 22);
 
 /**
  * @generated from message platform.v1.ListApplicationsResponse
@@ -659,7 +731,7 @@ export type ListApplicationsResponse = Message<"platform.v1.ListApplicationsResp
  * Use `create(ListApplicationsResponseSchema)` to create a new message.
  */
 export const ListApplicationsResponseSchema: GenMessage<ListApplicationsResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_resources, 22);
+  messageDesc(file_platform_v1_resources, 23);
 
 /**
  * 应用定位：application_id 与 application_name 二选一。URL 等面向用户的场景
@@ -689,7 +761,7 @@ export type GetApplicationRequest = Message<"platform.v1.GetApplicationRequest">
  * Use `create(GetApplicationRequestSchema)` to create a new message.
  */
 export const GetApplicationRequestSchema: GenMessage<GetApplicationRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_resources, 23);
+  messageDesc(file_platform_v1_resources, 24);
 
 /**
  * @generated from message platform.v1.GetApplicationResponse
@@ -706,7 +778,7 @@ export type GetApplicationResponse = Message<"platform.v1.GetApplicationResponse
  * Use `create(GetApplicationResponseSchema)` to create a new message.
  */
 export const GetApplicationResponseSchema: GenMessage<GetApplicationResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_resources, 24);
+  messageDesc(file_platform_v1_resources, 25);
 
 /**
  * 创建只接收名称和幂等键；工作空间是上下文身份，不接收节点、镜像地址或平台覆盖。
@@ -735,7 +807,7 @@ export type CreateApplicationRequest = Message<"platform.v1.CreateApplicationReq
  * Use `create(CreateApplicationRequestSchema)` to create a new message.
  */
 export const CreateApplicationRequestSchema: GenMessage<CreateApplicationRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_resources, 25);
+  messageDesc(file_platform_v1_resources, 26);
 
 /**
  * @generated from message platform.v1.CreateApplicationResponse
@@ -757,7 +829,7 @@ export type CreateApplicationResponse = Message<"platform.v1.CreateApplicationRe
  * Use `create(CreateApplicationResponseSchema)` to create a new message.
  */
 export const CreateApplicationResponseSchema: GenMessage<CreateApplicationResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_resources, 26);
+  messageDesc(file_platform_v1_resources, 27);
 
 /**
  * @generated from message platform.v1.UpdateApplicationRequest
@@ -794,7 +866,7 @@ export type UpdateApplicationRequest = Message<"platform.v1.UpdateApplicationReq
  * Use `create(UpdateApplicationRequestSchema)` to create a new message.
  */
 export const UpdateApplicationRequestSchema: GenMessage<UpdateApplicationRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_resources, 27);
+  messageDesc(file_platform_v1_resources, 28);
 
 /**
  * @generated from message platform.v1.UpdateApplicationResponse
@@ -811,7 +883,7 @@ export type UpdateApplicationResponse = Message<"platform.v1.UpdateApplicationRe
  * Use `create(UpdateApplicationResponseSchema)` to create a new message.
  */
 export const UpdateApplicationResponseSchema: GenMessage<UpdateApplicationResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_resources, 28);
+  messageDesc(file_platform_v1_resources, 29);
 
 /**
  * @generated from message platform.v1.ArchiveApplicationRequest
@@ -838,7 +910,7 @@ export type ArchiveApplicationRequest = Message<"platform.v1.ArchiveApplicationR
  * Use `create(ArchiveApplicationRequestSchema)` to create a new message.
  */
 export const ArchiveApplicationRequestSchema: GenMessage<ArchiveApplicationRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_resources, 29);
+  messageDesc(file_platform_v1_resources, 30);
 
 /**
  * @generated from message platform.v1.ArchiveApplicationResponse
@@ -851,7 +923,7 @@ export type ArchiveApplicationResponse = Message<"platform.v1.ArchiveApplication
  * Use `create(ArchiveApplicationResponseSchema)` to create a new message.
  */
 export const ArchiveApplicationResponseSchema: GenMessage<ArchiveApplicationResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_resources, 30);
+  messageDesc(file_platform_v1_resources, 31);
 
 /**
  * @generated from message platform.v1.DeleteApplicationRequest
@@ -878,7 +950,7 @@ export type DeleteApplicationRequest = Message<"platform.v1.DeleteApplicationReq
  * Use `create(DeleteApplicationRequestSchema)` to create a new message.
  */
 export const DeleteApplicationRequestSchema: GenMessage<DeleteApplicationRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_resources, 31);
+  messageDesc(file_platform_v1_resources, 32);
 
 /**
  * @generated from message platform.v1.DeleteApplicationResponse
@@ -895,7 +967,7 @@ export type DeleteApplicationResponse = Message<"platform.v1.DeleteApplicationRe
  * Use `create(DeleteApplicationResponseSchema)` to create a new message.
  */
 export const DeleteApplicationResponseSchema: GenMessage<DeleteApplicationResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_resources, 32);
+  messageDesc(file_platform_v1_resources, 33);
 
 /**
  * @generated from message platform.v1.DeleteApplicationVolumesRequest
@@ -927,7 +999,7 @@ export type DeleteApplicationVolumesRequest = Message<"platform.v1.DeleteApplica
  * Use `create(DeleteApplicationVolumesRequestSchema)` to create a new message.
  */
 export const DeleteApplicationVolumesRequestSchema: GenMessage<DeleteApplicationVolumesRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_resources, 33);
+  messageDesc(file_platform_v1_resources, 34);
 
 /**
  * @generated from message platform.v1.DeleteApplicationVolumesResponse
@@ -944,7 +1016,7 @@ export type DeleteApplicationVolumesResponse = Message<"platform.v1.DeleteApplic
  * Use `create(DeleteApplicationVolumesResponseSchema)` to create a new message.
  */
 export const DeleteApplicationVolumesResponseSchema: GenMessage<DeleteApplicationVolumesResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_resources, 34);
+  messageDesc(file_platform_v1_resources, 35);
 
 /**
  * @generated from message platform.v1.ListApplicationMembersRequest
@@ -976,7 +1048,7 @@ export type ListApplicationMembersRequest = Message<"platform.v1.ListApplication
  * Use `create(ListApplicationMembersRequestSchema)` to create a new message.
  */
 export const ListApplicationMembersRequestSchema: GenMessage<ListApplicationMembersRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_resources, 35);
+  messageDesc(file_platform_v1_resources, 36);
 
 /**
  * @generated from message platform.v1.ListApplicationMembersResponse
@@ -998,7 +1070,7 @@ export type ListApplicationMembersResponse = Message<"platform.v1.ListApplicatio
  * Use `create(ListApplicationMembersResponseSchema)` to create a new message.
  */
 export const ListApplicationMembersResponseSchema: GenMessage<ListApplicationMembersResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_resources, 36);
+  messageDesc(file_platform_v1_resources, 37);
 
 /**
  * @generated from message platform.v1.SetApplicationMemberRequest
@@ -1030,7 +1102,7 @@ export type SetApplicationMemberRequest = Message<"platform.v1.SetApplicationMem
  * Use `create(SetApplicationMemberRequestSchema)` to create a new message.
  */
 export const SetApplicationMemberRequestSchema: GenMessage<SetApplicationMemberRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_resources, 37);
+  messageDesc(file_platform_v1_resources, 38);
 
 /**
  * @generated from message platform.v1.SetApplicationMemberResponse
@@ -1043,7 +1115,7 @@ export type SetApplicationMemberResponse = Message<"platform.v1.SetApplicationMe
  * Use `create(SetApplicationMemberResponseSchema)` to create a new message.
  */
 export const SetApplicationMemberResponseSchema: GenMessage<SetApplicationMemberResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_resources, 38);
+  messageDesc(file_platform_v1_resources, 39);
 
 /**
  * @generated from message platform.v1.RemoveApplicationMemberRequest
@@ -1070,7 +1142,7 @@ export type RemoveApplicationMemberRequest = Message<"platform.v1.RemoveApplicat
  * Use `create(RemoveApplicationMemberRequestSchema)` to create a new message.
  */
 export const RemoveApplicationMemberRequestSchema: GenMessage<RemoveApplicationMemberRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_resources, 39);
+  messageDesc(file_platform_v1_resources, 40);
 
 /**
  * @generated from message platform.v1.RemoveApplicationMemberResponse
@@ -1083,7 +1155,7 @@ export type RemoveApplicationMemberResponse = Message<"platform.v1.RemoveApplica
  * Use `create(RemoveApplicationMemberResponseSchema)` to create a new message.
  */
 export const RemoveApplicationMemberResponseSchema: GenMessage<RemoveApplicationMemberResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_resources, 40);
+  messageDesc(file_platform_v1_resources, 41);
 
 /**
  * @generated from service platform.v1.WorkspaceService

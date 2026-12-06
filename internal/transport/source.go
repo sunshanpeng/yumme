@@ -83,6 +83,21 @@ func (h *SourceHandler) GetSourceSnapshot(ctx context.Context, req *connect.Requ
 	}
 	return connect.NewResponse(&platformv1.GetSourceSnapshotResponse{Snapshot: sourceSnapshotMessage(v), DownloadPath: "/transfer/w/" + v.WorkspaceID + "/apps/" + v.ApplicationID + "/snapshots/" + v.ID}), nil
 }
+func (h *SourceHandler) ListSourceSnapshots(ctx context.Context, req *connect.Request[platformv1.ListSourceSnapshotsRequest]) (*connect.Response[platformv1.ListSourceSnapshotsResponse], error) {
+	p, err := authorization.FromContext(ctx)
+	if err != nil {
+		return nil, SourceError(h.Log, err)
+	}
+	page, err := h.Service.ListSnapshots(ctx, p, req.Msg.WorkspaceId, req.Msg.ApplicationId, int(req.Msg.Limit), req.Msg.Cursor, req.Msg.ReadyOnly)
+	if err != nil {
+		return nil, SourceError(h.Log, err)
+	}
+	response := &platformv1.ListSourceSnapshotsResponse{NextCursor: page.NextCursor}
+	for _, item := range page.Items {
+		response.Snapshots = append(response.Snapshots, sourceSnapshotMessage(item))
+	}
+	return connect.NewResponse(response), nil
+}
 
 // TransferHandler 必须挂在没有30秒整体读写超时的传输入口；每次传输设置10分钟绝对截止。
 // Cookie/CSRF/纯Bearer与普通API使用相同会话适配，不能绕开对象归属。

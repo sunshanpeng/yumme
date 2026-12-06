@@ -42,6 +42,9 @@ const (
 	// SourceServiceGetSourceSnapshotProcedure is the fully-qualified name of the SourceService's
 	// GetSourceSnapshot RPC.
 	SourceServiceGetSourceSnapshotProcedure = "/platform.v1.SourceService/GetSourceSnapshot"
+	// SourceServiceListSourceSnapshotsProcedure is the fully-qualified name of the SourceService's
+	// ListSourceSnapshots RPC.
+	SourceServiceListSourceSnapshotsProcedure = "/platform.v1.SourceService/ListSourceSnapshots"
 )
 
 // SourceServiceClient is a client for the platform.v1.SourceService service.
@@ -49,6 +52,7 @@ type SourceServiceClient interface {
 	CreateSourceUpload(context.Context, *connect.Request[v1.CreateSourceUploadRequest]) (*connect.Response[v1.CreateSourceUploadResponse], error)
 	CompleteSourceUpload(context.Context, *connect.Request[v1.CompleteSourceUploadRequest]) (*connect.Response[v1.CompleteSourceUploadResponse], error)
 	GetSourceSnapshot(context.Context, *connect.Request[v1.GetSourceSnapshotRequest]) (*connect.Response[v1.GetSourceSnapshotResponse], error)
+	ListSourceSnapshots(context.Context, *connect.Request[v1.ListSourceSnapshotsRequest]) (*connect.Response[v1.ListSourceSnapshotsResponse], error)
 }
 
 // NewSourceServiceClient constructs a client for the platform.v1.SourceService service. By default,
@@ -80,6 +84,12 @@ func NewSourceServiceClient(httpClient connect.HTTPClient, baseURL string, opts 
 			connect.WithSchema(sourceServiceMethods.ByName("GetSourceSnapshot")),
 			connect.WithClientOptions(opts...),
 		),
+		listSourceSnapshots: connect.NewClient[v1.ListSourceSnapshotsRequest, v1.ListSourceSnapshotsResponse](
+			httpClient,
+			baseURL+SourceServiceListSourceSnapshotsProcedure,
+			connect.WithSchema(sourceServiceMethods.ByName("ListSourceSnapshots")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -88,6 +98,7 @@ type sourceServiceClient struct {
 	createSourceUpload   *connect.Client[v1.CreateSourceUploadRequest, v1.CreateSourceUploadResponse]
 	completeSourceUpload *connect.Client[v1.CompleteSourceUploadRequest, v1.CompleteSourceUploadResponse]
 	getSourceSnapshot    *connect.Client[v1.GetSourceSnapshotRequest, v1.GetSourceSnapshotResponse]
+	listSourceSnapshots  *connect.Client[v1.ListSourceSnapshotsRequest, v1.ListSourceSnapshotsResponse]
 }
 
 // CreateSourceUpload calls platform.v1.SourceService.CreateSourceUpload.
@@ -105,11 +116,17 @@ func (c *sourceServiceClient) GetSourceSnapshot(ctx context.Context, req *connec
 	return c.getSourceSnapshot.CallUnary(ctx, req)
 }
 
+// ListSourceSnapshots calls platform.v1.SourceService.ListSourceSnapshots.
+func (c *sourceServiceClient) ListSourceSnapshots(ctx context.Context, req *connect.Request[v1.ListSourceSnapshotsRequest]) (*connect.Response[v1.ListSourceSnapshotsResponse], error) {
+	return c.listSourceSnapshots.CallUnary(ctx, req)
+}
+
 // SourceServiceHandler is an implementation of the platform.v1.SourceService service.
 type SourceServiceHandler interface {
 	CreateSourceUpload(context.Context, *connect.Request[v1.CreateSourceUploadRequest]) (*connect.Response[v1.CreateSourceUploadResponse], error)
 	CompleteSourceUpload(context.Context, *connect.Request[v1.CompleteSourceUploadRequest]) (*connect.Response[v1.CompleteSourceUploadResponse], error)
 	GetSourceSnapshot(context.Context, *connect.Request[v1.GetSourceSnapshotRequest]) (*connect.Response[v1.GetSourceSnapshotResponse], error)
+	ListSourceSnapshots(context.Context, *connect.Request[v1.ListSourceSnapshotsRequest]) (*connect.Response[v1.ListSourceSnapshotsResponse], error)
 }
 
 // NewSourceServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -137,6 +154,12 @@ func NewSourceServiceHandler(svc SourceServiceHandler, opts ...connect.HandlerOp
 		connect.WithSchema(sourceServiceMethods.ByName("GetSourceSnapshot")),
 		connect.WithHandlerOptions(opts...),
 	)
+	sourceServiceListSourceSnapshotsHandler := connect.NewUnaryHandler(
+		SourceServiceListSourceSnapshotsProcedure,
+		svc.ListSourceSnapshots,
+		connect.WithSchema(sourceServiceMethods.ByName("ListSourceSnapshots")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/platform.v1.SourceService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case SourceServiceCreateSourceUploadProcedure:
@@ -145,6 +168,8 @@ func NewSourceServiceHandler(svc SourceServiceHandler, opts ...connect.HandlerOp
 			sourceServiceCompleteSourceUploadHandler.ServeHTTP(w, r)
 		case SourceServiceGetSourceSnapshotProcedure:
 			sourceServiceGetSourceSnapshotHandler.ServeHTTP(w, r)
+		case SourceServiceListSourceSnapshotsProcedure:
+			sourceServiceListSourceSnapshotsHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -164,4 +189,8 @@ func (UnimplementedSourceServiceHandler) CompleteSourceUpload(context.Context, *
 
 func (UnimplementedSourceServiceHandler) GetSourceSnapshot(context.Context, *connect.Request[v1.GetSourceSnapshotRequest]) (*connect.Response[v1.GetSourceSnapshotResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("platform.v1.SourceService.GetSourceSnapshot is not implemented"))
+}
+
+func (UnimplementedSourceServiceHandler) ListSourceSnapshots(context.Context, *connect.Request[v1.ListSourceSnapshotsRequest]) (*connect.Response[v1.ListSourceSnapshotsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("platform.v1.SourceService.ListSourceSnapshots is not implemented"))
 }

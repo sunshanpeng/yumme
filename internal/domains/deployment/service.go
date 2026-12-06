@@ -350,3 +350,62 @@ func newOperation(tx *gorm.DB, state *stateRecord, release releaseRecord, actor,
 }
 
 var safeCode = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
+
+// RuntimeSummary 是提供给控制面 BFF 批量聚合的只读运行摘要，仅含状态与版本事实。
+type RuntimeSummary struct {
+	ObservedState         string
+	DesiredState          string
+	ServingReleaseID      string
+	ServingConfigRevision int64
+	Generation            int64
+	ObservedGeneration    int64
+	LastObservedAt        *time.Time
+}
+
+// BatchRuntimeStatuses 批量查询工作空间下多个应用的当前运行观察摘要（无 N+1）。
+// 调用方（控制面 BFF）必须按应用 runtime:read 能力裁剪后返回。
+func (s *Service) BatchRuntimeStatuses(ctx context.Context, workspaceID string, appIDs []string) (map[string]RuntimeSummary, error) {
+	result := make(map[string]RuntimeSummary, len(appIDs))
+	if workspaceID == "" || len(appIDs) == 0 {
+		return result, nil
+	}
+	var states []stateRecord
+	if err := s.db.WithContext(ctx).Where("workspace_id = ? AND application_id IN ?", workspaceID, appIDs).Find(&states).Error; err != nil {
+		return nil, err
+	}
+	releaseIDs := make([]string, 0, len(states))
+	for _, st := range states {
+		if st.ServingReleaseID != nil && *st.ServingReleaseID != "" {
+			releaseIDs = append(releaseIDs, *st.ServingReleaseID)
+		}
+	}
+	configByRelease := make(map[string]int64, len(releaseIDs))
+	if len(releaseIDs) > 0 {
+		var releases []struct {
+			ID                    string `gorm:"column:id"`
+			RuntimeConfigRevision int64  `gorm:"column:runtime_config_revision"`
+		}
+		if err := s.db.WithContext(ctx).Table("application_releases").
+			Select("id, runtime_config_revision").
+			Where("workspace_id = ? AND id IN ?", workspaceID, releaseIDs).
+			Find(&releases).Error; err != nil {
+			return nil, err
+		}
+		for _, rel := range releases {
+			configByRelease[rel.ID] = rel.RuntimeConfigRevision
+		}
+	}
+	for _, st := range states {
+		servingID := text(st.ServingReleaseID)
+		result[st.ApplicationID] = RuntimeSummary{
+			ObservedState:         st.ObservedState,
+			DesiredState:          st.DesiredState,
+			ServingReleaseID:      servingID,
+			ServingConfigRevision: configByRelease[servingID],
+			Generation:            st.Generation,
+			ObservedGeneration:    st.ObservedGeneration,
+			LastObservedAt:        st.LastObservedAt,
+		}
+	}
+	return result, nil
+}

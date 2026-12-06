@@ -1,14 +1,15 @@
 // 来源：shadcn registry（new-york-v4 ui/chart.tsx，适配 recharts v3），仅按仓库约束调整：
 // 1) cn 从 ../../lib/utils 引入；2) 注释改中文；
 // 3) 移除针对 recharts 默认网格/圆点色的属性选择器覆盖（本仓库图表一律显式引用语义变量，不写硬编码色值）；
-// 4) 导出 useChart 便于读取上下文。
+// 4) 导出 useChart 便于读取上下文；
+// 5) 改由容器根节点内联 CSS 自定义属性注入 --color-*，避免插入内联 <style> 触发 CSP 限制。
 import * as React from "react"
 import * as RechartsPrimitive from "recharts"
 import type { TooltipValueType } from "recharts"
 
 import { cn } from "../../lib/utils"
 
-// Format: { THEME_NAME: CSS_SELECTOR }
+// 主题映射格式：{ 主题名: CSS 选择器 }
 const THEMES = { light: "", dark: ".dark" } as const
 
 const INITIAL_DIMENSION = { width: 320, height: 200 } as const
@@ -47,6 +48,7 @@ function ChartContainer({
   className,
   children,
   config,
+  style,
   initialDimension = INITIAL_DIMENSION,
   ...props
 }: React.ComponentProps<"div"> & {
@@ -61,19 +63,27 @@ function ChartContainer({
 }) {
   const uniqueId = React.useId()
   const chartId = `chart-${id ?? uniqueId.replace(/:/g, "")}`
+  const colorVars = React.useMemo(() => {
+    const vars: Record<string, string> = {}
+    for (const [key, itemConfig] of Object.entries(config)) {
+      const color = itemConfig.theme?.light ?? itemConfig.color
+      if (color) vars[`--color-${key}`] = color
+    }
+    return vars
+  }, [config])
 
   return (
     <ChartContext.Provider value={{ config }}>
       <div
         data-slot="chart"
         data-chart={chartId}
+        style={{ ...colorVars, ...style } as React.CSSProperties}
         className={cn(
           "flex aspect-video justify-center text-xs [&_.recharts-cartesian-axis-tick_text]:fill-muted-foreground [&_.recharts-curve.recharts-tooltip-cursor]:stroke-border [&_.recharts-layer]:outline-hidden [&_.recharts-radial-bar-background-sector]:fill-muted [&_.recharts-rectangle.recharts-tooltip-cursor]:fill-muted [&_.recharts-sector]:outline-hidden [&_.recharts-surface]:outline-hidden",
           className
         )}
         {...props}
       >
-        <ChartStyle id={chartId} config={config} />
         <RechartsPrimitive.ResponsiveContainer
           initialDimension={initialDimension}
         >
@@ -84,38 +94,7 @@ function ChartContainer({
   )
 }
 
-const ChartStyle = ({ id, config }: { id: string; config: ChartConfig }) => {
-  const colorConfig = Object.entries(config).filter(
-    ([, config]) => config.theme ?? config.color
-  )
-
-  if (!colorConfig.length) {
-    return null
-  }
-
-  return (
-    <style
-      dangerouslySetInnerHTML={{
-        __html: Object.entries(THEMES)
-          .map(
-            ([theme, prefix]) => `
-${prefix} [data-chart=${id}] {
-${colorConfig
-  .map(([key, itemConfig]) => {
-    const color =
-      itemConfig.theme?.[theme as keyof typeof itemConfig.theme] ??
-      itemConfig.color
-    return color ? `  --color-${key}: ${color};` : null
-  })
-  .join("\n")}
-}
-`
-          )
-          .join("\n"),
-      }}
-    />
-  )
-}
+const ChartStyle = (_props: { id: string; config: ChartConfig }) => null
 
 const ChartTooltip = RechartsPrimitive.Tooltip
 

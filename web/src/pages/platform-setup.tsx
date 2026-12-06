@@ -2,18 +2,28 @@ import { useId, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { Link } from "@tanstack/react-router";
+import { CheckCircle2, ChevronDown, ChevronRight, RefreshCw } from "lucide-react";
 import { DeploymentService } from "../gen/platform/v1/deployment_pb";
 import { InventoryService, type ExecutionNode } from "../gen/platform/v1/inventory_pb";
 import { ApplicationService, type Workspace } from "../gen/platform/v1/resources_pb";
 import { RuntimeConfigService } from "../gen/platform/v1/runtime_config_pb";
-import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Label } from "../components/ui/label";
+import { StatusBadge } from "../components/status-badge";
 import { errorMessage } from "../lib/platform";
 import { invalidateMethods, useRPC } from "../lib/queries";
+import type { StatusTone } from "../lib/status";
 
-const refreshMethods = ["GetExecutionPolicy", "GetNode", "GetRegistry", "ListWorkspaces",
-  "GetWorkspaceAllocation", "ListApplications", "GetRuntimeStatus", "GetRuntimeConfig"];
+const refreshMethods = [
+  "GetExecutionPolicy",
+  "GetNode",
+  "GetRegistry",
+  "ListWorkspaces",
+  "GetWorkspaceAllocation",
+  "ListApplications",
+  "GetRuntimeStatus",
+  "GetRuntimeConfig",
+];
 type Check = { state: "通过" | "待处理" | "检查失败" | "检查中"; detail: string };
 type QueryCheck = { isPending: boolean; error: unknown };
 
@@ -24,8 +34,15 @@ function notFound(error: unknown) {
 function checkQuery(queries: QueryCheck[], next: () => Check): Check {
   const failure = queries.find((query) => query.error);
   if (failure) return { state: "检查失败", detail: errorMessage(failure.error) };
-  if (queries.some((query) => query.isPending)) return { state: "检查中", detail: "正在读取平台状态。" };
+  if (queries.some((query) => query.isPending)) return { state: "检查中", detail: "正在读取平台状态…" };
   return next();
+}
+
+function checkTone(state: Check["state"]): StatusTone {
+  if (state === "通过") return "success";
+  if (state === "检查失败") return "danger";
+  if (state === "检查中") return "info";
+  return "warning";
 }
 
 function nodeProblem(node: ExecutionNode | undefined, build: boolean) {
@@ -33,38 +50,88 @@ function nodeProblem(node: ExecutionNode | undefined, build: boolean) {
   if (node.status !== "ACTIVE") return `「${node.name}」未启用或正在排空。`;
   const age = Date.now() - Date.parse(node.lastSeen);
   if (!Number.isFinite(age) || age > 90_000 || age < -30_000) return `「${node.name}」的 worker 心跳缺失或已过期。`;
-  if (node.os !== "linux" || node.arch !== "amd64" || !node.clusterNodeUid) return `「${node.name}」尚未通过 Linux/AMD64 节点身份检查。`;
+  if (node.os !== "linux" || node.arch !== "amd64" || !node.clusterNodeUid) {
+    return `「${node.name}」尚未通过 Linux/AMD64 节点身份检查。`;
+  }
   if (build ? !node.buildReady : !node.runtimeReady || !node.metricsReady) {
     return node.readinessReason || `「${node.name}」尚未通过${build ? "构建" : "运行与监控"}资格检查。`;
   }
   return "";
 }
 
-function Step({ title, check, children }: { title: string; check: Check; children?: ReactNode }) {
-  return <li className="space-y-2 py-3">
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <h3 className="font-medium">{title}</h3>
-      <Badge variant={check.state === "检查失败" ? "destructive" : "outline"}>{check.state}</Badge>
-    </div>
-    <p className="break-words text-sm text-muted-foreground">{check.detail}</p>
-    {children}
-  </li>;
+function Step({ index, title, check, children }: { index: number; title: string; check: Check; children?: ReactNode }) {
+  return (
+    <li className="flex flex-wrap items-start justify-between gap-3 py-3.5 first:pt-2 last:pb-0">
+      <div className="min-w-0 flex-1 space-y-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="flex size-5 shrink-0 items-center justify-center rounded-full border bg-surface-subtle text-[11px] font-medium tabular-nums text-muted-foreground">
+            {index}
+          </span>
+          <h3 className="text-sm font-medium">{title}</h3>
+          <StatusBadge label={check.state} tone={checkTone(check.state)} pulse={check.state === "检查中"} />
+        </div>
+        <p className="pl-7 break-words text-xs leading-relaxed text-muted-foreground">{check.detail}</p>
+        {children && <div className="pl-7 pt-1">{children}</div>}
+      </div>
+    </li>
+  );
 }
 
-export function PlatformSetup({ workspaces, workspaceQuery, onCreateWorkspace }: {
+// 紧凑型可折叠实例接入检查横幅，替代原先占据大块留白的空白按钮卡片。
+export function PlatformSetup({
+  workspaces,
+  workspaceQuery,
+  onCreateWorkspace,
+}: {
   workspaces: Workspace[];
   workspaceQuery: QueryCheck;
   onCreateWorkspace: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const controls = useId();
-  return <section className="section space-y-3">
-    <Button size="sm" variant="outline" aria-expanded={open} aria-controls={controls} onClick={() => setOpen(!open)}>接入检查</Button>
-    <div id={controls} hidden={!open}>{open && <SetupChecks workspaces={workspaces} workspaceQuery={workspaceQuery} onCreateWorkspace={onCreateWorkspace} />}</div>
-  </section>;
+  return (
+    <section className="rounded-lg border bg-card shadow-[0_1px_2px_rgba(0,0,0,0.025)]">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-5">
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-md border bg-surface-subtle text-muted-foreground">
+            <CheckCircle2 className="size-4" aria-hidden="true" />
+          </span>
+          <div className="min-w-0">
+            <p className="text-sm font-semibold">新实例接入检查</p>
+            <p className="text-xs text-muted-foreground">
+              核对执行集群、输出仓库、根域名入口、空间资源分配与应用实际运行状态。
+            </p>
+          </div>
+        </div>
+        <Button
+          size="sm"
+          variant="outline"
+          aria-expanded={open}
+          aria-controls={controls}
+          onClick={() => setOpen(!open)}
+        >
+          {open ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
+          {open ? "收起检查" : "接入检查"}
+        </Button>
+      </div>
+      <div id={controls} hidden={!open} className="border-t px-4 py-4 sm:px-5">
+        {open && (
+          <SetupChecks
+            workspaces={workspaces}
+            workspaceQuery={workspaceQuery}
+            onCreateWorkspace={onCreateWorkspace}
+          />
+        )}
+      </div>
+    </section>
+  );
 }
 
-function SetupChecks({ workspaces, workspaceQuery, onCreateWorkspace }: {
+function SetupChecks({
+  workspaces,
+  workspaceQuery,
+  onCreateWorkspace,
+}: {
   workspaces: Workspace[];
   workspaceQuery: QueryCheck;
   onCreateWorkspace: () => void;
@@ -87,13 +154,20 @@ function SetupChecks({ workspaces, workspaceQuery, onCreateWorkspace }: {
   const runtime = useRPC(DeploymentService.method.getRuntimeStatus, { workspaceId: selectedWorkspaceID, applicationId: app?.id ?? "" }, { enabled: !!app });
   const status = runtime.data?.status;
   const servingRevision = status?.servingConfigRevision ?? 0n;
-  const running = !!status?.servingReleaseId && status.observedState === "RUNNING" && status.observedGeneration === status.servingGeneration;
-  const servingConfig = useRPC(RuntimeConfigService.method.getRuntimeConfig, {
-    workspaceId: selectedWorkspaceID, applicationId: app?.id ?? "", revision: servingRevision,
-  }, { enabled: running && servingRevision > 0n });
+  const running =
+    !!status?.servingReleaseId &&
+    status.observedState === "RUNNING" &&
+    status.observedGeneration === status.servingGeneration;
+  const servingConfig = useRPC(
+    RuntimeConfigService.method.getRuntimeConfig,
+    { workspaceId: selectedWorkspaceID, applicationId: app?.id ?? "", revision: servingRevision },
+    { enabled: running && servingRevision > 0n },
+  );
 
   const nodeCheck = checkQuery([policyStatus, ...(policy?.buildNodeId && policy?.runtimeNodeId ? [buildNode, runtimeNode] : [])], () => {
-    if (!policy?.buildNodeId || !policy.runtimeNodeId) return { state: "待处理", detail: "在平台策略中选择构建和运行节点。请先登记并启动 worker。" };
+    if (!policy?.buildNodeId || !policy.runtimeNodeId) {
+      return { state: "待处理", detail: "在平台策略中选择构建和运行节点。请先登记并启动 worker。" };
+    }
     const problem = nodeProblem(buildNode.data?.node, true) || nodeProblem(runtimeNode.data?.node, false);
     return problem ? { state: "待处理", detail: problem } : { state: "通过", detail: "策略中的构建和运行节点均已有在线资格。" };
   });
@@ -103,68 +177,171 @@ function SetupChecks({ workspaces, workspaceQuery, onCreateWorkspace }: {
       ? { state: "通过", detail: `「${registry.data.registry.name}」当前配置已验证。` }
       : { state: "待处理", detail: "输出仓库尚未验证，请先验证连接。" };
   });
-  const ingressCheck = checkQuery([policyStatus, ...(policy?.runtimeNodeId ? [runtimeNode] : []),
-    ...(app ? [runtime] : []), ...(running && servingRevision > 0n ? [servingConfig] : [])], () => {
-    if (!policy?.baseDomain) return { state: "待处理", detail: "请设置应用根域名并配置 DNS 与 HTTPS 入口。" };
-    if (!runtimeNode.data?.node?.ingressReady || nodeProblem(runtimeNode.data.node, false)) {
-      return { state: "待处理", detail: `${policy.baseDomain} 已配置，运行节点尚未通过入口资格检查。` };
-    }
-    return running && servingConfig.data?.config?.type === "HTTP"
-      ? { state: "通过", detail: `「${app?.name}」的当前发布已通过入口探测。` }
-      : { state: "待处理", detail: `${policy.baseDomain} 已配置，等待 HTTP 应用的实际入口探测。` };
-  });
-  const workspaceCheck = checkQuery([workspaceQuery, ...(workspace ? [{ ...allocation, error: notFound(allocation.error) ? null : allocation.error }] : [])], () => {
-    if (!workspace) return { state: "待处理", detail: "请创建工作空间，或返回工作空间列表首页。" };
-    const allowed = allocation.data?.allocation?.allowedNodeIds;
-    if (!policy || !allowed?.includes(policy.buildNodeId) || !allowed.includes(policy.runtimeNodeId)) {
-      return { state: "待处理", detail: `「${workspace.name}」尚未分配当前策略所需的执行节点。` };
-    }
-    return { state: "通过", detail: `「${workspace.name}」已分配构建和运行节点。` };
-  });
+  const ingressCheck = checkQuery(
+    [
+      policyStatus,
+      ...(policy?.runtimeNodeId ? [runtimeNode] : []),
+      ...(app ? [runtime] : []),
+      ...(running && servingRevision > 0n ? [servingConfig] : []),
+    ],
+    () => {
+      if (!policy?.baseDomain) return { state: "待处理", detail: "请设置应用根域名并配置 DNS 与 HTTPS 入口。" };
+      if (!runtimeNode.data?.node?.ingressReady || nodeProblem(runtimeNode.data.node, false)) {
+        return { state: "待处理", detail: `${policy.baseDomain} 已配置，运行节点尚未通过入口资格检查。` };
+      }
+      return running && servingConfig.data?.config?.type === "HTTP"
+        ? { state: "通过", detail: `「${app?.name}」的当前发布已通过入口探测。` }
+        : { state: "待处理", detail: `${policy.baseDomain} 已配置，等待 HTTP 应用的实际入口探测。` };
+    },
+  );
+  const workspaceCheck = checkQuery(
+    [workspaceQuery, ...(workspace ? [{ ...allocation, error: notFound(allocation.error) ? null : allocation.error }] : [])],
+    () => {
+      if (!workspace) return { state: "待处理", detail: "请先创建工作空间。" };
+      const allowed = allocation.data?.allocation?.allowedNodeIds;
+      if (!policy || !allowed?.includes(policy.buildNodeId) || !allowed.includes(policy.runtimeNodeId)) {
+        return { state: "待处理", detail: `「${workspace.name}」尚未分配当前策略所需的执行节点。` };
+      }
+      return { state: "通过", detail: `「${workspace.name}」已分配构建和运行节点。` };
+    },
+  );
   const appCheck = checkQuery([workspaceQuery, ...(workspace ? [apps] : []), ...(app ? [runtime] : [])], () => {
     if (!app) return { state: "待处理", detail: "请在选定工作空间创建应用。" };
-    return running ? { state: "通过", detail: `「${app.name}」的当前发布正在运行。` }
-      : { state: "待处理", detail: `「${app.name}」当前没有可验证的运行版本。请查看部署状态。` };
+    return running
+      ? { state: "通过", detail: `「${app.name}」的当前发布正在运行。` }
+      : { state: "待处理", detail: `「${app.name}」当前没有可验证的运行版本，请查看部署状态。` };
   });
 
-  return <div className="mt-3 space-y-4" aria-label="新实例接入检查">
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <p className="text-sm text-muted-foreground">根据平台策略和实际运行状况检查接入进度。</p>
-      <Button variant="outline" size="sm" disabled={refreshing} onClick={async () => {
-        setRefreshing(true);
-        try { await invalidateMethods(client, refreshMethods); } finally { setRefreshing(false); }
-      }}>{refreshing ? "正在检查…" : "重新检查"}</Button>
+  const checks = [nodeCheck, registryCheck, ingressCheck, workspaceCheck, appCheck];
+  const passed = checks.filter((c) => c.state === "通过").length;
+
+  return (
+    <div className="space-y-4" aria-label="新实例接入检查">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <span className="text-xs font-medium tabular-nums text-foreground">
+            准备进度：{passed} / {checks.length} 项通过
+          </span>
+          <div className="h-1.5 w-32 overflow-hidden rounded-full bg-surface-subtle">
+            <div
+              className="h-full rounded-full bg-success transition-all"
+              style={{ width: `${(passed / checks.length) * 100}%` }}
+            />
+          </div>
+        </div>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={refreshing}
+          onClick={async () => {
+            setRefreshing(true);
+            try {
+              await invalidateMethods(client, refreshMethods);
+            } finally {
+              setRefreshing(false);
+            }
+          }}
+        >
+          <RefreshCw className={refreshing ? "animate-spin" : ""} />
+          {refreshing ? "正在检查…" : "重新检查"}
+        </Button>
+      </div>
+
+      <ol className="divide-y">
+        <Step index={1} title="执行集群" check={nodeCheck}>
+          <div className="flex flex-wrap gap-3 text-xs">
+            <Link className="text-link" to="/platform/nodes">
+              管理执行节点
+            </Link>
+            <Link className="text-link" to="/platform/policy">
+              选择策略节点
+            </Link>
+          </div>
+        </Step>
+        <Step index={2} title="输出仓库" check={registryCheck}>
+          <Link className="text-link text-xs" to="/platform/registries">
+            管理仓库与验证连接
+          </Link>
+        </Step>
+        <Step index={3} title="运行入口" check={ingressCheck}>
+          <Link className="text-link text-xs" to="/platform/policy">
+            配置应用根域名
+          </Link>
+        </Step>
+        <Step index={4} title="工作空间" check={workspaceCheck}>
+          {workspace ? (
+            <div className="flex flex-wrap items-center gap-2.5 text-xs">
+              <Label htmlFor="setup-workspace" className="text-xs text-muted-foreground">
+                抽查空间
+              </Label>
+              <select
+                id="setup-workspace"
+                className="h-8 w-auto max-w-52 text-xs"
+                value={selectedWorkspaceID}
+                onChange={(event) => {
+                  setWorkspaceID(event.target.value);
+                  setApplicationID("");
+                }}
+              >
+                {workspaces.map((item) => (
+                  <option value={item.id} key={item.id}>
+                    {item.name}
+                  </option>
+                ))}
+              </select>
+              <Link className="text-link" to="/platform/allocations">
+                配置资源分配
+              </Link>
+            </div>
+          ) : (
+            !workspaceQuery.isPending && (
+              <Button variant="outline" size="sm" onClick={onCreateWorkspace}>
+                开始创建工作空间
+              </Button>
+            )
+          )}
+        </Step>
+        <Step index={5} title="应用" check={appCheck}>
+          {workspace &&
+            (app ? (
+              <div className="flex flex-wrap items-center gap-2.5 text-xs">
+                <Label htmlFor="setup-app" className="text-xs text-muted-foreground">
+                  抽查应用
+                </Label>
+                <select
+                  id="setup-app"
+                  className="h-8 w-auto max-w-52 text-xs"
+                  value={app.id}
+                  onChange={(event) => setApplicationID(event.target.value)}
+                >
+                  {apps.data?.applications.map((item) => (
+                    <option value={item.id} key={item.id}>
+                      {item.name}
+                    </option>
+                  ))}
+                </select>
+                <Link
+                  className="text-link"
+                  to="/w/$workspaceSlug/apps/$applicationSlug/deployments"
+                  params={{ workspaceSlug: workspace.slug, applicationSlug: app.name }}
+                >
+                  前往运行观测
+                </Link>
+                <Link className="text-link" to="/w/$workspaceSlug/apps" params={{ workspaceSlug: workspace.slug }}>
+                  全部应用
+                </Link>
+              </div>
+            ) : (
+              <Link
+                className="text-link text-xs"
+                to="/w/$workspaceSlug/apps"
+                params={{ workspaceSlug: workspace.slug }}
+              >
+                前往创建应用
+              </Link>
+            ))}
+        </Step>
+      </ol>
     </div>
-    <ol className="divide-y">
-      <Step title="执行集群" check={nodeCheck}>
-        <Link className="text-link text-sm" to="/platform/nodes">管理执行节点</Link>{" · "}
-        <Link className="text-link text-sm" to="/platform/policy">选择策略节点</Link>
-      </Step>
-      <Step title="输出仓库" check={registryCheck}>
-        <Link className="text-link text-sm" to="/platform/registries">管理仓库与验证连接</Link>
-      </Step>
-      <Step title="运行入口" check={ingressCheck}>
-        <Link className="text-link text-sm" to="/platform/policy">配置应用根域名</Link>
-      </Step>
-      <Step title="工作空间" check={workspaceCheck}>
-        {workspace ? <div className="flex flex-wrap items-center gap-2">
-          <Label htmlFor="setup-workspace">本页工作空间</Label>
-          <select id="setup-workspace" value={selectedWorkspaceID} onChange={(event) => { setWorkspaceID(event.target.value); setApplicationID(""); }}>
-            {workspaces.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}
-          </select>
-          <Link className="text-link text-sm" to="/platform/allocations">配置资源分配</Link>
-        </div> : !workspaceQuery.isPending && <Button variant="outline" size="sm" onClick={onCreateWorkspace}>开始创建工作空间</Button>}
-      </Step>
-      <Step title="应用" check={appCheck}>
-        {workspace && (app ? <div className="flex flex-wrap items-center gap-2">
-          <Label htmlFor="setup-app">应用</Label>
-          <select id="setup-app" value={app.id} onChange={(event) => setApplicationID(event.target.value)}>
-            {apps.data?.applications.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}
-          </select>
-          <Link className="text-link text-sm" to="/w/$workspaceSlug/apps/$applicationSlug/deployments" params={{ workspaceSlug: workspace.slug, applicationSlug: app.name }}>前往应用部署</Link>
-          <Link className="text-link text-sm" to="/w/$workspaceSlug/apps" params={{ workspaceSlug: workspace.slug }}>全部应用</Link>
-        </div> : <Link className="text-link text-sm" to="/w/$workspaceSlug/apps" params={{ workspaceSlug: workspace.slug }}>前往创建应用</Link>)}
-      </Step>
-    </ol>
-  </div>;
+  );
 }

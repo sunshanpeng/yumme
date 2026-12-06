@@ -77,19 +77,19 @@ test("实例管理员经账户菜单进入全局管理并切换全部页签", as
       // 实例管理员能看到自己：实例身份、正常状态，以及修复后的「停用用户」操作。
       const adminRow = page.getByRole("row", { name: new RegExp(username!) });
       await expect(adminRow).toBeVisible();
-      await expect(adminRow.getByText("实例管理员")).toBeVisible();
+      await expect(adminRow.getByText("全局管理员")).toBeVisible();
       await expect(adminRow.getByText("正常", { exact: true })).toBeVisible();
-      await expect(adminRow.getByRole("button", { name: "停用用户" })).toBeVisible();
+      await expect(adminRow.getByRole("button", { name: "停用", exact: true })).toBeVisible();
     }],
     ["执行节点", () => expectTabShowsEmptyOrTable(page, "尚未登记节点", "实例执行节点")],
     ["输出仓库", () => expectTabShowsEmptyOrTable(page, "尚未配置输出仓库", "实例输出仓库")],
     ["平台策略", async () => {
       await expect(page.getByRole("heading", { name: "平台执行策略" })).toBeVisible();
-      await expect(page.getByText("此策略统一控制构建节点、首次运行节点、输出仓库、平台根域名与资源默认值。")).toBeVisible();
+      await expect(page.getByText(/统一控制构建节点、首次运行节点、输出仓库|实例尚未配置执行策略/)).toBeVisible();
     }],
     ["资源分配", async () => {
       await expect(page.getByRole("heading", { name: "工作空间资源分配" })).toBeVisible();
-      await expect(page.getByLabel("分配目标空间")).toBeVisible();
+      await expect(page.getByLabel("选择工作空间")).toBeVisible();
     }],
     ["OAuth 客户端", async () => {
       await expect(page.getByRole("table", { name: "OAuth 客户端" })).toBeVisible();
@@ -118,21 +118,21 @@ test("OAuth 客户端注册、停用、重新启用、再次停用均真实持�
   await page.goto("/platform/oauth-clients");
   await expect(page.getByRole("table", { name: "OAuth 客户端" })).toBeVisible();
   await page.getByRole("button", { name: "注册客户端" }).click();
-  await page.getByLabel("客户端 ID（client_id）").fill(clientId);
+  await page.getByLabel("客户端标识（client_id）").fill(clientId);
   await page.getByLabel("客户端名称").fill(clientName);
   await page.getByLabel("回调地址（每行一个）").fill("https://127.0.0.1/callback");
-  // 页面提示范围可留空，但当前实例对空范围会返回内部错误（已记录的真实缺陷），
-  // 因此按页面上实例真实发放的范围填写，走可成功的正向路径。
-  await page.getByLabel("授权范围（空格或逗号分隔，可留空）").fill("application:read");
-  await page.getByLabel("资源（每行一个）").fill(`${origin}/api`);
+  await page.getByLabel("授权范围（空格或逗号分隔，可留空）").fill("access");
+  await page.getByLabel("目标资源（每行一个）").fill(`${origin}/api`);
   await page.getByRole("button", { name: "登记客户端" }).click();
 
   const row = await findRow(page, new RegExp(clientId), "本用例注册的客户端");
   await expect(row).toBeVisible({ timeout: 10000 });
   await expect(row.getByText(clientName)).toBeVisible();
   await expect(row.getByText("预登记")).toBeVisible();
-  await expect(row.getByText("https://127.0.0.1/callback")).toBeVisible();
   await expect(row.getByText("已启用")).toBeVisible();
+  await row.getByRole("button", { name: "详情" }).click();
+  await expect(page.getByRole("dialog").getByText("https://127.0.0.1/callback")).toBeVisible();
+  await page.keyboard.press("Escape");
 
   // 刷新复核：注册结果已真实持久化。
   await page.reload();
@@ -148,13 +148,13 @@ test("OAuth 客户端注册、停用、重新启用、再次停用均真实持�
     await expect((await findRow(page, new RegExp(clientId), "本用例注册的客户端")).getByText(expectBadge)).toBeVisible({ timeout: 10000 });
   }
 
-  await setActive("停用客户端", "已停用");
+  await setActive("停用", "已停用");
   // 刷新复核：停用已持久化。
   await page.reload();
   await expect((await findRow(page, new RegExp(clientId), "本用例注册的客户端")).getByText("已停用")).toBeVisible({ timeout: 10000 });
 
-  await setActive("启用客户端", "已启用");
-  await setActive("停用客户端", "已停用");
+  await setActive("启用", "已启用");
+  await setActive("停用", "已停用");
   // 刷新复核：再次停用仍保持已停用。
   await page.reload();
   await expect((await findRow(page, new RegExp(clientId), "本用例注册的客户端")).getByText("已停用")).toBeVisible({ timeout: 10000 });

@@ -294,3 +294,35 @@ func (s *Service) WorkspaceSelfCreateEnabled(ctx context.Context) bool {
 	}
 	return row.WorkspaceSelfCreate
 }
+
+// ResolveUsernames 批量按用户 ID 查询用户名（仅投影 id 与 username，不触碰加密联系方式列）。
+// 供审计列表等只读视图将操作者 ID 补充为可读用户名；不存在的 ID 不报错。
+func (s *Service) ResolveUsernames(ctx context.Context, userIDs []string) (map[string]string, error) {
+	result := make(map[string]string, len(userIDs))
+	valid := make([]string, 0, len(userIDs))
+	seen := make(map[string]struct{}, len(userIDs))
+	for _, id := range userIDs {
+		if !store.ValidID(id) {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		valid = append(valid, id)
+	}
+	if len(valid) == 0 {
+		return result, nil
+	}
+	var rows []struct {
+		ID       string `gorm:"column:id"`
+		Username string `gorm:"column:username"`
+	}
+	if err := s.DB.WithContext(ctx).Table("users").Select("id, username").Where("id IN ?", valid).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		result[row.ID] = row.Username
+	}
+	return result, nil
+}

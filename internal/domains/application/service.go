@@ -56,7 +56,7 @@ func normalizeName(name string) (string, error) {
 	return name, nil
 }
 func (s *Service) view(value model.Application, role string, p authorization.Principal) View {
-	return View{ID: value.ID, WorkspaceID: value.WorkspaceID, Name: value.Name, Description: value.Description, Status: value.Status, Revision: value.Revision, Capabilities: s.Access.Policy.Capabilities(role, p, value.ID), CreatedAt: value.CreatedAt, UpdatedAt: value.UpdatedAt}
+	return View{ID: value.ID, WorkspaceID: value.WorkspaceID, Name: value.Name, AddressSuffix: value.AddressSuffix, Description: value.Description, Status: value.Status, Revision: value.Revision, Capabilities: s.Access.Policy.Capabilities(role, p, value.ID), CreatedAt: value.CreatedAt, UpdatedAt: value.UpdatedAt}
 }
 func conflict(err error) error {
 	var pgError *pgconn.PgError

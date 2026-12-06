@@ -2,7 +2,7 @@ import { create } from "@bufbuild/protobuf";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { router } from "../router";
@@ -37,10 +37,10 @@ function mount(handlers: Record<string, Handler>, admin = true) {
 
 async function fillRegistration(user: ReturnType<typeof userEvent.setup>, redirectUris: string) {
   // userEvent 操作必须顺序执行，并发推进同一输入队列会互相干扰。
-  await user.type(screen.getByLabelText("客户端 ID（client_id）"), "cli-agent");
+  await user.type(screen.getByLabelText("客户端标识（client_id）"), "cli-agent");
   await user.type(screen.getByLabelText("客户端名称"), "CLI 客户端");
   await user.type(screen.getByLabelText("回调地址（每行一个）"), redirectUris);
-  await user.type(screen.getByLabelText("资源（每行一个）"), "https://api.example.test/api");
+  await user.type(screen.getByLabelText("目标资源（每行一个）"), "https://api.example.test/api");
 }
 
 afterEach(() => {
@@ -49,19 +49,20 @@ afterEach(() => {
 });
 
 describe("全局管理 OAuth 客户端", () => {
-  it("全局管理员可以看到客户端清单、来源、回调、范围与创建时间", async () => {
+  it("全局管理员可以看到客户端清单、来源、范围、状态并在详情弹窗查看回调与资源", async () => {
+    const user = userEvent.setup();
     mount({ ListOAuthClients: () => ({ clients: [makeClient()], nextCursor: "" }) });
     expect(await screen.findByText("partner-app")).toBeTruthy();
     expect(screen.getByText("合作伙伴客户端")).toBeTruthy();
     expect(screen.getByText("预登记")).toBeTruthy();
-    expect(screen.getByText("https://client.example/callback")).toBeTruthy();
-    expect(screen.getByText("http://127.0.0.1:8765/callback")).toBeTruthy();
-    expect(screen.getByText("access · offline_access")).toBeTruthy();
-    expect(screen.getByText("https://api.example.test/api")).toBeTruthy();
+    expect(screen.getByText("access")).toBeTruthy();
+    expect(screen.getByText("offline_access")).toBeTruthy();
     expect(screen.getByText("已启用")).toBeTruthy();
-    // created_at 按会话时区格式化；这里用同一 Intl 逻辑推导期望文本，不硬编码时区相关字面量。
-    const expected = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" }).format(new Date("2026-11-01T08:00:00Z"));
-    expect(screen.getByText(expected)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "详情" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("https://client.example/callback")).toBeTruthy();
+    expect(within(dialog).getByText("http://127.0.0.1:8765/callback")).toBeTruthy();
+    expect(within(dialog).getByText("https://api.example.test/api")).toBeTruthy();
   });
 
   it("没有客户端时展示空态而不伪造数据", async () => {
@@ -87,7 +88,7 @@ describe("全局管理 OAuth 客户端", () => {
     const user = userEvent.setup();
     const calls = mount({ ListOAuthClients: () => ({ clients: [], nextCursor: "" }) });
     await screen.findByText("尚无 OAuth 客户端");
-    await user.click(screen.getByRole("button", { name: "注册客户端" }));
+    await user.click(screen.getAllByRole("button", { name: "注册客户端" })[0]);
     await fillRegistration(user, "http://intranet.example/callback");
     await user.click(screen.getByRole("button", { name: "登记客户端" }));
     expect(await screen.findByText(/每个回调地址必须是 https/)).toBeTruthy();
@@ -122,18 +123,18 @@ describe("全局管理 OAuth 客户端", () => {
       SetOAuthClientActive: (message) => { active = Boolean(message.active); return { client: makeClient({ active }) }; },
     });
     await screen.findByText("partner-app");
-    await user.click(screen.getByRole("button", { name: "停用客户端" }));
+    await user.click(screen.getByRole("button", { name: "停用" }));
     // 二次确认弹窗明确告知停用即撤销全部授权；此时还没有发起请求。
     expect(screen.getByText(/停用「合作伙伴客户端」会立即撤销该客户端的全部既有授权/)).toBeTruthy();
     expect(calls.SetOAuthClientActive).toBeUndefined();
     await user.click(screen.getByRole("button", { name: "取消" }));
     expect(calls.SetOAuthClientActive).toBeUndefined();
-    await user.click(screen.getByRole("button", { name: "停用客户端" }));
+    await user.click(screen.getByRole("button", { name: "停用" }));
     await user.click(screen.getByRole("button", { name: "确认" }));
     await vi.waitFor(() => expect(calls.SetOAuthClientActive).toHaveLength(1));
     expect(calls.SetOAuthClientActive?.[0]).toEqual({ clientId: "partner-app", active: false });
     expect(await screen.findByText("已停用")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "启用客户端" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "启用" })).toBeTruthy();
   });
 
   it("非全局管理员沿用全局页门控且不发起请求", async () => {
@@ -141,6 +142,6 @@ describe("全局管理 OAuth 客户端", () => {
     expect(await screen.findByRole("alert")).toHaveProperty("textContent", "此页面仅供全局管理员使用。");
     expect(calls.ListOAuthClients).toBeUndefined();
     expect(screen.queryByRole("button", { name: "注册客户端" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "停用客户端" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "停用" })).toBeNull();
   });
 });

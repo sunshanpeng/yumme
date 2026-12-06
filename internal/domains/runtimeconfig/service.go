@@ -384,3 +384,46 @@ func (s *Service) MaterializeForDeployment(tx *gorm.DB, workspaceID, application
 	}
 	return result, nil
 }
+
+// Summary 是提供给控制面 BFF 批量聚合的只读运行配置摘要，不包含变量、文件内容或任何敏感字段。
+type Summary struct {
+	Revision  int64
+	Confirmed bool
+	Type      string
+}
+
+// LatestSummaries 批量读取指定工作空间下多个应用的最新运行配置摘要（单次窗口查询，不触发 N+1）。
+// 调用方（控制面 BFF）必须按已授权的应用能力裁剪字段后再返回。
+func (s *Service) LatestSummaries(ctx context.Context, workspaceID string, appIDs []string) (map[string]Summary, error) {
+	result := make(map[string]Summary, len(appIDs))
+	if workspaceID == "" || len(appIDs) == 0 {
+		return result, nil
+	}
+	var rows []record
+	// 使用 SQL 标准窗口函数（PostgreSQL 与 MySQL 8.0+ 通用），按应用取最大 revision。
+	err := s.db.WithContext(ctx).Raw(`
+		SELECT id, workspace_id, application_id, revision, confirmed, spec
+		FROM (
+			SELECT id, workspace_id, application_id, revision, confirmed, spec,
+			       ROW_NUMBER() OVER (PARTITION BY application_id ORDER BY revision DESC) AS rn
+			FROM runtime_config_revisions
+			WHERE workspace_id = ? AND application_id IN ?
+		) ranked
+		WHERE rn = 1
+	`, workspaceID, appIDs).Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		var spec struct {
+			Type string `json:"type"`
+		}
+		_ = json.Unmarshal(row.Spec, &spec)
+		result[row.ApplicationID] = Summary{
+			Revision:  row.Revision,
+			Confirmed: row.Confirmed,
+			Type:      spec.Type,
+		}
+	}
+	return result, nil
+}

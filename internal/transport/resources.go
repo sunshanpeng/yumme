@@ -13,20 +13,26 @@ import (
 	"go.uber.org/zap"
 )
 
+// ApplicationSummaryProvider 由控制面 BFF 层提供，按权限批量补充应用列表与详情的只读运行摘要。
+type ApplicationSummaryProvider interface {
+	EnrichApplications(ctx context.Context, workspaceID string, apps []application.View) (map[string]*platformv1.ApplicationRuntimeSummary, error)
+}
+
 type WorkspaceHandler struct {
 	Service *workspace.Service
 	Log     *zap.Logger
 }
 type ApplicationHandler struct {
-	Service *application.Service
-	Log     *zap.Logger
+	Service   *application.Service
+	Summaries ApplicationSummaryProvider
+	Log       *zap.Logger
 }
 
 func NewWorkspaceHandler(service *workspace.Service, log *zap.Logger, opts ...connect.HandlerOption) (string, http.Handler) {
 	return platformv1connect.NewWorkspaceServiceHandler(&WorkspaceHandler{service, log}, append(opts, connect.WithCodec(StrictJSONCodec{}), connect.WithReadMaxBytes(128<<10), connect.WithInterceptors(ValidationInterceptor()))...)
 }
-func NewApplicationHandler(service *application.Service, log *zap.Logger, opts ...connect.HandlerOption) (string, http.Handler) {
-	return platformv1connect.NewApplicationServiceHandler(&ApplicationHandler{service, log}, append(opts, connect.WithCodec(StrictJSONCodec{}), connect.WithReadMaxBytes(128<<10), connect.WithInterceptors(ValidationInterceptor()))...)
+func NewApplicationHandler(service *application.Service, summaries ApplicationSummaryProvider, log *zap.Logger, opts ...connect.HandlerOption) (string, http.Handler) {
+	return platformv1connect.NewApplicationServiceHandler(&ApplicationHandler{Service: service, Summaries: summaries, Log: log}, append(opts, connect.WithCodec(StrictJSONCodec{}), connect.WithReadMaxBytes(128<<10), connect.WithInterceptors(ValidationInterceptor()))...)
 }
 func workspaceMessage(v workspace.View) *platformv1.Workspace {
 	return &platformv1.Workspace{Id: v.ID, Name: v.Name, Slug: v.Slug, Description: v.Description, Status: v.Status, Revision: v.Revision, Role: v.Role, Capabilities: v.Capabilities, CreatedAt: timestamp(v.CreatedAt), UpdatedAt: timestamp(v.UpdatedAt)}
@@ -145,8 +151,19 @@ func (h *ApplicationHandler) ListApplications(ctx context.Context, req *connect.
 		return nil, RPCError(h.Log, err)
 	}
 	response := &platformv1.ListApplicationsResponse{NextCursor: page.NextCursor}
+	var summaries map[string]*platformv1.ApplicationRuntimeSummary
+	if !req.Msg.ArchivedOnly && h.Summaries != nil && len(page.Items) > 0 {
+		summaries, err = h.Summaries.EnrichApplications(ctx, page.Items[0].WorkspaceID, page.Items)
+		if err != nil {
+			return nil, RPCError(h.Log, err)
+		}
+	}
 	for _, v := range page.Items {
-		response.Applications = append(response.Applications, applicationMessage(v))
+		item := applicationMessage(v)
+		if summaries != nil {
+			item.Summary = summaries[v.ID]
+		}
+		response.Applications = append(response.Applications, item)
 	}
 	return connect.NewResponse(response), nil
 }
@@ -159,7 +176,15 @@ func (h *ApplicationHandler) GetApplication(ctx context.Context, req *connect.Re
 	if err != nil {
 		return nil, RPCError(h.Log, err)
 	}
-	return connect.NewResponse(&platformv1.GetApplicationResponse{Application: applicationMessage(v)}), nil
+	item := applicationMessage(v)
+	if h.Summaries != nil {
+		summaries, err := h.Summaries.EnrichApplications(ctx, v.WorkspaceID, []application.View{v})
+		if err != nil {
+			return nil, RPCError(h.Log, err)
+		}
+		item.Summary = summaries[v.ID]
+	}
+	return connect.NewResponse(&platformv1.GetApplicationResponse{Application: item}), nil
 }
 func (h *ApplicationHandler) CreateApplication(ctx context.Context, req *connect.Request[platformv1.CreateApplicationRequest]) (*connect.Response[platformv1.CreateApplicationResponse], error) {
 	p, err := authorization.FromContext(ctx)

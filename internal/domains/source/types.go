@@ -63,6 +63,11 @@ type Snapshot struct {
 	ExpiresAt       time.Time
 }
 
+type SnapshotPage struct {
+	Items      []Snapshot
+	NextCursor string
+}
+
 func uploadDTO(value uploadRecord) Upload {
 	id := ""
 	if value.SnapshotID != nil {

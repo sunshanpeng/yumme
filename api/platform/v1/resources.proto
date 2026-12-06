@@ -29,6 +29,19 @@ message Workspace {
   string status = 5; int64 revision = 6; string role = 7; repeated string capabilities = 8;
   string created_at = 9; string updated_at = 10;
 }
+message ApplicationRuntimeSummary {
+  string runtime_type = 1;
+  string default_domain = 2;
+  string observed_state = 3;
+  string desired_state = 4;
+  string serving_release_id = 5;
+  int64 serving_config_revision = 6;
+  int64 latest_config_revision = 7;
+  bool latest_config_confirmed = 8;
+  int64 generation = 9;
+  int64 observed_generation = 10;
+  string last_observed_at = 11;
+}
 message Application {
   string id = 1; string workspace_id = 2; string name = 3; string description = 4;
   string status = 5; int64 revision = 6; repeated string capabilities = 7;
@@ -37,6 +50,7 @@ message Application {
   string deletion_state = 11;
   string deletion_error = 12;
   bool deleting_volumes = 13;
+  ApplicationRuntimeSummary summary = 14;
 }
 message ApplicationGrant { string application_id = 1; string application_name = 2; string role = 3; }
 message WorkspaceMember {

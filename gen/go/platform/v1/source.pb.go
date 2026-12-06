@@ -681,6 +681,134 @@ func (x *GetSourceSnapshotResponse) GetDownloadPath() string {
 	return ""
 }
 
+type ListSourceSnapshotsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	WorkspaceId   string                 `protobuf:"bytes,1,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	ApplicationId string                 `protobuf:"bytes,2,opt,name=application_id,json=applicationId,proto3" json:"application_id,omitempty"`
+	Limit         int32                  `protobuf:"varint,3,opt,name=limit,proto3" json:"limit,omitempty"`
+	Cursor        string                 `protobuf:"bytes,4,opt,name=cursor,proto3" json:"cursor,omitempty"`
+	ReadyOnly     bool                   `protobuf:"varint,5,opt,name=ready_only,json=readyOnly,proto3" json:"ready_only,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListSourceSnapshotsRequest) Reset() {
+	*x = ListSourceSnapshotsRequest{}
+	mi := &file_platform_v1_source_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListSourceSnapshotsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListSourceSnapshotsRequest) ProtoMessage() {}
+
+func (x *ListSourceSnapshotsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_platform_v1_source_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListSourceSnapshotsRequest.ProtoReflect.Descriptor instead.
+func (*ListSourceSnapshotsRequest) Descriptor() ([]byte, []int) {
+	return file_platform_v1_source_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *ListSourceSnapshotsRequest) GetWorkspaceId() string {
+	if x != nil {
+		return x.WorkspaceId
+	}
+	return ""
+}
+
+func (x *ListSourceSnapshotsRequest) GetApplicationId() string {
+	if x != nil {
+		return x.ApplicationId
+	}
+	return ""
+}
+
+func (x *ListSourceSnapshotsRequest) GetLimit() int32 {
+	if x != nil {
+		return x.Limit
+	}
+	return 0
+}
+
+func (x *ListSourceSnapshotsRequest) GetCursor() string {
+	if x != nil {
+		return x.Cursor
+	}
+	return ""
+}
+
+func (x *ListSourceSnapshotsRequest) GetReadyOnly() bool {
+	if x != nil {
+		return x.ReadyOnly
+	}
+	return false
+}
+
+type ListSourceSnapshotsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Snapshots     []*SourceSnapshot      `protobuf:"bytes,1,rep,name=snapshots,proto3" json:"snapshots,omitempty"`
+	NextCursor    string                 `protobuf:"bytes,2,opt,name=next_cursor,json=nextCursor,proto3" json:"next_cursor,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListSourceSnapshotsResponse) Reset() {
+	*x = ListSourceSnapshotsResponse{}
+	mi := &file_platform_v1_source_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListSourceSnapshotsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListSourceSnapshotsResponse) ProtoMessage() {}
+
+func (x *ListSourceSnapshotsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_platform_v1_source_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListSourceSnapshotsResponse.ProtoReflect.Descriptor instead.
+func (*ListSourceSnapshotsResponse) Descriptor() ([]byte, []int) {
+	return file_platform_v1_source_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *ListSourceSnapshotsResponse) GetSnapshots() []*SourceSnapshot {
+	if x != nil {
+		return x.Snapshots
+	}
+	return nil
+}
+
+func (x *ListSourceSnapshotsResponse) GetNextCursor() string {
+	if x != nil {
+		return x.NextCursor
+	}
+	return ""
+}
+
 var File_platform_v1_source_proto protoreflect.FileDescriptor
 
 const file_platform_v1_source_proto_rawDesc = "" +
@@ -750,11 +878,23 @@ const file_platform_v1_source_proto_rawDesc = "" +
 	"snapshotId\"y\n" +
 	"\x19GetSourceSnapshotResponse\x127\n" +
 	"\bsnapshot\x18\x01 \x01(\v2\x1b.platform.v1.SourceSnapshotR\bsnapshot\x12#\n" +
-	"\rdownload_path\x18\x02 \x01(\tR\fdownloadPath2\xc7\x02\n" +
+	"\rdownload_path\x18\x02 \x01(\tR\fdownloadPath\"\xb3\x01\n" +
+	"\x1aListSourceSnapshotsRequest\x12!\n" +
+	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12%\n" +
+	"\x0eapplication_id\x18\x02 \x01(\tR\rapplicationId\x12\x14\n" +
+	"\x05limit\x18\x03 \x01(\x05R\x05limit\x12\x16\n" +
+	"\x06cursor\x18\x04 \x01(\tR\x06cursor\x12\x1d\n" +
+	"\n" +
+	"ready_only\x18\x05 \x01(\bR\treadyOnly\"y\n" +
+	"\x1bListSourceSnapshotsResponse\x129\n" +
+	"\tsnapshots\x18\x01 \x03(\v2\x1b.platform.v1.SourceSnapshotR\tsnapshots\x12\x1f\n" +
+	"\vnext_cursor\x18\x02 \x01(\tR\n" +
+	"nextCursor2\xb1\x03\n" +
 	"\rSourceService\x12e\n" +
 	"\x12CreateSourceUpload\x12&.platform.v1.CreateSourceUploadRequest\x1a'.platform.v1.CreateSourceUploadResponse\x12k\n" +
 	"\x14CompleteSourceUpload\x12(.platform.v1.CompleteSourceUploadRequest\x1a).platform.v1.CompleteSourceUploadResponse\x12b\n" +
-	"\x11GetSourceSnapshot\x12%.platform.v1.GetSourceSnapshotRequest\x1a&.platform.v1.GetSourceSnapshotResponseB<Z:github.com/sunshanpeng/yumme/gen/go/platform/v1;platformv1b\x06proto3"
+	"\x11GetSourceSnapshot\x12%.platform.v1.GetSourceSnapshotRequest\x1a&.platform.v1.GetSourceSnapshotResponse\x12h\n" +
+	"\x13ListSourceSnapshots\x12'.platform.v1.ListSourceSnapshotsRequest\x1a(.platform.v1.ListSourceSnapshotsResponseB<Z:github.com/sunshanpeng/yumme/gen/go/platform/v1;platformv1b\x06proto3"
 
 var (
 	file_platform_v1_source_proto_rawDescOnce sync.Once
@@ -768,7 +908,7 @@ func file_platform_v1_source_proto_rawDescGZIP() []byte {
 	return file_platform_v1_source_proto_rawDescData
 }
 
-var file_platform_v1_source_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
+var file_platform_v1_source_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
 var file_platform_v1_source_proto_goTypes = []any{
 	(*SourceUpload)(nil),                 // 0: platform.v1.SourceUpload
 	(*SourceEntry)(nil),                  // 1: platform.v1.SourceEntry
@@ -779,23 +919,28 @@ var file_platform_v1_source_proto_goTypes = []any{
 	(*CompleteSourceUploadResponse)(nil), // 6: platform.v1.CompleteSourceUploadResponse
 	(*GetSourceSnapshotRequest)(nil),     // 7: platform.v1.GetSourceSnapshotRequest
 	(*GetSourceSnapshotResponse)(nil),    // 8: platform.v1.GetSourceSnapshotResponse
+	(*ListSourceSnapshotsRequest)(nil),   // 9: platform.v1.ListSourceSnapshotsRequest
+	(*ListSourceSnapshotsResponse)(nil),  // 10: platform.v1.ListSourceSnapshotsResponse
 }
 var file_platform_v1_source_proto_depIdxs = []int32{
-	1, // 0: platform.v1.SourceSnapshot.entries:type_name -> platform.v1.SourceEntry
-	0, // 1: platform.v1.CreateSourceUploadResponse.upload:type_name -> platform.v1.SourceUpload
-	2, // 2: platform.v1.CompleteSourceUploadResponse.snapshot:type_name -> platform.v1.SourceSnapshot
-	2, // 3: platform.v1.GetSourceSnapshotResponse.snapshot:type_name -> platform.v1.SourceSnapshot
-	3, // 4: platform.v1.SourceService.CreateSourceUpload:input_type -> platform.v1.CreateSourceUploadRequest
-	5, // 5: platform.v1.SourceService.CompleteSourceUpload:input_type -> platform.v1.CompleteSourceUploadRequest
-	7, // 6: platform.v1.SourceService.GetSourceSnapshot:input_type -> platform.v1.GetSourceSnapshotRequest
-	4, // 7: platform.v1.SourceService.CreateSourceUpload:output_type -> platform.v1.CreateSourceUploadResponse
-	6, // 8: platform.v1.SourceService.CompleteSourceUpload:output_type -> platform.v1.CompleteSourceUploadResponse
-	8, // 9: platform.v1.SourceService.GetSourceSnapshot:output_type -> platform.v1.GetSourceSnapshotResponse
-	7, // [7:10] is the sub-list for method output_type
-	4, // [4:7] is the sub-list for method input_type
-	4, // [4:4] is the sub-list for extension type_name
-	4, // [4:4] is the sub-list for extension extendee
-	0, // [0:4] is the sub-list for field type_name
+	1,  // 0: platform.v1.SourceSnapshot.entries:type_name -> platform.v1.SourceEntry
+	0,  // 1: platform.v1.CreateSourceUploadResponse.upload:type_name -> platform.v1.SourceUpload
+	2,  // 2: platform.v1.CompleteSourceUploadResponse.snapshot:type_name -> platform.v1.SourceSnapshot
+	2,  // 3: platform.v1.GetSourceSnapshotResponse.snapshot:type_name -> platform.v1.SourceSnapshot
+	2,  // 4: platform.v1.ListSourceSnapshotsResponse.snapshots:type_name -> platform.v1.SourceSnapshot
+	3,  // 5: platform.v1.SourceService.CreateSourceUpload:input_type -> platform.v1.CreateSourceUploadRequest
+	5,  // 6: platform.v1.SourceService.CompleteSourceUpload:input_type -> platform.v1.CompleteSourceUploadRequest
+	7,  // 7: platform.v1.SourceService.GetSourceSnapshot:input_type -> platform.v1.GetSourceSnapshotRequest
+	9,  // 8: platform.v1.SourceService.ListSourceSnapshots:input_type -> platform.v1.ListSourceSnapshotsRequest
+	4,  // 9: platform.v1.SourceService.CreateSourceUpload:output_type -> platform.v1.CreateSourceUploadResponse
+	6,  // 10: platform.v1.SourceService.CompleteSourceUpload:output_type -> platform.v1.CompleteSourceUploadResponse
+	8,  // 11: platform.v1.SourceService.GetSourceSnapshot:output_type -> platform.v1.GetSourceSnapshotResponse
+	10, // 12: platform.v1.SourceService.ListSourceSnapshots:output_type -> platform.v1.ListSourceSnapshotsResponse
+	9,  // [9:13] is the sub-list for method output_type
+	5,  // [5:9] is the sub-list for method input_type
+	5,  // [5:5] is the sub-list for extension type_name
+	5,  // [5:5] is the sub-list for extension extendee
+	0,  // [0:5] is the sub-list for field type_name
 }
 
 func init() { file_platform_v1_source_proto_init() }
@@ -809,7 +954,7 @@ func file_platform_v1_source_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_platform_v1_source_proto_rawDesc), len(file_platform_v1_source_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   9,
+			NumMessages:   11,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

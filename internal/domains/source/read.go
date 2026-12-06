@@ -3,6 +3,7 @@ package source
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"time"
 
@@ -11,6 +12,49 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
+
+// ListSnapshots 按创建时间倒序分页列出应用的源码快照元数据（省略条目树，减小列表载荷）。
+func (s *Service) ListSnapshots(ctx context.Context, principal authorization.Principal, workspaceID, applicationID string, limit int, cursor string, readyOnly bool) (SnapshotPage, error) {
+	out := SnapshotPage{Items: []Snapshot{}}
+	scope := fmt.Sprintf("snapshots:%s:%s:%s:%s:%t", workspaceID, applicationID, principal.UserID, principal.TokenID, readyOnly)
+	limit, afterID, err := store.ParseIDPage(limit, cursor, scope)
+	if err != nil {
+		return out, authorization.ErrInvalid
+	}
+	err = s.access.Do(ctx, principal, false, func(tx *gorm.DB, current authorization.Principal) error {
+		if _, _, err := s.access.Application(tx, current, workspaceID, applicationID, authorization.SourceRead); err != nil {
+			return err
+		}
+		now := time.Now().UTC()
+		q := tx.Omit("entries").Where("workspace_id = ? AND application_id = ?", workspaceID, applicationID)
+		if readyOnly {
+			q = q.Where("state = ? AND expires_at > ?", StateReady, now)
+		}
+		if afterID != "" {
+			var after snapshotRecord
+			if err := tx.Select("id", "created_at").Where("workspace_id = ? AND application_id = ? AND id = ?", workspaceID, applicationID, afterID).Take(&after).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return authorization.ErrInvalid
+				}
+				return err
+			}
+			q = q.Where("(created_at < ? OR (created_at = ? AND id > ?))", after.CreatedAt, after.CreatedAt, after.ID)
+		}
+		var records []snapshotRecord
+		if err := q.Order("created_at DESC, id ASC").Limit(limit + 1).Find(&records).Error; err != nil {
+			return err
+		}
+		if len(records) > limit {
+			records = records[:limit]
+			out.NextCursor = store.NextCursor(scope, records[len(records)-1].ID)
+		}
+		for _, item := range records {
+			out.Items = append(out.Items, snapshotDTO(item, now))
+		}
+		return nil
+	})
+	return out, err
+}
 
 func (s *Service) GetSnapshot(ctx context.Context, principal authorization.Principal, workspaceID, applicationID, snapshotID string) (result Snapshot, err error) {
 	err = s.access.Do(ctx, principal, false, func(tx *gorm.DB, current authorization.Principal) error {

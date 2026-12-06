@@ -26,6 +26,7 @@ message AuditEvent {
   string result = 8;
   string trace_id = 9;
   string created_at = 10;
+  string actor_username = 11;
 }
 
 message ListAuditEventsResponse {

@@ -137,28 +137,153 @@ func (x *Workspace) GetUpdatedAt() string {
 	return ""
 }
 
+type ApplicationRuntimeSummary struct {
+	state                 protoimpl.MessageState `protogen:"open.v1"`
+	RuntimeType           string                 `protobuf:"bytes,1,opt,name=runtime_type,json=runtimeType,proto3" json:"runtime_type,omitempty"`
+	DefaultDomain         string                 `protobuf:"bytes,2,opt,name=default_domain,json=defaultDomain,proto3" json:"default_domain,omitempty"`
+	ObservedState         string                 `protobuf:"bytes,3,opt,name=observed_state,json=observedState,proto3" json:"observed_state,omitempty"`
+	DesiredState          string                 `protobuf:"bytes,4,opt,name=desired_state,json=desiredState,proto3" json:"desired_state,omitempty"`
+	ServingReleaseId      string                 `protobuf:"bytes,5,opt,name=serving_release_id,json=servingReleaseId,proto3" json:"serving_release_id,omitempty"`
+	ServingConfigRevision int64                  `protobuf:"varint,6,opt,name=serving_config_revision,json=servingConfigRevision,proto3" json:"serving_config_revision,omitempty"`
+	LatestConfigRevision  int64                  `protobuf:"varint,7,opt,name=latest_config_revision,json=latestConfigRevision,proto3" json:"latest_config_revision,omitempty"`
+	LatestConfigConfirmed bool                   `protobuf:"varint,8,opt,name=latest_config_confirmed,json=latestConfigConfirmed,proto3" json:"latest_config_confirmed,omitempty"`
+	Generation            int64                  `protobuf:"varint,9,opt,name=generation,proto3" json:"generation,omitempty"`
+	ObservedGeneration    int64                  `protobuf:"varint,10,opt,name=observed_generation,json=observedGeneration,proto3" json:"observed_generation,omitempty"`
+	LastObservedAt        string                 `protobuf:"bytes,11,opt,name=last_observed_at,json=lastObservedAt,proto3" json:"last_observed_at,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
+}
+
+func (x *ApplicationRuntimeSummary) Reset() {
+	*x = ApplicationRuntimeSummary{}
+	mi := &file_platform_v1_resources_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ApplicationRuntimeSummary) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ApplicationRuntimeSummary) ProtoMessage() {}
+
+func (x *ApplicationRuntimeSummary) ProtoReflect() protoreflect.Message {
+	mi := &file_platform_v1_resources_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ApplicationRuntimeSummary.ProtoReflect.Descriptor instead.
+func (*ApplicationRuntimeSummary) Descriptor() ([]byte, []int) {
+	return file_platform_v1_resources_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *ApplicationRuntimeSummary) GetRuntimeType() string {
+	if x != nil {
+		return x.RuntimeType
+	}
+	return ""
+}
+
+func (x *ApplicationRuntimeSummary) GetDefaultDomain() string {
+	if x != nil {
+		return x.DefaultDomain
+	}
+	return ""
+}
+
+func (x *ApplicationRuntimeSummary) GetObservedState() string {
+	if x != nil {
+		return x.ObservedState
+	}
+	return ""
+}
+
+func (x *ApplicationRuntimeSummary) GetDesiredState() string {
+	if x != nil {
+		return x.DesiredState
+	}
+	return ""
+}
+
+func (x *ApplicationRuntimeSummary) GetServingReleaseId() string {
+	if x != nil {
+		return x.ServingReleaseId
+	}
+	return ""
+}
+
+func (x *ApplicationRuntimeSummary) GetServingConfigRevision() int64 {
+	if x != nil {
+		return x.ServingConfigRevision
+	}
+	return 0
+}
+
+func (x *ApplicationRuntimeSummary) GetLatestConfigRevision() int64 {
+	if x != nil {
+		return x.LatestConfigRevision
+	}
+	return 0
+}
+
+func (x *ApplicationRuntimeSummary) GetLatestConfigConfirmed() bool {
+	if x != nil {
+		return x.LatestConfigConfirmed
+	}
+	return false
+}
+
+func (x *ApplicationRuntimeSummary) GetGeneration() int64 {
+	if x != nil {
+		return x.Generation
+	}
+	return 0
+}
+
+func (x *ApplicationRuntimeSummary) GetObservedGeneration() int64 {
+	if x != nil {
+		return x.ObservedGeneration
+	}
+	return 0
+}
+
+func (x *ApplicationRuntimeSummary) GetLastObservedAt() string {
+	if x != nil {
+		return x.LastObservedAt
+	}
+	return ""
+}
+
 type Application struct {
-	state           protoimpl.MessageState `protogen:"open.v1"`
-	Id              string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	WorkspaceId     string                 `protobuf:"bytes,2,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
-	Name            string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
-	Description     string                 `protobuf:"bytes,4,opt,name=description,proto3" json:"description,omitempty"`
-	Status          string                 `protobuf:"bytes,5,opt,name=status,proto3" json:"status,omitempty"`
-	Revision        int64                  `protobuf:"varint,6,opt,name=revision,proto3" json:"revision,omitempty"`
-	Capabilities    []string               `protobuf:"bytes,7,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
-	CreatedAt       string                 `protobuf:"bytes,8,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	UpdatedAt       string                 `protobuf:"bytes,9,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
-	DeletionReady   bool                   `protobuf:"varint,10,opt,name=deletion_ready,json=deletionReady,proto3" json:"deletion_ready,omitempty"`
-	DeletionState   string                 `protobuf:"bytes,11,opt,name=deletion_state,json=deletionState,proto3" json:"deletion_state,omitempty"`
-	DeletionError   string                 `protobuf:"bytes,12,opt,name=deletion_error,json=deletionError,proto3" json:"deletion_error,omitempty"`
-	DeletingVolumes bool                   `protobuf:"varint,13,opt,name=deleting_volumes,json=deletingVolumes,proto3" json:"deleting_volumes,omitempty"`
+	state           protoimpl.MessageState     `protogen:"open.v1"`
+	Id              string                     `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	WorkspaceId     string                     `protobuf:"bytes,2,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	Name            string                     `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	Description     string                     `protobuf:"bytes,4,opt,name=description,proto3" json:"description,omitempty"`
+	Status          string                     `protobuf:"bytes,5,opt,name=status,proto3" json:"status,omitempty"`
+	Revision        int64                      `protobuf:"varint,6,opt,name=revision,proto3" json:"revision,omitempty"`
+	Capabilities    []string                   `protobuf:"bytes,7,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
+	CreatedAt       string                     `protobuf:"bytes,8,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	UpdatedAt       string                     `protobuf:"bytes,9,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	DeletionReady   bool                       `protobuf:"varint,10,opt,name=deletion_ready,json=deletionReady,proto3" json:"deletion_ready,omitempty"`
+	DeletionState   string                     `protobuf:"bytes,11,opt,name=deletion_state,json=deletionState,proto3" json:"deletion_state,omitempty"`
+	DeletionError   string                     `protobuf:"bytes,12,opt,name=deletion_error,json=deletionError,proto3" json:"deletion_error,omitempty"`
+	DeletingVolumes bool                       `protobuf:"varint,13,opt,name=deleting_volumes,json=deletingVolumes,proto3" json:"deleting_volumes,omitempty"`
+	Summary         *ApplicationRuntimeSummary `protobuf:"bytes,14,opt,name=summary,proto3" json:"summary,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
 
 func (x *Application) Reset() {
 	*x = Application{}
-	mi := &file_platform_v1_resources_proto_msgTypes[1]
+	mi := &file_platform_v1_resources_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -170,7 +295,7 @@ func (x *Application) String() string {
 func (*Application) ProtoMessage() {}
 
 func (x *Application) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_resources_proto_msgTypes[1]
+	mi := &file_platform_v1_resources_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -183,7 +308,7 @@ func (x *Application) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Application.ProtoReflect.Descriptor instead.
 func (*Application) Descriptor() ([]byte, []int) {
-	return file_platform_v1_resources_proto_rawDescGZIP(), []int{1}
+	return file_platform_v1_resources_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *Application) GetId() string {
@@ -277,6 +402,13 @@ func (x *Application) GetDeletingVolumes() bool {
 	return false
 }
 
+func (x *Application) GetSummary() *ApplicationRuntimeSummary {
+	if x != nil {
+		return x.Summary
+	}
+	return nil
+}
+
 type ApplicationGrant struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	ApplicationId   string                 `protobuf:"bytes,1,opt,name=application_id,json=applicationId,proto3" json:"application_id,omitempty"`
@@ -288,7 +420,7 @@ type ApplicationGrant struct {
 
 func (x *ApplicationGrant) Reset() {
 	*x = ApplicationGrant{}
-	mi := &file_platform_v1_resources_proto_msgTypes[2]
+	mi := &file_platform_v1_resources_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -300,7 +432,7 @@ func (x *ApplicationGrant) String() string {
 func (*ApplicationGrant) ProtoMessage() {}
 
 func (x *ApplicationGrant) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_resources_proto_msgTypes[2]
+	mi := &file_platform_v1_resources_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -313,7 +445,7 @@ func (x *ApplicationGrant) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApplicationGrant.ProtoReflect.Descriptor instead.
 func (*ApplicationGrant) Descriptor() ([]byte, []int) {
-	return file_platform_v1_resources_proto_rawDescGZIP(), []int{2}
+	return file_platform_v1_resources_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *ApplicationGrant) GetApplicationId() string {
@@ -352,7 +484,7 @@ type WorkspaceMember struct {
 
 func (x *WorkspaceMember) Reset() {
 	*x = WorkspaceMember{}
-	mi := &file_platform_v1_resources_proto_msgTypes[3]
+	mi := &file_platform_v1_resources_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -364,7 +496,7 @@ func (x *WorkspaceMember) String() string {
 func (*WorkspaceMember) ProtoMessage() {}
 
 func (x *WorkspaceMember) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_resources_proto_msgTypes[3]
+	mi := &file_platform_v1_resources_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -377,7 +509,7 @@ func (x *WorkspaceMember) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkspaceMember.ProtoReflect.Descriptor instead.
 func (*WorkspaceMember) Descriptor() ([]byte, []int) {
-	return file_platform_v1_resources_proto_rawDescGZIP(), []int{3}
+	return file_platform_v1_resources_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *WorkspaceMember) GetUserId() string {
@@ -442,7 +574,7 @@ type ApplicationMember struct {
 
 func (x *ApplicationMember) Reset() {
 	*x = ApplicationMember{}
-	mi := &file_platform_v1_resources_proto_msgTypes[4]
+	mi := &file_platform_v1_resources_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -454,7 +586,7 @@ func (x *ApplicationMember) String() string {
 func (*ApplicationMember) ProtoMessage() {}
 
 func (x *ApplicationMember) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_resources_proto_msgTypes[4]
+	mi := &file_platform_v1_resources_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -467,7 +599,7 @@ func (x *ApplicationMember) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApplicationMember.ProtoReflect.Descriptor instead.
 func (*ApplicationMember) Descriptor() ([]byte, []int) {
-	return file_platform_v1_resources_proto_rawDescGZIP(), []int{4}
+	return file_platform_v1_resources_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *ApplicationMember) GetUserId() string {
@@ -515,7 +647,7 @@ type ListWorkspacesRequest struct {
 
 func (x *ListWorkspacesRequest) Reset() {
 	*x = ListWorkspacesRequest{}
-	mi := &file_platform_v1_resources_proto_msgTypes[5]
+	mi := &file_platform_v1_resources_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -527,7 +659,7 @@ func (x *ListWorkspacesRequest) String() string {
 func (*ListWorkspacesRequest) ProtoMessage() {}
 
 func (x *ListWorkspacesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_resources_proto_msgTypes[5]
+	mi := &file_platform_v1_resources_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -540,7 +672,7 @@ func (x *ListWorkspacesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListWorkspacesRequest.ProtoReflect.Descriptor instead.
 func (*ListWorkspacesRequest) Descriptor() ([]byte, []int) {
-	return file_platform_v1_resources_proto_rawDescGZIP(), []int{5}
+	return file_platform_v1_resources_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *ListWorkspacesRequest) GetLimit() int32 {
@@ -567,7 +699,7 @@ type ListWorkspacesResponse struct {
 
 func (x *ListWorkspacesResponse) Reset() {
 	*x = ListWorkspacesResponse{}
-	mi := &file_platform_v1_resources_proto_msgTypes[6]
+	mi := &file_platform_v1_resources_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -579,7 +711,7 @@ func (x *ListWorkspacesResponse) String() string {
 func (*ListWorkspacesResponse) ProtoMessage() {}
 
 func (x *ListWorkspacesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_resources_proto_msgTypes[6]
+	mi := &file_platform_v1_resources_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -592,7 +724,7 @@ func (x *ListWorkspacesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListWorkspacesResponse.ProtoReflect.Descriptor instead.
 func (*ListWorkspacesResponse) Descriptor() ([]byte, []int) {
-	return file_platform_v1_resources_proto_rawDescGZIP(), []int{6}
+	return file_platform_v1_resources_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *ListWorkspacesResponse) GetWorkspaces() []*Workspace {
@@ -621,7 +753,7 @@ type GetWorkspaceRequest struct {
 
 func (x *GetWorkspaceRequest) Reset() {
 	*x = GetWorkspaceRequest{}
-	mi := &file_platform_v1_resources_proto_msgTypes[7]
+	mi := &file_platform_v1_resources_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -633,7 +765,7 @@ func (x *GetWorkspaceRequest) String() string {
 func (*GetWorkspaceRequest) ProtoMessage() {}
 
 func (x *GetWorkspaceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_resources_proto_msgTypes[7]
+	mi := &file_platform_v1_resources_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -646,7 +778,7 @@ func (x *GetWorkspaceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetWorkspaceRequest.ProtoReflect.Descriptor instead.
 func (*GetWorkspaceRequest) Descriptor() ([]byte, []int) {
-	return file_platform_v1_resources_proto_rawDescGZIP(), []int{7}
+	return file_platform_v1_resources_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *GetWorkspaceRequest) GetWorkspaceId() string {
@@ -672,7 +804,7 @@ type GetWorkspaceResponse struct {
 
 func (x *GetWorkspaceResponse) Reset() {
 	*x = GetWorkspaceResponse{}
-	mi := &file_platform_v1_resources_proto_msgTypes[8]
+	mi := &file_platform_v1_resources_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -684,7 +816,7 @@ func (x *GetWorkspaceResponse) String() string {
 func (*GetWorkspaceResponse) ProtoMessage() {}
 
 func (x *GetWorkspaceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_resources_proto_msgTypes[8]
+	mi := &file_platform_v1_resources_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -697,7 +829,7 @@ func (x *GetWorkspaceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetWorkspaceResponse.ProtoReflect.Descriptor instead.
 func (*GetWorkspaceResponse) Descriptor() ([]byte, []int) {
-	return file_platform_v1_resources_proto_rawDescGZIP(), []int{8}
+	return file_platform_v1_resources_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *GetWorkspaceResponse) GetWorkspace() *Workspace {
@@ -718,7 +850,7 @@ type CreateWorkspaceRequest struct {
 
 func (x *CreateWorkspaceRequest) Reset() {
 	*x = CreateWorkspaceRequest{}
-	mi := &file_platform_v1_resources_proto_msgTypes[9]
+	mi := &file_platform_v1_resources_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -730,7 +862,7 @@ func (x *CreateWorkspaceRequest) String() string {
 func (*CreateWorkspaceRequest) ProtoMessage() {}
 
 func (x *CreateWorkspaceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_resources_proto_msgTypes[9]
+	mi := &file_platform_v1_resources_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -743,7 +875,7 @@ func (x *CreateWorkspaceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateWorkspaceRequest.ProtoReflect.Descriptor instead.
 func (*CreateWorkspaceRequest) Descriptor() ([]byte, []int) {
-	return file_platform_v1_resources_proto_rawDescGZIP(), []int{9}
+	return file_platform_v1_resources_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *CreateWorkspaceRequest) GetName() string {
@@ -776,7 +908,7 @@ type CreateWorkspaceResponse struct {
 
 func (x *CreateWorkspaceResponse) Reset() {
 	*x = CreateWorkspaceResponse{}
-	mi := &file_platform_v1_resources_proto_msgTypes[10]
+	mi := &file_platform_v1_resources_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -788,7 +920,7 @@ func (x *CreateWorkspaceResponse) String() string {
 func (*CreateWorkspaceResponse) ProtoMessage() {}
 
 func (x *CreateWorkspaceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_resources_proto_msgTypes[10]
+	mi := &file_platform_v1_resources_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -801,7 +933,7 @@ func (x *CreateWorkspaceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateWorkspaceResponse.ProtoReflect.Descriptor instead.
 func (*CreateWorkspaceResponse) Descriptor() ([]byte, []int) {
-	return file_platform_v1_resources_proto_rawDescGZIP(), []int{10}
+	return file_platform_v1_resources_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *CreateWorkspaceResponse) GetWorkspace() *Workspace {
@@ -824,7 +956,7 @@ type UpdateWorkspaceRequest struct {
 
 func (x *UpdateWorkspaceRequest) Reset() {
 	*x = UpdateWorkspaceRequest{}
-	mi := &file_platform_v1_resources_proto_msgTypes[11]
+	mi := &file_platform_v1_resources_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -836,7 +968,7 @@ func (x *UpdateWorkspaceRequest) String() string {
 func (*UpdateWorkspaceRequest) ProtoMessage() {}
 
 func (x *UpdateWorkspaceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_resources_proto_msgTypes[11]
+	mi := &file_platform_v1_resources_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -849,7 +981,7 @@ func (x *UpdateWorkspaceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateWorkspaceRequest.ProtoReflect.Descriptor instead.
 func (*UpdateWorkspaceRequest) Descriptor() ([]byte, []int) {
-	return file_platform_v1_resources_proto_rawDescGZIP(), []int{11}
+	return file_platform_v1_resources_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *UpdateWorkspaceRequest) GetWorkspaceId() string {
@@ -896,7 +1028,7 @@ type UpdateWorkspaceResponse struct {
 
 func (x *UpdateWorkspaceResponse) Reset() {
 	*x = UpdateWorkspaceResponse{}
-	mi := &file_platform_v1_resources_proto_msgTypes[12]
+	mi := &file_platform_v1_resources_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -908,7 +1040,7 @@ func (x *UpdateWorkspaceResponse) String() string {
 func (*UpdateWorkspaceResponse) ProtoMessage() {}
 
 func (x *UpdateWorkspaceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_resources_proto_msgTypes[12]
+	mi := &file_platform_v1_resources_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -921,7 +1053,7 @@ func (x *UpdateWorkspaceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateWorkspaceResponse.ProtoReflect.Descriptor instead.
 func (*UpdateWorkspaceResponse) Descriptor() ([]byte, []int) {
-	return file_platform_v1_resources_proto_rawDescGZIP(), []int{12}
+	return file_platform_v1_resources_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *UpdateWorkspaceResponse) GetWorkspace() *Workspace {
@@ -941,7 +1073,7 @@ type ArchiveWorkspaceRequest struct {
 
 func (x *ArchiveWorkspaceRequest) Reset() {
 	*x = ArchiveWorkspaceRequest{}
-	mi := &file_platform_v1_resources_proto_msgTypes[13]
+	mi := &file_platform_v1_resources_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -953,7 +1085,7 @@ func (x *ArchiveWorkspaceRequest) String() string {
 func (*ArchiveWorkspaceRequest) ProtoMessage() {}
 
 func (x *ArchiveWorkspaceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_resources_proto_msgTypes[13]
+	mi := &file_platform_v1_resources_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -966,7 +1098,7 @@ func (x *ArchiveWorkspaceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ArchiveWorkspaceRequest.ProtoReflect.Descriptor instead.
 func (*ArchiveWorkspaceRequest) Descriptor() ([]byte, []int) {
-	return file_platform_v1_resources_proto_rawDescGZIP(), []int{13}
+	return file_platform_v1_resources_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *ArchiveWorkspaceRequest) GetWorkspaceId() string {
@@ -991,7 +1123,7 @@ type ArchiveWorkspaceResponse struct {
 
 func (x *ArchiveWorkspaceResponse) Reset() {
 	*x = ArchiveWorkspaceResponse{}
-	mi := &file_platform_v1_resources_proto_msgTypes[14]
+	mi := &file_platform_v1_resources_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1003,7 +1135,7 @@ func (x *ArchiveWorkspaceResponse) String() string {
 func (*ArchiveWorkspaceResponse) ProtoMessage() {}
 
 func (x *ArchiveWorkspaceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_resources_proto_msgTypes[14]
+	mi := &file_platform_v1_resources_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1016,7 +1148,7 @@ func (x *ArchiveWorkspaceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ArchiveWorkspaceResponse.ProtoReflect.Descriptor instead.
 func (*ArchiveWorkspaceResponse) Descriptor() ([]byte, []int) {
-	return file_platform_v1_resources_proto_rawDescGZIP(), []int{14}
+	return file_platform_v1_resources_proto_rawDescGZIP(), []int{15}
 }
 
 type ListWorkspaceMembersRequest struct {
@@ -1030,7 +1162,7 @@ type ListWorkspaceMembersRequest struct {
 
 func (x *ListWorkspaceMembersRequest) Reset() {
 	*x = ListWorkspaceMembersRequest{}
-	mi := &file_platform_v1_resources_proto_msgTypes[15]
+	mi := &file_platform_v1_resources_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1042,7 +1174,7 @@ func (x *ListWorkspaceMembersRequest) String() string {
 func (*ListWorkspaceMembersRequest) ProtoMessage() {}
 
 func (x *ListWorkspaceMembersRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_resources_proto_msgTypes[15]
+	mi := &file_platform_v1_resources_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1055,7 +1187,7 @@ func (x *ListWorkspaceMembersRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListWorkspaceMembersRequest.ProtoReflect.Descriptor instead.
 func (*ListWorkspaceMembersRequest) Descriptor() ([]byte, []int) {
-	return file_platform_v1_resources_proto_rawDescGZIP(), []int{15}
+	return file_platform_v1_resources_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *ListWorkspaceMembersRequest) GetWorkspaceId() string {
@@ -1089,7 +1221,7 @@ type ListWorkspaceMembersResponse struct {
 
 func (x *ListWorkspaceMembersResponse) Reset() {
 	*x = ListWorkspaceMembersResponse{}
-	mi := &file_platform_v1_resources_proto_msgTypes[16]
+	mi := &file_platform_v1_resources_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1101,7 +1233,7 @@ func (x *ListWorkspaceMembersResponse) String() string {
 func (*ListWorkspaceMembersResponse) ProtoMessage() {}
 
 func (x *ListWorkspaceMembersResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_resources_proto_msgTypes[16]
+	mi := &file_platform_v1_resources_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1114,7 +1246,7 @@ func (x *ListWorkspaceMembersResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListWorkspaceMembersResponse.ProtoReflect.Descriptor instead.
 func (*ListWorkspaceMembersResponse) Descriptor() ([]byte, []int) {
-	return file_platform_v1_resources_proto_rawDescGZIP(), []int{16}
+	return file_platform_v1_resources_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *ListWorkspaceMembersResponse) GetMembers() []*WorkspaceMember {
@@ -1142,7 +1274,7 @@ type ChangeWorkspaceMemberRoleRequest struct {
 
 func (x *ChangeWorkspaceMemberRoleRequest) Reset() {
 	*x = ChangeWorkspaceMemberRoleRequest{}
-	mi := &file_platform_v1_resources_proto_msgTypes[17]
+	mi := &file_platform_v1_resources_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1154,7 +1286,7 @@ func (x *ChangeWorkspaceMemberRoleRequest) String() string {
 func (*ChangeWorkspaceMemberRoleRequest) ProtoMessage() {}
 
 func (x *ChangeWorkspaceMemberRoleRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_resources_proto_msgTypes[17]
+	mi := &file_platform_v1_resources_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1167,7 +1299,7 @@ func (x *ChangeWorkspaceMemberRoleRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChangeWorkspaceMemberRoleRequest.ProtoReflect.Descriptor instead.
 func (*ChangeWorkspaceMemberRoleRequest) Descriptor() ([]byte, []int) {
-	return file_platform_v1_resources_proto_rawDescGZIP(), []int{17}
+	return file_platform_v1_resources_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *ChangeWorkspaceMemberRoleRequest) GetWorkspaceId() string {
@@ -1199,7 +1331,7 @@ type ChangeWorkspaceMemberRoleResponse struct {
 
 func (x *ChangeWorkspaceMemberRoleResponse) Reset() {
 	*x = ChangeWorkspaceMemberRoleResponse{}
-	mi := &file_platform_v1_resources_proto_msgTypes[18]
+	mi := &file_platform_v1_resources_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1211,7 +1343,7 @@ func (x *ChangeWorkspaceMemberRoleResponse) String() string {
 func (*ChangeWorkspaceMemberRoleResponse) ProtoMessage() {}
 
 func (x *ChangeWorkspaceMemberRoleResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_resources_proto_msgTypes[18]
+	mi := &file_platform_v1_resources_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1224,7 +1356,7 @@ func (x *ChangeWorkspaceMemberRoleResponse) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use ChangeWorkspaceMemberRoleResponse.ProtoReflect.Descriptor instead.
 func (*ChangeWorkspaceMemberRoleResponse) Descriptor() ([]byte, []int) {
-	return file_platform_v1_resources_proto_rawDescGZIP(), []int{18}
+	return file_platform_v1_resources_proto_rawDescGZIP(), []int{19}
 }
 
 type RemoveWorkspaceMemberRequest struct {
@@ -1237,7 +1369,7 @@ type RemoveWorkspaceMemberRequest struct {
 
 func (x *RemoveWorkspaceMemberRequest) Reset() {
 	*x = RemoveWorkspaceMemberRequest{}
-	mi := &file_platform_v1_resources_proto_msgTypes[19]
+	mi := &file_platform_v1_resources_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1249,7 +1381,7 @@ func (x *RemoveWorkspaceMemberRequest) String() string {
 func (*RemoveWorkspaceMemberRequest) ProtoMessage() {}
 
 func (x *RemoveWorkspaceMemberRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_resources_proto_msgTypes[19]
+	mi := &file_platform_v1_resources_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1262,7 +1394,7 @@ func (x *RemoveWorkspaceMemberRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveWorkspaceMemberRequest.ProtoReflect.Descriptor instead.
 func (*RemoveWorkspaceMemberRequest) Descriptor() ([]byte, []int) {
-	return file_platform_v1_resources_proto_rawDescGZIP(), []int{19}
+	return file_platform_v1_resources_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *RemoveWorkspaceMemberRequest) GetWorkspaceId() string {
@@ -1287,7 +1419,7 @@ type RemoveWorkspaceMemberResponse struct {
 
 func (x *RemoveWorkspaceMemberResponse) Reset() {
 	*x = RemoveWorkspaceMemberResponse{}
-	mi := &file_platform_v1_resources_proto_msgTypes[20]
+	mi := &file_platform_v1_resources_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1299,7 +1431,7 @@ func (x *RemoveWorkspaceMemberResponse) String() string {
 func (*RemoveWorkspaceMemberResponse) ProtoMessage() {}
 
 func (x *RemoveWorkspaceMemberResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_resources_proto_msgTypes[20]
+	mi := &file_platform_v1_resources_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1312,7 +1444,7 @@ func (x *RemoveWorkspaceMemberResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveWorkspaceMemberResponse.ProtoReflect.Descriptor instead.
 func (*RemoveWorkspaceMemberResponse) Descriptor() ([]byte, []int) {
-	return file_platform_v1_resources_proto_rawDescGZIP(), []int{20}
+	return file_platform_v1_resources_proto_rawDescGZIP(), []int{21}
 }
 
 type ListApplicationsRequest struct {
@@ -1328,7 +1460,7 @@ type ListApplicationsRequest struct {
 
 func (x *ListApplicationsRequest) Reset() {
 	*x = ListApplicationsRequest{}
-	mi := &file_platform_v1_resources_proto_msgTypes[21]
+	mi := &file_platform_v1_resources_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1340,7 +1472,7 @@ func (x *ListApplicationsRequest) String() string {
 func (*ListApplicationsRequest) ProtoMessage() {}
 
 func (x *ListApplicationsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_resources_proto_msgTypes[21]
+	mi := &file_platform_v1_resources_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1353,7 +1485,7 @@ func (x *ListApplicationsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListApplicationsRequest.ProtoReflect.Descriptor instead.
 func (*ListApplicationsRequest) Descriptor() ([]byte, []int) {
-	return file_platform_v1_resources_proto_rawDescGZIP(), []int{21}
+	return file_platform_v1_resources_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *ListApplicationsRequest) GetWorkspaceId() string {
@@ -1394,7 +1526,7 @@ type ListApplicationsResponse struct {
 
 func (x *ListApplicationsResponse) Reset() {
 	*x = ListApplicationsResponse{}
-	mi := &file_platform_v1_resources_proto_msgTypes[22]
+	mi := &file_platform_v1_resources_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1406,7 +1538,7 @@ func (x *ListApplicationsResponse) String() string {
 func (*ListApplicationsResponse) ProtoMessage() {}
 
 func (x *ListApplicationsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_resources_proto_msgTypes[22]
+	mi := &file_platform_v1_resources_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1419,7 +1551,7 @@ func (x *ListApplicationsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListApplicationsResponse.ProtoReflect.Descriptor instead.
 func (*ListApplicationsResponse) Descriptor() ([]byte, []int) {
-	return file_platform_v1_resources_proto_rawDescGZIP(), []int{22}
+	return file_platform_v1_resources_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *ListApplicationsResponse) GetApplications() []*Application {
@@ -1449,7 +1581,7 @@ type GetApplicationRequest struct {
 
 func (x *GetApplicationRequest) Reset() {
 	*x = GetApplicationRequest{}
-	mi := &file_platform_v1_resources_proto_msgTypes[23]
+	mi := &file_platform_v1_resources_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1461,7 +1593,7 @@ func (x *GetApplicationRequest) String() string {
 func (*GetApplicationRequest) ProtoMessage() {}
 
 func (x *GetApplicationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_resources_proto_msgTypes[23]
+	mi := &file_platform_v1_resources_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1474,7 +1606,7 @@ func (x *GetApplicationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetApplicationRequest.ProtoReflect.Descriptor instead.
 func (*GetApplicationRequest) Descriptor() ([]byte, []int) {
-	return file_platform_v1_resources_proto_rawDescGZIP(), []int{23}
+	return file_platform_v1_resources_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *GetApplicationRequest) GetWorkspaceId() string {
@@ -1507,7 +1639,7 @@ type GetApplicationResponse struct {
 
 func (x *GetApplicationResponse) Reset() {
 	*x = GetApplicationResponse{}
-	mi := &file_platform_v1_resources_proto_msgTypes[24]
+	mi := &file_platform_v1_resources_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1519,7 +1651,7 @@ func (x *GetApplicationResponse) String() string {
 func (*GetApplicationResponse) ProtoMessage() {}
 
 func (x *GetApplicationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_resources_proto_msgTypes[24]
+	mi := &file_platform_v1_resources_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1532,7 +1664,7 @@ func (x *GetApplicationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetApplicationResponse.ProtoReflect.Descriptor instead.
 func (*GetApplicationResponse) Descriptor() ([]byte, []int) {
-	return file_platform_v1_resources_proto_rawDescGZIP(), []int{24}
+	return file_platform_v1_resources_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *GetApplicationResponse) GetApplication() *Application {
@@ -1554,7 +1686,7 @@ type CreateApplicationRequest struct {
 
 func (x *CreateApplicationRequest) Reset() {
 	*x = CreateApplicationRequest{}
-	mi := &file_platform_v1_resources_proto_msgTypes[25]
+	mi := &file_platform_v1_resources_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1566,7 +1698,7 @@ func (x *CreateApplicationRequest) String() string {
 func (*CreateApplicationRequest) ProtoMessage() {}
 
 func (x *CreateApplicationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_resources_proto_msgTypes[25]
+	mi := &file_platform_v1_resources_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1579,7 +1711,7 @@ func (x *CreateApplicationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateApplicationRequest.ProtoReflect.Descriptor instead.
 func (*CreateApplicationRequest) Descriptor() ([]byte, []int) {
-	return file_platform_v1_resources_proto_rawDescGZIP(), []int{25}
+	return file_platform_v1_resources_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *CreateApplicationRequest) GetWorkspaceId() string {
@@ -1613,7 +1745,7 @@ type CreateApplicationResponse struct {
 
 func (x *CreateApplicationResponse) Reset() {
 	*x = CreateApplicationResponse{}
-	mi := &file_platform_v1_resources_proto_msgTypes[26]
+	mi := &file_platform_v1_resources_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1625,7 +1757,7 @@ func (x *CreateApplicationResponse) String() string {
 func (*CreateApplicationResponse) ProtoMessage() {}
 
 func (x *CreateApplicationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_resources_proto_msgTypes[26]
+	mi := &file_platform_v1_resources_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1638,7 +1770,7 @@ func (x *CreateApplicationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateApplicationResponse.ProtoReflect.Descriptor instead.
 func (*CreateApplicationResponse) Descriptor() ([]byte, []int) {
-	return file_platform_v1_resources_proto_rawDescGZIP(), []int{26}
+	return file_platform_v1_resources_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *CreateApplicationResponse) GetApplication() *Application {
@@ -1668,7 +1800,7 @@ type UpdateApplicationRequest struct {
 
 func (x *UpdateApplicationRequest) Reset() {
 	*x = UpdateApplicationRequest{}
-	mi := &file_platform_v1_resources_proto_msgTypes[27]
+	mi := &file_platform_v1_resources_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1680,7 +1812,7 @@ func (x *UpdateApplicationRequest) String() string {
 func (*UpdateApplicationRequest) ProtoMessage() {}
 
 func (x *UpdateApplicationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_resources_proto_msgTypes[27]
+	mi := &file_platform_v1_resources_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1693,7 +1825,7 @@ func (x *UpdateApplicationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateApplicationRequest.ProtoReflect.Descriptor instead.
 func (*UpdateApplicationRequest) Descriptor() ([]byte, []int) {
-	return file_platform_v1_resources_proto_rawDescGZIP(), []int{27}
+	return file_platform_v1_resources_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *UpdateApplicationRequest) GetWorkspaceId() string {
@@ -1740,7 +1872,7 @@ type UpdateApplicationResponse struct {
 
 func (x *UpdateApplicationResponse) Reset() {
 	*x = UpdateApplicationResponse{}
-	mi := &file_platform_v1_resources_proto_msgTypes[28]
+	mi := &file_platform_v1_resources_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1752,7 +1884,7 @@ func (x *UpdateApplicationResponse) String() string {
 func (*UpdateApplicationResponse) ProtoMessage() {}
 
 func (x *UpdateApplicationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_resources_proto_msgTypes[28]
+	mi := &file_platform_v1_resources_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1765,7 +1897,7 @@ func (x *UpdateApplicationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateApplicationResponse.ProtoReflect.Descriptor instead.
 func (*UpdateApplicationResponse) Descriptor() ([]byte, []int) {
-	return file_platform_v1_resources_proto_rawDescGZIP(), []int{28}
+	return file_platform_v1_resources_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *UpdateApplicationResponse) GetApplication() *Application {
@@ -1786,7 +1918,7 @@ type ArchiveApplicationRequest struct {
 
 func (x *ArchiveApplicationRequest) Reset() {
 	*x = ArchiveApplicationRequest{}
-	mi := &file_platform_v1_resources_proto_msgTypes[29]
+	mi := &file_platform_v1_resources_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1798,7 +1930,7 @@ func (x *ArchiveApplicationRequest) String() string {
 func (*ArchiveApplicationRequest) ProtoMessage() {}
 
 func (x *ArchiveApplicationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_resources_proto_msgTypes[29]
+	mi := &file_platform_v1_resources_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1811,7 +1943,7 @@ func (x *ArchiveApplicationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ArchiveApplicationRequest.ProtoReflect.Descriptor instead.
 func (*ArchiveApplicationRequest) Descriptor() ([]byte, []int) {
-	return file_platform_v1_resources_proto_rawDescGZIP(), []int{29}
+	return file_platform_v1_resources_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *ArchiveApplicationRequest) GetWorkspaceId() string {
@@ -1843,7 +1975,7 @@ type ArchiveApplicationResponse struct {
 
 func (x *ArchiveApplicationResponse) Reset() {
 	*x = ArchiveApplicationResponse{}
-	mi := &file_platform_v1_resources_proto_msgTypes[30]
+	mi := &file_platform_v1_resources_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1855,7 +1987,7 @@ func (x *ArchiveApplicationResponse) String() string {
 func (*ArchiveApplicationResponse) ProtoMessage() {}
 
 func (x *ArchiveApplicationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_resources_proto_msgTypes[30]
+	mi := &file_platform_v1_resources_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1868,7 +2000,7 @@ func (x *ArchiveApplicationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ArchiveApplicationResponse.ProtoReflect.Descriptor instead.
 func (*ArchiveApplicationResponse) Descriptor() ([]byte, []int) {
-	return file_platform_v1_resources_proto_rawDescGZIP(), []int{30}
+	return file_platform_v1_resources_proto_rawDescGZIP(), []int{31}
 }
 
 type DeleteApplicationRequest struct {
@@ -1882,7 +2014,7 @@ type DeleteApplicationRequest struct {
 
 func (x *DeleteApplicationRequest) Reset() {
 	*x = DeleteApplicationRequest{}
-	mi := &file_platform_v1_resources_proto_msgTypes[31]
+	mi := &file_platform_v1_resources_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1894,7 +2026,7 @@ func (x *DeleteApplicationRequest) String() string {
 func (*DeleteApplicationRequest) ProtoMessage() {}
 
 func (x *DeleteApplicationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_resources_proto_msgTypes[31]
+	mi := &file_platform_v1_resources_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1907,7 +2039,7 @@ func (x *DeleteApplicationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteApplicationRequest.ProtoReflect.Descriptor instead.
 func (*DeleteApplicationRequest) Descriptor() ([]byte, []int) {
-	return file_platform_v1_resources_proto_rawDescGZIP(), []int{31}
+	return file_platform_v1_resources_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *DeleteApplicationRequest) GetWorkspaceId() string {
@@ -1940,7 +2072,7 @@ type DeleteApplicationResponse struct {
 
 func (x *DeleteApplicationResponse) Reset() {
 	*x = DeleteApplicationResponse{}
-	mi := &file_platform_v1_resources_proto_msgTypes[32]
+	mi := &file_platform_v1_resources_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1952,7 +2084,7 @@ func (x *DeleteApplicationResponse) String() string {
 func (*DeleteApplicationResponse) ProtoMessage() {}
 
 func (x *DeleteApplicationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_resources_proto_msgTypes[32]
+	mi := &file_platform_v1_resources_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1965,7 +2097,7 @@ func (x *DeleteApplicationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteApplicationResponse.ProtoReflect.Descriptor instead.
 func (*DeleteApplicationResponse) Descriptor() ([]byte, []int) {
-	return file_platform_v1_resources_proto_rawDescGZIP(), []int{32}
+	return file_platform_v1_resources_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *DeleteApplicationResponse) GetState() string {
@@ -1987,7 +2119,7 @@ type DeleteApplicationVolumesRequest struct {
 
 func (x *DeleteApplicationVolumesRequest) Reset() {
 	*x = DeleteApplicationVolumesRequest{}
-	mi := &file_platform_v1_resources_proto_msgTypes[33]
+	mi := &file_platform_v1_resources_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1999,7 +2131,7 @@ func (x *DeleteApplicationVolumesRequest) String() string {
 func (*DeleteApplicationVolumesRequest) ProtoMessage() {}
 
 func (x *DeleteApplicationVolumesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_resources_proto_msgTypes[33]
+	mi := &file_platform_v1_resources_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2012,7 +2144,7 @@ func (x *DeleteApplicationVolumesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteApplicationVolumesRequest.ProtoReflect.Descriptor instead.
 func (*DeleteApplicationVolumesRequest) Descriptor() ([]byte, []int) {
-	return file_platform_v1_resources_proto_rawDescGZIP(), []int{33}
+	return file_platform_v1_resources_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *DeleteApplicationVolumesRequest) GetWorkspaceId() string {
@@ -2052,7 +2184,7 @@ type DeleteApplicationVolumesResponse struct {
 
 func (x *DeleteApplicationVolumesResponse) Reset() {
 	*x = DeleteApplicationVolumesResponse{}
-	mi := &file_platform_v1_resources_proto_msgTypes[34]
+	mi := &file_platform_v1_resources_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2064,7 +2196,7 @@ func (x *DeleteApplicationVolumesResponse) String() string {
 func (*DeleteApplicationVolumesResponse) ProtoMessage() {}
 
 func (x *DeleteApplicationVolumesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_resources_proto_msgTypes[34]
+	mi := &file_platform_v1_resources_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2077,7 +2209,7 @@ func (x *DeleteApplicationVolumesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteApplicationVolumesResponse.ProtoReflect.Descriptor instead.
 func (*DeleteApplicationVolumesResponse) Descriptor() ([]byte, []int) {
-	return file_platform_v1_resources_proto_rawDescGZIP(), []int{34}
+	return file_platform_v1_resources_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *DeleteApplicationVolumesResponse) GetState() string {
@@ -2099,7 +2231,7 @@ type ListApplicationMembersRequest struct {
 
 func (x *ListApplicationMembersRequest) Reset() {
 	*x = ListApplicationMembersRequest{}
-	mi := &file_platform_v1_resources_proto_msgTypes[35]
+	mi := &file_platform_v1_resources_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2111,7 +2243,7 @@ func (x *ListApplicationMembersRequest) String() string {
 func (*ListApplicationMembersRequest) ProtoMessage() {}
 
 func (x *ListApplicationMembersRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_resources_proto_msgTypes[35]
+	mi := &file_platform_v1_resources_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2124,7 +2256,7 @@ func (x *ListApplicationMembersRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListApplicationMembersRequest.ProtoReflect.Descriptor instead.
 func (*ListApplicationMembersRequest) Descriptor() ([]byte, []int) {
-	return file_platform_v1_resources_proto_rawDescGZIP(), []int{35}
+	return file_platform_v1_resources_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *ListApplicationMembersRequest) GetWorkspaceId() string {
@@ -2165,7 +2297,7 @@ type ListApplicationMembersResponse struct {
 
 func (x *ListApplicationMembersResponse) Reset() {
 	*x = ListApplicationMembersResponse{}
-	mi := &file_platform_v1_resources_proto_msgTypes[36]
+	mi := &file_platform_v1_resources_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2177,7 +2309,7 @@ func (x *ListApplicationMembersResponse) String() string {
 func (*ListApplicationMembersResponse) ProtoMessage() {}
 
 func (x *ListApplicationMembersResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_resources_proto_msgTypes[36]
+	mi := &file_platform_v1_resources_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2190,7 +2322,7 @@ func (x *ListApplicationMembersResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListApplicationMembersResponse.ProtoReflect.Descriptor instead.
 func (*ListApplicationMembersResponse) Descriptor() ([]byte, []int) {
-	return file_platform_v1_resources_proto_rawDescGZIP(), []int{36}
+	return file_platform_v1_resources_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *ListApplicationMembersResponse) GetMembers() []*ApplicationMember {
@@ -2219,7 +2351,7 @@ type SetApplicationMemberRequest struct {
 
 func (x *SetApplicationMemberRequest) Reset() {
 	*x = SetApplicationMemberRequest{}
-	mi := &file_platform_v1_resources_proto_msgTypes[37]
+	mi := &file_platform_v1_resources_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2231,7 +2363,7 @@ func (x *SetApplicationMemberRequest) String() string {
 func (*SetApplicationMemberRequest) ProtoMessage() {}
 
 func (x *SetApplicationMemberRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_resources_proto_msgTypes[37]
+	mi := &file_platform_v1_resources_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2244,7 +2376,7 @@ func (x *SetApplicationMemberRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetApplicationMemberRequest.ProtoReflect.Descriptor instead.
 func (*SetApplicationMemberRequest) Descriptor() ([]byte, []int) {
-	return file_platform_v1_resources_proto_rawDescGZIP(), []int{37}
+	return file_platform_v1_resources_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *SetApplicationMemberRequest) GetWorkspaceId() string {
@@ -2283,7 +2415,7 @@ type SetApplicationMemberResponse struct {
 
 func (x *SetApplicationMemberResponse) Reset() {
 	*x = SetApplicationMemberResponse{}
-	mi := &file_platform_v1_resources_proto_msgTypes[38]
+	mi := &file_platform_v1_resources_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2295,7 +2427,7 @@ func (x *SetApplicationMemberResponse) String() string {
 func (*SetApplicationMemberResponse) ProtoMessage() {}
 
 func (x *SetApplicationMemberResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_resources_proto_msgTypes[38]
+	mi := &file_platform_v1_resources_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2308,7 +2440,7 @@ func (x *SetApplicationMemberResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetApplicationMemberResponse.ProtoReflect.Descriptor instead.
 func (*SetApplicationMemberResponse) Descriptor() ([]byte, []int) {
-	return file_platform_v1_resources_proto_rawDescGZIP(), []int{38}
+	return file_platform_v1_resources_proto_rawDescGZIP(), []int{39}
 }
 
 type RemoveApplicationMemberRequest struct {
@@ -2322,7 +2454,7 @@ type RemoveApplicationMemberRequest struct {
 
 func (x *RemoveApplicationMemberRequest) Reset() {
 	*x = RemoveApplicationMemberRequest{}
-	mi := &file_platform_v1_resources_proto_msgTypes[39]
+	mi := &file_platform_v1_resources_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2334,7 +2466,7 @@ func (x *RemoveApplicationMemberRequest) String() string {
 func (*RemoveApplicationMemberRequest) ProtoMessage() {}
 
 func (x *RemoveApplicationMemberRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_resources_proto_msgTypes[39]
+	mi := &file_platform_v1_resources_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2347,7 +2479,7 @@ func (x *RemoveApplicationMemberRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveApplicationMemberRequest.ProtoReflect.Descriptor instead.
 func (*RemoveApplicationMemberRequest) Descriptor() ([]byte, []int) {
-	return file_platform_v1_resources_proto_rawDescGZIP(), []int{39}
+	return file_platform_v1_resources_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *RemoveApplicationMemberRequest) GetWorkspaceId() string {
@@ -2379,7 +2511,7 @@ type RemoveApplicationMemberResponse struct {
 
 func (x *RemoveApplicationMemberResponse) Reset() {
 	*x = RemoveApplicationMemberResponse{}
-	mi := &file_platform_v1_resources_proto_msgTypes[40]
+	mi := &file_platform_v1_resources_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2391,7 +2523,7 @@ func (x *RemoveApplicationMemberResponse) String() string {
 func (*RemoveApplicationMemberResponse) ProtoMessage() {}
 
 func (x *RemoveApplicationMemberResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_resources_proto_msgTypes[40]
+	mi := &file_platform_v1_resources_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2404,7 +2536,7 @@ func (x *RemoveApplicationMemberResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveApplicationMemberResponse.ProtoReflect.Descriptor instead.
 func (*RemoveApplicationMemberResponse) Descriptor() ([]byte, []int) {
-	return file_platform_v1_resources_proto_rawDescGZIP(), []int{40}
+	return file_platform_v1_resources_proto_rawDescGZIP(), []int{41}
 }
 
 var File_platform_v1_resources_proto protoreflect.FileDescriptor
@@ -2425,7 +2557,22 @@ const file_platform_v1_resources_proto_rawDesc = "" +
 	"created_at\x18\t \x01(\tR\tcreatedAt\x12\x1d\n" +
 	"\n" +
 	"updated_at\x18\n" +
-	" \x01(\tR\tupdatedAt\"\xac\x03\n" +
+	" \x01(\tR\tupdatedAt\"\x80\x04\n" +
+	"\x19ApplicationRuntimeSummary\x12!\n" +
+	"\fruntime_type\x18\x01 \x01(\tR\vruntimeType\x12%\n" +
+	"\x0edefault_domain\x18\x02 \x01(\tR\rdefaultDomain\x12%\n" +
+	"\x0eobserved_state\x18\x03 \x01(\tR\robservedState\x12#\n" +
+	"\rdesired_state\x18\x04 \x01(\tR\fdesiredState\x12,\n" +
+	"\x12serving_release_id\x18\x05 \x01(\tR\x10servingReleaseId\x126\n" +
+	"\x17serving_config_revision\x18\x06 \x01(\x03R\x15servingConfigRevision\x124\n" +
+	"\x16latest_config_revision\x18\a \x01(\x03R\x14latestConfigRevision\x126\n" +
+	"\x17latest_config_confirmed\x18\b \x01(\bR\x15latestConfigConfirmed\x12\x1e\n" +
+	"\n" +
+	"generation\x18\t \x01(\x03R\n" +
+	"generation\x12/\n" +
+	"\x13observed_generation\x18\n" +
+	" \x01(\x03R\x12observedGeneration\x12(\n" +
+	"\x10last_observed_at\x18\v \x01(\tR\x0elastObservedAt\"\xee\x03\n" +
 	"\vApplication\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12!\n" +
 	"\fworkspace_id\x18\x02 \x01(\tR\vworkspaceId\x12\x12\n" +
@@ -2442,7 +2589,8 @@ const file_platform_v1_resources_proto_rawDesc = "" +
 	" \x01(\bR\rdeletionReady\x12%\n" +
 	"\x0edeletion_state\x18\v \x01(\tR\rdeletionState\x12%\n" +
 	"\x0edeletion_error\x18\f \x01(\tR\rdeletionError\x12)\n" +
-	"\x10deleting_volumes\x18\r \x01(\bR\x0fdeletingVolumes\"x\n" +
+	"\x10deleting_volumes\x18\r \x01(\bR\x0fdeletingVolumes\x12@\n" +
+	"\asummary\x18\x0e \x01(\v2&.platform.v1.ApplicationRuntimeSummaryR\asummary\"x\n" +
 	"\x10ApplicationGrant\x12%\n" +
 	"\x0eapplication_id\x18\x01 \x01(\tR\rapplicationId\x12)\n" +
 	"\x10application_name\x18\x02 \x01(\tR\x0fapplicationName\x12\x12\n" +
@@ -2613,103 +2761,105 @@ func file_platform_v1_resources_proto_rawDescGZIP() []byte {
 	return file_platform_v1_resources_proto_rawDescData
 }
 
-var file_platform_v1_resources_proto_msgTypes = make([]protoimpl.MessageInfo, 41)
+var file_platform_v1_resources_proto_msgTypes = make([]protoimpl.MessageInfo, 42)
 var file_platform_v1_resources_proto_goTypes = []any{
 	(*Workspace)(nil),                         // 0: platform.v1.Workspace
-	(*Application)(nil),                       // 1: platform.v1.Application
-	(*ApplicationGrant)(nil),                  // 2: platform.v1.ApplicationGrant
-	(*WorkspaceMember)(nil),                   // 3: platform.v1.WorkspaceMember
-	(*ApplicationMember)(nil),                 // 4: platform.v1.ApplicationMember
-	(*ListWorkspacesRequest)(nil),             // 5: platform.v1.ListWorkspacesRequest
-	(*ListWorkspacesResponse)(nil),            // 6: platform.v1.ListWorkspacesResponse
-	(*GetWorkspaceRequest)(nil),               // 7: platform.v1.GetWorkspaceRequest
-	(*GetWorkspaceResponse)(nil),              // 8: platform.v1.GetWorkspaceResponse
-	(*CreateWorkspaceRequest)(nil),            // 9: platform.v1.CreateWorkspaceRequest
-	(*CreateWorkspaceResponse)(nil),           // 10: platform.v1.CreateWorkspaceResponse
-	(*UpdateWorkspaceRequest)(nil),            // 11: platform.v1.UpdateWorkspaceRequest
-	(*UpdateWorkspaceResponse)(nil),           // 12: platform.v1.UpdateWorkspaceResponse
-	(*ArchiveWorkspaceRequest)(nil),           // 13: platform.v1.ArchiveWorkspaceRequest
-	(*ArchiveWorkspaceResponse)(nil),          // 14: platform.v1.ArchiveWorkspaceResponse
-	(*ListWorkspaceMembersRequest)(nil),       // 15: platform.v1.ListWorkspaceMembersRequest
-	(*ListWorkspaceMembersResponse)(nil),      // 16: platform.v1.ListWorkspaceMembersResponse
-	(*ChangeWorkspaceMemberRoleRequest)(nil),  // 17: platform.v1.ChangeWorkspaceMemberRoleRequest
-	(*ChangeWorkspaceMemberRoleResponse)(nil), // 18: platform.v1.ChangeWorkspaceMemberRoleResponse
-	(*RemoveWorkspaceMemberRequest)(nil),      // 19: platform.v1.RemoveWorkspaceMemberRequest
-	(*RemoveWorkspaceMemberResponse)(nil),     // 20: platform.v1.RemoveWorkspaceMemberResponse
-	(*ListApplicationsRequest)(nil),           // 21: platform.v1.ListApplicationsRequest
-	(*ListApplicationsResponse)(nil),          // 22: platform.v1.ListApplicationsResponse
-	(*GetApplicationRequest)(nil),             // 23: platform.v1.GetApplicationRequest
-	(*GetApplicationResponse)(nil),            // 24: platform.v1.GetApplicationResponse
-	(*CreateApplicationRequest)(nil),          // 25: platform.v1.CreateApplicationRequest
-	(*CreateApplicationResponse)(nil),         // 26: platform.v1.CreateApplicationResponse
-	(*UpdateApplicationRequest)(nil),          // 27: platform.v1.UpdateApplicationRequest
-	(*UpdateApplicationResponse)(nil),         // 28: platform.v1.UpdateApplicationResponse
-	(*ArchiveApplicationRequest)(nil),         // 29: platform.v1.ArchiveApplicationRequest
-	(*ArchiveApplicationResponse)(nil),        // 30: platform.v1.ArchiveApplicationResponse
-	(*DeleteApplicationRequest)(nil),          // 31: platform.v1.DeleteApplicationRequest
-	(*DeleteApplicationResponse)(nil),         // 32: platform.v1.DeleteApplicationResponse
-	(*DeleteApplicationVolumesRequest)(nil),   // 33: platform.v1.DeleteApplicationVolumesRequest
-	(*DeleteApplicationVolumesResponse)(nil),  // 34: platform.v1.DeleteApplicationVolumesResponse
-	(*ListApplicationMembersRequest)(nil),     // 35: platform.v1.ListApplicationMembersRequest
-	(*ListApplicationMembersResponse)(nil),    // 36: platform.v1.ListApplicationMembersResponse
-	(*SetApplicationMemberRequest)(nil),       // 37: platform.v1.SetApplicationMemberRequest
-	(*SetApplicationMemberResponse)(nil),      // 38: platform.v1.SetApplicationMemberResponse
-	(*RemoveApplicationMemberRequest)(nil),    // 39: platform.v1.RemoveApplicationMemberRequest
-	(*RemoveApplicationMemberResponse)(nil),   // 40: platform.v1.RemoveApplicationMemberResponse
+	(*ApplicationRuntimeSummary)(nil),         // 1: platform.v1.ApplicationRuntimeSummary
+	(*Application)(nil),                       // 2: platform.v1.Application
+	(*ApplicationGrant)(nil),                  // 3: platform.v1.ApplicationGrant
+	(*WorkspaceMember)(nil),                   // 4: platform.v1.WorkspaceMember
+	(*ApplicationMember)(nil),                 // 5: platform.v1.ApplicationMember
+	(*ListWorkspacesRequest)(nil),             // 6: platform.v1.ListWorkspacesRequest
+	(*ListWorkspacesResponse)(nil),            // 7: platform.v1.ListWorkspacesResponse
+	(*GetWorkspaceRequest)(nil),               // 8: platform.v1.GetWorkspaceRequest
+	(*GetWorkspaceResponse)(nil),              // 9: platform.v1.GetWorkspaceResponse
+	(*CreateWorkspaceRequest)(nil),            // 10: platform.v1.CreateWorkspaceRequest
+	(*CreateWorkspaceResponse)(nil),           // 11: platform.v1.CreateWorkspaceResponse
+	(*UpdateWorkspaceRequest)(nil),            // 12: platform.v1.UpdateWorkspaceRequest
+	(*UpdateWorkspaceResponse)(nil),           // 13: platform.v1.UpdateWorkspaceResponse
+	(*ArchiveWorkspaceRequest)(nil),           // 14: platform.v1.ArchiveWorkspaceRequest
+	(*ArchiveWorkspaceResponse)(nil),          // 15: platform.v1.ArchiveWorkspaceResponse
+	(*ListWorkspaceMembersRequest)(nil),       // 16: platform.v1.ListWorkspaceMembersRequest
+	(*ListWorkspaceMembersResponse)(nil),      // 17: platform.v1.ListWorkspaceMembersResponse
+	(*ChangeWorkspaceMemberRoleRequest)(nil),  // 18: platform.v1.ChangeWorkspaceMemberRoleRequest
+	(*ChangeWorkspaceMemberRoleResponse)(nil), // 19: platform.v1.ChangeWorkspaceMemberRoleResponse
+	(*RemoveWorkspaceMemberRequest)(nil),      // 20: platform.v1.RemoveWorkspaceMemberRequest
+	(*RemoveWorkspaceMemberResponse)(nil),     // 21: platform.v1.RemoveWorkspaceMemberResponse
+	(*ListApplicationsRequest)(nil),           // 22: platform.v1.ListApplicationsRequest
+	(*ListApplicationsResponse)(nil),          // 23: platform.v1.ListApplicationsResponse
+	(*GetApplicationRequest)(nil),             // 24: platform.v1.GetApplicationRequest
+	(*GetApplicationResponse)(nil),            // 25: platform.v1.GetApplicationResponse
+	(*CreateApplicationRequest)(nil),          // 26: platform.v1.CreateApplicationRequest
+	(*CreateApplicationResponse)(nil),         // 27: platform.v1.CreateApplicationResponse
+	(*UpdateApplicationRequest)(nil),          // 28: platform.v1.UpdateApplicationRequest
+	(*UpdateApplicationResponse)(nil),         // 29: platform.v1.UpdateApplicationResponse
+	(*ArchiveApplicationRequest)(nil),         // 30: platform.v1.ArchiveApplicationRequest
+	(*ArchiveApplicationResponse)(nil),        // 31: platform.v1.ArchiveApplicationResponse
+	(*DeleteApplicationRequest)(nil),          // 32: platform.v1.DeleteApplicationRequest
+	(*DeleteApplicationResponse)(nil),         // 33: platform.v1.DeleteApplicationResponse
+	(*DeleteApplicationVolumesRequest)(nil),   // 34: platform.v1.DeleteApplicationVolumesRequest
+	(*DeleteApplicationVolumesResponse)(nil),  // 35: platform.v1.DeleteApplicationVolumesResponse
+	(*ListApplicationMembersRequest)(nil),     // 36: platform.v1.ListApplicationMembersRequest
+	(*ListApplicationMembersResponse)(nil),    // 37: platform.v1.ListApplicationMembersResponse
+	(*SetApplicationMemberRequest)(nil),       // 38: platform.v1.SetApplicationMemberRequest
+	(*SetApplicationMemberResponse)(nil),      // 39: platform.v1.SetApplicationMemberResponse
+	(*RemoveApplicationMemberRequest)(nil),    // 40: platform.v1.RemoveApplicationMemberRequest
+	(*RemoveApplicationMemberResponse)(nil),   // 41: platform.v1.RemoveApplicationMemberResponse
 }
 var file_platform_v1_resources_proto_depIdxs = []int32{
-	2,  // 0: platform.v1.WorkspaceMember.applications:type_name -> platform.v1.ApplicationGrant
-	0,  // 1: platform.v1.ListWorkspacesResponse.workspaces:type_name -> platform.v1.Workspace
-	0,  // 2: platform.v1.GetWorkspaceResponse.workspace:type_name -> platform.v1.Workspace
-	0,  // 3: platform.v1.CreateWorkspaceResponse.workspace:type_name -> platform.v1.Workspace
-	0,  // 4: platform.v1.UpdateWorkspaceResponse.workspace:type_name -> platform.v1.Workspace
-	3,  // 5: platform.v1.ListWorkspaceMembersResponse.members:type_name -> platform.v1.WorkspaceMember
-	1,  // 6: platform.v1.ListApplicationsResponse.applications:type_name -> platform.v1.Application
-	1,  // 7: platform.v1.GetApplicationResponse.application:type_name -> platform.v1.Application
-	1,  // 8: platform.v1.CreateApplicationResponse.application:type_name -> platform.v1.Application
-	1,  // 9: platform.v1.UpdateApplicationResponse.application:type_name -> platform.v1.Application
-	4,  // 10: platform.v1.ListApplicationMembersResponse.members:type_name -> platform.v1.ApplicationMember
-	5,  // 11: platform.v1.WorkspaceService.ListWorkspaces:input_type -> platform.v1.ListWorkspacesRequest
-	7,  // 12: platform.v1.WorkspaceService.GetWorkspace:input_type -> platform.v1.GetWorkspaceRequest
-	9,  // 13: platform.v1.WorkspaceService.CreateWorkspace:input_type -> platform.v1.CreateWorkspaceRequest
-	11, // 14: platform.v1.WorkspaceService.UpdateWorkspace:input_type -> platform.v1.UpdateWorkspaceRequest
-	13, // 15: platform.v1.WorkspaceService.ArchiveWorkspace:input_type -> platform.v1.ArchiveWorkspaceRequest
-	15, // 16: platform.v1.WorkspaceService.ListWorkspaceMembers:input_type -> platform.v1.ListWorkspaceMembersRequest
-	17, // 17: platform.v1.WorkspaceService.ChangeWorkspaceMemberRole:input_type -> platform.v1.ChangeWorkspaceMemberRoleRequest
-	19, // 18: platform.v1.WorkspaceService.RemoveWorkspaceMember:input_type -> platform.v1.RemoveWorkspaceMemberRequest
-	21, // 19: platform.v1.ApplicationService.ListApplications:input_type -> platform.v1.ListApplicationsRequest
-	23, // 20: platform.v1.ApplicationService.GetApplication:input_type -> platform.v1.GetApplicationRequest
-	25, // 21: platform.v1.ApplicationService.CreateApplication:input_type -> platform.v1.CreateApplicationRequest
-	27, // 22: platform.v1.ApplicationService.UpdateApplication:input_type -> platform.v1.UpdateApplicationRequest
-	29, // 23: platform.v1.ApplicationService.ArchiveApplication:input_type -> platform.v1.ArchiveApplicationRequest
-	31, // 24: platform.v1.ApplicationService.DeleteApplication:input_type -> platform.v1.DeleteApplicationRequest
-	33, // 25: platform.v1.ApplicationService.DeleteApplicationVolumes:input_type -> platform.v1.DeleteApplicationVolumesRequest
-	35, // 26: platform.v1.ApplicationService.ListApplicationMembers:input_type -> platform.v1.ListApplicationMembersRequest
-	37, // 27: platform.v1.ApplicationService.SetApplicationMember:input_type -> platform.v1.SetApplicationMemberRequest
-	39, // 28: platform.v1.ApplicationService.RemoveApplicationMember:input_type -> platform.v1.RemoveApplicationMemberRequest
-	6,  // 29: platform.v1.WorkspaceService.ListWorkspaces:output_type -> platform.v1.ListWorkspacesResponse
-	8,  // 30: platform.v1.WorkspaceService.GetWorkspace:output_type -> platform.v1.GetWorkspaceResponse
-	10, // 31: platform.v1.WorkspaceService.CreateWorkspace:output_type -> platform.v1.CreateWorkspaceResponse
-	12, // 32: platform.v1.WorkspaceService.UpdateWorkspace:output_type -> platform.v1.UpdateWorkspaceResponse
-	14, // 33: platform.v1.WorkspaceService.ArchiveWorkspace:output_type -> platform.v1.ArchiveWorkspaceResponse
-	16, // 34: platform.v1.WorkspaceService.ListWorkspaceMembers:output_type -> platform.v1.ListWorkspaceMembersResponse
-	18, // 35: platform.v1.WorkspaceService.ChangeWorkspaceMemberRole:output_type -> platform.v1.ChangeWorkspaceMemberRoleResponse
-	20, // 36: platform.v1.WorkspaceService.RemoveWorkspaceMember:output_type -> platform.v1.RemoveWorkspaceMemberResponse
-	22, // 37: platform.v1.ApplicationService.ListApplications:output_type -> platform.v1.ListApplicationsResponse
-	24, // 38: platform.v1.ApplicationService.GetApplication:output_type -> platform.v1.GetApplicationResponse
-	26, // 39: platform.v1.ApplicationService.CreateApplication:output_type -> platform.v1.CreateApplicationResponse
-	28, // 40: platform.v1.ApplicationService.UpdateApplication:output_type -> platform.v1.UpdateApplicationResponse
-	30, // 41: platform.v1.ApplicationService.ArchiveApplication:output_type -> platform.v1.ArchiveApplicationResponse
-	32, // 42: platform.v1.ApplicationService.DeleteApplication:output_type -> platform.v1.DeleteApplicationResponse
-	34, // 43: platform.v1.ApplicationService.DeleteApplicationVolumes:output_type -> platform.v1.DeleteApplicationVolumesResponse
-	36, // 44: platform.v1.ApplicationService.ListApplicationMembers:output_type -> platform.v1.ListApplicationMembersResponse
-	38, // 45: platform.v1.ApplicationService.SetApplicationMember:output_type -> platform.v1.SetApplicationMemberResponse
-	40, // 46: platform.v1.ApplicationService.RemoveApplicationMember:output_type -> platform.v1.RemoveApplicationMemberResponse
-	29, // [29:47] is the sub-list for method output_type
-	11, // [11:29] is the sub-list for method input_type
-	11, // [11:11] is the sub-list for extension type_name
-	11, // [11:11] is the sub-list for extension extendee
-	0,  // [0:11] is the sub-list for field type_name
+	1,  // 0: platform.v1.Application.summary:type_name -> platform.v1.ApplicationRuntimeSummary
+	3,  // 1: platform.v1.WorkspaceMember.applications:type_name -> platform.v1.ApplicationGrant
+	0,  // 2: platform.v1.ListWorkspacesResponse.workspaces:type_name -> platform.v1.Workspace
+	0,  // 3: platform.v1.GetWorkspaceResponse.workspace:type_name -> platform.v1.Workspace
+	0,  // 4: platform.v1.CreateWorkspaceResponse.workspace:type_name -> platform.v1.Workspace
+	0,  // 5: platform.v1.UpdateWorkspaceResponse.workspace:type_name -> platform.v1.Workspace
+	4,  // 6: platform.v1.ListWorkspaceMembersResponse.members:type_name -> platform.v1.WorkspaceMember
+	2,  // 7: platform.v1.ListApplicationsResponse.applications:type_name -> platform.v1.Application
+	2,  // 8: platform.v1.GetApplicationResponse.application:type_name -> platform.v1.Application
+	2,  // 9: platform.v1.CreateApplicationResponse.application:type_name -> platform.v1.Application
+	2,  // 10: platform.v1.UpdateApplicationResponse.application:type_name -> platform.v1.Application
+	5,  // 11: platform.v1.ListApplicationMembersResponse.members:type_name -> platform.v1.ApplicationMember
+	6,  // 12: platform.v1.WorkspaceService.ListWorkspaces:input_type -> platform.v1.ListWorkspacesRequest
+	8,  // 13: platform.v1.WorkspaceService.GetWorkspace:input_type -> platform.v1.GetWorkspaceRequest
+	10, // 14: platform.v1.WorkspaceService.CreateWorkspace:input_type -> platform.v1.CreateWorkspaceRequest
+	12, // 15: platform.v1.WorkspaceService.UpdateWorkspace:input_type -> platform.v1.UpdateWorkspaceRequest
+	14, // 16: platform.v1.WorkspaceService.ArchiveWorkspace:input_type -> platform.v1.ArchiveWorkspaceRequest
+	16, // 17: platform.v1.WorkspaceService.ListWorkspaceMembers:input_type -> platform.v1.ListWorkspaceMembersRequest
+	18, // 18: platform.v1.WorkspaceService.ChangeWorkspaceMemberRole:input_type -> platform.v1.ChangeWorkspaceMemberRoleRequest
+	20, // 19: platform.v1.WorkspaceService.RemoveWorkspaceMember:input_type -> platform.v1.RemoveWorkspaceMemberRequest
+	22, // 20: platform.v1.ApplicationService.ListApplications:input_type -> platform.v1.ListApplicationsRequest
+	24, // 21: platform.v1.ApplicationService.GetApplication:input_type -> platform.v1.GetApplicationRequest
+	26, // 22: platform.v1.ApplicationService.CreateApplication:input_type -> platform.v1.CreateApplicationRequest
+	28, // 23: platform.v1.ApplicationService.UpdateApplication:input_type -> platform.v1.UpdateApplicationRequest
+	30, // 24: platform.v1.ApplicationService.ArchiveApplication:input_type -> platform.v1.ArchiveApplicationRequest
+	32, // 25: platform.v1.ApplicationService.DeleteApplication:input_type -> platform.v1.DeleteApplicationRequest
+	34, // 26: platform.v1.ApplicationService.DeleteApplicationVolumes:input_type -> platform.v1.DeleteApplicationVolumesRequest
+	36, // 27: platform.v1.ApplicationService.ListApplicationMembers:input_type -> platform.v1.ListApplicationMembersRequest
+	38, // 28: platform.v1.ApplicationService.SetApplicationMember:input_type -> platform.v1.SetApplicationMemberRequest
+	40, // 29: platform.v1.ApplicationService.RemoveApplicationMember:input_type -> platform.v1.RemoveApplicationMemberRequest
+	7,  // 30: platform.v1.WorkspaceService.ListWorkspaces:output_type -> platform.v1.ListWorkspacesResponse
+	9,  // 31: platform.v1.WorkspaceService.GetWorkspace:output_type -> platform.v1.GetWorkspaceResponse
+	11, // 32: platform.v1.WorkspaceService.CreateWorkspace:output_type -> platform.v1.CreateWorkspaceResponse
+	13, // 33: platform.v1.WorkspaceService.UpdateWorkspace:output_type -> platform.v1.UpdateWorkspaceResponse
+	15, // 34: platform.v1.WorkspaceService.ArchiveWorkspace:output_type -> platform.v1.ArchiveWorkspaceResponse
+	17, // 35: platform.v1.WorkspaceService.ListWorkspaceMembers:output_type -> platform.v1.ListWorkspaceMembersResponse
+	19, // 36: platform.v1.WorkspaceService.ChangeWorkspaceMemberRole:output_type -> platform.v1.ChangeWorkspaceMemberRoleResponse
+	21, // 37: platform.v1.WorkspaceService.RemoveWorkspaceMember:output_type -> platform.v1.RemoveWorkspaceMemberResponse
+	23, // 38: platform.v1.ApplicationService.ListApplications:output_type -> platform.v1.ListApplicationsResponse
+	25, // 39: platform.v1.ApplicationService.GetApplication:output_type -> platform.v1.GetApplicationResponse
+	27, // 40: platform.v1.ApplicationService.CreateApplication:output_type -> platform.v1.CreateApplicationResponse
+	29, // 41: platform.v1.ApplicationService.UpdateApplication:output_type -> platform.v1.UpdateApplicationResponse
+	31, // 42: platform.v1.ApplicationService.ArchiveApplication:output_type -> platform.v1.ArchiveApplicationResponse
+	33, // 43: platform.v1.ApplicationService.DeleteApplication:output_type -> platform.v1.DeleteApplicationResponse
+	35, // 44: platform.v1.ApplicationService.DeleteApplicationVolumes:output_type -> platform.v1.DeleteApplicationVolumesResponse
+	37, // 45: platform.v1.ApplicationService.ListApplicationMembers:output_type -> platform.v1.ListApplicationMembersResponse
+	39, // 46: platform.v1.ApplicationService.SetApplicationMember:output_type -> platform.v1.SetApplicationMemberResponse
+	41, // 47: platform.v1.ApplicationService.RemoveApplicationMember:output_type -> platform.v1.RemoveApplicationMemberResponse
+	30, // [30:48] is the sub-list for method output_type
+	12, // [12:30] is the sub-list for method input_type
+	12, // [12:12] is the sub-list for extension type_name
+	12, // [12:12] is the sub-list for extension extendee
+	0,  // [0:12] is the sub-list for field type_name
 }
 
 func init() { file_platform_v1_resources_proto_init() }
@@ -2723,7 +2873,7 @@ func file_platform_v1_resources_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_platform_v1_resources_proto_rawDesc), len(file_platform_v1_resources_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   41,
+			NumMessages:   42,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

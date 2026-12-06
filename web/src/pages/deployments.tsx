@@ -1,108 +1,1118 @@
 import type { MessageInitShape } from "@bufbuild/protobuf";
-import { useRef, useState } from "react";
-import { Link, useParams, useSearch } from "@tanstack/react-router";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { z } from "zod";
-import { DeploymentService, type ExpectedRuntime, type RuntimeStatus, type PreviewDeploymentResponse, CreateDeploymentRequestSchema, type Deployment } from "../gen/platform/v1/deployment_pb";
+import {
+  Activity,
+  ArrowLeft,
+  Hammer,
+  History,
+  LoaderCircle,
+  Play,
+  Rocket,
+  RotateCcw,
+  SlidersHorizontal,
+  Square,
+} from "lucide-react";
+import { toast } from "sonner";
+import { BuildService } from "../gen/platform/v1/build_pb";
+import {
+  DeploymentService,
+  type ExpectedRuntime,
+  type RuntimeStatus,
+  type PreviewDeploymentResponse,
+  CreateDeploymentRequestSchema,
+} from "../gen/platform/v1/deployment_pb";
 import { InventoryService } from "../gen/platform/v1/inventory_pb";
 import { RuntimeConfigService, type RuntimeConfigChange } from "../gen/platform/v1/runtime_config_pb";
 import { invalidateMethods, useRPC } from "../lib/queries";
-import { can, formatTime, platform } from "../lib/platform";
+import { can, errorMessage, platform } from "../lib/platform";
+import { formatRelativeTime, shortValue } from "../lib/format";
+import {
+  deploymentActionLabel,
+  deploymentStateMeta,
+  desiredStateLabel,
+  runtimeStateMeta,
+} from "../lib/status";
 import { useApplication, useCursor } from "./workspaces";
 import { Button } from "../components/ui/button";
 import { Badge } from "../components/ui/badge";
-import { ConfirmAction, DataForm, DataTable, Empty, Notice, Pager, QueryState, required } from "../components/console-kit";
+import { Input } from "../components/ui/input";
+import { Label } from "../components/ui/label";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../components/ui/dialog";
+import { DataTable, Empty, Notice, Pager, QueryState } from "../components/console-kit";
+import { CopyableValue } from "../components/copyable-value";
+import { RelativeTime } from "../components/relative-time";
+import { TableSkeleton } from "../components/skeletons";
+import { StatusFromMeta } from "../components/status-badge";
 import { RuntimeObservation } from "../components/runtime-observation";
 import { RuntimeChanges } from "../components/runtime-changes";
 
-export const deploymentState = (state: string) => ({ QUEUED: "排队中", APPLYING: "应用变更中", WAITING_READY: "等待实例就绪", VERIFYING_INGRESS: "验证访问入口", RECONCILING: "核对结果中", SUCCEEDED: "操作成功", FAILED: "操作失败", SUPERSEDED: "已被新操作替代" }[state] ?? state);
-export const deploySubNav = (app: ReturnType<typeof useApplication>, workspaceSlug: string) => <nav className="tabs-nav" aria-label="部署导航"><Link to="/w/$workspaceSlug/apps/$applicationSlug/deployments" params={{ workspaceSlug, applicationSlug: app.name }} activeProps={{ "aria-current": "page" }}>部署记录</Link>{can(app, "config:read") && <Link to="/w/$workspaceSlug/apps/$applicationSlug/deployments/runtime-config" params={{ workspaceSlug, applicationSlug: app.name }} activeProps={{ "aria-current": "page" }}>运行配置</Link>}</nav>;
+export const deploymentState = (state: string) => deploymentStateMeta(state).label;
 
+export function deploySubNav(
+  app: ReturnType<typeof useApplication>,
+  workspaceSlug: string,
+  active: "observation" | "releases" | "config",
+) {
+  const params = { workspaceSlug, applicationSlug: app.name };
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <nav className="segmented-nav" aria-label="部署与运行导航">
+        {can(app, "runtime:read") && (
+          <Link
+            to="/w/$workspaceSlug/apps/$applicationSlug/deployments"
+            params={params}
+            activeOptions={{ exact: true }}
+            aria-current={active === "observation" ? "page" : undefined}
+          >
+            <Activity className="size-3.5" aria-hidden="true" />
+            运行观测
+          </Link>
+        )}
+        {can(app, "deployment:read") && (
+          <Link
+            to="/w/$workspaceSlug/apps/$applicationSlug/deployments/releases"
+            params={params}
+            aria-current={active === "releases" ? "page" : undefined}
+          >
+            <History className="size-3.5" aria-hidden="true" />
+            发布记录
+          </Link>
+        )}
+        {can(app, "config:read") && (
+          <Link
+            to="/w/$workspaceSlug/apps/$applicationSlug/deployments/runtime-config"
+            params={params}
+            aria-current={active === "config" ? "page" : undefined}
+          >
+            <SlidersHorizontal className="size-3.5" aria-hidden="true" />
+            运行配置
+          </Link>
+        )}
+      </nav>
+    </div>
+  );
+}
+
+// 默认进入「运行观测」视图：紧凑运行控制条 + 运行日志 + 基础监控；部署新版本通过聚焦 Modal 承接。
 export function DeploymentsPage() {
-  const app = useApplication(); const { workspaceSlug } = useParams({ strict: false }) as { workspaceSlug: string }; const { cursor, onPage } = useCursor();
-  const query = useRPC(DeploymentService.method.listDeployments, { workspaceId: app.workspaceId, applicationId: app.id, limit: 24, cursor }, { enabled: can(app, "deployment:read"), refetchInterval: 5000 });
-  const status = useRPC(DeploymentService.method.getRuntimeStatus, { workspaceId: app.workspaceId, applicationId: app.id }, { enabled: can(app, "runtime:read"), refetchInterval: 5000 });
-  if (!can(app, "deployment:read")) return <Notice>没有读取发布记录的权限。</Notice>;
-  return <div className="stack">{deploySubNav(app, workspaceSlug)}<div><h2 className="text-lg font-semibold">部署与运行</h2><p className="mt-1 text-sm text-muted-foreground">发布操作结果、当前服务版本与运行观察互相独立；旧版本可在新发布失败后继续服务。</p></div>{can(app, "runtime:read") && <QueryState query={status}>{status.data?.status && <RuntimeSummary status={status.data.status} />}</QueryState>}{can(app, "runtime:read") && <RuntimeObservation status={status.data?.status} statusPending={status.isPending} />}{can(app, "deployment:write") && <CreateDeploymentForm />}<QueryState query={query}>{query.data?.deployments.length ? <><DataTable label="应用发布记录" rows={query.data.deployments} columns={[
-    { id: "id", title: "发布 / 操作", cell: (deployment) => <div><Link className="text-link text-xs" to="/w/$workspaceSlug/apps/$applicationSlug/deployments/$operationId" params={{ workspaceSlug: workspaceSlug, applicationSlug: app.name, operationId: deployment.operation?.id ?? "" }}><code>{deployment.operation?.id}</code></Link><code className="mt-1 block text-xs text-muted-foreground">{deployment.release?.id}</code></div> },
-    { id: "state", title: "发布结果", cell: (deployment) => <div><Badge variant={deployment.operation?.state === "FAILED" ? "destructive" : "outline"}>{deploymentState(deployment.operation?.state ?? "未知")}</Badge><p className="mt-1 text-xs text-muted-foreground">{deployment.operation?.action} · generation {deployment.operation?.generation}</p></div> },
-    { id: "config", title: "冻结版本", cell: (deployment) => <div className="text-xs"><p>运行配置 v{deployment.release?.runtimeConfigRevision}</p><code>{deployment.release?.artifact?.digest || "尚无镜像摘要"}</code></div> },
-    { id: "time", title: "创建时间", cell: (deployment) => <span className="whitespace-nowrap text-xs">{formatTime(deployment.operation?.createdAt ?? "")}</span> },
-  ]} /><Pager cursor={cursor} nextCursor={query.data.nextCursor} onPage={onPage} /></> : <Empty title="尚无发布操作" description="先完成真实构建与产物校验，再绑定已确认的运行配置创建部署。" />}</QueryState></div>;
-}
-function RuntimeSummary({ status }: { status: RuntimeStatus }) {
-  const app = useApplication(); const client = useQueryClient();
-  const [expected, setExpected] = useState<Omit<ExpectedRuntime, "$typeName">>(); const [checked, setChecked] = useState(false); const key = useRef(crypto.randomUUID());
-  async function inspect() {
-    const [fresh, config] = await Promise.all([platform.deployments.getRuntimeStatus({ workspaceId: app.workspaceId, applicationId: app.id }), platform.runtime.getRuntimeConfig({ workspaceId: app.workspaceId, applicationId: app.id })]);
-    if (!fresh.status || !config.config) throw new Error("没有返回完整的运行状态或配置版本，不能继续操作。");
-    setExpected({ generation: fresh.status.generation, servingReleaseId: fresh.status.servingReleaseId, configRevision: config.config.revision }); key.current = crypto.randomUUID(); setChecked(true);
+  const app = useApplication();
+  const { workspaceSlug } = useParams({ strict: false }) as { workspaceSlug: string };
+  const search = useSearch({ strict: false }) as { artifactId?: string; deploy?: string };
+  const navigate = useNavigate();
+  const [deployOpen, setDeployOpen] = useState(Boolean(search.artifactId || search.deploy));
+  const status = useRPC(
+    DeploymentService.method.getRuntimeStatus,
+    { workspaceId: app.workspaceId, applicationId: app.id },
+    { enabled: can(app, "runtime:read"), refetchInterval: 5000 },
+  );
+
+  useEffect(() => {
+    if (search.artifactId || search.deploy) setDeployOpen(true);
+  }, [search.artifactId, search.deploy]);
+
+  function handleDeployOpenChange(next: boolean) {
+    setDeployOpen(next);
+    if (!next && (search.artifactId || search.deploy)) {
+      void navigate({
+        to: "/w/$workspaceSlug/apps/$applicationSlug/deployments",
+        params: { workspaceSlug, applicationSlug: app.name },
+        search: {},
+        replace: true,
+      });
+    }
   }
-  return <section className="section space-y-5"><h3 className="font-semibold">当前运行观察</h3><dl className="metadata"><div><dt>当前服务 Release</dt><dd><code>{status.servingReleaseId || "尚无已确认服务版本"}</code></dd></div><div><dt>期望 / 观察状态</dt><dd>{status.desiredState || "未设置"} / {status.observedState || "未知"}</dd></div><div><dt>意图 / 观察 generation</dt><dd>{status.generation} / {status.observedGeneration}</dd></div><div><dt>最后观察</dt><dd>{formatTime(status.lastObservedAt)}</dd></div></dl>{status.observedGeneration !== status.generation && <Notice tone="warning">运行观察尚未追上最新意图，不能据此宣告当前操作已生效。</Notice>}<Notice>观察状态只展示后端证据，不将构建成功、发布受理或已保存配置解释为健康；无样本不补零。</Notice>{(can(app, "runtime:write") || can(app, "deployment:write")) && <div className="space-y-3"><DataForm fields={[]} submitLabel="检查运行状态以准备操作" onSubmit={inspect} />{checked && expected && <div className="space-y-3"><p className="text-xs text-muted-foreground">已检查 generation {expected.generation}，当前服务 {expected.servingReleaseId || "无"}，最新配置 v{expected.configRevision}。变更后需重新检查。</p><div className="flex flex-wrap gap-2">{[{ value: "START", label: "启动", capability: "runtime:write" }, { value: "STOP", label: "停止", capability: "runtime:write" }, { value: "RESTART", label: "重启", capability: "deployment:write" }].filter((action) => can(app, action.capability)).map((action) => <ConfirmAction key={action.value} label={action.label} destructive={action.value !== "START"} description={`${action.label}当前应用。绑定已检查的运行状态，服务端会再次检查并返回异步操作，不提前宣告已${action.label}。`} onConfirm={async () => { await platform.deployments.changeRuntime({ workspaceId: app.workspaceId, applicationId: app.id, action: action.value, expected, idempotencyKey: `${key.current}-${action.value}` }); setChecked(false); await invalidateMethods(client, ["GetRuntimeStatus", "ListDeployments"]); }} />)}</div></div>}</div>}</section>;
+
+  if (!can(app, "runtime:read") && !can(app, "deployment:read")) {
+    return <Notice>没有读取运行状态或发布记录的权限。</Notice>;
+  }
+
+  return (
+    <div className="stack">
+      {deploySubNav(app, workspaceSlug, "observation")}
+
+      {can(app, "runtime:read") ? (
+        <>
+          <QueryState query={status}>
+            {status.data?.status && <RuntimeControlBar status={status.data.status} />}
+          </QueryState>
+          <RuntimeObservation status={status.data?.status} statusPending={status.isPending} />
+        </>
+      ) : (
+        <Notice>当前账户无运行观察权限，可切换上方「发布记录」查看历史发布。</Notice>
+      )}
+
+      {can(app, "deployment:write") && (
+        <DeployModal
+          open={deployOpen}
+          onOpenChange={handleDeployOpenChange}
+          initialArtifactId={search.artifactId}
+          workspaceSlug={workspaceSlug}
+        />
+      )}
+    </div>
+  );
 }
-function CreateDeploymentForm() {
-  const app = useApplication(); const client = useQueryClient(); const search = useSearch({ strict: false }) as { artifactId?: string };
-  const runtime = useRPC(RuntimeConfigService.method.getRuntimeConfig, { workspaceId: app.workspaceId, applicationId: app.id });
-  const policy = useRPC(InventoryService.method.resolveExecution, { workspaceId: app.workspaceId, applicationId: app.id, expectedPolicyRevision: 0n, runtime: true });
+
+export function DeploymentReleasesPage() {
+  const app = useApplication();
+  const { workspaceSlug } = useParams({ strict: false }) as { workspaceSlug: string };
+  const { cursor, onPage } = useCursor();
+  const search = useSearch({ strict: false }) as { artifactId?: string; deploy?: string };
+  const [deployOpen, setDeployOpen] = useState(Boolean(search.artifactId || search.deploy));
+  const query = useRPC(
+    DeploymentService.method.listDeployments,
+    { workspaceId: app.workspaceId, applicationId: app.id, limit: 24, cursor },
+    { enabled: can(app, "deployment:read"), refetchInterval: 5000 },
+  );
+
+  if (!can(app, "deployment:read")) return <Notice>没有读取发布记录的权限。</Notice>;
+
+  return (
+    <div className="stack">
+      {deploySubNav(app, workspaceSlug, "releases")}
+
+      <div>
+        <h2 className="text-lg font-semibold">发布记录</h2>
+        <p className="mt-0.5 text-sm text-muted-foreground">
+          每次部署、回滚与启停操作都记录为独立冻结快照；新发布失败时旧版本继续提供服务。
+        </p>
+      </div>
+
+      <QueryState query={query} fallback={<TableSkeleton rows={4} cols={4} />}>
+        {query.data?.deployments.length ? (
+          <>
+            <DataTable
+              label="应用发布记录"
+              rows={query.data.deployments}
+              columns={[
+                {
+                  id: "id",
+                  title: "操作 / Release",
+                  cell: (deployment) => (
+                    <div className="space-y-1">
+                      <Link
+                        className="text-link inline-flex items-center font-mono text-xs font-medium"
+                        to="/w/$workspaceSlug/apps/$applicationSlug/deployments/$operationId"
+                        params={{
+                          workspaceSlug,
+                          applicationSlug: app.name,
+                          operationId: deployment.operation?.id ?? "",
+                        }}
+                      >
+                        {shortValue(deployment.operation?.id ?? "", 14, 6)}
+                      </Link>
+                      {deployment.release?.id && (
+                        <div className="text-[11px] text-muted-foreground">
+                          <CopyableValue value={deployment.release.id} label="Release ID" head={10} tail={4} />
+                        </div>
+                      )}
+                    </div>
+                  ),
+                },
+                {
+                  id: "state",
+                  title: "动作与结果",
+                  cell: (deployment) => (
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <StatusFromMeta meta={deploymentStateMeta(deployment.operation?.state)} />
+                        <Badge variant="outline">{deploymentActionLabel(deployment.operation?.action)}</Badge>
+                      </div>
+                      <p className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                        代次 #{deployment.operation?.generation?.toString() ?? "0"}
+                        {deployment.operation?.errorCode ? ` · ${deployment.operation.errorCode}` : ""}
+                      </p>
+                    </div>
+                  ),
+                },
+                {
+                  id: "config",
+                  title: "冻结配置与镜像",
+                  cell: (deployment) => (
+                    <div className="space-y-1 text-xs">
+                      <p className="tabular-nums font-medium">
+                        运行配置 v{deployment.release?.runtimeConfigRevision?.toString() ?? "—"}
+                      </p>
+                      {deployment.release?.artifact?.digest ? (
+                        <CopyableValue
+                          value={deployment.release.artifact.digest}
+                          label="镜像 Digest"
+                          head={14}
+                          tail={6}
+                        />
+                      ) : (
+                        <span className="text-muted-foreground">无镜像摘要</span>
+                      )}
+                    </div>
+                  ),
+                },
+                {
+                  id: "time",
+                  title: "创建时间",
+                  cell: (deployment) => (
+                    <RelativeTime value={deployment.operation?.createdAt} className="text-xs text-muted-foreground" />
+                  ),
+                },
+              ]}
+            />
+            <Pager cursor={cursor} nextCursor={query.data.nextCursor} onPage={onPage} />
+          </>
+        ) : (
+          <Empty
+            icon={<History className="size-5" />}
+            title="尚无发布记录"
+            description="完成镜像构建与产物校验后，即可绑定已确认的运行配置部署新版本。"
+          >
+            <div className="flex flex-wrap justify-center gap-2">
+              {can(app, "build:read") && (
+                <Button variant="outline" size="sm" asChild>
+                  <Link
+                    to="/w/$workspaceSlug/apps/$applicationSlug/builds"
+                    params={{ workspaceSlug, applicationSlug: app.name }}
+                  >
+                    <Hammer className="size-3.5" />
+                    前往构建
+                  </Link>
+                </Button>
+              )}
+              {can(app, "deployment:write") && (
+                <Button size="sm" onClick={() => setDeployOpen(true)}>
+                  <Rocket className="size-3.5" />
+                  部署新版本
+                </Button>
+              )}
+            </div>
+          </Empty>
+        )}
+      </QueryState>
+
+      {can(app, "deployment:write") && (
+        <DeployModal
+          open={deployOpen}
+          onOpenChange={setDeployOpen}
+          initialArtifactId={search.artifactId}
+          workspaceSlug={workspaceSlug}
+        />
+      )}
+    </div>
+  );
+}
+
+// 紧凑运行控制栏：直接呈现启停/重启按钮，点击后在弹窗内自动拉取最新代次预检，彻底消除两步机械按钮。
+function RuntimeControlBar({ status }: { status: RuntimeStatus }) {
+  const app = useApplication();
+  const [pendingAction, setPendingAction] = useState<"START" | "STOP" | "RESTART">();
+  const hasServing = !!status.servingReleaseId || status.observedState !== "NOT_DEPLOYED";
+  const canStart = can(app, "runtime:write") && hasServing && status.observedState === "STOPPED";
+  const canStop =
+    can(app, "runtime:write") &&
+    hasServing &&
+    status.observedState !== "STOPPED" &&
+    status.observedState !== "NOT_DEPLOYED";
+  const canRestart =
+    can(app, "deployment:write") &&
+    hasServing &&
+    status.observedState !== "STOPPED" &&
+    status.observedState !== "NOT_DEPLOYED";
+
+  return (
+    <section className="section space-y-4">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="section-title">运行状态与控制</h2>
+            <StatusFromMeta meta={runtimeStateMeta(status.observedState)} />
+            <Badge variant="outline">{desiredStateLabel(status.desiredState)}</Badge>
+          </div>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground tabular-nums">
+            <span>
+              当前服务版本：
+              {status.servingReleaseId ? (
+                <CopyableValue value={status.servingReleaseId} label="服务版本 ID" head={10} tail={4} />
+              ) : (
+                "尚无已确认服务版本"
+              )}
+            </span>
+            {status.servingConfigRevision > 0n && <span>生效配置 v{status.servingConfigRevision.toString()}</span>}
+            <span>
+              代次 {status.observedGeneration.toString()} / {status.generation.toString()}
+            </span>
+            <span>
+              最后观测：<RelativeTime value={status.lastObservedAt} fallback="尚无样本" />
+            </span>
+          </div>
+        </div>
+
+        {(can(app, "runtime:write") || can(app, "deployment:write")) && (
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            {can(app, "runtime:write") && (
+              <Button variant="outline" size="sm" disabled={!canStart} onClick={() => setPendingAction("START")}>
+                <Play className="size-3.5" />
+                启动
+              </Button>
+            )}
+            {can(app, "deployment:write") && (
+              <Button variant="outline" size="sm" disabled={!canRestart} onClick={() => setPendingAction("RESTART")}>
+                <RotateCcw className="size-3.5" />
+                重启
+              </Button>
+            )}
+            {can(app, "runtime:write") && (
+              <Button variant="destructive" size="sm" disabled={!canStop} onClick={() => setPendingAction("STOP")}>
+                <Square className="size-3.5" />
+                停止
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {status.observedGeneration !== status.generation && (
+        <Notice tone="warning">
+          运行观察代次（#{status.observedGeneration.toString()}）尚未追上最新意图（#{status.generation.toString()}
+          ），控制面正在等待 worker 回报最新状态。
+        </Notice>
+      )}
+
+      {pendingAction && (
+        <RuntimeActionModal action={pendingAction} onClose={() => setPendingAction(undefined)} />
+      )}
+    </section>
+  );
+}
+
+function RuntimeActionModal({ action, onClose }: { action: "START" | "STOP" | "RESTART"; onClose: () => void }) {
+  const app = useApplication();
+  const client = useQueryClient();
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
+  const [expected, setExpected] = useState<Omit<ExpectedRuntime, "$typeName">>();
+  const key = useRef(crypto.randomUUID());
+  const label = action === "START" ? "启动" : action === "STOP" ? "停止" : "重启";
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError("");
+    void Promise.all([
+      platform.deployments.getRuntimeStatus({ workspaceId: app.workspaceId, applicationId: app.id }),
+      platform.runtime.getRuntimeConfig({ workspaceId: app.workspaceId, applicationId: app.id }),
+    ])
+      .then(([fresh, config]) => {
+        if (!active) return;
+        if (!fresh.status || !config.config) throw new Error("服务端未返回完整的运行状态或配置版本。");
+        setExpected({
+          generation: fresh.status.generation,
+          servingReleaseId: fresh.status.servingReleaseId,
+          configRevision: config.config.revision,
+        });
+      })
+      .catch((reason) => {
+        if (active) setError(errorMessage(reason));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [app.workspaceId, app.id, action]);
+
+  async function confirm() {
+    if (!expected || submitting) return;
+    setSubmitting(true);
+    setError("");
+    try {
+      await platform.deployments.changeRuntime({
+        workspaceId: app.workspaceId,
+        applicationId: app.id,
+        action,
+        expected,
+        idempotencyKey: `${key.current}-${action}`,
+      });
+      await invalidateMethods(client, ["GetRuntimeStatus", "ListDeployments", "GetApplication"]);
+      toast.success(`已受理「${label}${app.name}」操作，请结合运行观察确认生效`);
+      onClose();
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && !submitting && onClose()}>
+      <DialogContent className="w-[calc(100%-2rem)]">
+        <DialogHeader>
+          <DialogTitle>确认{label}「{app.name}」？</DialogTitle>
+          <DialogDescription>
+            {action === "STOP"
+              ? "停止应用工作负载，已挂载的持久卷数据会继续保留。"
+              : action === "RESTART"
+                ? "按当前服务版本重新启动容器实例，不会切换运行配置草稿。"
+                : "按最近适用的运行版本恢复启动应用实例。"}
+          </DialogDescription>
+        </DialogHeader>
+        {loading ? (
+          <div className="flex items-center gap-2 py-4 text-sm text-muted-foreground">
+            <LoaderCircle className="size-4 animate-spin" />
+            正在核对最新运行代次与配置版本…
+          </div>
+        ) : expected ? (
+          <div className="rounded-lg border bg-surface-subtle/60 p-3.5 text-xs text-muted-foreground tabular-nums">
+            已锁定当前代次 #{expected.generation.toString()} · 服务版本 {expected.servingReleaseId || "无"} · 最新配置 v
+            {expected.configRevision.toString()}
+          </div>
+        ) : null}
+        {error && <Notice tone="error">{error}</Notice>}
+        <DialogFooter>
+          <Button variant="outline" disabled={submitting} onClick={onClose}>
+            取消
+          </Button>
+          <Button
+            variant={action === "STOP" ? "destructive" : "default"}
+            disabled={loading || !expected || submitting}
+            onClick={() => void confirm()}
+          >
+            {submitting ? (
+              <>
+                <LoaderCircle className="animate-spin" />
+                正在提交…
+              </>
+            ) : (
+              `确认${label}`
+            )}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// 聚焦「部署新版本」Modal：自动下拉列出本应用已验证构建产物 + 自动预检与彩色配置 Diff。
+function DeployModal({
+  open,
+  onOpenChange,
+  initialArtifactId,
+  workspaceSlug,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  initialArtifactId?: string;
+  workspaceSlug: string;
+}) {
+  const app = useApplication();
+  const client = useQueryClient();
+  const navigate = useNavigate();
+  const builds = useRPC(
+    BuildService.method.listBuilds,
+    { workspaceId: app.workspaceId, applicationId: app.id, limit: 24 },
+    { enabled: open && can(app, "build:read") },
+  );
+  const runtime = useRPC(
+    RuntimeConfigService.method.getRuntimeConfig,
+    { workspaceId: app.workspaceId, applicationId: app.id },
+    { enabled: open },
+  );
+  const policy = useRPC(
+    InventoryService.method.resolveExecution,
+    { workspaceId: app.workspaceId, applicationId: app.id, expectedPolicyRevision: 0n, runtime: true },
+    { enabled: open },
+  );
+
+  const verifiedBuilds = useMemo(
+    () => (builds.data?.builds ?? []).filter((b) => b.state === "SUCCEEDED" && b.artifact?.state === "VERIFIED" && b.artifact.id),
+    [builds.data],
+  );
+
+  const [manualMode, setManualMode] = useState(false);
+  const [artifactId, setArtifactId] = useState(initialArtifactId ?? "");
+  const [checking, setChecking] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
   const [request, setRequest] = useState<MessageInitShape<typeof CreateDeploymentRequestSchema>>();
   const [preflight, setPreflight] = useState<PreviewDeploymentResponse>();
-  const inputRevision = useRef(0);
   const [comparison, setComparison] = useState<{ revision: bigint; changes: RuntimeConfigChange[] }>();
-  const [result, setResult] = useState<Deployment>(); const idempotency = useRef({ fingerprint: "", key: "" });
-  return <section className="section space-y-5"><div><h3 className="font-semibold">部署新版本</h3><p className="mt-1 text-xs text-muted-foreground">每次部署把应用的一个构建产物跑起来。部署使用最新已保存的运行配置（只有已确认的配置才能部署）；保存配置与部署生效是分开的两步。</p></div><QueryState query={policy}>{policy.data?.summary && <Notice tone={policy.data.summary.ready ? "neutral" : "warning"}>策略 v{policy.data.summary.policyRevision} · {policy.data.summary.ready ? "当前平台资格通过" : policy.data.summary.reason || "未就绪"} · {policy.data.summary.platform}<span className="block break-all">默认地址：{policy.data.summary.defaultDomain || "尚未配置"}</span></Notice>}</QueryState><DataForm key={`${runtime.data?.config?.revision ?? 0n}:${search.artifactId ?? ""}`} onValuesChange={() => { inputRevision.current++; setRequest(undefined); }} fields={[{ name: "artifactId", label: "镜像版本（产物 ID）", value: search.artifactId, schema: required, hint: "填入构建页里某次成功构建的产物 ID（Artifact ID），例如从构建记录或构建完成页复制。只能部署本应用构建并通过平台验证的镜像，不接受外部镜像地址。" }, { name: "runtimeRevision", label: "运行配置版本（只读）", readOnly: true, value: runtime.data?.config?.revision.toString() ?? "", schema: z.string().regex(/^\d+$/).refine((value) => BigInt(value) > 0n, "请先保存并确认运行配置") }]} submitLabel="检查部署更改" onSubmit={async (value) => {
+  const idempotency = useRef({ fingerprint: "", key: "" });
+
+  useEffect(() => {
+    if (!open) return;
+    setError("");
     setRequest(undefined);
-    const inspectedInput = inputRevision.current;
-    const [status, config, execution] = await Promise.all([platform.deployments.getRuntimeStatus({ workspaceId: app.workspaceId, applicationId: app.id }), platform.runtime.getRuntimeConfig({ workspaceId: app.workspaceId, applicationId: app.id }), platform.inventory.resolveExecution({ workspaceId: app.workspaceId, applicationId: app.id, expectedPolicyRevision: 0n, runtime: true })]);
-    if (!status.status || !config.config || !execution.summary) throw new Error("缺少最新运行状态、配置或策略，无法安全提交。");
-    if (!config.config.confirmed || BigInt(value.runtimeRevision) !== config.config.revision) throw new Error("请选择当前最新且已确认的运行配置；历史版本恢复请通过回滚操作。");
-    if (!execution.summary.ready) throw new Error(execution.summary.reason || "平台资源尚未就绪");
-    const payload = { workspaceId: app.workspaceId, applicationId: app.id, artifactId: value.artifactId, runtimeConfigRevision: BigInt(value.runtimeRevision), expectedPolicyRevision: execution.summary.policyRevision, expected: { generation: status.status.generation, servingReleaseId: status.status.servingReleaseId, configRevision: config.config.revision } };
-    const fingerprint = JSON.stringify(payload, (_, value) => typeof value === "bigint" ? value.toString() : value);
-    if (idempotency.current.fingerprint !== fingerprint) idempotency.current = { fingerprint, key: crypto.randomUUID() };
-    const baseRevision = status.status.servingConfigRevision;
-    const [checked, compared] = await Promise.all([
-      platform.deployments.previewDeployment(payload),
-      baseRevision > 0n
-        ? platform.runtime.compareRuntimeConfigs({ workspaceId: app.workspaceId, applicationId: app.id, baseRevision, targetRevision: config.config.revision })
-        : undefined,
-    ]);
-    if (inspectedInput !== inputRevision.current) return;
-    setPreflight(checked);
-    setComparison(compared && { revision: baseRevision, changes: compared.changes });
-    setRequest({ ...payload, idempotencyKey: idempotency.current.key }); setResult(undefined);
-  }} />{request && <div className="space-y-4 border-t pt-5"><Notice>将部署产物 {request.artifactId}，绑定运行配置 v{request.runtimeConfigRevision}、策略 v{request.expectedPolicyRevision}、generation {request.expected?.generation}。配置、变量、文件和卷一起生效，当前实例直到操作成功前不提前标为更新。</Notice>{preflight && <DeploymentPreflight preview={preflight} />}{comparison ? <div className="space-y-2"><h4 className="font-medium">运行配置 v{comparison.revision} → v{request.runtimeConfigRevision}</h4><RuntimeChanges changes={comparison.changes} /></div>
-    : <p className="text-sm text-muted-foreground">当前没有生效版本可对比。</p>}<ConfirmAction label="确认部署此版本" description="服务端将重新校验所有冻结版本，创建发布和运行操作。受理成功不表示实例已就绪或 HTTPS 已可用。" onConfirm={async () => { const response = await platform.deployments.createDeployment(request); if (!response.deployment) throw new Error("未返回发布操作，请刷新记录确认后再重试。"); setResult(response.deployment); setRequest(undefined); await invalidateMethods(client, ["GetRuntimeStatus", "ListDeployments"]); }} /></div>}{result && <Notice tone="success">发布操作已受理：{result.operation?.id}。请根据实际操作状态和运行观察确认是否生效。</Notice>}</section>;
-}
-export function DeploymentDetailPage() {
-  const app = useApplication(); const { operationId } = useParams({ strict: false }) as { operationId: string }; const client = useQueryClient();
-  const query = useRPC(DeploymentService.method.getDeployment, { workspaceId: app.workspaceId, applicationId: app.id, operationId }, { enabled: can(app, "deployment:read"), refetchInterval: 4000 });
-  const [rollback, setRollback] = useState<{ expected: Omit<ExpectedRuntime, "$typeName">; policyRevision: bigint; key: string; baseRevision: bigint; preflight: PreviewDeploymentResponse; changes?: RuntimeConfigChange[] }>();
-  const deployment = query.data?.deployment;
-  if (!can(app, "deployment:read")) return <Notice>没有读取此发布的权限。</Notice>;
-  return <QueryState query={query} empty={!deployment}>{deployment && <div className="stack"><div><h2 className="text-lg font-semibold">发布操作</h2><code className="text-sm">{operationId}</code></div><section className="section"><dl className="metadata"><div><dt>动作 / 结果</dt><dd>{deployment.operation?.action} / {deploymentState(deployment.operation?.state ?? "未知")}</dd></div><div><dt>Release / generation</dt><dd><code>{deployment.release?.id}</code> / {deployment.operation?.generation}</dd></div><div><dt>运行配置 / 平台策略</dt><dd>v{deployment.release?.runtimeConfigRevision} / v{deployment.release?.placement?.policyRevision}</dd></div><div><dt>运行节点 / 架构</dt><dd><code>{deployment.release?.placement?.nodeId}</code> / {deployment.release?.artifact?.platform}</dd></div><div className="sm:col-span-2"><dt>镜像 Digest</dt><dd><code>{deployment.release?.artifact?.repository}@{deployment.release?.artifact?.digest}</code></dd></div><div><dt>域名</dt><dd>{deployment.release?.domains.join("、") || "尚无域名"}</dd></div><div><dt>操作错误</dt><dd>{deployment.operation?.errorCode || "尚无错误代码"}</dd></div></dl></section><Notice>发布记录是冻结快照，操作成功与当前健康需要结合最新运行观察判断。访问入口还需后端真实证书与探测证据。</Notice>{can(app, "deployment:write") && deployment.release && <section className="section space-y-4"><h3 className="font-semibold">回滚到此 Release</h3><p className="text-sm text-muted-foreground">恢复此版本的镜像和运行配置；保留最新草稿，不回退数据库或持久卷内容。</p><DataForm fields={[]} submitLabel="检查当前状态以准备回滚" onSubmit={async () => { setRollback(undefined); const [status, config, policy] = await Promise.all([platform.deployments.getRuntimeStatus({ workspaceId: app.workspaceId, applicationId: app.id }), platform.runtime.getRuntimeConfig({ workspaceId: app.workspaceId, applicationId: app.id }), platform.inventory.resolveExecution({ workspaceId: app.workspaceId, applicationId: app.id, expectedPolicyRevision: 0n, runtime: true })]); if (!status.status || !config.config || !policy.summary) throw new Error("没有返回完整运行状态、配置或平台策略。"); const baseRevision = status.status.servingConfigRevision;
-    const targetRevision = deployment.release!.runtimeConfigRevision;
-    const expected = { generation: status.status.generation, servingReleaseId: status.status.servingReleaseId, configRevision: config.config.revision };
-    const [preflight, comparison] = await Promise.all([
-      platform.deployments.previewDeployment({ workspaceId: app.workspaceId, applicationId: app.id, targetReleaseId: deployment.release!.id, expectedPolicyRevision: policy.summary.policyRevision, expected }),
-      baseRevision > 0n
-        ? platform.runtime.compareRuntimeConfigs({ workspaceId: app.workspaceId, applicationId: app.id, baseRevision, targetRevision })
-        : undefined,
-    ]);
-    setRollback({ expected, policyRevision: policy.summary.policyRevision, key: crypto.randomUUID(), baseRevision, preflight, changes: comparison?.changes }); }} />{rollback && <>
-    <DeploymentPreflight preview={rollback.preflight} />
-    {rollback.changes && <div className="space-y-2"><h4 className="font-medium">运行配置 v{rollback.baseRevision} → v{deployment.release.runtimeConfigRevision}</h4><RuntimeChanges changes={rollback.changes} /></div>}
-    <ConfirmAction label="确认回滚" destructive description={`将镜像与配置一起恢复到 ${deployment.release.id}，最新草稿 v${rollback.expected.configRevision} 保留；数据库和卷不回退。`} onConfirm={async () => { await platform.deployments.rollbackDeployment({ workspaceId: app.workspaceId, applicationId: app.id, targetReleaseId: deployment.release!.id, expectedPolicyRevision: rollback.policyRevision, expected: rollback.expected, idempotencyKey: rollback.key }); setRollback(undefined); await invalidateMethods(client, ["GetRuntimeStatus", "ListDeployments"]); }} /></>}</section>}</div>}</QueryState>;
+    setPreflight(undefined);
+    setComparison(undefined);
+    if (initialArtifactId) {
+      setArtifactId(initialArtifactId);
+    } else if (verifiedBuilds[0]?.artifact?.id) {
+      setArtifactId((prev) => prev || verifiedBuilds[0].artifact!.id);
+    }
+  }, [open, initialArtifactId, verifiedBuilds]);
+
+  async function runPreflight(targetArtifactId: string) {
+    const trimmed = targetArtifactId.trim();
+    if (!trimmed) {
+      setError("请选择或填写已验证的镜像产物 ID。");
+      return;
+    }
+    setChecking(true);
+    setError("");
+    setRequest(undefined);
+    setPreflight(undefined);
+    setComparison(undefined);
+    try {
+      const [status, config, execution] = await Promise.all([
+        platform.deployments.getRuntimeStatus({ workspaceId: app.workspaceId, applicationId: app.id }),
+        platform.runtime.getRuntimeConfig({ workspaceId: app.workspaceId, applicationId: app.id }),
+        platform.inventory.resolveExecution({
+          workspaceId: app.workspaceId,
+          applicationId: app.id,
+          expectedPolicyRevision: 0n,
+          runtime: true,
+        }),
+      ]);
+      if (!status.status || !config.config || !execution.summary) {
+        throw new Error("缺少最新运行状态、配置或平台策略，无法安全提交。");
+      }
+      const viewedRevision = runtime.data?.config?.revision;
+      if (viewedRevision !== undefined && viewedRevision > 0n && config.config.revision !== viewedRevision) {
+        await invalidateMethods(client, ["GetRuntimeConfig"]);
+        throw new Error(
+          `运行配置已更新（v${viewedRevision.toString()} → v${config.config.revision.toString()}），请核对最新配置后再重新预检。`,
+        );
+      }
+      if (!config.config.confirmed || config.config.revision <= 0n) {
+        throw new Error("当前最新运行配置尚未确认，请先到「运行配置」保存并确认后再部署。");
+      }
+      if (!execution.summary.ready) {
+        throw new Error(execution.summary.reason || "平台运行资源尚未就绪。");
+      }
+      const payload = {
+        workspaceId: app.workspaceId,
+        applicationId: app.id,
+        artifactId: trimmed,
+        runtimeConfigRevision: config.config.revision,
+        expectedPolicyRevision: execution.summary.policyRevision,
+        expected: {
+          generation: status.status.generation,
+          servingReleaseId: status.status.servingReleaseId,
+          configRevision: config.config.revision,
+        },
+      };
+      const fingerprint = JSON.stringify(payload, (_, v) => (typeof v === "bigint" ? v.toString() : v));
+      if (idempotency.current.fingerprint !== fingerprint) {
+        idempotency.current = { fingerprint, key: crypto.randomUUID() };
+      }
+      const baseRevision = status.status.servingConfigRevision;
+      const [checked, compared] = await Promise.all([
+        platform.deployments.previewDeployment(payload),
+        baseRevision > 0n
+          ? platform.runtime.compareRuntimeConfigs({
+              workspaceId: app.workspaceId,
+              applicationId: app.id,
+              baseRevision,
+              targetRevision: config.config.revision,
+            })
+          : undefined,
+      ]);
+      setPreflight(checked);
+      setComparison(compared && { revision: baseRevision, changes: compared.changes });
+      setRequest({ ...payload, idempotencyKey: idempotency.current.key });
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  async function submitDeploy() {
+    if (!request || submitting) return;
+    setSubmitting(true);
+    setError("");
+    try {
+      const response = await platform.deployments.createDeployment(request);
+      if (!response.deployment?.operation?.id) {
+        throw new Error("未返回发布操作，请刷新发布记录确认后再重试。");
+      }
+      await invalidateMethods(client, ["GetRuntimeStatus", "ListDeployments", "GetApplication"]);
+      toast.success("发布操作已受理，正在等待实例就绪");
+      onOpenChange(false);
+      await navigate({
+        to: "/w/$workspaceSlug/apps/$applicationSlug/deployments/$operationId",
+        params: {
+          workspaceSlug,
+          applicationSlug: app.name,
+          operationId: response.deployment.operation.id,
+        },
+      });
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  const config = runtime.data?.config;
+
+  return (
+    <Dialog open={open} onOpenChange={(next) => !submitting && onOpenChange(next)}>
+      <DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] max-w-2xl overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>部署新版本 · {app.name}</DialogTitle>
+          <DialogDescription>
+            选择本应用已验证的镜像产物，并绑定最新已确认运行配置（v{config?.revision?.toString() ?? "0"}）执行发布预检。
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="space-y-4">
+          {policy.data?.summary && (
+            <Notice tone={policy.data.summary.ready ? "info" : "warning"}>
+              {[
+                `策略 v${policy.data.summary.policyRevision.toString()}`,
+                policy.data.summary.platform,
+                policy.data.summary.ready ? "平台运行资格已通过" : policy.data.summary.reason || "运行资源未就绪",
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+              {policy.data.summary.defaultDomain && (
+                <span className="mt-0.5 block font-mono text-xs">默认地址：{policy.data.summary.defaultDomain}</span>
+              )}
+            </Notice>
+          )}
+
+          {config && !config.confirmed && (
+            <Notice tone="warning">
+              当前运行配置（v{config.revision.toString()}）为未确认草稿。
+              <Link
+                className="text-link ml-1 font-medium"
+                to="/w/$workspaceSlug/apps/$applicationSlug/deployments/runtime-config"
+                params={{ workspaceSlug, applicationSlug: app.name }}
+                onClick={() => onOpenChange(false)}
+              >
+                前往确认配置 →
+              </Link>
+            </Notice>
+          )}
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <Label htmlFor="deploy-artifact">镜像版本（已验证构建产物）</Label>
+              {verifiedBuilds.length > 0 && (
+                <button
+                  type="button"
+                  className="text-link text-xs"
+                  onClick={() => {
+                    setManualMode((v) => !v);
+                    setRequest(undefined);
+                  }}
+                >
+                  {manualMode ? "从最近构建中选择" : "手动输入产物 ID"}
+                </button>
+              )}
+            </div>
+
+            {!manualMode && verifiedBuilds.length > 0 ? (
+              <select
+                id="deploy-artifact"
+                className="w-full"
+                value={artifactId}
+                onChange={(event) => {
+                  setArtifactId(event.target.value);
+                  setRequest(undefined);
+                  setPreflight(undefined);
+                }}
+              >
+                <option value="">请选择已验证产物…</option>
+                {verifiedBuilds.map((b) => (
+                  <option key={b.artifact!.id} value={b.artifact!.id}>
+                    {formatRelativeTime(b.createdAt)} · {shortValue(b.artifact!.digest, 14, 6)}（产物{" "}
+                    {shortValue(b.artifact!.id, 8, 4)}）
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <Input
+                id="deploy-artifact"
+                value={artifactId}
+                placeholder="输入本应用成功构建的 Artifact ID"
+                className="font-mono text-xs"
+                onChange={(event) => {
+                  setArtifactId(event.target.value);
+                  setRequest(undefined);
+                  setPreflight(undefined);
+                }}
+              />
+            )}
+            <p className="text-xs text-muted-foreground">
+              仅支持本应用构建并通过平台校验的镜像产物；配置、变量、文件与卷将在本次发布中一并生效。
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant={request ? "outline" : "default"}
+              size="sm"
+              disabled={checking || !artifactId.trim()}
+              onClick={() => void runPreflight(artifactId)}
+            >
+              {checking ? (
+                <>
+                  <LoaderCircle className="animate-spin" />
+                  正在执行发布预检…
+                </>
+              ) : request ? (
+                "重新预检"
+              ) : (
+                "检查部署更改"
+              )}
+            </Button>
+          </div>
+
+          {error && <Notice tone="error">{error}</Notice>}
+
+          {request && preflight && (
+            <div className="space-y-4 rounded-lg border bg-surface-subtle/40 p-4">
+              <DeploymentPreflight preview={preflight} />
+              {comparison ? (
+                <div className="space-y-2">
+                  <h4 className="text-xs font-semibold text-muted-foreground">
+                    运行配置变更（v{comparison.revision.toString()} → v{request.runtimeConfigRevision?.toString()}）
+                  </h4>
+                  <RuntimeChanges changes={comparison.changes} />
+                </div>
+              ) : (
+                <p className="text-xs text-muted-foreground">首次部署，无历史生效配置可对比。</p>
+              )}
+            </div>
+          )}
+        </div>
+
+        <DialogFooter>
+          <Button variant="outline" disabled={submitting} onClick={() => onOpenChange(false)}>
+            取消
+          </Button>
+          <Button disabled={!request || submitting} onClick={() => void submitDeploy()}>
+            {submitting ? (
+              <>
+                <LoaderCircle className="animate-spin" />
+                正在提交部署…
+              </>
+            ) : (
+              "确认部署此版本"
+            )}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
 }
 
+export function DeploymentDetailPage() {
+  const app = useApplication();
+  const { workspaceSlug, operationId } = useParams({ strict: false }) as { workspaceSlug: string; operationId: string };
+  const query = useRPC(
+    DeploymentService.method.getDeployment,
+    { workspaceId: app.workspaceId, applicationId: app.id, operationId },
+    { enabled: can(app, "deployment:read"), refetchInterval: 4000 },
+  );
+  const [rollbackOpen, setRollbackOpen] = useState(false);
+  const deployment = query.data?.deployment;
+
+  if (!can(app, "deployment:read")) return <Notice>没有读取此发布的权限。</Notice>;
+
+  return (
+    <div className="stack">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Link
+          to="/w/$workspaceSlug/apps/$applicationSlug/deployments/releases"
+          params={{ workspaceSlug, applicationSlug: app.name }}
+          className="inline-flex items-center gap-1.5 text-sm text-muted-foreground transition-colors hover:text-foreground"
+        >
+          <ArrowLeft className="size-4" />
+          返回发布记录
+        </Link>
+        {deployment?.release && can(app, "deployment:write") && (
+          <Button variant="outline" size="sm" onClick={() => setRollbackOpen(true)}>
+            <RotateCcw className="size-3.5" />
+            回滚到此版本
+          </Button>
+        )}
+      </div>
+
+      <QueryState query={query} empty={!deployment}>
+        {deployment && (
+          <div className="stack">
+            <section className="section space-y-5">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-lg font-semibold">
+                      {deploymentActionLabel(deployment.operation?.action)}
+                    </h2>
+                    <StatusFromMeta meta={deploymentStateMeta(deployment.operation?.state)} />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                    <CopyableValue value={operationId} label="操作 ID" head={14} tail={6} />
+                    <span>·</span>
+                    <RelativeTime value={deployment.operation?.createdAt} prefix="创建于 " />
+                  </div>
+                </div>
+              </div>
+
+              <dl className="metadata border-t pt-4">
+                <div>
+                  <dt>Release / 代次</dt>
+                  <dd className="flex flex-wrap items-center gap-2">
+                    {deployment.release?.id ? (
+                      <CopyableValue value={deployment.release.id} label="Release ID" head={12} tail={6} />
+                    ) : (
+                      "—"
+                    )}
+                    <span className="text-xs text-muted-foreground">
+                      代次 #{deployment.operation?.generation?.toString() ?? "0"}
+                    </span>
+                  </dd>
+                </div>
+                <div>
+                  <dt>运行配置 / 平台策略</dt>
+                  <dd className="tabular-nums">
+                    v{deployment.release?.runtimeConfigRevision?.toString() ?? "—"} / v
+                    {deployment.release?.placement?.policyRevision?.toString() ?? "—"}
+                  </dd>
+                </div>
+                <div>
+                  <dt>运行节点 / 目标架构</dt>
+                  <dd>
+                    <code className="inline-code">{deployment.release?.placement?.nodeId || "—"}</code> ·{" "}
+                    {deployment.release?.artifact?.platform || "—"}
+                  </dd>
+                </div>
+                <div>
+                  <dt>操作错误码</dt>
+                  <dd>{deployment.operation?.errorCode || "无错误"}</dd>
+                </div>
+                <div className="sm:col-span-2">
+                  <dt>镜像 Digest</dt>
+                  <dd>
+                    {deployment.release?.artifact ? (
+                      <CopyableValue
+                        value={`${deployment.release.artifact.repository}@${deployment.release.artifact.digest}`}
+                        label="镜像 Digest"
+                        truncate={false}
+                      />
+                    ) : (
+                      "—"
+                    )}
+                  </dd>
+                </div>
+                <div className="sm:col-span-2">
+                  <dt>绑定域名</dt>
+                  <dd>{deployment.release?.domains.length ? deployment.release.domains.join("、") : "尚无域名"}</dd>
+                </div>
+              </dl>
+            </section>
+
+            {rollbackOpen && deployment.release && (
+              <RollbackModal
+                releaseId={deployment.release.id}
+                targetRevision={deployment.release.runtimeConfigRevision}
+                onClose={() => setRollbackOpen(false)}
+              />
+            )}
+          </div>
+        )}
+      </QueryState>
+    </div>
+  );
+}
+
+function RollbackModal({
+  releaseId,
+  targetRevision,
+  onClose,
+}: {
+  releaseId: string;
+  targetRevision: bigint;
+  onClose: () => void;
+}) {
+  const app = useApplication();
+  const client = useQueryClient();
+  const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
+  const [data, setData] = useState<{
+    expected: Omit<ExpectedRuntime, "$typeName">;
+    policyRevision: bigint;
+    key: string;
+    baseRevision: bigint;
+    preflight: PreviewDeploymentResponse;
+    changes?: RuntimeConfigChange[];
+  }>();
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError("");
+    void (async () => {
+      try {
+        const [status, config, policy] = await Promise.all([
+          platform.deployments.getRuntimeStatus({ workspaceId: app.workspaceId, applicationId: app.id }),
+          platform.runtime.getRuntimeConfig({ workspaceId: app.workspaceId, applicationId: app.id }),
+          platform.inventory.resolveExecution({
+            workspaceId: app.workspaceId,
+            applicationId: app.id,
+            expectedPolicyRevision: 0n,
+            runtime: true,
+          }),
+        ]);
+        if (!status.status || !config.config || !policy.summary) {
+          throw new Error("没有返回完整运行状态、配置或平台策略。");
+        }
+        const baseRevision = status.status.servingConfigRevision;
+        const expected = {
+          generation: status.status.generation,
+          servingReleaseId: status.status.servingReleaseId,
+          configRevision: config.config.revision,
+        };
+        const [preflight, comparison] = await Promise.all([
+          platform.deployments.previewDeployment({
+            workspaceId: app.workspaceId,
+            applicationId: app.id,
+            targetReleaseId: releaseId,
+            expectedPolicyRevision: policy.summary.policyRevision,
+            expected,
+          }),
+          baseRevision > 0n
+            ? platform.runtime.compareRuntimeConfigs({
+                workspaceId: app.workspaceId,
+                applicationId: app.id,
+                baseRevision,
+                targetRevision,
+              })
+            : undefined,
+        ]);
+        if (active) {
+          setData({
+            expected,
+            policyRevision: policy.summary.policyRevision,
+            key: crypto.randomUUID(),
+            baseRevision,
+            preflight,
+            changes: comparison?.changes,
+          });
+        }
+      } catch (reason) {
+        if (active) setError(errorMessage(reason));
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [app.workspaceId, app.id, releaseId, targetRevision]);
+
+  async function confirmRollback() {
+    if (!data || submitting) return;
+    setSubmitting(true);
+    setError("");
+    try {
+      await platform.deployments.rollbackDeployment({
+        workspaceId: app.workspaceId,
+        applicationId: app.id,
+        targetReleaseId: releaseId,
+        expectedPolicyRevision: data.policyRevision,
+        expected: data.expected,
+        idempotencyKey: data.key,
+      });
+      await invalidateMethods(client, ["GetRuntimeStatus", "ListDeployments", "GetApplication"]);
+      toast.success("回滚操作已受理，正在恢复目标版本");
+      onClose();
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && !submitting && onClose()}>
+      <DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] max-w-xl overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>回滚到 Release {shortValue(releaseId, 12, 6)}</DialogTitle>
+          <DialogDescription>
+            恢复该历史版本的镜像与运行配置（v{targetRevision.toString()}），保留最新配置草稿；不会回退外部数据库或持久卷数据。
+          </DialogDescription>
+        </DialogHeader>
+        {loading ? (
+          <div className="flex items-center gap-2 py-4 text-sm text-muted-foreground">
+            <LoaderCircle className="size-4 animate-spin" />
+            正在核对当前状态并计算配置差异…
+          </div>
+        ) : data ? (
+          <div className="space-y-4">
+            <DeploymentPreflight preview={data.preflight} />
+            {data.changes && (
+              <div className="space-y-2">
+                <h4 className="text-xs font-semibold text-muted-foreground">
+                  运行配置差异（当前生效 v{data.baseRevision.toString()} → 目标 v{targetRevision.toString()}）
+                </h4>
+                <RuntimeChanges changes={data.changes} />
+              </div>
+            )}
+          </div>
+        ) : null}
+        {error && <Notice tone="error">{error}</Notice>}
+        <DialogFooter>
+          <Button variant="outline" disabled={submitting} onClick={onClose}>
+            取消
+          </Button>
+          <Button variant="destructive" disabled={loading || !data || submitting} onClick={() => void confirmRollback()}>
+            {submitting ? (
+              <>
+                <LoaderCircle className="animate-spin" />
+                正在提交回滚…
+              </>
+            ) : (
+              "确认回滚"
+            )}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
 
 function DeploymentPreflight({ preview }: { preview: PreviewDeploymentResponse }) {
-  return <section aria-label="发布预检" className="space-y-3">
-    <dl className="metadata">
-      <div><dt>已验证镜像摘要</dt><dd><code>{preview.artifactDigest}</code></dd></div>
-      <div><dt>目标架构</dt><dd>{preview.platform}</dd></div>
-      {!!preview.domains.length && <div><dt>发布域名</dt><dd>{preview.domains.join("、")}</dd></div>}
-    </dl>
-    {preview.tlsStatus === "PENDING" && <Notice tone="warning">入口证书绑定待处理。域名和 HTTPS 连通性将在发布后检查。</Notice>}
-    {preview.tlsStatus === "BOUND" && <Notice>已登记入口证书绑定。域名和 HTTPS 连通性将在发布后检查。</Notice>}
-  </section>;
+  return (
+    <section aria-label="发布预检" className="space-y-3">
+      <dl className="metadata">
+        <div>
+          <dt>已验证镜像摘要</dt>
+          <dd>
+            <CopyableValue value={preview.artifactDigest} label="镜像摘要" head={14} tail={6} />
+          </dd>
+        </div>
+        <div>
+          <dt>目标架构</dt>
+          <dd>{preview.platform}</dd>
+        </div>
+        {!!preview.domains.length && (
+          <div className="sm:col-span-2">
+            <dt>发布域名</dt>
+            <dd>{preview.domains.join("、")}</dd>
+          </div>
+        )}
+      </dl>
+      {preview.tlsStatus === "PENDING" && (
+        <Notice tone="warning">入口证书绑定待处理；域名与 HTTPS 连通性将在发布后检查。</Notice>
+      )}
+      {preview.tlsStatus === "BOUND" && (
+        <Notice tone="info">已登记入口证书绑定；域名与 HTTPS 连通性将在发布后检查。</Notice>
+      )}
+    </section>
+  );
 }

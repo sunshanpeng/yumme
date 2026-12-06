@@ -1,103 +1,1508 @@
 import type { MessageInitShape } from "@bufbuild/protobuf";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { Plus, RefreshCw } from "lucide-react";
+import {
+  ArrowLeft,
+  Check,
+  Copy,
+  FileArchive,
+  Hammer,
+  KeyRound,
+  LoaderCircle,
+  Pause,
+  Play,
+  Plus,
+  RefreshCw,
+  Rocket,
+  Search,
+  Settings2,
+  Trash2,
+  UploadCloud,
+  XCircle,
+} from "lucide-react";
+import { toast } from "sonner";
 import { z } from "zod";
 import { BuildService, BuildInputSchema, type BuildPreview, type BuildLogChunk } from "../gen/platform/v1/build_pb";
 import { BuildSecretService, type BuildSecret } from "../gen/platform/v1/build_secret_pb";
 import { RuntimeConfigService } from "../gen/platform/v1/runtime_config_pb";
 import { DeploymentService } from "../gen/platform/v1/deployment_pb";
 import { InventoryService } from "../gen/platform/v1/inventory_pb";
+import { SourceService } from "../gen/platform/v1/source_pb";
 import { invalidateMethods, useRPC } from "../lib/queries";
-import { can, errorMessage, formatTime, platform } from "../lib/platform";
+import { can, errorMessage, platform } from "../lib/platform";
+import { formatBytes, formatRelativeTime, shortValue } from "../lib/format";
+import { artifactStateMeta, buildStateMeta, secretStatusMeta } from "../lib/status";
 import { useApplication, useCursor } from "./workspaces";
 import { Button } from "../components/ui/button";
 import { Badge } from "../components/ui/badge";
+import { Input } from "../components/ui/input";
+import { Label } from "../components/ui/label";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../components/ui/dialog";
 import { ConfirmAction, DataForm, DataTable, Empty, Notice, Pager, QueryState, required } from "../components/console-kit";
+import { CopyableValue } from "../components/copyable-value";
+import { KVEditor, type KVItem } from "../components/kv-editor";
+import { RelativeTime } from "../components/relative-time";
+import { TableSkeleton } from "../components/skeletons";
+import { StatusFromMeta } from "../components/status-badge";
 
-export const buildState = (state: string) => ({ QUEUED: "排队中", STARTING: "启动中", RUNNING: "构建中", CANCELING: "正在取消", RECONCILING: "核对结果中", SUCCEEDED: "镜像构建成功", FAILED: "构建失败", CANCELED: "已取消", TIMED_OUT: "已超时", LOST: "执行失联" }[state] ?? state);
+export const buildState = (state: string) => buildStateMeta(state).label;
 const terminal = new Set(["SUCCEEDED", "FAILED", "CANCELED", "TIMED_OUT", "LOST"]);
-// 构建阶段按实际阶段显示；纯源码构建在构建镜像前有“识别源码”阶段。
-export const buildStage = (stage: string) => ({ PREPARING_SOURCE: "准备源码", PLANNING: "Railpack 识别源码", BUILDING: "构建镜像", PUSHING: "推送镜像", VERIFYING_ARTIFACT: "校验产物" }[stage] ?? stage);
-// 构建方式在受理时按已验证的源码快照冻结；没有 method 字段的旧快照只支持 Dockerfile。
-export const buildMethodOf = (config?: { method: string; dockerfile: string }) => config?.method || (config?.dockerfile ? "DOCKERFILE" : "");
-export const buildMethodName = (method: string) => ({ DOCKERFILE: "Dockerfile", RAILPACK: "Railpack" }[method] ?? "未确定");
-export const buildMethodNote = (method: string) => ({ DOCKERFILE: "使用源码中的 Dockerfile，由 BuildKit 构建", RAILPACK: "源码没有 Dockerfile，由 Railpack 识别后交给 BuildKit 构建" }[method] ?? "");
-// Railpack 识别阶段与节点配置的失败给出可操作的说明，其余错误码原样显示。
-export const buildErrorText = (code: string) => ({ RAILPACK_PLAN_FAILED: "Railpack 无法识别源码（RAILPACK_PLAN_FAILED）：请查看构建日志中的原因，补充必要文件或在源码中加入 Dockerfile", RAILPACK_PLAN_TRANSIENT: "Railpack 识别时持续遇到网络等暂时性失败（RAILPACK_PLAN_TRANSIENT）：可稍后重试", RAILPACK_UNAVAILABLE: "构建节点没有配置 Railpack（RAILPACK_UNAVAILABLE）：请在源码中加入 Dockerfile，或联系全局管理员配置" }[code] ?? code);
-const integer = z.string().regex(/^\d+$/, "请输入非负整数");
-const argumentsSchema = z.string().refine((value) => { try { const data = JSON.parse(value); return data && !Array.isArray(data) && typeof data === "object" && Object.values(data).every((item) => typeof item === "string"); } catch { return false; } }, '使用字符串值 JSON 对象，例如 {"NODE_ENV":"production"}');
-const secretRefsSchema = z.string().refine((value) => { try { const data = JSON.parse(value); return Array.isArray(data) && data.every((item) => item && typeof item.secretId === "string" && /^\d+$/.test(String(item.version)) && typeof item.name === "string"); } catch { return false; } }, "密钥引用使用含 secretId、version、name 的 JSON 数组，不填明文");
-export const buildSubNav = (app: ReturnType<typeof useApplication>, workspaceSlug: string) => <nav className="tabs-nav" aria-label="构建导航"><Link to="/w/$workspaceSlug/apps/$applicationSlug/builds" params={{ workspaceSlug, applicationSlug: app.name }} activeOptions={{ exact: true }} activeProps={{ "aria-current": "page" }}>构建记录</Link><Link to="/w/$workspaceSlug/apps/$applicationSlug/builds/source" params={{ workspaceSlug, applicationSlug: app.name }} activeProps={{ "aria-current": "page" }}>源码</Link>{can(app, "config:read") && <Link to="/w/$workspaceSlug/apps/$applicationSlug/builds/settings" params={{ workspaceSlug, applicationSlug: app.name }} activeProps={{ "aria-current": "page" }}>构建设置</Link>}</nav>;
+export const buildStage = (stage: string) =>
+  ({
+    PREPARING_SOURCE: "准备源码",
+    PLANNING: "识别源码",
+    BUILDING: "构建镜像",
+    PUSHING: "推送镜像",
+    VERIFYING_ARTIFACT: "校验产物",
+  })[stage] ?? stage;
+
+const pipelineStages = ["PREPARING_SOURCE", "PLANNING", "BUILDING", "PUSHING", "VERIFYING_ARTIFACT"] as const;
+
+export const buildMethodOf = (config?: { method: string; dockerfile: string }) =>
+  config?.method || (config?.dockerfile ? "DOCKERFILE" : "");
+export const buildMethodName = (method: string) => ({ DOCKERFILE: "Dockerfile", RAILPACK: "Railpack" })[method] ?? "自动选择";
+export const buildMethodNote = (method: string) =>
+  ({
+    DOCKERFILE: "使用源码中的 Dockerfile，由 BuildKit 构建",
+    RAILPACK: "源码未含 Dockerfile，由 Railpack 识别后交给 BuildKit 构建",
+  })[method] ?? "";
+export const buildErrorText = (code: string) =>
+  ({
+    RAILPACK_PLAN_FAILED:
+      "Railpack 无法识别源码（RAILPACK_PLAN_FAILED）：请查看构建日志中的原因，补充必要文件或在源码中加入 Dockerfile",
+    RAILPACK_PLAN_TRANSIENT: "Railpack 识别时遇到暂时性网络故障（RAILPACK_PLAN_TRANSIENT）：可稍后重试",
+    RAILPACK_UNAVAILABLE: "构建节点未配置 Railpack（RAILPACK_UNAVAILABLE）：请在源码中加入 Dockerfile，或联系全局管理员",
+  })[code] ?? code;
+
+export function buildSubNav(
+  app: ReturnType<typeof useApplication>,
+  workspaceSlug: string,
+  active: "records" | "source" | "settings" | "new" | "detail",
+) {
+  const params = { workspaceSlug, applicationSlug: app.name };
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <nav className="segmented-nav" aria-label="构建导航">
+        <Link
+          to="/w/$workspaceSlug/apps/$applicationSlug/builds"
+          params={params}
+          activeOptions={{ exact: true }}
+          aria-current={active === "records" || active === "detail" || active === "new" ? "page" : undefined}
+        >
+          <Hammer className="size-3.5" aria-hidden="true" />
+          构建记录
+        </Link>
+        {(can(app, "source:read") || can(app, "source:upload")) && (
+          <Link
+            to="/w/$workspaceSlug/apps/$applicationSlug/builds/source"
+            params={params}
+            aria-current={active === "source" ? "page" : undefined}
+          >
+            <FileArchive className="size-3.5" aria-hidden="true" />
+            源码快照
+          </Link>
+        )}
+        {can(app, "config:read") && (
+          <Link
+            to="/w/$workspaceSlug/apps/$applicationSlug/builds/settings"
+            params={params}
+            aria-current={active === "settings" ? "page" : undefined}
+          >
+            <Settings2 className="size-3.5" aria-hidden="true" />
+            构建设置
+          </Link>
+        )}
+      </nav>
+    </div>
+  );
+}
 
 export function BuildsPage() {
-  const app = useApplication(); const { workspaceSlug } = useParams({ strict: false }) as { workspaceSlug: string }; const { cursor, onPage } = useCursor();
-  const query = useRPC(BuildService.method.listBuilds, { workspaceId: app.workspaceId, applicationId: app.id, limit: 24, cursor }, { enabled: can(app, "build:read"), refetchInterval: 5000 });
+  const app = useApplication();
+  const { workspaceSlug } = useParams({ strict: false }) as { workspaceSlug: string };
+  const { cursor, onPage } = useCursor();
+  const query = useRPC(
+    BuildService.method.listBuilds,
+    { workspaceId: app.workspaceId, applicationId: app.id, limit: 24, cursor },
+    { enabled: can(app, "build:read"), refetchInterval: 5000 },
+  );
   if (!can(app, "build:read")) return <Notice>没有读取构建记录的权限。</Notice>;
-  return <div className="stack">{buildSubNav(app, workspaceSlug)}<div className="flex flex-wrap items-center justify-between gap-4"><div><h2 className="text-lg font-semibold">构建记录</h2><p className="mt-1 text-sm text-muted-foreground">仅当前应用的镜像构建结果。发布结果与运行健康分别查看。</p></div>{can(app, "build:write") && <Button asChild><Link to="/w/$workspaceSlug/apps/$applicationSlug/builds/new" params={{ workspaceSlug: workspaceSlug, applicationSlug: app.name }}><Plus />创建构建</Link></Button>}</div><QueryState query={query}>{query.data?.builds.length ? <><DataTable label="应用构建记录" rows={query.data.builds} columns={[
-    { id: "id", title: "构建", cell: (build) => <Link className="text-link text-xs" to="/w/$workspaceSlug/apps/$applicationSlug/builds/$buildId" params={{ workspaceSlug: workspaceSlug, applicationSlug: app.name, buildId: build.id }}><code>{build.id}</code></Link> },
-    { id: "state", title: "构建结果", cell: (build) => <div><Badge variant={build.state === "FAILED" ? "destructive" : "outline"}>{buildState(build.state)}</Badge><p className="mt-1 text-xs text-muted-foreground">{buildStage(build.stage) || build.queueReason || "等待阶段信息"}</p></div> },
-    { id: "source", title: "冻结输入", cell: (build) => <div className="text-xs"><p>构建配置 v{build.configRevision.toString()} · {buildMethodName(buildMethodOf(build.config))}</p><code className="text-muted-foreground">{build.sourceSnapshotId}</code></div> },
-    { id: "deploy", title: "构建后行为", cell: (build) => <span className="text-xs text-muted-foreground">{build.autoDeploy ? `成功后尝试发布运行配置 v${build.runtimeConfigRevision ?? "—"}，请查看发布记录` : "仅构建镜像"}</span> },
-    { id: "time", title: "创建时间", cell: (build) => <span className="whitespace-nowrap text-xs">{formatTime(build.createdAt)}</span> },
-  ]} /><Pager cursor={cursor} nextCursor={query.data.nextCursor} onPage={onPage} /></> : <Empty title="尚无构建记录" description="先上传源码快照并确认构建配置，再预览实际执行资源。没有任务时不会展示示例构建。" />}</QueryState></div>;
+
+  return (
+    <div className="stack">
+      {buildSubNav(app, workspaceSlug, "records")}
+      <div>
+        <h2 className="text-lg font-semibold">构建记录</h2>
+        <p className="mt-0.5 text-sm text-muted-foreground">
+          当前应用的镜像构建历史与校验结果；构建成功不代表自动上线。
+        </p>
+      </div>
+      <QueryState query={query} fallback={<TableSkeleton rows={4} cols={5} />}>
+        {query.data?.builds.length ? (
+          <>
+            <DataTable
+              label="应用构建记录"
+              rows={query.data.builds}
+              columns={[
+                {
+                  id: "id",
+                  title: "构建",
+                  cell: (build) => (
+                    <Link
+                      className="text-link font-mono text-xs font-medium"
+                      to="/w/$workspaceSlug/apps/$applicationSlug/builds/$buildId"
+                      params={{ workspaceSlug, applicationSlug: app.name, buildId: build.id }}
+                    >
+                      {shortValue(build.id, 14, 6)}
+                    </Link>
+                  ),
+                },
+                {
+                  id: "state",
+                  title: "构建状态",
+                  cell: (build) => (
+                    <div className="space-y-1">
+                      <StatusFromMeta meta={buildStateMeta(build.state)} />
+                      <p className="text-[11px] text-muted-foreground">
+                        {buildStage(build.stage) || build.queueReason || "等待阶段更新"}
+                      </p>
+                    </div>
+                  ),
+                },
+                {
+                  id: "source",
+                  title: "构建方式 / 源码快照",
+                  cell: (build) => (
+                    <div className="space-y-1 text-xs">
+                      <div className="flex items-center gap-1.5">
+                        <Badge variant="outline">{buildMethodName(buildMethodOf(build.config))}</Badge>
+                        <span className="tabular-nums text-muted-foreground">配置 v{build.configRevision.toString()}</span>
+                      </div>
+                      <CopyableValue value={build.sourceSnapshotId} label="快照 ID" head={10} tail={4} />
+                    </div>
+                  ),
+                },
+                {
+                  id: "deploy",
+                  title: "构建后行为",
+                  cell: (build) => (
+                    <span className="text-xs text-muted-foreground">
+                      {build.autoDeploy
+                        ? `成功后尝试部署配置 v${build.runtimeConfigRevision?.toString() ?? "—"}`
+                        : "仅构建镜像"}
+                    </span>
+                  ),
+                },
+                {
+                  id: "time",
+                  title: "创建时间",
+                  cell: (build) => <RelativeTime value={build.createdAt} className="text-xs text-muted-foreground" />,
+                },
+              ]}
+            />
+            <Pager cursor={cursor} nextCursor={query.data.nextCursor} onPage={onPage} />
+          </>
+        ) : (
+          <Empty
+            icon={<Hammer className="size-5" />}
+            title="尚无构建记录"
+            description="先上传源码快照并确认构建配置，再预览执行资源并创建镜像构建。"
+          >
+            <div className="flex flex-wrap justify-center gap-2">
+              {can(app, "source:upload") && (
+                <Button variant="outline" size="sm" asChild>
+                  <Link
+                    to="/w/$workspaceSlug/apps/$applicationSlug/builds/source"
+                    params={{ workspaceSlug, applicationSlug: app.name }}
+                  >
+                    <UploadCloud className="size-3.5" />
+                    上传源码快照
+                  </Link>
+                </Button>
+              )}
+              {can(app, "build:write") && (
+                <Button size="sm" asChild>
+                  <Link
+                    to="/w/$workspaceSlug/apps/$applicationSlug/builds/new"
+                    params={{ workspaceSlug, applicationSlug: app.name }}
+                  >
+                    <Plus />
+                    创建构建
+                  </Link>
+                </Button>
+              )}
+            </div>
+          </Empty>
+        )}
+      </QueryState>
+    </div>
+  );
 }
+
+// 双栏所见即所得「创建构建」页：左侧选快照与覆盖项，右侧粘性预览卡并直接一步确认创建。
 export function NewBuildPage() {
-  const app = useApplication(); const { workspaceSlug } = useParams({ strict: false }) as { workspaceSlug: string }; const navigate = useNavigate(); const client = useQueryClient();
+  const app = useApplication();
+  const { workspaceSlug } = useParams({ strict: false }) as { workspaceSlug: string };
+  const navigate = useNavigate();
+  const client = useQueryClient();
   const search = useSearch({ strict: false }) as { snapshotId?: string; retryOf?: string };
-  const config = useRPC(BuildService.method.getBuildConfig, { workspaceId: app.workspaceId, applicationId: app.id }, { enabled: can(app, "build:write") && can(app, "config:read") });
-  const runtime = useRPC(RuntimeConfigService.method.getRuntimeConfig, { workspaceId: app.workspaceId, applicationId: app.id }, { enabled: can(app, "config:read") });
-  const status = useRPC(DeploymentService.method.getRuntimeStatus, { workspaceId: app.workspaceId, applicationId: app.id }, { enabled: can(app, "runtime:read") });
-  const policy = useRPC(InventoryService.method.resolveExecution, { workspaceId: app.workspaceId, applicationId: app.id, expectedPolicyRevision: 0n, runtime: false }, { enabled: can(app, "build:write") });
-  const [autoDeploy, setAutoDeploy] = useState(can(app, "deployment:write")); const [preview, setPreview] = useState<BuildPreview>(); const [input, setInput] = useState<MessageInitShape<typeof BuildInputSchema>>(); const [error, setError] = useState("");
+
+  const config = useRPC(
+    BuildService.method.getBuildConfig,
+    { workspaceId: app.workspaceId, applicationId: app.id },
+    { enabled: can(app, "build:write") && can(app, "config:read") },
+  );
+  const runtime = useRPC(
+    RuntimeConfigService.method.getRuntimeConfig,
+    { workspaceId: app.workspaceId, applicationId: app.id },
+    { enabled: can(app, "config:read") },
+  );
+  const policy = useRPC(
+    InventoryService.method.resolveExecution,
+    { workspaceId: app.workspaceId, applicationId: app.id, expectedPolicyRevision: 0n, runtime: false },
+    { enabled: can(app, "build:write") },
+  );
+  const snapshots = useRPC(
+    SourceService.method.listSourceSnapshots,
+    { workspaceId: app.workspaceId, applicationId: app.id, limit: 24, readyOnly: true },
+    { enabled: can(app, "source:read") },
+  );
+
+  const readySnapshots = snapshots.data?.snapshots ?? [];
+  const [manualSnapshot, setManualSnapshot] = useState(false);
+  const [snapshotId, setSnapshotId] = useState(search.snapshotId ?? "");
+  const [dockerfile, setDockerfile] = useState("");
+  const [contextDir, setContextDir] = useState("");
+  const [target, setTarget] = useState("");
+  const [autoDeploy, setAutoDeploy] = useState(can(app, "deployment:write"));
+  const [previewing, setPreviewing] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [preview, setPreview] = useState<BuildPreview>();
+  const [input, setInput] = useState<MessageInitShape<typeof BuildInputSchema>>();
+  const [error, setError] = useState("");
   const requestKey = useRef({ fingerprint: "", key: "" });
-  if (!can(app, "build:write") || !can(app, "source:read")) return <Notice>没有创建构建或读取当前应用源码的权限。</Notice>;
-  return <div className="stack max-w-4xl">{buildSubNav(app, workspaceSlug)}<div><h2 className="text-lg font-semibold">{search.retryOf ? "检查输入并重试构建" : "创建构建"}</h2><p className="mt-1 text-sm text-muted-foreground">归属 {app.name}；不允许覆盖节点、目标架构、输出仓库或平台路径。</p></div><QueryState query={policy}>{policy.data?.summary && <Notice tone={policy.data.summary.ready ? "neutral" : "warning"}>平台策略 v{policy.data.summary.policyRevision} · {policy.data.summary.ready ? "当前资格通过，受理时仍会复核" : policy.data.summary.reason || "当前未就绪"}</Notice>}</QueryState><Notice>先预览冻结输入，再确认创建。网络错误不会自动重放。构建成功只表示产物通过校验，不表示发布或健康成功。</Notice><QueryState query={config}><section className="section"><DataForm key={`${config.data?.revision ?? 0n}:${policy.data?.summary?.policyRevision ?? 0n}`} submitLabel="预览构建输入" onValuesChange={() => setPreview(undefined)} fields={[
-    { name: "sourceSnapshotId", label: "源码快照 ID", value: search.snapshotId, schema: required, hint: "必须是当前应用仍有效的 READY 源码快照。" },
-    { name: "policyRevision", label: "预期平台策略版本（只读）", readOnly: true, value: policy.data?.summary?.policyRevision.toString() ?? "", schema: integer.refine((value) => BigInt(value) > 0n, "策略版本必须大于 0"), hint: "由后端核对；若实例策略变化，必须重新获取和预览，不能盲目递增。" },
-    { name: "dockerfile", label: "Dockerfile 路径（本次覆盖，可留空）", hint: `应用配置：${config.data?.config?.dockerfile || "未指定"}。留空时使用构建上下文根目录的 Dockerfile，没有则由 Railpack 识别源码构建。` },
-    { name: "context", label: "构建上下文（本次覆盖，可留空）", hint: `应用配置：${config.data?.config?.context || "."}` },
-    { name: "target", label: "目标阶段（本次覆盖，可留空）", hint: "仅 Dockerfile 构建适用；不填写时使用应用构建配置。" },
-  ]} onSubmit={async (value) => {
-    setPreview(undefined); setError("");
-    let runtimeRevision = 0n; let servingRelease = ""; let runtimeGeneration: bigint | undefined;
-    if (autoDeploy) {
-      const [freshRuntime, freshStatus] = await Promise.all([platform.runtime.getRuntimeConfig({ workspaceId: app.workspaceId, applicationId: app.id }), platform.deployments.getRuntimeStatus({ workspaceId: app.workspaceId, applicationId: app.id })]);
-      if (!freshRuntime.config?.revision || !freshRuntime.config.confirmed || !freshStatus.status) throw new Error("构建后发布需要已确认运行配置与最新运行状态，请先配置或重试加载。");
-      runtimeRevision = freshRuntime.config.revision; servingRelease = freshStatus.status.servingReleaseId; runtimeGeneration = freshStatus.status.generation;
+
+  useEffect(() => {
+    if (search.snapshotId) {
+      setSnapshotId(search.snapshotId);
+    } else if (readySnapshots[0]?.id) {
+      setSnapshotId((prev) => prev || readySnapshots[0].id);
     }
-    const execution = await platform.inventory.resolveExecution({ workspaceId: app.workspaceId, applicationId: app.id, expectedPolicyRevision: 0n, runtime: false });
-    if (!execution.summary?.ready) throw new Error(execution.summary?.reason || "构建资源尚未就绪，请重新加载平台摘要。");
-    const candidate = { sourceSnapshotId: value.sourceSnapshotId, configRevision: config.data?.revision ?? 0n, expectedPolicyRevision: execution.summary.policyRevision, overrides: { ...(value.dockerfile ? { dockerfile: value.dockerfile } : {}), ...(value.context ? { context: value.context } : {}), ...(value.target ? { target: value.target } : {}) }, autoDeploy, runtimeConfigRevision: runtimeRevision, expectedServingRelease: servingRelease, expectedRuntimeGeneration: runtimeGeneration };
-    const fingerprint = JSON.stringify(candidate, (_, value) => typeof value === "bigint" ? value.toString() : value);
-    if (requestKey.current.fingerprint !== fingerprint) requestKey.current = { fingerprint, key: crypto.randomUUID() };
-    const frozen = { ...candidate, idempotencyKey: requestKey.current.key };
-    const response = await platform.builds.previewBuild({ workspaceId: app.workspaceId, applicationId: app.id, input: frozen });
-    if (!response.preview) throw new Error("服务端没有返回构建预览，不会继续创建。");
-    setInput(frozen); setPreview(response.preview);
-  }}><label className="flex items-start gap-3 rounded-md border p-4"><input type="checkbox" className="mt-1" disabled={!can(app, "deployment:write")} checked={autoDeploy} onChange={(event) => { setAutoDeploy(event.target.checked); setPreview(undefined); }} /><span>构建成功后尝试部署<span className="mt-1 block text-xs text-muted-foreground">{runtime.data?.config ? `绑定运行配置 v${runtime.data.config.revision}（${runtime.data.config.confirmed ? "已确认" : "未确认"}）` : "运行配置尚未加载"}；不提前宣告上线。</span></span></label><div className="flex flex-wrap gap-3 text-xs"><Link className="text-link" to="/w/$workspaceSlug/apps/$applicationSlug/source" params={{ workspaceSlug: workspaceSlug, applicationSlug: app.name }}>上传源码</Link><Link className="text-link" to="/w/$workspaceSlug/apps/$applicationSlug/settings/build" params={{ workspaceSlug: workspaceSlug, applicationSlug: app.name }}>修改应用构建配置</Link></div></DataForm></section></QueryState>{preview && input && <section className="section space-y-5"><h3 className="font-semibold">确认冻结输入</h3><dl className="metadata"><div><dt>源码摘要</dt><dd><code>{preview.sourceSha256}</code></dd></div><div><dt>策略版本 / 目标架构 / 节点</dt><dd>v{preview.execution?.policyRevision} · {preview.execution?.platform} · {preview.execution?.nodeName}</dd></div><div className="sm:col-span-2"><dt>平台镜像路径（只读）</dt><dd><code>{preview.execution?.imageRepository}</code></dd></div><div><dt>构建方式</dt><dd>{buildMethodName(buildMethodOf(preview.config))}<span className="mt-1 block text-xs text-muted-foreground">{buildMethodNote(buildMethodOf(preview.config))}</span></dd></div><div><dt>Dockerfile / 上下文 / 阶段</dt><dd>{preview.config?.dockerfile || "无"} · {preview.config?.context} · {buildMethodOf(preview.config) === "RAILPACK" ? "不适用" : preview.config?.target || "默认阶段"}</dd></div><div><dt>构建后发布</dt><dd>{preview.autoDeploy ? `尝试部署运行配置 v${preview.runtimeConfigRevision}` : "仅构建镜像"}</dd></div><div><dt>资格</dt><dd>{preview.execution?.ready ? "服务端当前检查通过" : preview.execution?.reason || "未通过"}</dd></div></dl>{error && <Notice tone="error">{error}</Notice>}<ConfirmAction label={search.retryOf ? "确认重试构建" : "确认创建构建"} disabled={!preview.execution?.ready} description="将以以上源码、配置版本与平台策略受理构建。受理时后端会再次校验权限和资源；本操作不代表构建或发布已成功。" onConfirm={async () => { try { const args = { workspaceId: app.workspaceId, applicationId: app.id, input }; const response = search.retryOf ? await platform.builds.retryBuild({ ...args, buildId: search.retryOf }) : await platform.builds.createBuild(args); if (!response.build) throw new Error("未返回构建记录，请刷新记录确认，勿直接换幂等键重试。"); await invalidateMethods(client, ["ListBuilds"]); await navigate({ to: "/w/$workspaceSlug/apps/$applicationSlug/builds/$buildId", params: { workspaceSlug: workspaceSlug, applicationSlug: app.name, buildId: response.build.id } }); } catch (reason) { setError(errorMessage(reason)); throw reason; } }} /></section>}</div>;
+  }, [search.snapshotId, readySnapshots]);
+
+  function clearPreview() {
+    setPreview(undefined);
+    setInput(undefined);
+    setError("");
+  }
+
+  async function runPreview(event: React.FormEvent) {
+    event.preventDefault();
+    if (!snapshotId.trim()) {
+      setError("请选择或输入有效的 READY 源码快照 ID。");
+      return;
+    }
+    setPreviewing(true);
+    setError("");
+    setPreview(undefined);
+    try {
+      let runtimeRevision = 0n;
+      let servingRelease = "";
+      let runtimeGeneration: bigint | undefined;
+      if (autoDeploy) {
+        const [freshRuntime, freshStatus] = await Promise.all([
+          platform.runtime.getRuntimeConfig({ workspaceId: app.workspaceId, applicationId: app.id }),
+          platform.deployments.getRuntimeStatus({ workspaceId: app.workspaceId, applicationId: app.id }),
+        ]);
+        if (!freshRuntime.config?.revision || !freshRuntime.config.confirmed || !freshStatus.status) {
+          throw new Error("构建后自动发布需要已确认的运行配置，请先在「运行配置」中保存并确认，或取消勾选自动发布。");
+        }
+        runtimeRevision = freshRuntime.config.revision;
+        servingRelease = freshStatus.status.servingReleaseId;
+        runtimeGeneration = freshStatus.status.generation;
+      }
+      const execution = await platform.inventory.resolveExecution({
+        workspaceId: app.workspaceId,
+        applicationId: app.id,
+        expectedPolicyRevision: 0n,
+        runtime: false,
+      });
+      if (!execution.summary?.ready) {
+        throw new Error(execution.summary?.reason || "构建资源尚未就绪，请检查平台执行策略与节点状态。");
+      }
+      const candidate = {
+        sourceSnapshotId: snapshotId.trim(),
+        configRevision: config.data?.revision ?? 0n,
+        expectedPolicyRevision: execution.summary.policyRevision,
+        overrides: {
+          ...(dockerfile.trim() ? { dockerfile: dockerfile.trim() } : {}),
+          ...(contextDir.trim() ? { context: contextDir.trim() } : {}),
+          ...(target.trim() ? { target: target.trim() } : {}),
+        },
+        autoDeploy,
+        runtimeConfigRevision: runtimeRevision,
+        expectedServingRelease: servingRelease,
+        expectedRuntimeGeneration: runtimeGeneration,
+      };
+      const fingerprint = JSON.stringify(candidate, (_, v) => (typeof v === "bigint" ? v.toString() : v));
+      if (requestKey.current.fingerprint !== fingerprint) {
+        requestKey.current = { fingerprint, key: crypto.randomUUID() };
+      }
+      const frozen = { ...candidate, idempotencyKey: requestKey.current.key };
+      const response = await platform.builds.previewBuild({
+        workspaceId: app.workspaceId,
+        applicationId: app.id,
+        input: frozen,
+      });
+      if (!response.preview) throw new Error("服务端没有返回构建预览。");
+      setInput(frozen);
+      setPreview(response.preview);
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setPreviewing(false);
+    }
+  }
+
+  async function confirmBuild() {
+    if (!input || !preview?.execution?.ready || creating) return;
+    setCreating(true);
+    setError("");
+    try {
+      const args = { workspaceId: app.workspaceId, applicationId: app.id, input };
+      const response = search.retryOf
+        ? await platform.builds.retryBuild({ ...args, buildId: search.retryOf })
+        : await platform.builds.createBuild(args);
+      if (!response.build) throw new Error("未返回构建记录，请刷新记录确认。");
+      await invalidateMethods(client, ["ListBuilds"]);
+      toast.success("构建任务已受理");
+      await navigate({
+        to: "/w/$workspaceSlug/apps/$applicationSlug/builds/$buildId",
+        params: { workspaceSlug, applicationSlug: app.name, buildId: response.build.id },
+      });
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  if (!can(app, "build:write") || !can(app, "source:read")) {
+    return <Notice>没有创建构建或读取当前应用源码的权限。</Notice>;
+  }
+
+  const params = { workspaceSlug, applicationSlug: app.name };
+
+  return (
+    <div className="stack">
+      {buildSubNav(app, workspaceSlug, "new")}
+
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-semibold">{search.retryOf ? "检查输入并重试构建" : "创建构建"}</h2>
+          <p className="mt-0.5 text-sm text-muted-foreground">
+            先预览并核对冻结输入，再直接在右侧确认创建；节点、架构与输出仓库由平台策略统一管理。
+          </p>
+        </div>
+        <Link
+          to="/w/$workspaceSlug/apps/$applicationSlug/builds"
+          params={params}
+          className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
+        >
+          <ArrowLeft className="size-4" />
+          返回构建记录
+        </Link>
+      </div>
+
+      <div className="grid items-start gap-6 lg:grid-cols-12">
+        <section className="section space-y-5 lg:col-span-7">
+          <form className="space-y-4" onSubmit={(event) => void runPreview(event)}>
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1">
+                  <Label htmlFor="build-snapshot">源码快照</Label>
+                  <span aria-hidden="true" className="text-sm leading-none text-destructive">
+                    *
+                  </span>
+                </div>
+                <div className="flex items-center gap-3 text-xs">
+                  {readySnapshots.length > 0 && (
+                    <button
+                      type="button"
+                      className="text-link"
+                      onClick={() => {
+                        setManualSnapshot((v) => !v);
+                        clearPreview();
+                      }}
+                    >
+                      {manualSnapshot ? "从列表选择" : "手动输入 ID"}
+                    </button>
+                  )}
+                  <Link className="text-link" to="/w/$workspaceSlug/apps/$applicationSlug/builds/source" params={params}>
+                    上传新源码
+                  </Link>
+                </div>
+              </div>
+              {!manualSnapshot && readySnapshots.length > 0 ? (
+                <select
+                  id="build-snapshot"
+                  className="w-full"
+                  value={snapshotId}
+                  onChange={(event) => {
+                    setSnapshotId(event.target.value);
+                    clearPreview();
+                  }}
+                >
+                  <option value="">选择有效源码快照…</option>
+                  {readySnapshots.map((snap) => (
+                    <option key={snap.id} value={snap.id}>
+                      {formatRelativeTime(snap.createdAt)} · {formatBytes(snap.compressedBytes)} ·{" "}
+                      {snap.dockerfile || "自动识别"}（{shortValue(snap.id, 8, 4)}）
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <Input
+                  id="build-snapshot"
+                  aria-required="true"
+                  value={snapshotId}
+                  placeholder="输入有效的 READY 源码快照 ID"
+                  className="font-mono text-xs"
+                  onChange={(event) => {
+                    setSnapshotId(event.target.value);
+                    clearPreview();
+                  }}
+                />
+              )}
+              {readySnapshots.length === 0 && (
+                <p className="text-xs text-muted-foreground">
+                  暂无可用快照，请先前往「源码快照」上传或使用 CLI 上传。
+                </p>
+              )}
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="build-df">Dockerfile 路径（本次覆盖）</Label>
+                <Input
+                  id="build-df"
+                  value={dockerfile}
+                  placeholder={config.data?.config?.dockerfile || "自动检测"}
+                  className="font-mono text-xs"
+                  onChange={(event) => {
+                    setDockerfile(event.target.value);
+                    clearPreview();
+                  }}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="build-ctx">构建上下文（本次覆盖）</Label>
+                <Input
+                  id="build-ctx"
+                  value={contextDir}
+                  placeholder={config.data?.config?.context || "."}
+                  className="font-mono text-xs"
+                  onChange={(event) => {
+                    setContextDir(event.target.value);
+                    clearPreview();
+                  }}
+                />
+              </div>
+              <div className="space-y-1.5 sm:col-span-2">
+                <Label htmlFor="build-target">目标阶段（本次覆盖，仅 Dockerfile 适用）</Label>
+                <Input
+                  id="build-target"
+                  value={target}
+                  placeholder={config.data?.config?.target || "默认阶段"}
+                  className="font-mono text-xs"
+                  onChange={(event) => {
+                    setTarget(event.target.value);
+                    clearPreview();
+                  }}
+                />
+              </div>
+            </div>
+
+            <label className="flex items-start gap-3 rounded-lg border bg-surface-subtle/60 p-3.5 text-sm">
+              <input
+                type="checkbox"
+                className="mt-0.5 size-4"
+                disabled={!can(app, "deployment:write")}
+                checked={autoDeploy}
+                onChange={(event) => {
+                  setAutoDeploy(event.target.checked);
+                  clearPreview();
+                }}
+              />
+              <span>
+                <span className="font-medium">构建成功后尝试自动部署</span>
+                <span className="mt-0.5 block text-xs text-muted-foreground">
+                  {runtime.data?.config
+                    ? `绑定运行配置 v${runtime.data.config.revision.toString()}（${runtime.data.config.confirmed ? "已确认" : "未确认草稿"}）`
+                    : "正在读取运行配置…"}
+                </span>
+              </span>
+            </label>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
+              <Link className="text-link text-xs" to="/w/$workspaceSlug/apps/$applicationSlug/builds/settings" params={params}>
+                修改应用默认构建设置 →
+              </Link>
+              <Button type="submit" disabled={previewing || !snapshotId.trim()}>
+                {previewing ? (
+                  <>
+                    <LoaderCircle className="animate-spin" />
+                    正在预览…
+                  </>
+                ) : (
+                  "预览冻结输入"
+                )}
+              </Button>
+            </div>
+          </form>
+        </section>
+
+        {/* 右侧粘性预览与确认卡 */}
+        <aside className="section space-y-4 lg:sticky lg:top-28 lg:col-span-5">
+          <h3 className="section-title">执行资源与冻结确认</h3>
+          <QueryState query={policy}>
+            {policy.data?.summary && (
+              <Notice tone={policy.data.summary.ready ? "info" : "warning"}>
+                {[
+                  `平台策略 v${policy.data.summary.policyRevision.toString()}`,
+                  policy.data.summary.platform,
+                  policy.data.summary.ready ? "当前构建资格通过" : policy.data.summary.reason || "尚未就绪",
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </Notice>
+            )}
+          </QueryState>
+
+          {error && <Notice tone="error">{error}</Notice>}
+
+          {preview && input ? (
+            <div className="space-y-4 border-t pt-4">
+              <dl className="space-y-2.5 text-xs">
+                <div className="space-y-1">
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-muted-foreground">构建方式</dt>
+                    <dd className="font-medium">{buildMethodName(buildMethodOf(preview.config))}</dd>
+                  </div>
+                  {buildMethodNote(buildMethodOf(preview.config)) && (
+                    <p className="text-[11px] text-muted-foreground">
+                      {buildMethodNote(buildMethodOf(preview.config))}
+                    </p>
+                  )}
+                </div>
+                <div className="flex justify-between gap-2">
+                  <dt className="text-muted-foreground">Dockerfile / 上下文 / 阶段</dt>
+                  <dd className="font-mono text-right">
+                    {preview.config?.dockerfile || "无"} · {preview.config?.context || "."} ·{" "}
+                    {buildMethodOf(preview.config) === "RAILPACK" ? "不适用" : preview.config?.target || "默认阶段"}
+                  </dd>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <dt className="text-muted-foreground">执行节点 / 架构</dt>
+                  <dd className="font-mono">
+                    {preview.execution?.nodeName} · {preview.execution?.platform}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-muted-foreground">镜像输出路径（只读）</dt>
+                  <dd className="mt-1">
+                    <code className="inline-code block break-all">{preview.execution?.imageRepository}</code>
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-muted-foreground">源码摘要</dt>
+                  <dd className="mt-1">
+                    <CopyableValue value={preview.sourceSha256} label="源码 SHA-256" head={12} tail={6} />
+                  </dd>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <dt className="text-muted-foreground">构建后行为</dt>
+                  <dd>
+                    {preview.autoDeploy
+                      ? `尝试部署配置 v${preview.runtimeConfigRevision?.toString() ?? "—"}`
+                      : "仅构建镜像"}
+                  </dd>
+                </div>
+              </dl>
+              <Button
+                className="w-full"
+                disabled={!preview.execution?.ready || creating}
+                onClick={() => void confirmBuild()}
+              >
+                {creating ? (
+                  <>
+                    <LoaderCircle className="animate-spin" />
+                    正在提交构建…
+                  </>
+                ) : search.retryOf ? (
+                  "确认重试构建"
+                ) : (
+                  "确认创建构建"
+                )}
+              </Button>
+            </div>
+          ) : (
+            <p className="rounded-md border border-dashed bg-surface-subtle/40 px-4 py-6 text-center text-xs text-muted-foreground">
+              填写左侧构建输入后点击「预览冻结输入」，此处将呈现服务端核验后的实际构建方式、节点与镜像路径。
+            </p>
+          )}
+        </aside>
+      </div>
+    </div>
+  );
 }
+
+// 构建详情页：修复遗漏子导航 + 5步水平流水线进度条 + 产物直通部署横幅 + 自动流式日志。
 export function BuildDetailPage() {
-  const app = useApplication(); const { workspaceSlug } = useParams({ strict: false }) as { workspaceSlug: string }; const { buildId } = useParams({ strict: false }) as { buildId: string }; const client = useQueryClient();
-  const query = useRPC(BuildService.method.getBuild, { workspaceId: app.workspaceId, applicationId: app.id, buildId }, { enabled: can(app, "build:read"), refetchInterval: 4000 });
+  const app = useApplication();
+  const { workspaceSlug, buildId } = useParams({ strict: false }) as { workspaceSlug: string; buildId: string };
+  const client = useQueryClient();
+  const query = useRPC(
+    BuildService.method.getBuild,
+    { workspaceId: app.workspaceId, applicationId: app.id, buildId },
+    { enabled: can(app, "build:read"), refetchInterval: 4000 },
+  );
   const build = query.data?.build;
   if (!can(app, "build:read")) return <Notice>没有读取此构建的权限。</Notice>;
-  {buildSubNav(app, workspaceSlug)}return <QueryState query={query} empty={!build}>{build && <div className="stack"><div className="flex flex-wrap items-start justify-between gap-4"><div><h2 className="text-lg font-semibold">构建 <code className="break-all text-base">{build.id}</code></h2><p className="mt-1 text-sm text-muted-foreground">{formatTime(build.createdAt)} · {buildState(build.state)}</p></div>{can(app, "build:write") && <div className="flex flex-wrap gap-2">{!terminal.has(build.state) && <ConfirmAction label="取消构建" destructive description="请求取消后等待实际停止回执；断线或超时不代表已停止。" onConfirm={async () => { await platform.builds.cancelBuild({ workspaceId: app.workspaceId, applicationId: app.id, buildId }); await invalidateMethods(client, ["GetBuild", "ListBuilds"]); }} />}{terminal.has(build.state) && <Button asChild variant="outline"><Link to="/w/$workspaceSlug/apps/$applicationSlug/builds/new" params={{ workspaceSlug: workspaceSlug, applicationSlug: app.name }} search={{ retryOf: build.id, snapshotId: build.sourceSnapshotId }}><RefreshCw />检查输入后重试</Link></Button>}</div>}</div><div className="grid gap-4 md:grid-cols-3"><section className="section"><h3 className="section-title">构建结果</h3><p className="mt-3 font-medium">{buildState(build.state)}</p><p className="mt-2 break-words text-xs text-muted-foreground">{buildErrorText(build.errorCode) || build.queueReason || buildStage(build.stage) || "等待控制面更新"}</p></section><section className="section"><h3 className="section-title">发布结果</h3><p className="mt-3 text-sm">{build.autoDeploy ? "已要求构建后尝试发布" : "仅构建，不自动发布"}</p><Link className="text-link mt-3 inline-block text-xs" to="/w/$workspaceSlug/apps/$applicationSlug/deployments" params={{ workspaceSlug: workspaceSlug, applicationSlug: app.name }}>以实际发布记录为准</Link></section><section className="section"><h3 className="section-title">运行健康</h3><p className="mt-3 text-sm text-muted-foreground">不能由构建状态推导运行健康。</p><Link className="text-link mt-3 inline-block text-xs" to="/w/$workspaceSlug/apps/$applicationSlug/deployments" params={{ workspaceSlug: workspaceSlug, applicationSlug: app.name }}>查看当前运行观察</Link></section></div><section className="section"><h3 className="section-title mb-5">冻结输入与产物</h3><dl className="metadata"><div><dt>源码快照</dt><dd><code>{build.sourceSnapshotId}</code></dd></div><div><dt>配置 / 策略</dt><dd>v{build.configRevision} / v{build.policyRevision}</dd></div><div><dt>构建方式</dt><dd>{buildMethodName(buildMethodOf(build.config))}</dd></div><div><dt>Dockerfile / 上下文</dt><dd>{build.config?.dockerfile || "无"} / {build.config?.context}</dd></div><div><dt>目标架构</dt><dd>{build.platform}</dd></div><div className="sm:col-span-2"><dt>镜像 / Digest</dt><dd><code>{build.artifact ? `${build.artifact.repository}@${build.artifact.digest}` : "尚无已验证产物"}</code></dd></div>{build.artifact && <div><dt>产物身份</dt><dd><code>{build.artifact.id}</code> · {build.artifact.state}</dd></div>}</dl>{build.state === "SUCCEEDED" && build.artifact?.state === "VERIFIED" && can(app, "deployment:write") && <Button className="mt-5" variant="outline" asChild><Link to="/w/$workspaceSlug/apps/$applicationSlug/deployments" params={{ workspaceSlug: workspaceSlug, applicationSlug: app.name }} search={{ artifactId: build.artifact.id }}>使用此产物检查部署更改</Link></Button>}</section>{can(app, "logs:read") && <BuildLogs key={buildId} buildId={buildId} />}</div>}</QueryState>;
+
+  const params = { workspaceSlug, applicationSlug: app.name };
+  const isTerminal = build ? terminal.has(build.state) : false;
+
+  return (
+    <div className="stack">
+      {buildSubNav(app, workspaceSlug, "detail")}
+
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Link
+          to="/w/$workspaceSlug/apps/$applicationSlug/builds"
+          params={params}
+          className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
+        >
+          <ArrowLeft className="size-4" />
+          返回构建记录
+        </Link>
+        {build && can(app, "build:write") && (
+          <div className="flex flex-wrap gap-2">
+            {!isTerminal && (
+              <ConfirmAction
+                label="取消构建"
+                destructive
+                successToast="已发送取消构建请求"
+                description="请求取消后等待实际停止回执；断线或超时不代表已停止。"
+                onConfirm={async () => {
+                  await platform.builds.cancelBuild({ workspaceId: app.workspaceId, applicationId: app.id, buildId });
+                  await invalidateMethods(client, ["GetBuild", "ListBuilds"]);
+                }}
+              />
+            )}
+            {isTerminal && (
+              <Button asChild variant="outline" size="sm">
+                <Link
+                  to="/w/$workspaceSlug/apps/$applicationSlug/builds/new"
+                  params={params}
+                  search={{ retryOf: build.id, snapshotId: build.sourceSnapshotId }}
+                >
+                  <RefreshCw className="size-3.5" />
+                  检查输入后重试
+                </Link>
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
+
+      <QueryState query={query} empty={!build}>
+        {build && (
+          <div className="stack">
+            <section className="section space-y-5">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-lg font-semibold">构建详情</h2>
+                    <StatusFromMeta meta={buildStateMeta(build.state)} />
+                    <Badge variant="outline">{buildMethodName(buildMethodOf(build.config))}</Badge>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                    <CopyableValue value={build.id} label="构建 ID" head={14} tail={6} />
+                    <span>·</span>
+                    <RelativeTime value={build.createdAt} prefix="创建于 " />
+                  </div>
+                </div>
+              </div>
+
+              {/* 5 步水平流水线进度条 */}
+              <BuildPipeline stage={build.stage} state={build.state} />
+
+              {build.errorCode && <Notice tone="error">{buildErrorText(build.errorCode)}</Notice>}
+
+              {build.state === "SUCCEEDED" && build.artifact?.state === "VERIFIED" && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-success-border bg-success-surface/60 px-4 py-3">
+                  <div className="min-w-0 space-y-1">
+                    <p className="text-sm font-medium text-success">镜像产物已通过独立验证</p>
+                    <CopyableValue
+                      value={`${build.artifact.repository}@${build.artifact.digest}`}
+                      label="镜像 Digest"
+                      head={26}
+                      tail={10}
+                    />
+                  </div>
+                  {can(app, "deployment:write") && (
+                    <Button size="sm" asChild>
+                      <Link
+                        to="/w/$workspaceSlug/apps/$applicationSlug/deployments"
+                        params={params}
+                        search={{ artifactId: build.artifact.id } as never}
+                      >
+                        <Rocket className="size-3.5" />
+                        使用此产物部署
+                      </Link>
+                    </Button>
+                  )}
+                </div>
+              )}
+
+              <dl className="metadata border-t pt-4">
+                <div>
+                  <dt>源码快照</dt>
+                  <dd>
+                    <CopyableValue value={build.sourceSnapshotId} label="快照 ID" head={12} tail={6} />
+                  </dd>
+                </div>
+                <div>
+                  <dt>配置 / 平台策略</dt>
+                  <dd className="tabular-nums">
+                    v{build.configRevision.toString()} / v{build.policyRevision.toString()}
+                  </dd>
+                </div>
+                <div>
+                  <dt>构建方式</dt>
+                  <dd>{buildMethodName(buildMethodOf(build.config))}</dd>
+                </div>
+                <div>
+                  <dt>Dockerfile / 上下文</dt>
+                  <dd className="font-mono text-xs">
+                    {build.config?.dockerfile || "无"} / {build.config?.context || "."}
+                  </dd>
+                </div>
+                <div>
+                  <dt>目标架构 / 自动发布</dt>
+                  <dd>
+                    {build.platform} ·{" "}
+                    {build.autoDeploy ? (
+                      <Link
+                        className="text-link"
+                        to="/w/$workspaceSlug/apps/$applicationSlug/deployments/releases"
+                        params={params}
+                      >
+                        构建后尝试发布（查看记录）
+                      </Link>
+                    ) : (
+                      "仅构建镜像"
+                    )}
+                  </dd>
+                </div>
+                {build.artifact && (
+                  <div className="sm:col-span-2">
+                    <dt>产物身份与状态</dt>
+                    <dd className="flex flex-wrap items-center gap-2">
+                      <CopyableValue value={build.artifact.id} label="产物 ID" truncate={false} />
+                      <StatusFromMeta meta={artifactStateMeta(build.artifact.state)} />
+                    </dd>
+                  </div>
+                )}
+              </dl>
+            </section>
+
+            {can(app, "logs:read") && <BuildLogs key={buildId} buildId={buildId} active={!isTerminal} />}
+          </div>
+        )}
+      </QueryState>
+    </div>
+  );
 }
-function BuildLogs({ buildId }: { buildId: string }) {
-  const app = useApplication(); const [chunks, setChunks] = useState<BuildLogChunk[]>([]); const [afterSeq, setAfterSeq] = useState(0n); const [error, setError] = useState(""); const [complete, setComplete] = useState(false); const [truncated, setTruncated] = useState(false); const [loading, setLoading] = useState(false); const controller = useRef<AbortController | undefined>(undefined);
-  useEffect(() => () => controller.current?.abort(), [buildId]);
-  async function load() { const abort = new AbortController(); controller.current = abort; setLoading(true); setError(""); try { const result = await platform.builds.readBuildLogs({ workspaceId: app.workspaceId, applicationId: app.id, buildId, afterSeq, limit: 100 }, { signal: abort.signal }); setChunks((previous) => [...previous, ...result.chunks].slice(-500)); setAfterSeq(result.nextSeq); setComplete(result.complete); setTruncated(result.truncated || chunks.length + result.chunks.length > 500); } catch (reason) { if (!abort.signal.aborted) setError(errorMessage(reason)); } finally { setLoading(false); } }
-  return <section className="section space-y-4"><div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-semibold">构建日志</h3><Button variant="outline" disabled={loading || complete} onClick={() => void load()}>{loading ? "正在加载…" : chunks.length ? "加载后续日志" : "加载日志"}</Button></div><p className="text-xs text-muted-foreground">按服务端序号增量读取，最多保留最近 500 段。日志为纯文本，不执行 HTML 或 ANSI。</p>{error && <Notice tone="error">{error}</Notice>}{truncated && <Notice tone="warning">日志已截断或达到浏览器显示上限，不代表完整输出。</Notice>}<pre className="max-h-[32rem] overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted p-4 font-mono text-xs leading-relaxed">{chunks.map((chunk) => chunk.content).join("") || "尚未加载日志。"}</pre><p className="text-xs text-muted-foreground">{complete ? "服务端报告日志已结束。" : `当前游标 ${afterSeq}，可继续请求后续日志。`}</p></section>;
+
+function BuildPipeline({ stage, state }: { stage: string; state: string }) {
+  const currentIdx = pipelineStages.indexOf(stage as (typeof pipelineStages)[number]);
+  const succeeded = state === "SUCCEEDED";
+  const failed = state === "FAILED" || state === "TIMED_OUT" || state === "LOST";
+
+  return (
+    <ol aria-label="构建流水线阶段" className="grid gap-2 sm:grid-cols-5">
+      {pipelineStages.map((step, index) => {
+        const done = succeeded || (currentIdx > index && currentIdx >= 0);
+        const isCurrent = !succeeded && currentIdx === index;
+        const isFailed = failed && isCurrent;
+        return (
+          <li
+            key={step}
+            className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-xs ${
+              isFailed
+                ? "border-danger-border bg-danger-surface text-destructive"
+                : done
+                  ? "border-success-border bg-success-surface/60 text-success"
+                  : isCurrent
+                    ? "border-info-border bg-info-surface text-info"
+                    : "bg-surface-subtle/40 text-muted-foreground"
+            }`}
+          >
+            {isFailed ? (
+              <XCircle className="size-3.5 shrink-0" />
+            ) : done ? (
+              <Check className="size-3.5 shrink-0" />
+            ) : isCurrent ? (
+              <LoaderCircle className="size-3.5 shrink-0 animate-spin" />
+            ) : (
+              <span className="size-2 shrink-0 rounded-full bg-border-strong" />
+            )}
+            <span className="truncate font-medium">{buildStage(step)}</span>
+          </li>
+        );
+      })}
+    </ol>
+  );
 }
+
+// 自动加载 + 构建进行中自动轮询追尾的构建日志面板。
+function BuildLogs({ buildId, active }: { buildId: string; active: boolean }) {
+  const app = useApplication();
+  const [chunks, setChunks] = useState<BuildLogChunk[]>([]);
+  const [afterSeq, setAfterSeq] = useState(0n);
+  const [error, setError] = useState("");
+  const [complete, setComplete] = useState(false);
+  const [truncated, setTruncated] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [autoFollow, setAutoFollow] = useState(true);
+  const [search, setSearch] = useState("");
+  const afterSeqRef = useRef(0n);
+  const loadingRef = useRef(false);
+  const preRef = useRef<HTMLPreElement>(null);
+
+  const loadMore = useCallback(async () => {
+    if (loadingRef.current) return;
+    loadingRef.current = true;
+    setLoading(true);
+    setError("");
+    try {
+      const result = await platform.builds.readBuildLogs({
+        workspaceId: app.workspaceId,
+        applicationId: app.id,
+        buildId,
+        afterSeq: afterSeqRef.current,
+        limit: 100,
+      });
+      if (result.chunks.length > 0) {
+        setChunks((prev) => {
+          const next = [...prev, ...result.chunks];
+          if (next.length > 500) setTruncated(true);
+          return next.slice(-500);
+        });
+      }
+      afterSeqRef.current = result.nextSeq;
+      setAfterSeq(result.nextSeq);
+      setComplete(result.complete);
+      if (result.truncated) setTruncated(true);
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      loadingRef.current = false;
+      setLoading(false);
+    }
+  }, [app.workspaceId, app.id, buildId]);
+
+  useEffect(() => {
+    void loadMore();
+  }, [loadMore]);
+
+  useEffect(() => {
+    if (!active || complete || !autoFollow) return;
+    const timer = window.setInterval(() => {
+      void loadMore();
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, [active, complete, autoFollow, loadMore]);
+
+  const rawText = useMemo(() => chunks.map((chunk) => chunk.content).join(""), [chunks]);
+  const lines = useMemo(() => (rawText ? rawText.split("\n") : []), [rawText]);
+  const term = search.trim().toLocaleLowerCase();
+  const visibleLines = useMemo(
+    () => (term ? lines.filter((line) => line.toLocaleLowerCase().includes(term)) : lines),
+    [lines, term],
+  );
+
+  useEffect(() => {
+    if (autoFollow && preRef.current) preRef.current.scrollTop = preRef.current.scrollHeight;
+  }, [autoFollow, chunks.length]);
+
+  return (
+    <section className="section space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="section-title">构建日志</h3>
+          <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
+            {complete ? "服务端报告日志已结束" : active ? "正在自动增量追尾" : `当前游标 #${afterSeq.toString()}`} · 共{" "}
+            {lines.length} 行
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative w-44">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="过滤日志行…"
+              aria-label="过滤构建日志"
+              className="h-8 pl-8 text-xs"
+            />
+          </div>
+          {!complete && (
+            <Button
+              variant={autoFollow ? "secondary" : "outline"}
+              size="sm"
+              className="h-8"
+              onClick={() => setAutoFollow((v) => !v)}
+            >
+              {autoFollow ? <Pause className="size-3.5" /> : <Play className="size-3.5" />}
+              {autoFollow ? "暂停追尾" : "自动追尾"}
+            </Button>
+          )}
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-8"
+            disabled={loading || complete}
+            onClick={() => void loadMore()}
+          >
+            {loading ? <LoaderCircle className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
+            刷新
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-8"
+            disabled={!rawText}
+            onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(rawText);
+                toast.success("已复制构建日志");
+              } catch {
+                toast.error("无法访问剪贴板");
+              }
+            }}
+          >
+            <Copy className="size-3.5" />
+            复制
+          </Button>
+        </div>
+      </div>
+
+      {error && <Notice tone="error">{error}</Notice>}
+      {truncated && <Notice tone="warning">日志已达到浏览器显示上限或已被截断，不代表完整输出。</Notice>}
+
+      <pre
+        ref={preRef}
+        className="max-h-[32rem] min-h-48 overflow-auto whitespace-pre-wrap break-all rounded-lg border bg-log-surface p-4 font-mono text-xs leading-relaxed"
+      >
+        {visibleLines.length ? visibleLines.join("\n") : loading ? "正在拉取构建日志…" : "尚无构建日志输出。"}
+      </pre>
+    </section>
+  );
+}
+
+// 构建设置页：KV 构建参数编辑器 + 可视化密钥引用选择，消灭手写 JSON。
 export function BuildSettingsPage() {
-  const app = useApplication(); const { workspaceSlug } = useParams({ strict: false }) as { workspaceSlug: string };
-  const subNav = buildSubNav(app, workspaceSlug); const query = useRPC(BuildService.method.getBuildConfig, { workspaceId: app.workspaceId, applicationId: app.id }, { enabled: can(app, "config:read") }); const client = useQueryClient(); const config = query.data?.config;
+  const app = useApplication();
+  const { workspaceSlug } = useParams({ strict: false }) as { workspaceSlug: string };
+  const query = useRPC(
+    BuildService.method.getBuildConfig,
+    { workspaceId: app.workspaceId, applicationId: app.id },
+    { enabled: can(app, "config:read") },
+  );
+  const secretsQuery = useRPC(
+    BuildSecretService.method.listBuildSecrets,
+    { workspaceId: app.workspaceId, applicationId: app.id, limit: 100 },
+    { enabled: can(app, "config:read") && can(app, "secret:write") },
+  );
+
   if (!can(app, "config:read")) return <Notice>没有读取构建配置的权限。</Notice>;
-  return <div className="stack max-w-4xl">{subNav}<div><h2 className="text-lg font-semibold">构建设置</h2><p className="mt-1 text-sm text-muted-foreground">应用级构建输入；节点、目标架构和仓库由平台策略固定。</p></div><QueryState query={query}><section className="section"><DataForm key={query.data?.revision.toString()} disabled={!can(app, "config:write")} fields={[{ name: "dockerfile", label: "Dockerfile 路径（可选）", value: config?.dockerfile ?? "", hint: "留空时自动选择：构建上下文根目录有 Dockerfile 就使用它，没有则由 Railpack 识别源码构建。指定后必须存在且位于构建上下文内。" }, { name: "context", label: "构建上下文", value: config?.context ?? ".", schema: required }, { name: "target", label: "目标阶段", value: config?.target, hint: "仅 Dockerfile 构建适用。" }, { name: "args", label: "构建参数（JSON 对象）", type: "textarea", value: JSON.stringify(config?.args ?? {}, null, 2), schema: argumentsSchema, hint: "构建参数不用于秘密。敏感值通过应用构建密钥引用。Railpack 构建的参数与密钥名称只能使用字母、数字和下划线；RAILPACK_ 开头的参数用于配置 Railpack，例如 RAILPACK_START_CMD。" }, { name: "secretRefs", label: "构建密钥引用（JSON 数组）", type: "textarea", value: JSON.stringify(config?.secretRefs.map((ref) => ({ secretId: ref.secretId, version: ref.version.toString(), name: ref.name })) ?? [], null, 2), schema: secretRefsSchema, hint: "只引用本应用的密钥 ID、明确版本与挂载名称，不填密钥明文。" }]} submitLabel="保存构建配置" successMessage="构建配置已保存，不会自动创建构建。" onSubmit={async (value) => { const refs = JSON.parse(value.secretRefs) as { secretId: string; version: string; name: string }[]; await platform.builds.saveBuildConfig({ workspaceId: app.workspaceId, applicationId: app.id, expectedRevision: query.data?.revision ?? 0n, config: { dockerfile: value.dockerfile, context: value.context, target: value.target, args: JSON.parse(value.args) as Record<string, string>, secretRefs: refs.map((ref) => ({ ...ref, version: BigInt(ref.version) })) } }); await invalidateMethods(client, ["GetBuildConfig"]); }} /></section></QueryState>{can(app, "secret:write") && <BuildSecrets />}</div>;
+
+  return (
+    <div className="stack">
+      {buildSubNav(app, workspaceSlug, "settings")}
+      <QueryState query={query}>
+        {query.data && (
+          <BuildConfigEditor
+            key={query.data.revision.toString()}
+            revision={query.data.revision}
+            config={query.data.config}
+            availableSecrets={secretsQuery.data?.secrets ?? []}
+          />
+        )}
+      </QueryState>
+      {can(app, "secret:write") && <BuildSecrets />}
+    </div>
+  );
 }
+
+type SecretRefItem = { key: string; secretId: string; version: string; name: string };
+
+function BuildConfigEditor({
+  revision,
+  config,
+  availableSecrets,
+}: {
+  revision: bigint;
+  config?: { dockerfile: string; context: string; target: string; args: Record<string, string>; secretRefs: { secretId: string; version: bigint; name: string }[] };
+  availableSecrets: BuildSecret[];
+}) {
+  const app = useApplication();
+  const client = useQueryClient();
+  const readOnly = !can(app, "config:write");
+  const [dockerfile, setDockerfile] = useState(config?.dockerfile ?? "");
+  const [contextDir, setContextDir] = useState(config?.context || ".");
+  const [target, setTarget] = useState(config?.target ?? "");
+  const [args, setArgs] = useState<KVItem[]>(() =>
+    Object.entries(config?.args ?? {}).map(([name, value]) => ({ key: crypto.randomUUID(), name, value })),
+  );
+  const [secretRefs, setSecretRefs] = useState<SecretRefItem[]>(() =>
+    (config?.secretRefs ?? []).map((ref) => ({
+      key: crypto.randomUUID(),
+      secretId: ref.secretId,
+      version: ref.version.toString(),
+      name: ref.name,
+    })),
+  );
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const activeSecrets = availableSecrets.filter((s) => s.status === "ACTIVE");
+
+  async function save(event: React.FormEvent) {
+    event.preventDefault();
+    if (readOnly || saving) return;
+    setError("");
+    try {
+      if (!contextDir.trim()) throw new Error("请填写构建上下文路径，例如 .");
+      const argMap: Record<string, string> = {};
+      for (const item of args) {
+        const key = item.name.trim();
+        if (!key) throw new Error("构建参数名称不能为空。");
+        if (key in argMap) throw new Error(`构建参数「${key}」重复。`);
+        argMap[key] = item.value;
+      }
+      const parsedRefs = secretRefs.map((ref) => {
+        if (!ref.secretId.trim() || !/^\d+$/.test(ref.version.trim()) || !ref.name.trim()) {
+          throw new Error("请完整填写每条构建密钥引用的密钥、版本与挂载名称。");
+        }
+        return { secretId: ref.secretId.trim(), version: BigInt(ref.version.trim()), name: ref.name.trim() };
+      });
+      setSaving(true);
+      await platform.builds.saveBuildConfig({
+        workspaceId: app.workspaceId,
+        applicationId: app.id,
+        expectedRevision: revision,
+        config: {
+          dockerfile: dockerfile.trim(),
+          context: contextDir.trim(),
+          target: target.trim(),
+          args: argMap,
+          secretRefs: parsedRefs,
+        },
+      });
+      await invalidateMethods(client, ["GetBuildConfig"]);
+      toast.success("构建配置已保存（不会自动创建构建）");
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <section className="section space-y-5">
+      <div>
+        <h2 className="section-title">应用构建配置</h2>
+        <p className="mt-1 text-xs text-muted-foreground">
+          默认构建输入（当前 v{revision.toString()}）；节点、架构和输出仓库由平台策略固定。
+        </p>
+      </div>
+      <form className="space-y-5" onSubmit={(event) => void save(event)}>
+        <div className="grid gap-4 sm:grid-cols-3">
+          <div className="space-y-1.5">
+            <Label htmlFor="bs-dockerfile">Dockerfile 路径（可选）</Label>
+            <Input
+              id="bs-dockerfile"
+              value={dockerfile}
+              disabled={readOnly}
+              placeholder="留空自动选择"
+              className="font-mono text-xs"
+              onChange={(e) => setDockerfile(e.target.value)}
+            />
+            <p className="text-[11px] text-muted-foreground">
+              留空时自动识别：含 Dockerfile 用 BuildKit 构建，没有则由 Railpack 识别源码构建。
+            </p>
+          </div>
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-1">
+              <Label htmlFor="bs-context">构建上下文</Label>
+              <span aria-hidden="true" className="text-sm leading-none text-destructive">
+                *
+              </span>
+            </div>
+            <Input
+              id="bs-context"
+              aria-required="true"
+              value={contextDir}
+              disabled={readOnly}
+              placeholder="."
+              className="font-mono text-xs"
+              onChange={(e) => setContextDir(e.target.value)}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="bs-target">目标阶段（可选）</Label>
+            <Input
+              id="bs-target"
+              value={target}
+              disabled={readOnly}
+              placeholder="仅 Dockerfile 适用"
+              className="font-mono text-xs"
+              onChange={(e) => setTarget(e.target.value)}
+            />
+          </div>
+        </div>
+
+        <div className="space-y-2 border-t pt-5">
+          <div>
+            <h3 className="text-sm font-semibold">构建参数（Build Args）</h3>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              仅用于非敏感参数（如 <code className="inline-code">NODE_ENV</code>、<code className="inline-code">RAILPACK_START_CMD</code>）；敏感值请通过下方构建密钥引用。
+            </p>
+          </div>
+          <KVEditor
+            items={args}
+            onChange={setArgs}
+            readOnly={readOnly}
+            addLabel="添加构建参数"
+            emptyText="尚未配置构建参数。"
+            namePlaceholder="NODE_ENV"
+            valuePlaceholder="production"
+          />
+        </div>
+
+        <div className="space-y-3 border-t pt-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold">构建密钥引用</h3>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                直接引用本应用已创建的构建密钥版本，构建期安全注入且不填明文。
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={readOnly}
+              onClick={() => {
+                const first = activeSecrets[0];
+                setSecretRefs([
+                  ...secretRefs,
+                  {
+                    key: crypto.randomUUID(),
+                    secretId: first?.id ?? "",
+                    version: first?.currentVersion.toString() ?? "1",
+                    name: first?.name ?? "",
+                  },
+                ]);
+              }}
+            >
+              <Plus />
+              添加密钥引用
+            </Button>
+          </div>
+
+          {secretRefs.length === 0 ? (
+            <div className="rounded-md border border-dashed bg-surface-subtle/40 px-4 py-5 text-center text-xs text-muted-foreground">
+              尚未引用构建密钥。
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {secretRefs.map((ref, index) => (
+                <div
+                  key={ref.key}
+                  className="grid gap-2.5 rounded-lg border bg-surface-subtle/30 p-3 sm:grid-cols-[minmax(0,1.2fr)_90px_minmax(0,1fr)_auto] sm:items-center"
+                >
+                  {activeSecrets.length > 0 ? (
+                    <select
+                      aria-label={`密钥引用 ${index + 1}`}
+                      disabled={readOnly}
+                      value={ref.secretId}
+                      onChange={(e) => {
+                        const found = activeSecrets.find((s) => s.id === e.target.value);
+                        setSecretRefs(
+                          secretRefs.map((item) =>
+                            item.key === ref.key
+                              ? {
+                                  ...item,
+                                  secretId: e.target.value,
+                                  version: found ? found.currentVersion.toString() : item.version,
+                                  name: item.name || found?.name || "",
+                                }
+                              : item,
+                          ),
+                        );
+                      }}
+                    >
+                      <option value="">选择本应用密钥…</option>
+                      {activeSecrets.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name}（最新 v{s.currentVersion.toString()}）
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <Input
+                      aria-label={`密钥 ID ${index + 1}`}
+                      value={ref.secretId}
+                      disabled={readOnly}
+                      placeholder="密钥 ID"
+                      className="font-mono text-xs"
+                      onChange={(e) =>
+                        setSecretRefs(secretRefs.map((item) => (item.key === ref.key ? { ...item, secretId: e.target.value } : item)))
+                      }
+                    />
+                  )}
+                  <Input
+                    aria-label={`密钥版本 ${index + 1}`}
+                    value={ref.version}
+                    disabled={readOnly}
+                    placeholder="版本"
+                    className="font-mono text-xs"
+                    onChange={(e) =>
+                      setSecretRefs(secretRefs.map((item) => (item.key === ref.key ? { ...item, version: e.target.value } : item)))
+                    }
+                  />
+                  <Input
+                    aria-label={`挂载名 ${index + 1}`}
+                    value={ref.name}
+                    disabled={readOnly}
+                    placeholder="挂载名（如 NPM_TOKEN）"
+                    className="font-mono text-xs"
+                    onChange={(e) =>
+                      setSecretRefs(secretRefs.map((item) => (item.key === ref.key ? { ...item, name: e.target.value } : item)))
+                    }
+                  />
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="size-8 text-muted-foreground hover:text-destructive"
+                    aria-label={`移除引用 ${index + 1}`}
+                    disabled={readOnly}
+                    onClick={() => setSecretRefs(secretRefs.filter((item) => item.key !== ref.key))}
+                  >
+                    <Trash2 className="size-4" />
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {error && <Notice tone="error">{error}</Notice>}
+        {!readOnly && (
+          <div className="flex justify-end border-t pt-4">
+            <Button type="submit" disabled={saving}>
+              {saving ? (
+                <>
+                  <LoaderCircle className="animate-spin" />
+                  保存中…
+                </>
+              ) : (
+                "保存构建配置"
+              )}
+            </Button>
+          </div>
+        )}
+      </form>
+    </section>
+  );
+}
+
 function BuildSecrets() {
-  const app = useApplication(); const { cursor, onPage } = useCursor(); const query = useRPC(BuildSecretService.method.listBuildSecrets, { workspaceId: app.workspaceId, applicationId: app.id, limit: 24, cursor }); const client = useQueryClient(); const [editing, setEditing] = useState<BuildSecret | "new">();
-  return <section className="stack"><div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="text-lg font-semibold">本应用构建密钥</h3><p className="text-xs text-muted-foreground">只返回名称、用途和版本，永不回显明文；不建立空间共享密钥池。</p></div><Button variant="outline" onClick={() => setEditing(editing ? undefined : "new")}><Plus />{editing ? "取消编辑" : "创建构建密钥"}</Button></div>{editing && <section className="section"><DataForm key={editing === "new" ? "new" : `${editing.id}:${editing.currentVersion}`} fields={[...(editing === "new" ? [{ name: "name", label: "密钥名称", schema: required.regex(/^[A-Za-z_][A-Za-z0-9_.-]{0,62}$/, "使用字母或下划线开头，最多 63 位字母数字、点、横线、下划线") }, { name: "purpose", label: "用途", schema: z.string().max(500, "用途最多 500 字符") }] : []), { name: "value", label: "密钥明文（只写）", type: "password", schema: z.string().refine((value) => { const bytes = new TextEncoder().encode(value).length; return bytes > 0 && bytes <= 65536; }, "密钥需要 1～65536 字节 UTF-8 文本"), hint: "只用于此次提交，不写入缓存，保存成功后清空。" }]} submitLabel={editing === "new" ? "创建密钥" : "替换为新版本"} onSubmit={async (value) => { if (editing === "new") await platform.buildSecrets.createBuildSecret({ workspaceId: app.workspaceId, applicationId: app.id, name: value.name, purpose: value.purpose, value: value.value }); else await platform.buildSecrets.replaceBuildSecret({ workspaceId: app.workspaceId, applicationId: app.id, secretId: editing.id, expectedVersion: editing.currentVersion, value: value.value }); setEditing(undefined); await invalidateMethods(client, ["ListBuildSecrets"]); }} /></section>}<QueryState query={query}>{query.data?.secrets.length ? <><DataTable label="应用构建密钥元数据" rows={query.data.secrets} columns={[{ id: "name", title: "名称 / 用途", cell: (secret) => <div><p className="font-medium">{secret.name}</p><p className="text-xs text-muted-foreground">{secret.purpose}</p><code className="text-xs">{secret.id}</code></div> }, { id: "version", title: "版本 / 状态", cell: (secret) => <span>v{secret.currentVersion} · {secret.status} · {secret.configured ? "已配置" : "未配置"}</span> }, { id: "actions", title: "操作", cell: (secret) => <div className="flex gap-2"><Button variant="outline" size="sm" disabled={secret.status !== "ACTIVE"} onClick={() => setEditing(secret)}>替换密钥</Button><ConfirmAction label="停用" disabled={secret.status !== "ACTIVE"} destructive description={`停用 ${secret.name} 后，新构建不可再引用。已经冻结的版本按后端规则处理，不自动取消构建。`} onConfirm={async () => { await platform.buildSecrets.deactivateBuildSecret({ workspaceId: app.workspaceId, applicationId: app.id, secretId: secret.id, expectedVersion: secret.currentVersion }); await invalidateMethods(client, ["ListBuildSecrets"]); }} /></div> }]} /><Pager cursor={cursor} nextCursor={query.data.nextCursor} onPage={onPage} /></> : <Empty title="尚无构建密钥" description="需要私有依赖或构建认证时再创建。密钥默认归属当前应用，使用明确版本引用。" />}</QueryState></section>;
+  const app = useApplication();
+  const { cursor, onPage } = useCursor();
+  const query = useRPC(BuildSecretService.method.listBuildSecrets, {
+    workspaceId: app.workspaceId,
+    applicationId: app.id,
+    limit: 24,
+    cursor,
+  });
+  const client = useQueryClient();
+  const [editing, setEditing] = useState<BuildSecret | "new">();
+
+  return (
+    <section className="stack max-w-4xl">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="text-lg font-semibold">本应用构建密钥</h3>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            按版本加密保存且永不回显明文；默认归属当前应用，供上方构建配置按版本引用。
+          </p>
+        </div>
+        <Button variant="outline" size="sm" onClick={() => setEditing("new")}>
+          <Plus />
+          创建构建密钥
+        </Button>
+      </div>
+
+      <Dialog open={!!editing} onOpenChange={(open) => !open && setEditing(undefined)}>
+        <DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>{editing === "new" ? "创建构建密钥" : `替换密钥「${editing?.name}」为新版本`}</DialogTitle>
+            <DialogDescription>明文只用于此次提交并立即加密，保存成功后不会缓存或回显。</DialogDescription>
+          </DialogHeader>
+          {editing && (
+            <DataForm
+              key={editing === "new" ? "new" : `${editing.id}:${editing.currentVersion}`}
+              toastSuccess={editing === "new" ? "构建密钥已创建" : "构建密钥已更新为新版本"}
+              fields={[
+                ...(editing === "new"
+                  ? [
+                      {
+                        name: "name",
+                        label: "密钥名称",
+                        required: true,
+                        placeholder: "NPM_TOKEN",
+                        schema: required.regex(
+                          /^[A-Za-z_][A-Za-z0-9_.-]{0,62}$/,
+                          "使用字母或下划线开头，最多 63 位字母数字、点、横线、下划线",
+                        ),
+                      },
+                      { name: "purpose", label: "用途说明", schema: z.string().max(500, "用途最多 500 字符") },
+                    ]
+                  : []),
+                {
+                  name: "value",
+                  label: "密钥明文（只写）",
+                  type: "password",
+                  required: true,
+                  schema: z.string().refine((value) => {
+                    const bytes = new TextEncoder().encode(value).length;
+                    return bytes > 0 && bytes <= 65536;
+                  }, "密钥需要 1～65536 字节 UTF-8 文本"),
+                },
+              ]}
+              submitLabel={editing === "new" ? "创建密钥" : "替换为新版本"}
+              onSubmit={async (value) => {
+                if (editing === "new") {
+                  await platform.buildSecrets.createBuildSecret({
+                    workspaceId: app.workspaceId,
+                    applicationId: app.id,
+                    name: value.name,
+                    purpose: value.purpose,
+                    value: value.value,
+                  });
+                } else {
+                  await platform.buildSecrets.replaceBuildSecret({
+                    workspaceId: app.workspaceId,
+                    applicationId: app.id,
+                    secretId: editing.id,
+                    expectedVersion: editing.currentVersion,
+                    value: value.value,
+                  });
+                }
+                setEditing(undefined);
+                await invalidateMethods(client, ["ListBuildSecrets"]);
+              }}
+            />
+          )}
+        </DialogContent>
+      </Dialog>
+
+      <QueryState query={query} fallback={<TableSkeleton rows={2} cols={3} />}>
+        {query.data?.secrets.length ? (
+          <>
+            <DataTable
+              label="应用构建密钥元数据"
+              rows={query.data.secrets}
+              columns={[
+                {
+                  id: "name",
+                  title: "密钥名称 / 用途",
+                  cell: (secret) => (
+                    <div className="space-y-0.5">
+                      <p className="font-mono text-sm font-medium">{secret.name}</p>
+                      {secret.purpose && <p className="text-xs text-muted-foreground">{secret.purpose}</p>}
+                      <CopyableValue value={secret.id} label="密钥 ID" head={10} tail={4} />
+                    </div>
+                  ),
+                },
+                {
+                  id: "version",
+                  title: "版本与状态",
+                  cell: (secret) => (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge variant="outline" className="font-mono">
+                        v{secret.currentVersion.toString()}
+                      </Badge>
+                      <StatusFromMeta meta={secretStatusMeta(secret.status)} />
+                    </div>
+                  ),
+                },
+                {
+                  id: "actions",
+                  title: "操作",
+                  cell: (secret) => (
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={secret.status !== "ACTIVE"}
+                        onClick={() => setEditing(secret)}
+                      >
+                        替换版本
+                      </Button>
+                      <ConfirmAction
+                        label="停用"
+                        disabled={secret.status !== "ACTIVE"}
+                        destructive
+                        successToast={`已停用密钥「${secret.name}」`}
+                        description={`停用 ${secret.name} 后，新构建不可再引用。已经冻结的版本按后端规则处理，不自动取消构建。`}
+                        onConfirm={async () => {
+                          await platform.buildSecrets.deactivateBuildSecret({
+                            workspaceId: app.workspaceId,
+                            applicationId: app.id,
+                            secretId: secret.id,
+                            expectedVersion: secret.currentVersion,
+                          });
+                          await invalidateMethods(client, ["ListBuildSecrets"]);
+                        }}
+                      />
+                    </div>
+                  ),
+                },
+              ]}
+            />
+            <Pager cursor={cursor} nextCursor={query.data.nextCursor} onPage={onPage} />
+          </>
+        ) : (
+          <Empty
+            icon={<KeyRound className="size-5" />}
+            title="尚无构建密钥"
+            description="拉取私有依赖或执行私有认证时，可在此创建本应用专属的构建密钥。"
+          >
+            <Button variant="outline" size="sm" onClick={() => setEditing("new")}>
+              <Plus />
+              创建构建密钥
+            </Button>
+          </Empty>
+        )}
+      </QueryState>
+    </section>
+  );
 }

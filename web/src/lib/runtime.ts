@@ -4,6 +4,7 @@ import { useContext, useEffect, useState } from "react";
 import { DeploymentService, type GetRuntimeLogsResponse, type RuntimeLogChunk, type RuntimeMetricSample, type RuntimeStatus } from "../gen/platform/v1/deployment_pb";
 import { platform } from "./platform";
 import { ScopeContext, useUser } from "./queries";
+import { runtimeStateMeta } from "./status";
 
 // 运行日志固定页大小；服务端按 (created_at, id) 时间正序返回键集游标分页，
 // 首页是保留窗口内最早的日志块，nextCursor 指向更新的块。
@@ -177,8 +178,7 @@ export function isRuntimeActive(status: RuntimeStatus | undefined): boolean {
 }
 
 export function runtimeStateLabel(status: RuntimeStatus | undefined): string {
-  const state = status?.observedState ?? "";
-  return ({ NOT_DEPLOYED: "尚未部署", STOPPED: "已停止", STOPPING: "正在停止" } as Record<string, string>)[state] ?? (state || "未知");
+  return runtimeStateMeta(status?.observedState).label;
 }
 
 export function formatLogClock(value: string): string {

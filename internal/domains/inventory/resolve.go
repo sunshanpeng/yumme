@@ -139,3 +139,25 @@ func notReady(result *ExecutionSummary, reason string) error {
 	result.Reason = reason
 	return fmt.Errorf("%w: %s", ErrNotReady, reason)
 }
+
+// CurrentBaseDomain 只读返回当前生效平台策略中的应用根域名；实例尚未配置策略时返回空串且不报错。
+func (s *Service) CurrentBaseDomain(ctx context.Context) (string, error) {
+	var settings instanceRecord
+	if err := s.db.WithContext(ctx).Select("id", "policy_revision").First(&settings, "singleton = TRUE").Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", nil
+		}
+		return "", err
+	}
+	if settings.PolicyRevision < 1 {
+		return "", nil
+	}
+	var policy policyRecord
+	if err := s.db.WithContext(ctx).Select("base_domain").First(&policy, "instance_id = ? AND revision = ?", settings.ID, settings.PolicyRevision).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", nil
+		}
+		return "", err
+	}
+	return policy.BaseDomain, nil
+}

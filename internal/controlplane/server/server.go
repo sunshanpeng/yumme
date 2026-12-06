@@ -12,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	platformv1 "github.com/sunshanpeng/yumme/gen/go/platform/v1"
+	bffconsole "github.com/sunshanpeng/yumme/internal/bff/console"
 	"github.com/sunshanpeng/yumme/internal/bff/mcp"
 	"github.com/sunshanpeng/yumme/internal/domains/application"
 	"github.com/sunshanpeng/yumme/internal/domains/audit"
@@ -255,10 +256,11 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 	// 供空间内可搜索加密字段与等值查询使用。
 	workspaceService := workspace.NewService(db, access, workspaceKeys)
 	workspaceService.ApplicationCleanup = applicationService
+	appSummaries := bffconsole.NewAppSummaryProvider(configService, deploymentService, inventoryService)
 	mount(transport.NewWorkspaceHandler(workspaceService, log, rpcOptions...))
-	mount(transport.NewApplicationHandler(applicationService, log, rpcOptions...))
+	mount(transport.NewApplicationHandler(applicationService, appSummaries, log, rpcOptions...))
 	auditService := audit.NewService(access)
-	mount(transport.NewAuditHandler(auditService, log, rpcOptions...))
+	mount(transport.NewAuditHandler(auditService, identityService, log, rpcOptions...))
 	mount(transport.NewRuntimeConfigHandler(configService, log, rpcOptions...))
 	mount(transport.NewSourceHandler(sources, log, rpcOptions...))
 	var readClusterMachines func(string) (*platformv1.ClusterMachinesReport, time.Time)
@@ -372,7 +374,8 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 		// 响应头 X-Trace-Id 由 TraceResponseHeader 输出，日志与审计同源取值；
 		// 原 X-Request-ID 请求编号体系已废除。
 		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'")
+		// 保持严格 script-src 'self'，仅对 Radix UI 弹层定位、Recharts 与 Sonner 提示条放行内联样式。
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")

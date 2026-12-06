@@ -5,6 +5,7 @@ service SourceService {
   rpc CreateSourceUpload(CreateSourceUploadRequest) returns (CreateSourceUploadResponse);
   rpc CompleteSourceUpload(CompleteSourceUploadRequest) returns (CompleteSourceUploadResponse);
   rpc GetSourceSnapshot(GetSourceSnapshotRequest) returns (GetSourceSnapshotResponse);
+  rpc ListSourceSnapshots(ListSourceSnapshotsRequest) returns (ListSourceSnapshotsResponse);
 }
 message SourceUpload {
   string id = 1; string workspace_id = 2; string application_id = 3; string state = 4;
@@ -22,3 +23,8 @@ message CompleteSourceUploadRequest { string workspace_id = 1; string applicatio
 message CompleteSourceUploadResponse { SourceSnapshot snapshot = 1; }
 message GetSourceSnapshotRequest { string workspace_id = 1; string application_id = 2; string snapshot_id = 3; }
 message GetSourceSnapshotResponse { SourceSnapshot snapshot = 1; string download_path = 2; }
+message ListSourceSnapshotsRequest {
+  string workspace_id = 1; string application_id = 2; int32 limit = 3; string cursor = 4;
+  bool ready_only = 5;
+}
+message ListSourceSnapshotsResponse { repeated SourceSnapshot snapshots = 1; string next_cursor = 2; }

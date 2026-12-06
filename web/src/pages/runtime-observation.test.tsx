@@ -86,7 +86,7 @@ describe("应用运行日志与基础监控", () => {
 
   it("应用未部署时展示明确空态且不请求日志或指标", () => {
     const calls = mount({ ...baseHandlers("NOT_DEPLOYED") });
-    return screen.findByText("应用当前状态为「尚未部署」，没有正在运行的实例，因此没有运行日志或监控采样。部署成功并启动后，这里展示 worker 上报的真实数据。").then(() => {
+    return screen.findByText(/应用当前状态为「尚未部署」，尚无运行中的实例/).then(() => {
       expect(calls.GetRuntimeLogs).toBeUndefined();
       expect(calls.GetRuntimeMetrics).toBeUndefined();
     });
@@ -113,6 +113,7 @@ describe("应用运行日志与基础监控", () => {
       },
       GetRuntimeMetrics: () => ({ samples: [] }),
     });
+    await user.click(await screen.findByRole("button", { name: /时间与发布筛选/ }));
     await user.type(await screen.findByLabelText("发布 ID"), "rel-1");
     await user.click(screen.getByRole("button", { name: "应用筛选" }));
     expect(await screen.findByText("第一块日志")).toBeTruthy();
@@ -120,7 +121,7 @@ describe("应用运行日志与基础监控", () => {
     expect(await screen.findByText("跟随取得的日志")).toBeTruthy();
     expect(screen.getByText("第一块日志")).toBeTruthy();
     expect(calls.GetRuntimeLogs.some(({ releaseId, cursor }) => releaseId === "rel-1" && cursor === "first")).toBe(true);
-    await user.click(screen.getByRole("button", { name: "停止跟随" }));
+    await user.click(screen.getByRole("button", { name: "正在跟随（停止）" }));
     expect(screen.getByText("跟随取得的日志")).toBeTruthy();
   });
 
@@ -167,11 +168,11 @@ describe("应用运行日志与基础监控", () => {
     });
     expect(await screen.findByText("你")).toBeTruthy();
     expect(screen.getByText("好 第二块")).toBeTruthy();
-    expect(screen.getByText("已显示 2 个日志块（按时间正序），服务端还有更多。")).toBeTruthy();
+    expect(screen.getByText("已显示 2 个日志块，服务端还有更多。")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "加载更新的日志" }));
     expect(await screen.findByText("更新的日志块")).toBeTruthy();
     expect(screen.getByText("该块超长已被截断")).toBeTruthy();
-    expect(screen.getByText("已显示 3 个日志块（按时间正序），已到保留窗口最新。")).toBeTruthy();
+    expect(screen.getByText("已显示 3 个日志块，已到保留窗口最新。")).toBeTruthy();
     // 空内容块不应渲染。
     expect(screen.queryByText((_, element) => element?.textContent === "" && element.tagName === "P")).toBeNull();
     // 第二次分页必须携带服务端返回的键集游标。
@@ -179,9 +180,10 @@ describe("应用运行日志与基础监控", () => {
     // 滚动到底部按钮可点击且不抛错（jsdom 无 Element.scrollTo，实现需有回退）。
     await user.click(screen.getByRole("button", { name: "滚动到日志底部" }));
     await user.type(screen.getByRole("searchbox", { name: "查找已加载日志" }), "更新");
-    expect(screen.getByText("更新的日志块")).toBeTruthy();
-    expect(screen.queryByText("好 第二块")).toBeNull();
-    fireEvent.change(screen.getByLabelText("开始时间"), { target: { value: "2026-11-10T10:00" } });
+    expect(screen.getByRole("log").textContent).toContain("更新的日志块");
+    expect(screen.getByRole("log").textContent).not.toContain("好 第二块");
+    await user.click(screen.getByRole("button", { name: /时间与发布筛选/ }));
+    fireEvent.change(await screen.findByLabelText("开始时间"), { target: { value: "2026-11-10T10:00" } });
     await user.click(screen.getByRole("button", { name: "应用筛选" }));
     await waitFor(() => expect(calls.GetRuntimeLogs.some((message) => message.cursor === "" && message.since === new Date("2026-11-10T10:00").toISOString())).toBe(true));
   });

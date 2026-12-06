@@ -6,6 +6,7 @@ type View struct {
 	ID              string    `json:"id"`
 	WorkspaceID     string    `json:"workspaceId"`
 	Name            string    `json:"name"`
+	AddressSuffix   string    `json:"-"`
 	Description     string    `json:"description"`
 	Status          string    `json:"status"`
 	Revision        int64     `json:"revision"`

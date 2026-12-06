@@ -18,7 +18,20 @@ export default defineConfig({
     },
   },
   build: {
-    rollupOptions: { input: { main: "index.html" } },
+    rollupOptions: {
+      input: { main: "index.html" },
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: "vendor-react", test: /node_modules\/(react|react-dom|scheduler)\// },
+            { name: "vendor-tanstack", test: /node_modules\/@tanstack\// },
+            { name: "vendor-radix", test: /node_modules\/(@radix-ui|sonner)\// },
+            { name: "vendor-charts", test: /node_modules\/(recharts|d3-|victory-vendor)\// },
+            { name: "vendor-rpc", test: /node_modules\/(@connectrpc|@bufbuild|zod)\// },
+          ],
+        },
+      },
+    },
   },
   test: {
     environment: "jsdom",

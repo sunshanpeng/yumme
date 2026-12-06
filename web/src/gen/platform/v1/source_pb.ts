@@ -10,7 +10,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file platform/v1/source.proto.
  */
 export const file_platform_v1_source: GenFile = /*@__PURE__*/
-  fileDesc("ChhwbGF0Zm9ybS92MS9zb3VyY2UucHJvdG8SC3BsYXRmb3JtLnYxIsQBCgxTb3VyY2VVcGxvYWQSCgoCaWQYASABKAkSFAoMd29ya3NwYWNlX2lkGAIgASgJEhYKDmFwcGxpY2F0aW9uX2lkGAMgASgJEg0KBXN0YXRlGAQgASgJEhUKDWV4cGVjdGVkX3NpemUYBSABKAMSFwoPZXhwZWN0ZWRfc2hhMjU2GAYgASgJEhIKCmRvY2tlcmZpbGUYByABKAkSEgoKZXhwaXJlc19hdBgIIAEoCRITCgtzbmFwc2hvdF9pZBgJIAEoCSJKCgtTb3VyY2VFbnRyeRIMCgRwYXRoGAEgASgJEgwKBHNpemUYAiABKAMSDAoEbW9kZRgDIAEoDRIRCglkaXJlY3RvcnkYBCABKAgiqwIKDlNvdXJjZVNuYXBzaG90EgoKAmlkGAEgASgJEhQKDHdvcmtzcGFjZV9pZBgCIAEoCRIWCg5hcHBsaWNhdGlvbl9pZBgDIAEoCRINCgVzdGF0ZRgEIAEoCRIOCgZzaGEyNTYYBSABKAkSGAoQY29tcHJlc3NlZF9ieXRlcxgGIAEoAxIWCg5leHBhbmRlZF9ieXRlcxgHIAEoAxISCgpmaWxlX2J5dGVzGAggASgDEhMKC2VudHJ5X2NvdW50GAkgASgDEhIKCmRvY2tlcmZpbGUYCiABKAkSKQoHZW50cmllcxgLIAMoCzIYLnBsYXRmb3JtLnYxLlNvdXJjZUVudHJ5EhIKCmNyZWF0ZWRfYXQYDCABKAkSEgoKZXhwaXJlc19hdBgNIAEoCSJ7ChlDcmVhdGVTb3VyY2VVcGxvYWRSZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCRIWCg5hcHBsaWNhdGlvbl9pZBgCIAEoCRIMCgRzaXplGAMgASgDEg4KBnNoYTI1NhgEIAEoCRISCgpkb2NrZXJmaWxlGAUgASgJIl4KGkNyZWF0ZVNvdXJjZVVwbG9hZFJlc3BvbnNlEikKBnVwbG9hZBgBIAEoCzIZLnBsYXRmb3JtLnYxLlNvdXJjZVVwbG9hZBIVCg10cmFuc2Zlcl9wYXRoGAIgASgJIl4KG0NvbXBsZXRlU291cmNlVXBsb2FkUmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkSFgoOYXBwbGljYXRpb25faWQYAiABKAkSEQoJdXBsb2FkX2lkGAMgASgJIk0KHENvbXBsZXRlU291cmNlVXBsb2FkUmVzcG9uc2USLQoIc25hcHNob3QYASABKAsyGy5wbGF0Zm9ybS52MS5Tb3VyY2VTbmFwc2hvdCJdChhHZXRTb3VyY2VTbmFwc2hvdFJlcXVlc3QSFAoMd29ya3NwYWNlX2lkGAEgASgJEhYKDmFwcGxpY2F0aW9uX2lkGAIgASgJEhMKC3NuYXBzaG90X2lkGAMgASgJImEKGUdldFNvdXJjZVNuYXBzaG90UmVzcG9uc2USLQoIc25hcHNob3QYASABKAsyGy5wbGF0Zm9ybS52MS5Tb3VyY2VTbmFwc2hvdBIVCg1kb3dubG9hZF9wYXRoGAIgASgJMscCCg1Tb3VyY2VTZXJ2aWNlEmUKEkNyZWF0ZVNvdXJjZVVwbG9hZBImLnBsYXRmb3JtLnYxLkNyZWF0ZVNvdXJjZVVwbG9hZFJlcXVlc3QaJy5wbGF0Zm9ybS52MS5DcmVhdGVTb3VyY2VVcGxvYWRSZXNwb25zZRJrChRDb21wbGV0ZVNvdXJjZVVwbG9hZBIoLnBsYXRmb3JtLnYxLkNvbXBsZXRlU291cmNlVXBsb2FkUmVxdWVzdBopLnBsYXRmb3JtLnYxLkNvbXBsZXRlU291cmNlVXBsb2FkUmVzcG9uc2USYgoRR2V0U291cmNlU25hcHNob3QSJS5wbGF0Zm9ybS52MS5HZXRTb3VyY2VTbmFwc2hvdFJlcXVlc3QaJi5wbGF0Zm9ybS52MS5HZXRTb3VyY2VTbmFwc2hvdFJlc3BvbnNlQjxaOmdpdGh1Yi5jb20vc3Vuc2hhbnBlbmcveXVtbWUvZ2VuL2dvL3BsYXRmb3JtL3YxO3BsYXRmb3JtdjFiBnByb3RvMw");
+  fileDesc("ChhwbGF0Zm9ybS92MS9zb3VyY2UucHJvdG8SC3BsYXRmb3JtLnYxIsQBCgxTb3VyY2VVcGxvYWQSCgoCaWQYASABKAkSFAoMd29ya3NwYWNlX2lkGAIgASgJEhYKDmFwcGxpY2F0aW9uX2lkGAMgASgJEg0KBXN0YXRlGAQgASgJEhUKDWV4cGVjdGVkX3NpemUYBSABKAMSFwoPZXhwZWN0ZWRfc2hhMjU2GAYgASgJEhIKCmRvY2tlcmZpbGUYByABKAkSEgoKZXhwaXJlc19hdBgIIAEoCRITCgtzbmFwc2hvdF9pZBgJIAEoCSJKCgtTb3VyY2VFbnRyeRIMCgRwYXRoGAEgASgJEgwKBHNpemUYAiABKAMSDAoEbW9kZRgDIAEoDRIRCglkaXJlY3RvcnkYBCABKAgiqwIKDlNvdXJjZVNuYXBzaG90EgoKAmlkGAEgASgJEhQKDHdvcmtzcGFjZV9pZBgCIAEoCRIWCg5hcHBsaWNhdGlvbl9pZBgDIAEoCRINCgVzdGF0ZRgEIAEoCRIOCgZzaGEyNTYYBSABKAkSGAoQY29tcHJlc3NlZF9ieXRlcxgGIAEoAxIWCg5leHBhbmRlZF9ieXRlcxgHIAEoAxISCgpmaWxlX2J5dGVzGAggASgDEhMKC2VudHJ5X2NvdW50GAkgASgDEhIKCmRvY2tlcmZpbGUYCiABKAkSKQoHZW50cmllcxgLIAMoCzIYLnBsYXRmb3JtLnYxLlNvdXJjZUVudHJ5EhIKCmNyZWF0ZWRfYXQYDCABKAkSEgoKZXhwaXJlc19hdBgNIAEoCSJ7ChlDcmVhdGVTb3VyY2VVcGxvYWRSZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCRIWCg5hcHBsaWNhdGlvbl9pZBgCIAEoCRIMCgRzaXplGAMgASgDEg4KBnNoYTI1NhgEIAEoCRISCgpkb2NrZXJmaWxlGAUgASgJIl4KGkNyZWF0ZVNvdXJjZVVwbG9hZFJlc3BvbnNlEikKBnVwbG9hZBgBIAEoCzIZLnBsYXRmb3JtLnYxLlNvdXJjZVVwbG9hZBIVCg10cmFuc2Zlcl9wYXRoGAIgASgJIl4KG0NvbXBsZXRlU291cmNlVXBsb2FkUmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkSFgoOYXBwbGljYXRpb25faWQYAiABKAkSEQoJdXBsb2FkX2lkGAMgASgJIk0KHENvbXBsZXRlU291cmNlVXBsb2FkUmVzcG9uc2USLQoIc25hcHNob3QYASABKAsyGy5wbGF0Zm9ybS52MS5Tb3VyY2VTbmFwc2hvdCJdChhHZXRTb3VyY2VTbmFwc2hvdFJlcXVlc3QSFAoMd29ya3NwYWNlX2lkGAEgASgJEhYKDmFwcGxpY2F0aW9uX2lkGAIgASgJEhMKC3NuYXBzaG90X2lkGAMgASgJImEKGUdldFNvdXJjZVNuYXBzaG90UmVzcG9uc2USLQoIc25hcHNob3QYASABKAsyGy5wbGF0Zm9ybS52MS5Tb3VyY2VTbmFwc2hvdBIVCg1kb3dubG9hZF9wYXRoGAIgASgJIn0KGkxpc3RTb3VyY2VTbmFwc2hvdHNSZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCRIWCg5hcHBsaWNhdGlvbl9pZBgCIAEoCRINCgVsaW1pdBgDIAEoBRIOCgZjdXJzb3IYBCABKAkSEgoKcmVhZHlfb25seRgFIAEoCCJiChtMaXN0U291cmNlU25hcHNob3RzUmVzcG9uc2USLgoJc25hcHNob3RzGAEgAygLMhsucGxhdGZvcm0udjEuU291cmNlU25hcHNob3QSEwoLbmV4dF9jdXJzb3IYAiABKAkysQMKDVNvdXJjZVNlcnZpY2USZQoSQ3JlYXRlU291cmNlVXBsb2FkEiYucGxhdGZvcm0udjEuQ3JlYXRlU291cmNlVXBsb2FkUmVxdWVzdBonLnBsYXRmb3JtLnYxLkNyZWF0ZVNvdXJjZVVwbG9hZFJlc3BvbnNlEmsKFENvbXBsZXRlU291cmNlVXBsb2FkEigucGxhdGZvcm0udjEuQ29tcGxldGVTb3VyY2VVcGxvYWRSZXF1ZXN0GikucGxhdGZvcm0udjEuQ29tcGxldGVTb3VyY2VVcGxvYWRSZXNwb25zZRJiChFHZXRTb3VyY2VTbmFwc2hvdBIlLnBsYXRmb3JtLnYxLkdldFNvdXJjZVNuYXBzaG90UmVxdWVzdBomLnBsYXRmb3JtLnYxLkdldFNvdXJjZVNuYXBzaG90UmVzcG9uc2USaAoTTGlzdFNvdXJjZVNuYXBzaG90cxInLnBsYXRmb3JtLnYxLkxpc3RTb3VyY2VTbmFwc2hvdHNSZXF1ZXN0GigucGxhdGZvcm0udjEuTGlzdFNvdXJjZVNuYXBzaG90c1Jlc3BvbnNlQjxaOmdpdGh1Yi5jb20vc3Vuc2hhbnBlbmcveXVtbWUvZ2VuL2dvL3BsYXRmb3JtL3YxO3BsYXRmb3JtdjFiBnByb3RvMw");
 
 /**
  * @generated from message platform.v1.SourceUpload
@@ -331,6 +331,65 @@ export const GetSourceSnapshotResponseSchema: GenMessage<GetSourceSnapshotRespon
   messageDesc(file_platform_v1_source, 8);
 
 /**
+ * @generated from message platform.v1.ListSourceSnapshotsRequest
+ */
+export type ListSourceSnapshotsRequest = Message<"platform.v1.ListSourceSnapshotsRequest"> & {
+  /**
+   * @generated from field: string workspace_id = 1;
+   */
+  workspaceId: string;
+
+  /**
+   * @generated from field: string application_id = 2;
+   */
+  applicationId: string;
+
+  /**
+   * @generated from field: int32 limit = 3;
+   */
+  limit: number;
+
+  /**
+   * @generated from field: string cursor = 4;
+   */
+  cursor: string;
+
+  /**
+   * @generated from field: bool ready_only = 5;
+   */
+  readyOnly: boolean;
+};
+
+/**
+ * Describes the message platform.v1.ListSourceSnapshotsRequest.
+ * Use `create(ListSourceSnapshotsRequestSchema)` to create a new message.
+ */
+export const ListSourceSnapshotsRequestSchema: GenMessage<ListSourceSnapshotsRequest> = /*@__PURE__*/
+  messageDesc(file_platform_v1_source, 9);
+
+/**
+ * @generated from message platform.v1.ListSourceSnapshotsResponse
+ */
+export type ListSourceSnapshotsResponse = Message<"platform.v1.ListSourceSnapshotsResponse"> & {
+  /**
+   * @generated from field: repeated platform.v1.SourceSnapshot snapshots = 1;
+   */
+  snapshots: SourceSnapshot[];
+
+  /**
+   * @generated from field: string next_cursor = 2;
+   */
+  nextCursor: string;
+};
+
+/**
+ * Describes the message platform.v1.ListSourceSnapshotsResponse.
+ * Use `create(ListSourceSnapshotsResponseSchema)` to create a new message.
+ */
+export const ListSourceSnapshotsResponseSchema: GenMessage<ListSourceSnapshotsResponse> = /*@__PURE__*/
+  messageDesc(file_platform_v1_source, 10);
+
+/**
  * @generated from service platform.v1.SourceService
  */
 export const SourceService: GenService<{
@@ -357,6 +416,14 @@ export const SourceService: GenService<{
     methodKind: "unary";
     input: typeof GetSourceSnapshotRequestSchema;
     output: typeof GetSourceSnapshotResponseSchema;
+  },
+  /**
+   * @generated from rpc platform.v1.SourceService.ListSourceSnapshots
+   */
+  listSourceSnapshots: {
+    methodKind: "unary";
+    input: typeof ListSourceSnapshotsRequestSchema;
+    output: typeof ListSourceSnapshotsResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_platform_v1_source, 0);

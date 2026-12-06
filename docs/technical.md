@@ -9,7 +9,7 @@
 | 代码位置 | 职责 |
 | --- | --- |
 | `cmd/`、`internal/controlplane/` | 分发入口、启动装配和 Web 静态产物 |
-| `internal/transport/`、`internal/bff/mcp/` | Connect、客户端与 worker 网关；远程 MCP 使用现有领域入口编排 |
+| `internal/transport/`、`internal/bff/console/`、`internal/bff/mcp/` | Connect、客户端与 worker 网关；控制台 BFF 只读编排应用列表运行摘要（严格按单应用能力集裁剪）与审计用户名解析；远程 MCP 使用现有领域入口编排 |
 | `internal/domains/` | 工作空间、应用、构建与源码、部署与运行配置、用户授权审计、集群库存和登记等业务事实 |
 | `internal/infra/` | PostgreSQL、Redis、S3 兼容对象存储、Kubernetes、BuildKit、归档校验和镜像仓库适配 |
 | `internal/lib/` | 无业务域依赖的命名校验、配置、密钥处理、运行配置与 OpenTelemetry |
@@ -44,7 +44,7 @@ PostgreSQL 的表关系见 [数据模型 ER 图](data-model-er.md)，字段、�
 
 ## 3. 源码与构建
 
-CLI 解析用户授权的本地根路径、构建上下文与忽略规则，预览后打包上传；远程 MCP 另提供小规模文件直传（`source_upload_files`，最多 200 个文件、原始内容上限 2 MiB，由控制面在内存中经 `sourcearchive.ArchiveMemory` 打包并走同一套对象存储上传与 `Inspect` 校验，不触碰控制面本地磁盘）及标准上传会话工具（`source_upload_create` / `source_upload_complete`）。服务端使用同一归档校验验证压缩包摘要、越界路径、文件类型与配额，再生成不可变源码快照。默认限制为压缩 256 MiB、解压 1 GiB、50,000 个条目，实例配置可降低上限。下载授权绑定快照及任务，传输与业务命令使用独立的超时预算。源码到期时进行后台回收，在途构建继续使用已引用的对象。
+CLI 解析用户授权的本地根路径、构建上下文与忽略规则，预览后打包上传；网页和客户端可通过 `SourceService.ListSourceSnapshots` 分页查询应用源码快照元数据（基于 `source_snapshots_application_idx` 倒序返回，省略大体积 `entries` 列，支持 `ready_only` 筛选，按需调用 `GetSourceSnapshot` 查看文件清单）；远程 MCP 另提供小规模文件直传（`source_upload_files`，最多 200 个文件、原始内容上限 2 MiB，由控制面在内存中经 `sourcearchive.ArchiveMemory` 打包并走同一套对象存储上传与 `Inspect` 校验，不触碰控制面本地磁盘）及标准上传会话工具（`source_upload_create` / `source_upload_complete`）。服务端使用同一归档校验验证压缩包摘要、越界路径、文件类型与配额，再生成不可变源码快照。默认限制为压缩 256 MiB、解压 1 GiB、50,000 个条目，实例配置可降低上限。下载授权绑定快照及任务，传输与业务命令使用独立的超时预算。源码到期时进行后台回收，在途构建继续使用已引用的对象。
 
 ### 源码归档存储
 
@@ -153,9 +153,11 @@ logger.Info("诊断结果", observability.LogObject(box, "diagnostic.finished", 
 
 ## 7. 前端技术选型
 
-生产界面位于 `web/`，由 React 19、TypeScript 与 Vite 构建为 SPA。Go 发行件内嵌构建产物。Tailwind CSS 4 使用语义变量；控件为入库的 shadcn/ui（Radix）、Lucide 图标和 Recharts 图表。路由、服务端状态、表格和表单分别使用 TanStack Router、Query、Table、Form，表单校验使用 Zod。依赖实际版本见 [package.json](../web/package.json)。
+生产界面位于 `web/`，由 React 19、TypeScript 与 Vite 构建为 SPA。Go 发行件内嵌构建产物，并通过 Vite 8 / Rolldown 的 `codeSplitting.groups` 将大依赖按 `vendor-react`、`vendor-tanstack`、`vendor-radix`、`vendor-charts`、`vendor-rpc` 拆包，首屏入口 chunk 控制在百 KB 级且无超大包告警。样式基于 Tailwind CSS 4 与中性浅色 OKLCH 语义变量（含状态面/边框、`--log-surface` 深色日志区与 `--chart-limit` 限额参考线）；控件采用入库的 shadcn/ui（Radix，含 `dialog`、`dropdown-menu`、`popover`、`select`、`switch`、`tabs`、`tooltip`、`skeleton`、`separator`、`sonner`）、Lucide 图标和 Recharts 图表（图表主题通过组件根 CSS 变量注入，不注入内联 `<style>`）。路由、服务端状态、表格和表单分别使用 TanStack Router（查询参数采用扁平 `URLSearchParams` 编解码，避免 64 位数字 ID 被 JSON 加引号）、Query、Table、Form，表单校验使用 Zod。依赖实际版本见 [package.json](../web/package.json)。
 
-普通产品入口从工作空间应用列表进入应用详情；独立管理路由减少作用域混淆。查询键包含当前作用域，变更后刷新相关列表和详情，授权失败按服务端状态呈现。界面使用中文、中性浅色及语义色彩，适应窄屏并保留键盘导航。旧 HTML 原型仅用于回顾早期交互。
+控制面静态托管响应头保持严格 `script-src 'self'`、`object-src 'none'`、`frame-ancestors 'none'`，并允许 `style-src 'self' 'unsafe-inline'` 以兼容 Radix Popper 定位样式。
+
+普通产品入口从工作空间应用列表（消费控制面 BFF 按权限裁剪后的运行摘要）进入应用详情；独立管理路由（全局管理、工作空间管理、个人账户）采用统一左侧分组导航减少作用域混淆。应用详情使用 44px 附着上下文导航条与 `AppIdentityHeader`，将「部署与运行」拆分为 `/deployments`（运行观测）、`/deployments/releases`（发布记录）与 `/deployments/runtime-config`（运行配置）子视图，并将部署新版本及轻量创建操作收口为聚焦 Modal；顶栏提供交互式面包屑切换与 `⌘K` 快速跳转面板。查询键包含当前作用域，变更后刷新相关列表和详情，授权失败按服务端状态呈现。界面使用中文、中性浅色及语义色彩，适应窄屏（已验证 375px/390px 与 1440px 无横向溢出）并保留键盘导航。旧 HTML 原型仅用于回顾早期交互。
 
 ## 8. 测试与实机验收
 

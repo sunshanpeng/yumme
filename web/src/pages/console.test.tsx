@@ -1,7 +1,7 @@
 import { create } from "@bufbuild/protobuf";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { router } from "../router";
@@ -35,8 +35,9 @@ describe("正式页面权限与作用域", () => {
       return { stream: false, service: method.parent, method, header: new Headers(), trailer: new Headers(), message: create(method.output, values) };
     });
     mount("/w/w1/apps/a1");
-    // 空间名就位（GetWorkspace 返回后，面包屑空间段以空间名渲染且可点击）
-    expect(await screen.findByRole("link", { name: "空间" })).toBeTruthy();
+    // 空间名就位（GetWorkspace 返回后，面包屑空间段以空间名渲染为统一下拉切换器）
+    const workspaceSwitcher = await screen.findByRole("button", { name: "切换工作空间" });
+    await waitFor(() => expect(workspaceSwitcher.textContent).toContain("空间"));
     expect(await screen.findByRole("button", { name: "切换应用" })).toBeTruthy();
     expect(screen.queryByText("返回应用")).toBeNull();
   });
@@ -92,11 +93,11 @@ describe("正式页面权限与作用域", () => {
     mount("/w/w1/apps");
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "已归档应用" }));
-    expect(await screen.findByText("等待应用构建结束")).toBeTruthy();
+    expect(await screen.findByText("等待在途构建结束")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "删除应用" }));
     expect(deleted).toBe(false);
     await user.click(screen.getByRole("button", { name: "确认" }));
-    expect(await screen.findByText("已删除「unused-app」，可重新使用该名称。")).toBeTruthy();
+    expect(await screen.findByText("已删除「unused-app」，可重新使用该名称")).toBeTruthy();
     await screen.findByText("built-app");
     expect(screen.queryByRole("button", { name: "删除应用" })).toBeNull();
   });
@@ -119,7 +120,7 @@ describe("正式页面权限与作用域", () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "已归档应用" }));
     await user.click(await screen.findByRole("button", { name: "删除持久卷" }));
-    const confirmation = screen.getByLabelText("输入应用名称以确认");
+    const confirmation = screen.getByLabelText(/输入应用名称以确认删除持久卷/);
     const submit = screen.getByRole("button", { name: "确认" });
     await user.type(confirmation, "wrong-name");
     expect((submit as HTMLButtonElement).disabled).toBe(true);
@@ -127,8 +128,8 @@ describe("正式页面权限与作用域", () => {
     await user.clear(confirmation);
     await user.type(confirmation, "with-volume");
     await user.click(submit);
-    expect(await screen.findByText("已受理「with-volume」的清理请求。")).toBeTruthy();
-    expect(await screen.findByText("等待 worker 清理持久卷")).toBeTruthy();
+    expect(await screen.findByText("已受理「with-volume」的清理请求")).toBeTruthy();
+    expect(await screen.findByText("等待清理持久卷")).toBeTruthy();
   });
   it("未配置的平台策略由NotFound进入首次配置而不是伪造现有策略", async () => {
     vi.spyOn(platform.transport, "unary").mockImplementation(async (method) => {
@@ -136,7 +137,7 @@ describe("正式页面权限与作用域", () => {
       return { stream: false, service: method.parent, method, header: new Headers(), trailer: new Headers(), message: create(method.output, { nodes: [], registries: [] }) };
     });
     mount("/platform/policy", true);
-    expect(await screen.findByText("实例尚未配置执行策略，请选择真实节点和输出仓库。")).toBeTruthy();
+    expect(await screen.findByText("实例尚未配置执行策略，请选择执行节点、输出仓库并设置资源默认值。")).toBeTruthy();
     expect(screen.getByRole("button", { name: "保存平台策略" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "切换工作空间" })).toBeNull();
   });
@@ -158,7 +159,7 @@ describe("正式页面权限与作用域", () => {
     await user.click(await screen.findByRole("button", { name: "接入检查" }));
     expect(await screen.findByText("输出仓库尚未验证，请先验证连接。")).toBeTruthy();
     expect(await screen.findByText("apps.example.test 已配置，等待 HTTP 应用的实际入口探测。")).toBeTruthy();
-    expect((await screen.findByRole("link", { name: "前往应用部署" })).getAttribute("href")).toBe("/w/demo/apps/gateway/deployments");
+    expect((await screen.findByRole("link", { name: "前往运行观测" })).getAttribute("href")).toBe("/w/demo/apps/gateway/deployments");
     expect(calls.mock.calls.filter(([method]) => method.name === "GetNode").map((entry) => entry[4])).toEqual(expect.arrayContaining([
       expect.objectContaining({ nodeId: "b1" }), expect.objectContaining({ nodeId: "r1" }),
     ]));
@@ -216,10 +217,10 @@ describe("正式页面权限与作用域", () => {
     const save = vi.spyOn(platform.runtime, "saveRuntimeConfig").mockResolvedValue(create(SaveRuntimeConfigResponseSchema, { config: { revision: 3n } }));
     mount("/w/w1/apps/a1/settings/runtime");
     const user = userEvent.setup();
-    const variable = await screen.findByLabelText("变量 1 值") as HTMLInputElement;
+    const variable = await screen.findByLabelText("第 1 项值") as HTMLInputElement;
     expect(variable.disabled).toBe(true);
     expect(variable.value).toBe("");
-    await user.click(screen.getByRole("button", { name: "保存运行配置" }));
+    await user.click(screen.getByRole("button", { name: "保存并确认配置" }));
     expect(save).toHaveBeenCalledWith(expect.objectContaining({ expectedRevision: 2n, variables: [{ name: "API_KEY", value: "", sensitive: true, keepExisting: true }], files: [{ path: "/app/secret", content: "", sensitive: true, keepExisting: true }] }));
   });
   it("导入变量只预览键名，保留既有敏感值并将新变量加入未保存草稿", async () => {
@@ -244,7 +245,7 @@ describe("正式页面权限与作用域", () => {
     expect(screen.queryByText("new-secret")).toBeNull();
     await user.click(screen.getByRole("button", { name: "应用到表单" }));
     expect(save).not.toHaveBeenCalled();
-    await user.click(screen.getByRole("button", { name: "保存运行配置" }));
+    await user.click(screen.getByRole("button", { name: "保存并确认配置" }));
     expect(save).toHaveBeenCalledWith(expect.objectContaining({ variables: [
       { name: "TOKEN", value: "", sensitive: true, keepExisting: true },
       { name: "NEW_TOKEN", value: "new-secret", sensitive: true, keepExisting: false },
@@ -257,14 +258,33 @@ describe("正式页面权限与作用域", () => {
     });
     mount("/w/w1/apps/a1/settings/runtime");
     const user = userEvent.setup();
-    // 首次进入（尚未保存配置）展示按语言/形态分组的模板卡片
-    expect(await screen.findByText("从模板开始")).toBeTruthy();
+    // 首次进入（尚未保存配置）展示按语言/形态分组的常驻预设卡片
+    expect(await screen.findByText("快速套用预设")).toBeTruthy();
     await user.click(screen.getByRole("button", { name: /Node.js 服务/ }));
-    expect(await screen.findByText(/已按「Node.js 服务」预填/)).toBeTruthy();
+    expect(await screen.findByText(/已套用「Node.js 服务」预设值/)).toBeTruthy();
     // 必填字段有视觉标记与 aria-required；提示说明默认值
-    const port = await screen.findByLabelText(/容器监听端口/) as HTMLInputElement;
+    const port = await screen.findByLabelText("容器监听端口") as HTMLInputElement;
     expect(port.getAttribute("aria-required")).toBe("true");
     expect(port.value).toBe("3000");
+  });
+  it("运行配置允许清空健康探针路径并提交空的 probe 对象", async () => {
+    vi.spyOn(platform.transport, "unary").mockImplementation(async (method) => {
+      const values = method.name === "GetWorkspace"
+        ? { workspace: { id: "w1", slug: "w1", name: "空间", capabilities: ["workspace:read"] } }
+        : method.name === "ListWorkspaces"
+          ? { workspaces: [] }
+          : method.name === "GetApplication"
+            ? { application: { id: "a1", workspaceId: "w1", name: "app", capabilities: ["config:read", "config:write"] } }
+            : { config: { workspaceId: "w1", applicationId: "a1", revision: 1n, type: "HTTP", port: 8080, probe: { path: "/health", periodSeconds: 10, timeoutSeconds: 2, failureThreshold: 3 } } };
+      return { stream: false, service: method.parent, method, header: new Headers(), trailer: new Headers(), message: create(method.output, values) };
+    });
+    const save = vi.spyOn(platform.runtime, "saveRuntimeConfig").mockResolvedValue(create(SaveRuntimeConfigResponseSchema, { config: { revision: 2n } }));
+    mount("/w/w1/apps/a1/deployments/runtime-config");
+    const user = userEvent.setup();
+    const probeInput = await screen.findByLabelText("健康探针路径（选填）");
+    await user.clear(probeInput);
+    await user.click(screen.getByRole("button", { name: "保存并确认配置" }));
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ expectedRevision: 1n, probe: {} }));
   });
   it("创建PAT显示一次性明文，关闭后不保留在查询缓存", async () => {
     vi.spyOn(platform.transport, "unary").mockImplementation(async (method) => {
@@ -275,8 +295,9 @@ describe("正式页面权限与作用域", () => {
     const client = mount("/account/tokens");
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "创建令牌" }));
-    await user.type(screen.getByLabelText("令牌名称"), "local-cli");
-    await user.click(screen.getByRole("button", { name: /^创建令牌$/ }));
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByLabelText("令牌名称"), "local-cli");
+    await user.click(within(dialog).getByRole("button", { name: /^创建令牌$/ }));
     expect(await screen.findByText("ym_pat_just-once")).toBeTruthy();
     expect(createToken).toHaveBeenCalledWith(expect.objectContaining({ name: "local-cli" }));
     expect(JSON.stringify(client.getQueryCache().getAll().map((query) => query.state.data), (_, value) => typeof value === "bigint" ? value.toString() : value)).not.toContain("ym_pat_just-once");

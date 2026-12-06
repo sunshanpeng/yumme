@@ -94,6 +94,7 @@ type AuditEvent struct {
 	Result        string                 `protobuf:"bytes,8,opt,name=result,proto3" json:"result,omitempty"`
 	TraceId       string                 `protobuf:"bytes,9,opt,name=trace_id,json=traceId,proto3" json:"trace_id,omitempty"`
 	CreatedAt     string                 `protobuf:"bytes,10,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	ActorUsername string                 `protobuf:"bytes,11,opt,name=actor_username,json=actorUsername,proto3" json:"actor_username,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -198,6 +199,13 @@ func (x *AuditEvent) GetCreatedAt() string {
 	return ""
 }
 
+func (x *AuditEvent) GetActorUsername() string {
+	if x != nil {
+		return x.ActorUsername
+	}
+	return ""
+}
+
 type ListAuditEventsResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Events        []*AuditEvent          `protobuf:"bytes,1,rep,name=events,proto3" json:"events,omitempty"`
@@ -258,7 +266,7 @@ const file_platform_v1_audit_proto_rawDesc = "" +
 	"\x16ListAuditEventsRequest\x12!\n" +
 	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12\x14\n" +
 	"\x05limit\x18\x02 \x01(\x05R\x05limit\x12\x16\n" +
-	"\x06cursor\x18\x03 \x01(\tR\x06cursor\"\xa9\x02\n" +
+	"\x06cursor\x18\x03 \x01(\tR\x06cursor\"\xd0\x02\n" +
 	"\n" +
 	"AuditEvent\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12!\n" +
@@ -273,7 +281,8 @@ const file_platform_v1_audit_proto_rawDesc = "" +
 	"\btrace_id\x18\t \x01(\tR\atraceId\x12\x1d\n" +
 	"\n" +
 	"created_at\x18\n" +
-	" \x01(\tR\tcreatedAt\"k\n" +
+	" \x01(\tR\tcreatedAt\x12%\n" +
+	"\x0eactor_username\x18\v \x01(\tR\ractorUsername\"k\n" +
 	"\x17ListAuditEventsResponse\x12/\n" +
 	"\x06events\x18\x01 \x03(\v2\x17.platform.v1.AuditEventR\x06events\x12\x1f\n" +
 	"\vnext_cursor\x18\x02 \x01(\tR\n" +

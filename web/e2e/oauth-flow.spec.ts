@@ -285,11 +285,11 @@ test("准备真实数据：工作空间、应用与允许 offline_access 的预�
   await adminPage.goto("/platform/oauth-clients");
   await expect(adminPage.getByRole("table", { name: "OAuth 客户端" })).toBeVisible();
   await adminPage.getByRole("button", { name: "注册客户端" }).click();
-  await adminPage.getByLabel("客户端 ID（client_id）").fill(clientId);
+  await adminPage.getByLabel("客户端标识（client_id）").fill(clientId);
   await adminPage.getByLabel("客户端名称").fill(clientName);
   await adminPage.getByLabel("回调地址（每行一个）").fill(redirectURI);
   await adminPage.getByLabel("授权范围（空格或逗号分隔，可留空）").fill(scopesWithOffline);
-  await adminPage.getByLabel("资源（每行一个）").fill(apiResource);
+  await adminPage.getByLabel("目标资源（每行一个）").fill(apiResource);
   await adminPage.getByRole("button", { name: "登记客户端" }).click();
   const row = await findClientRow(adminPage, new RegExp(clientId), "预注册客户端");
   await expect(row.getByText("已启用")).toBeVisible();
