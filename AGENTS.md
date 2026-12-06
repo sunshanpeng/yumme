@@ -32,3 +32,4 @@
 | 产品范围、空间与应用模型、应用创建、角色权限、管理入口或 Agent 能力 | [yumme-product](.agents/skills/yumme-product/SKILL.md) |
 | 构建方式、部署与回滚、启停、资源命名、域名、集群隔离或资源清理 | [yumme-runtime](.agents/skills/yumme-runtime/SKILL.md) |
 | 平台日志、指标、trace、审计标识或观测端点 | [yumme-observability](.agents/skills/yumme-observability/SKILL.md) |
+| 单测、集成测试、冒烟、Playwright E2E 或实机全链路联调验证 | [yumme-verify](.agents/skills/yumme-verify/SKILL.md) |

@@ -177,3 +177,7 @@ docker compose exec redis redis-cli --scan --pattern 'session:*'
 - [产品文档](docs/product.md)涵盖交付方式、权限、源码构建、发布和运行维护。
 - [技术文档](docs/technical.md)涵盖进程、接口、数据、执行和验收，链接至架构图与运维手册。
 - 项目约定：[AGENTS.md](AGENTS.md)
+
+## 许可证
+
+本项目采用 **Functional Source License, Version 1.1, ALv2 Future License（`FSL-1.1-ALv2`）**，详见 [LICENSE](LICENSE)：个人与企业可免费用于内部部署、学习研究及非竞品用途，禁止将本软件作为商业竞品或托管服务对外提供；各发布版本在公开满两年后自动转为 Apache License 2.0。
