@@ -43,6 +43,7 @@ type Identity interface {
 	Current(context.Context, authorization.Principal) (identity.UserView, error)
 	ListUsers(context.Context, authorization.Principal) ([]identity.UserView, error)
 	SetUserStatus(context.Context, authorization.Principal, string, string) error
+	SetUserInstanceAdmin(context.Context, authorization.Principal, string, bool) error
 	CreatePasswordReset(context.Context, authorization.Principal, string) (string, error)
 	CreateInvitation(context.Context, authorization.Principal, string, string, string) (identity.NewInvitation, error)
 	ListInvitations(context.Context, authorization.Principal, string) ([]identity.InvitationView, error)

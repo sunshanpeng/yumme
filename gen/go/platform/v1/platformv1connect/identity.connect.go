@@ -64,6 +64,9 @@ const (
 	// IdentityServiceSetUserStatusProcedure is the fully-qualified name of the IdentityService's
 	// SetUserStatus RPC.
 	IdentityServiceSetUserStatusProcedure = "/platform.v1.IdentityService/SetUserStatus"
+	// IdentityServiceSetUserInstanceAdminProcedure is the fully-qualified name of the IdentityService's
+	// SetUserInstanceAdmin RPC.
+	IdentityServiceSetUserInstanceAdminProcedure = "/platform.v1.IdentityService/SetUserInstanceAdmin"
 	// IdentityServiceCreatePasswordResetProcedure is the fully-qualified name of the IdentityService's
 	// CreatePasswordReset RPC.
 	IdentityServiceCreatePasswordResetProcedure = "/platform.v1.IdentityService/CreatePasswordReset"
@@ -91,6 +94,7 @@ type IdentityServiceClient interface {
 	RevokeAccessToken(context.Context, *connect.Request[v1.RevokeAccessTokenRequest]) (*connect.Response[v1.RevokeAccessTokenResponse], error)
 	ListUsers(context.Context, *connect.Request[v1.ListUsersRequest]) (*connect.Response[v1.ListUsersResponse], error)
 	SetUserStatus(context.Context, *connect.Request[v1.SetUserStatusRequest]) (*connect.Response[v1.SetUserStatusResponse], error)
+	SetUserInstanceAdmin(context.Context, *connect.Request[v1.SetUserInstanceAdminRequest]) (*connect.Response[v1.SetUserInstanceAdminResponse], error)
 	CreatePasswordReset(context.Context, *connect.Request[v1.CreatePasswordResetRequest]) (*connect.Response[v1.CreatePasswordResetResponse], error)
 	CreateInvitation(context.Context, *connect.Request[v1.CreateInvitationRequest]) (*connect.Response[v1.CreateInvitationResponse], error)
 	ListInvitations(context.Context, *connect.Request[v1.ListInvitationsRequest]) (*connect.Response[v1.ListInvitationsResponse], error)
@@ -174,6 +178,12 @@ func NewIdentityServiceClient(httpClient connect.HTTPClient, baseURL string, opt
 			connect.WithSchema(identityServiceMethods.ByName("SetUserStatus")),
 			connect.WithClientOptions(opts...),
 		),
+		setUserInstanceAdmin: connect.NewClient[v1.SetUserInstanceAdminRequest, v1.SetUserInstanceAdminResponse](
+			httpClient,
+			baseURL+IdentityServiceSetUserInstanceAdminProcedure,
+			connect.WithSchema(identityServiceMethods.ByName("SetUserInstanceAdmin")),
+			connect.WithClientOptions(opts...),
+		),
 		createPasswordReset: connect.NewClient[v1.CreatePasswordResetRequest, v1.CreatePasswordResetResponse](
 			httpClient,
 			baseURL+IdentityServiceCreatePasswordResetProcedure,
@@ -214,6 +224,7 @@ type identityServiceClient struct {
 	revokeAccessToken     *connect.Client[v1.RevokeAccessTokenRequest, v1.RevokeAccessTokenResponse]
 	listUsers             *connect.Client[v1.ListUsersRequest, v1.ListUsersResponse]
 	setUserStatus         *connect.Client[v1.SetUserStatusRequest, v1.SetUserStatusResponse]
+	setUserInstanceAdmin  *connect.Client[v1.SetUserInstanceAdminRequest, v1.SetUserInstanceAdminResponse]
 	createPasswordReset   *connect.Client[v1.CreatePasswordResetRequest, v1.CreatePasswordResetResponse]
 	createInvitation      *connect.Client[v1.CreateInvitationRequest, v1.CreateInvitationResponse]
 	listInvitations       *connect.Client[v1.ListInvitationsRequest, v1.ListInvitationsResponse]
@@ -275,6 +286,11 @@ func (c *identityServiceClient) SetUserStatus(ctx context.Context, req *connect.
 	return c.setUserStatus.CallUnary(ctx, req)
 }
 
+// SetUserInstanceAdmin calls platform.v1.IdentityService.SetUserInstanceAdmin.
+func (c *identityServiceClient) SetUserInstanceAdmin(ctx context.Context, req *connect.Request[v1.SetUserInstanceAdminRequest]) (*connect.Response[v1.SetUserInstanceAdminResponse], error) {
+	return c.setUserInstanceAdmin.CallUnary(ctx, req)
+}
+
 // CreatePasswordReset calls platform.v1.IdentityService.CreatePasswordReset.
 func (c *identityServiceClient) CreatePasswordReset(ctx context.Context, req *connect.Request[v1.CreatePasswordResetRequest]) (*connect.Response[v1.CreatePasswordResetResponse], error) {
 	return c.createPasswordReset.CallUnary(ctx, req)
@@ -308,6 +324,7 @@ type IdentityServiceHandler interface {
 	RevokeAccessToken(context.Context, *connect.Request[v1.RevokeAccessTokenRequest]) (*connect.Response[v1.RevokeAccessTokenResponse], error)
 	ListUsers(context.Context, *connect.Request[v1.ListUsersRequest]) (*connect.Response[v1.ListUsersResponse], error)
 	SetUserStatus(context.Context, *connect.Request[v1.SetUserStatusRequest]) (*connect.Response[v1.SetUserStatusResponse], error)
+	SetUserInstanceAdmin(context.Context, *connect.Request[v1.SetUserInstanceAdminRequest]) (*connect.Response[v1.SetUserInstanceAdminResponse], error)
 	CreatePasswordReset(context.Context, *connect.Request[v1.CreatePasswordResetRequest]) (*connect.Response[v1.CreatePasswordResetResponse], error)
 	CreateInvitation(context.Context, *connect.Request[v1.CreateInvitationRequest]) (*connect.Response[v1.CreateInvitationResponse], error)
 	ListInvitations(context.Context, *connect.Request[v1.ListInvitationsRequest]) (*connect.Response[v1.ListInvitationsResponse], error)
@@ -387,6 +404,12 @@ func NewIdentityServiceHandler(svc IdentityServiceHandler, opts ...connect.Handl
 		connect.WithSchema(identityServiceMethods.ByName("SetUserStatus")),
 		connect.WithHandlerOptions(opts...),
 	)
+	identityServiceSetUserInstanceAdminHandler := connect.NewUnaryHandler(
+		IdentityServiceSetUserInstanceAdminProcedure,
+		svc.SetUserInstanceAdmin,
+		connect.WithSchema(identityServiceMethods.ByName("SetUserInstanceAdmin")),
+		connect.WithHandlerOptions(opts...),
+	)
 	identityServiceCreatePasswordResetHandler := connect.NewUnaryHandler(
 		IdentityServiceCreatePasswordResetProcedure,
 		svc.CreatePasswordReset,
@@ -435,6 +458,8 @@ func NewIdentityServiceHandler(svc IdentityServiceHandler, opts ...connect.Handl
 			identityServiceListUsersHandler.ServeHTTP(w, r)
 		case IdentityServiceSetUserStatusProcedure:
 			identityServiceSetUserStatusHandler.ServeHTTP(w, r)
+		case IdentityServiceSetUserInstanceAdminProcedure:
+			identityServiceSetUserInstanceAdminHandler.ServeHTTP(w, r)
 		case IdentityServiceCreatePasswordResetProcedure:
 			identityServiceCreatePasswordResetHandler.ServeHTTP(w, r)
 		case IdentityServiceCreateInvitationProcedure:
@@ -494,6 +519,10 @@ func (UnimplementedIdentityServiceHandler) ListUsers(context.Context, *connect.R
 
 func (UnimplementedIdentityServiceHandler) SetUserStatus(context.Context, *connect.Request[v1.SetUserStatusRequest]) (*connect.Response[v1.SetUserStatusResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("platform.v1.IdentityService.SetUserStatus is not implemented"))
+}
+
+func (UnimplementedIdentityServiceHandler) SetUserInstanceAdmin(context.Context, *connect.Request[v1.SetUserInstanceAdminRequest]) (*connect.Response[v1.SetUserInstanceAdminResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("platform.v1.IdentityService.SetUserInstanceAdmin is not implemented"))
 }
 
 func (UnimplementedIdentityServiceHandler) CreatePasswordReset(context.Context, *connect.Request[v1.CreatePasswordResetRequest]) (*connect.Response[v1.CreatePasswordResetResponse], error) {

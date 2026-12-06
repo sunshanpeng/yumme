@@ -1244,6 +1244,94 @@ func (*SetUserStatusResponse) Descriptor() ([]byte, []int) {
 	return file_platform_v1_identity_proto_rawDescGZIP(), []int{24}
 }
 
+type SetUserInstanceAdminRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	UserId        string                 `protobuf:"bytes,1,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	InstanceAdmin bool                   `protobuf:"varint,2,opt,name=instance_admin,json=instanceAdmin,proto3" json:"instance_admin,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetUserInstanceAdminRequest) Reset() {
+	*x = SetUserInstanceAdminRequest{}
+	mi := &file_platform_v1_identity_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetUserInstanceAdminRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetUserInstanceAdminRequest) ProtoMessage() {}
+
+func (x *SetUserInstanceAdminRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_platform_v1_identity_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetUserInstanceAdminRequest.ProtoReflect.Descriptor instead.
+func (*SetUserInstanceAdminRequest) Descriptor() ([]byte, []int) {
+	return file_platform_v1_identity_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *SetUserInstanceAdminRequest) GetUserId() string {
+	if x != nil {
+		return x.UserId
+	}
+	return ""
+}
+
+func (x *SetUserInstanceAdminRequest) GetInstanceAdmin() bool {
+	if x != nil {
+		return x.InstanceAdmin
+	}
+	return false
+}
+
+type SetUserInstanceAdminResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetUserInstanceAdminResponse) Reset() {
+	*x = SetUserInstanceAdminResponse{}
+	mi := &file_platform_v1_identity_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetUserInstanceAdminResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetUserInstanceAdminResponse) ProtoMessage() {}
+
+func (x *SetUserInstanceAdminResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_platform_v1_identity_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetUserInstanceAdminResponse.ProtoReflect.Descriptor instead.
+func (*SetUserInstanceAdminResponse) Descriptor() ([]byte, []int) {
+	return file_platform_v1_identity_proto_rawDescGZIP(), []int{26}
+}
+
 type CreatePasswordResetRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	UserId        string                 `protobuf:"bytes,1,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
@@ -1253,7 +1341,7 @@ type CreatePasswordResetRequest struct {
 
 func (x *CreatePasswordResetRequest) Reset() {
 	*x = CreatePasswordResetRequest{}
-	mi := &file_platform_v1_identity_proto_msgTypes[25]
+	mi := &file_platform_v1_identity_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1265,7 +1353,7 @@ func (x *CreatePasswordResetRequest) String() string {
 func (*CreatePasswordResetRequest) ProtoMessage() {}
 
 func (x *CreatePasswordResetRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_identity_proto_msgTypes[25]
+	mi := &file_platform_v1_identity_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1278,7 +1366,7 @@ func (x *CreatePasswordResetRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreatePasswordResetRequest.ProtoReflect.Descriptor instead.
 func (*CreatePasswordResetRequest) Descriptor() ([]byte, []int) {
-	return file_platform_v1_identity_proto_rawDescGZIP(), []int{25}
+	return file_platform_v1_identity_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *CreatePasswordResetRequest) GetUserId() string {
@@ -1297,7 +1385,7 @@ type CreatePasswordResetResponse struct {
 
 func (x *CreatePasswordResetResponse) Reset() {
 	*x = CreatePasswordResetResponse{}
-	mi := &file_platform_v1_identity_proto_msgTypes[26]
+	mi := &file_platform_v1_identity_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1309,7 +1397,7 @@ func (x *CreatePasswordResetResponse) String() string {
 func (*CreatePasswordResetResponse) ProtoMessage() {}
 
 func (x *CreatePasswordResetResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_identity_proto_msgTypes[26]
+	mi := &file_platform_v1_identity_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1322,7 +1410,7 @@ func (x *CreatePasswordResetResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreatePasswordResetResponse.ProtoReflect.Descriptor instead.
 func (*CreatePasswordResetResponse) Descriptor() ([]byte, []int) {
-	return file_platform_v1_identity_proto_rawDescGZIP(), []int{26}
+	return file_platform_v1_identity_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *CreatePasswordResetResponse) GetToken() string {
@@ -1343,7 +1431,7 @@ type CreateInvitationRequest struct {
 
 func (x *CreateInvitationRequest) Reset() {
 	*x = CreateInvitationRequest{}
-	mi := &file_platform_v1_identity_proto_msgTypes[27]
+	mi := &file_platform_v1_identity_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1355,7 +1443,7 @@ func (x *CreateInvitationRequest) String() string {
 func (*CreateInvitationRequest) ProtoMessage() {}
 
 func (x *CreateInvitationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_identity_proto_msgTypes[27]
+	mi := &file_platform_v1_identity_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1368,7 +1456,7 @@ func (x *CreateInvitationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateInvitationRequest.ProtoReflect.Descriptor instead.
 func (*CreateInvitationRequest) Descriptor() ([]byte, []int) {
-	return file_platform_v1_identity_proto_rawDescGZIP(), []int{27}
+	return file_platform_v1_identity_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *CreateInvitationRequest) GetWorkspaceId() string {
@@ -1402,7 +1490,7 @@ type CreateInvitationResponse struct {
 
 func (x *CreateInvitationResponse) Reset() {
 	*x = CreateInvitationResponse{}
-	mi := &file_platform_v1_identity_proto_msgTypes[28]
+	mi := &file_platform_v1_identity_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1414,7 +1502,7 @@ func (x *CreateInvitationResponse) String() string {
 func (*CreateInvitationResponse) ProtoMessage() {}
 
 func (x *CreateInvitationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_identity_proto_msgTypes[28]
+	mi := &file_platform_v1_identity_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1427,7 +1515,7 @@ func (x *CreateInvitationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateInvitationResponse.ProtoReflect.Descriptor instead.
 func (*CreateInvitationResponse) Descriptor() ([]byte, []int) {
-	return file_platform_v1_identity_proto_rawDescGZIP(), []int{28}
+	return file_platform_v1_identity_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *CreateInvitationResponse) GetInvitation() *Invitation {
@@ -1453,7 +1541,7 @@ type ListInvitationsRequest struct {
 
 func (x *ListInvitationsRequest) Reset() {
 	*x = ListInvitationsRequest{}
-	mi := &file_platform_v1_identity_proto_msgTypes[29]
+	mi := &file_platform_v1_identity_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1465,7 +1553,7 @@ func (x *ListInvitationsRequest) String() string {
 func (*ListInvitationsRequest) ProtoMessage() {}
 
 func (x *ListInvitationsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_identity_proto_msgTypes[29]
+	mi := &file_platform_v1_identity_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1478,7 +1566,7 @@ func (x *ListInvitationsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListInvitationsRequest.ProtoReflect.Descriptor instead.
 func (*ListInvitationsRequest) Descriptor() ([]byte, []int) {
-	return file_platform_v1_identity_proto_rawDescGZIP(), []int{29}
+	return file_platform_v1_identity_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *ListInvitationsRequest) GetWorkspaceId() string {
@@ -1497,7 +1585,7 @@ type ListInvitationsResponse struct {
 
 func (x *ListInvitationsResponse) Reset() {
 	*x = ListInvitationsResponse{}
-	mi := &file_platform_v1_identity_proto_msgTypes[30]
+	mi := &file_platform_v1_identity_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1509,7 +1597,7 @@ func (x *ListInvitationsResponse) String() string {
 func (*ListInvitationsResponse) ProtoMessage() {}
 
 func (x *ListInvitationsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_identity_proto_msgTypes[30]
+	mi := &file_platform_v1_identity_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1522,7 +1610,7 @@ func (x *ListInvitationsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListInvitationsResponse.ProtoReflect.Descriptor instead.
 func (*ListInvitationsResponse) Descriptor() ([]byte, []int) {
-	return file_platform_v1_identity_proto_rawDescGZIP(), []int{30}
+	return file_platform_v1_identity_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *ListInvitationsResponse) GetInvitations() []*Invitation {
@@ -1542,7 +1630,7 @@ type RevokeInvitationRequest struct {
 
 func (x *RevokeInvitationRequest) Reset() {
 	*x = RevokeInvitationRequest{}
-	mi := &file_platform_v1_identity_proto_msgTypes[31]
+	mi := &file_platform_v1_identity_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1554,7 +1642,7 @@ func (x *RevokeInvitationRequest) String() string {
 func (*RevokeInvitationRequest) ProtoMessage() {}
 
 func (x *RevokeInvitationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_identity_proto_msgTypes[31]
+	mi := &file_platform_v1_identity_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1567,7 +1655,7 @@ func (x *RevokeInvitationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeInvitationRequest.ProtoReflect.Descriptor instead.
 func (*RevokeInvitationRequest) Descriptor() ([]byte, []int) {
-	return file_platform_v1_identity_proto_rawDescGZIP(), []int{31}
+	return file_platform_v1_identity_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *RevokeInvitationRequest) GetWorkspaceId() string {
@@ -1592,7 +1680,7 @@ type RevokeInvitationResponse struct {
 
 func (x *RevokeInvitationResponse) Reset() {
 	*x = RevokeInvitationResponse{}
-	mi := &file_platform_v1_identity_proto_msgTypes[32]
+	mi := &file_platform_v1_identity_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1604,7 +1692,7 @@ func (x *RevokeInvitationResponse) String() string {
 func (*RevokeInvitationResponse) ProtoMessage() {}
 
 func (x *RevokeInvitationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_identity_proto_msgTypes[32]
+	mi := &file_platform_v1_identity_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1617,7 +1705,7 @@ func (x *RevokeInvitationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeInvitationResponse.ProtoReflect.Descriptor instead.
 func (*RevokeInvitationResponse) Descriptor() ([]byte, []int) {
-	return file_platform_v1_identity_proto_rawDescGZIP(), []int{32}
+	return file_platform_v1_identity_proto_rawDescGZIP(), []int{34}
 }
 
 var File_platform_v1_identity_proto protoreflect.FileDescriptor
@@ -1699,7 +1787,11 @@ const file_platform_v1_identity_proto_rawDesc = "" +
 	"\x14SetUserStatusRequest\x12\x17\n" +
 	"\auser_id\x18\x01 \x01(\tR\x06userId\x12\x16\n" +
 	"\x06status\x18\x02 \x01(\tR\x06status\"\x17\n" +
-	"\x15SetUserStatusResponse\"5\n" +
+	"\x15SetUserStatusResponse\"]\n" +
+	"\x1bSetUserInstanceAdminRequest\x12\x17\n" +
+	"\auser_id\x18\x01 \x01(\tR\x06userId\x12%\n" +
+	"\x0einstance_admin\x18\x02 \x01(\bR\rinstanceAdmin\"\x1e\n" +
+	"\x1cSetUserInstanceAdminResponse\"5\n" +
 	"\x1aCreatePasswordResetRequest\x12\x17\n" +
 	"\auser_id\x18\x01 \x01(\tR\x06userId\"3\n" +
 	"\x1bCreatePasswordResetResponse\x12\x14\n" +
@@ -1720,8 +1812,7 @@ const file_platform_v1_identity_proto_rawDesc = "" +
 	"\x17RevokeInvitationRequest\x12!\n" +
 	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12#\n" +
 	"\rinvitation_id\x18\x02 \x01(\tR\finvitationId\"\x1a\n" +
-	"\x18RevokeInvitationResponse2\xe6\n" +
-	"\n" +
+	"\x18RevokeInvitationResponse2\xd3\v\n" +
 	"\x0fIdentityService\x12M\n" +
 	"\n" +
 	"GetSession\x12\x1e.platform.v1.GetSessionRequest\x1a\x1f.platform.v1.GetSessionResponse\x12>\n" +
@@ -1734,7 +1825,8 @@ const file_platform_v1_identity_proto_rawDesc = "" +
 	"\x11CreateAccessToken\x12%.platform.v1.CreateAccessTokenRequest\x1a&.platform.v1.CreateAccessTokenResponse\x12b\n" +
 	"\x11RevokeAccessToken\x12%.platform.v1.RevokeAccessTokenRequest\x1a&.platform.v1.RevokeAccessTokenResponse\x12J\n" +
 	"\tListUsers\x12\x1d.platform.v1.ListUsersRequest\x1a\x1e.platform.v1.ListUsersResponse\x12V\n" +
-	"\rSetUserStatus\x12!.platform.v1.SetUserStatusRequest\x1a\".platform.v1.SetUserStatusResponse\x12h\n" +
+	"\rSetUserStatus\x12!.platform.v1.SetUserStatusRequest\x1a\".platform.v1.SetUserStatusResponse\x12k\n" +
+	"\x14SetUserInstanceAdmin\x12(.platform.v1.SetUserInstanceAdminRequest\x1a).platform.v1.SetUserInstanceAdminResponse\x12h\n" +
 	"\x13CreatePasswordReset\x12'.platform.v1.CreatePasswordResetRequest\x1a(.platform.v1.CreatePasswordResetResponse\x12_\n" +
 	"\x10CreateInvitation\x12$.platform.v1.CreateInvitationRequest\x1a%.platform.v1.CreateInvitationResponse\x12\\\n" +
 	"\x0fListInvitations\x12#.platform.v1.ListInvitationsRequest\x1a$.platform.v1.ListInvitationsResponse\x12_\n" +
@@ -1752,7 +1844,7 @@ func file_platform_v1_identity_proto_rawDescGZIP() []byte {
 	return file_platform_v1_identity_proto_rawDescData
 }
 
-var file_platform_v1_identity_proto_msgTypes = make([]protoimpl.MessageInfo, 33)
+var file_platform_v1_identity_proto_msgTypes = make([]protoimpl.MessageInfo, 35)
 var file_platform_v1_identity_proto_goTypes = []any{
 	(*User)(nil),                          // 0: platform.v1.User
 	(*AccessToken)(nil),                   // 1: platform.v1.AccessToken
@@ -1779,14 +1871,16 @@ var file_platform_v1_identity_proto_goTypes = []any{
 	(*ListUsersResponse)(nil),             // 22: platform.v1.ListUsersResponse
 	(*SetUserStatusRequest)(nil),          // 23: platform.v1.SetUserStatusRequest
 	(*SetUserStatusResponse)(nil),         // 24: platform.v1.SetUserStatusResponse
-	(*CreatePasswordResetRequest)(nil),    // 25: platform.v1.CreatePasswordResetRequest
-	(*CreatePasswordResetResponse)(nil),   // 26: platform.v1.CreatePasswordResetResponse
-	(*CreateInvitationRequest)(nil),       // 27: platform.v1.CreateInvitationRequest
-	(*CreateInvitationResponse)(nil),      // 28: platform.v1.CreateInvitationResponse
-	(*ListInvitationsRequest)(nil),        // 29: platform.v1.ListInvitationsRequest
-	(*ListInvitationsResponse)(nil),       // 30: platform.v1.ListInvitationsResponse
-	(*RevokeInvitationRequest)(nil),       // 31: platform.v1.RevokeInvitationRequest
-	(*RevokeInvitationResponse)(nil),      // 32: platform.v1.RevokeInvitationResponse
+	(*SetUserInstanceAdminRequest)(nil),   // 25: platform.v1.SetUserInstanceAdminRequest
+	(*SetUserInstanceAdminResponse)(nil),  // 26: platform.v1.SetUserInstanceAdminResponse
+	(*CreatePasswordResetRequest)(nil),    // 27: platform.v1.CreatePasswordResetRequest
+	(*CreatePasswordResetResponse)(nil),   // 28: platform.v1.CreatePasswordResetResponse
+	(*CreateInvitationRequest)(nil),       // 29: platform.v1.CreateInvitationRequest
+	(*CreateInvitationResponse)(nil),      // 30: platform.v1.CreateInvitationResponse
+	(*ListInvitationsRequest)(nil),        // 31: platform.v1.ListInvitationsRequest
+	(*ListInvitationsResponse)(nil),       // 32: platform.v1.ListInvitationsResponse
+	(*RevokeInvitationRequest)(nil),       // 33: platform.v1.RevokeInvitationRequest
+	(*RevokeInvitationResponse)(nil),      // 34: platform.v1.RevokeInvitationResponse
 }
 var file_platform_v1_identity_proto_depIdxs = []int32{
 	0,  // 0: platform.v1.GetSessionResponse.user:type_name -> platform.v1.User
@@ -1808,27 +1902,29 @@ var file_platform_v1_identity_proto_depIdxs = []int32{
 	19, // 16: platform.v1.IdentityService.RevokeAccessToken:input_type -> platform.v1.RevokeAccessTokenRequest
 	21, // 17: platform.v1.IdentityService.ListUsers:input_type -> platform.v1.ListUsersRequest
 	23, // 18: platform.v1.IdentityService.SetUserStatus:input_type -> platform.v1.SetUserStatusRequest
-	25, // 19: platform.v1.IdentityService.CreatePasswordReset:input_type -> platform.v1.CreatePasswordResetRequest
-	27, // 20: platform.v1.IdentityService.CreateInvitation:input_type -> platform.v1.CreateInvitationRequest
-	29, // 21: platform.v1.IdentityService.ListInvitations:input_type -> platform.v1.ListInvitationsRequest
-	31, // 22: platform.v1.IdentityService.RevokeInvitation:input_type -> platform.v1.RevokeInvitationRequest
-	4,  // 23: platform.v1.IdentityService.GetSession:output_type -> platform.v1.GetSessionResponse
-	6,  // 24: platform.v1.IdentityService.Login:output_type -> platform.v1.LoginResponse
-	8,  // 25: platform.v1.IdentityService.Logout:output_type -> platform.v1.LogoutResponse
-	10, // 26: platform.v1.IdentityService.ChangePassword:output_type -> platform.v1.ChangePasswordResponse
-	12, // 27: platform.v1.IdentityService.AcceptInvitation:output_type -> platform.v1.AcceptInvitationResponse
-	14, // 28: platform.v1.IdentityService.CompletePasswordReset:output_type -> platform.v1.CompletePasswordResetResponse
-	16, // 29: platform.v1.IdentityService.ListAccessTokens:output_type -> platform.v1.ListAccessTokensResponse
-	18, // 30: platform.v1.IdentityService.CreateAccessToken:output_type -> platform.v1.CreateAccessTokenResponse
-	20, // 31: platform.v1.IdentityService.RevokeAccessToken:output_type -> platform.v1.RevokeAccessTokenResponse
-	22, // 32: platform.v1.IdentityService.ListUsers:output_type -> platform.v1.ListUsersResponse
-	24, // 33: platform.v1.IdentityService.SetUserStatus:output_type -> platform.v1.SetUserStatusResponse
-	26, // 34: platform.v1.IdentityService.CreatePasswordReset:output_type -> platform.v1.CreatePasswordResetResponse
-	28, // 35: platform.v1.IdentityService.CreateInvitation:output_type -> platform.v1.CreateInvitationResponse
-	30, // 36: platform.v1.IdentityService.ListInvitations:output_type -> platform.v1.ListInvitationsResponse
-	32, // 37: platform.v1.IdentityService.RevokeInvitation:output_type -> platform.v1.RevokeInvitationResponse
-	23, // [23:38] is the sub-list for method output_type
-	8,  // [8:23] is the sub-list for method input_type
+	25, // 19: platform.v1.IdentityService.SetUserInstanceAdmin:input_type -> platform.v1.SetUserInstanceAdminRequest
+	27, // 20: platform.v1.IdentityService.CreatePasswordReset:input_type -> platform.v1.CreatePasswordResetRequest
+	29, // 21: platform.v1.IdentityService.CreateInvitation:input_type -> platform.v1.CreateInvitationRequest
+	31, // 22: platform.v1.IdentityService.ListInvitations:input_type -> platform.v1.ListInvitationsRequest
+	33, // 23: platform.v1.IdentityService.RevokeInvitation:input_type -> platform.v1.RevokeInvitationRequest
+	4,  // 24: platform.v1.IdentityService.GetSession:output_type -> platform.v1.GetSessionResponse
+	6,  // 25: platform.v1.IdentityService.Login:output_type -> platform.v1.LoginResponse
+	8,  // 26: platform.v1.IdentityService.Logout:output_type -> platform.v1.LogoutResponse
+	10, // 27: platform.v1.IdentityService.ChangePassword:output_type -> platform.v1.ChangePasswordResponse
+	12, // 28: platform.v1.IdentityService.AcceptInvitation:output_type -> platform.v1.AcceptInvitationResponse
+	14, // 29: platform.v1.IdentityService.CompletePasswordReset:output_type -> platform.v1.CompletePasswordResetResponse
+	16, // 30: platform.v1.IdentityService.ListAccessTokens:output_type -> platform.v1.ListAccessTokensResponse
+	18, // 31: platform.v1.IdentityService.CreateAccessToken:output_type -> platform.v1.CreateAccessTokenResponse
+	20, // 32: platform.v1.IdentityService.RevokeAccessToken:output_type -> platform.v1.RevokeAccessTokenResponse
+	22, // 33: platform.v1.IdentityService.ListUsers:output_type -> platform.v1.ListUsersResponse
+	24, // 34: platform.v1.IdentityService.SetUserStatus:output_type -> platform.v1.SetUserStatusResponse
+	26, // 35: platform.v1.IdentityService.SetUserInstanceAdmin:output_type -> platform.v1.SetUserInstanceAdminResponse
+	28, // 36: platform.v1.IdentityService.CreatePasswordReset:output_type -> platform.v1.CreatePasswordResetResponse
+	30, // 37: platform.v1.IdentityService.CreateInvitation:output_type -> platform.v1.CreateInvitationResponse
+	32, // 38: platform.v1.IdentityService.ListInvitations:output_type -> platform.v1.ListInvitationsResponse
+	34, // 39: platform.v1.IdentityService.RevokeInvitation:output_type -> platform.v1.RevokeInvitationResponse
+	24, // [24:40] is the sub-list for method output_type
+	8,  // [8:24] is the sub-list for method input_type
 	8,  // [8:8] is the sub-list for extension type_name
 	8,  // [8:8] is the sub-list for extension extendee
 	0,  // [0:8] is the sub-list for field type_name
@@ -1845,7 +1941,7 @@ func file_platform_v1_identity_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_platform_v1_identity_proto_rawDesc), len(file_platform_v1_identity_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   33,
+			NumMessages:   35,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

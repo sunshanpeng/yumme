@@ -1,0 +1,1 @@
+此目录用于内嵌前端构建产物（//go:embed dist），实际静态文件由 make web-build 生成，不纳入 Git 版本控制。

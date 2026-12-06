@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Container,
@@ -7,6 +7,8 @@ import {
   FolderKanban,
   Gauge,
   KeyRound,
+  LoaderCircle,
+  Pencil,
   Plus,
   Server,
   SlidersHorizontal,
@@ -14,14 +16,14 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { z } from "zod";
-import { IdentityService } from "../gen/platform/v1/identity_pb";
+import { IdentityService, type User } from "../gen/platform/v1/identity_pb";
 import { InventoryService } from "../gen/platform/v1/inventory_pb";
 import { OAuthAdminService, type OAuthClient } from "../gen/platform/v1/oauth_admin_pb";
 import { WorkspaceService } from "../gen/platform/v1/resources_pb";
 import { Button } from "../components/ui/button";
 import { Badge } from "../components/ui/badge";
 import { Switch } from "../components/ui/switch";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "../components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "../components/ui/dialog";
 import {
   ConfirmAction,
   DataForm,
@@ -43,6 +45,7 @@ import { entityInitial } from "../lib/format";
 import { errorMessage, oauthScopes, platform, roleLabel } from "../lib/platform";
 import { invalidateMethods, useExternalLogin, useRPC, useUser } from "../lib/queries";
 import { activeStatusMeta } from "../lib/status";
+import { sessionOptions } from "../session";
 import { CreateWorkspaceDialog, useCursor } from "./workspaces";
 import { AuditEvents } from "./audit";
 import { PlatformSetup } from "./platform-setup";
@@ -276,20 +279,192 @@ function Workspaces() {
 function Users() {
   const externalLogin = useExternalLogin();
   const [bindingUser, setBindingUser] = useState<{ id: string; username: string }>();
+  const [editingUser, setEditingUser] = useState<User>();
+  const [draftAdmin, setDraftAdmin] = useState(false);
+  const [draftActive, setDraftActive] = useState(true);
+  const [editError, setEditError] = useState("");
+  const [savingEdit, setSavingEdit] = useState(false);
   const query = useRPC(IdentityService.method.listUsers, {});
   const current = useUser();
   const client = useQueryClient();
+  const navigate = useNavigate();
   const [secret, setSecret] = useState("");
-  const refresh = () => invalidateMethods(client, ["ListUsers", "ListWorkspaceMembers", "ListApplicationMembers"]);
+  const refresh = () =>
+    invalidateMethods(client, ["ListUsers", "ListWorkspaceMembers", "ListApplicationMembers", "ListAuditEvents"]);
+  const activeAdminCount = (query.data?.users ?? []).filter((u) => u.instanceAdmin && u.status === "ACTIVE").length;
+  const openEdit = (user: User) => {
+    setEditingUser(user);
+    setDraftAdmin(user.instanceAdmin);
+    setDraftActive(user.status === "ACTIVE");
+    setEditError("");
+  };
+  const isOnlyActiveAdmin =
+    !!editingUser && editingUser.instanceAdmin && editingUser.status === "ACTIVE" && activeAdminCount <= 1;
+  const hasEditChanges =
+    !!editingUser &&
+    (draftAdmin !== editingUser.instanceAdmin || (draftActive ? "ACTIVE" : "DISABLED") !== editingUser.status);
+
+  const saveEdit = async () => {
+    if (!editingUser || savingEdit) return;
+    const nextStatus = draftActive ? "ACTIVE" : "DISABLED";
+    const adminChanged = draftAdmin !== editingUser.instanceAdmin;
+    const statusChanged = nextStatus !== editingUser.status;
+    if (!adminChanged && !statusChanged) {
+      setEditingUser(undefined);
+      return;
+    }
+    setSavingEdit(true);
+    setEditError("");
+    try {
+      if (adminChanged) {
+        await platform.identity.setUserInstanceAdmin({ userId: editingUser.id, instanceAdmin: draftAdmin });
+      }
+      if (statusChanged) {
+        await platform.identity.setUserStatus({ userId: editingUser.id, status: nextStatus });
+      }
+      const editedSelfDisabled = editingUser.id === current.id && nextStatus === "DISABLED";
+      const editedSelfDemoted = editingUser.id === current.id && !draftAdmin;
+      toast.success(`已更新 ${editingUser.username} 的用户信息`);
+      setEditingUser(undefined);
+      if (editedSelfDisabled) {
+        await client.cancelQueries();
+        client.clear();
+        window.location.assign("/login");
+      } else if (editedSelfDemoted) {
+        await client.invalidateQueries({ queryKey: sessionOptions.queryKey });
+        await navigate({ to: "/" });
+      } else {
+        await refresh();
+      }
+    } catch (err) {
+      setEditError(errorMessage(err));
+    } finally {
+      setSavingEdit(false);
+    }
+  };
 
   return (
     <div className="stack">
       <div>
         <h2 className="text-lg font-semibold">用户与安全</h2>
         <p className="mt-1 text-sm text-muted-foreground">
-          停用账户或重置密码会立即使该用户既有会话与个人访问令牌失效；管理员不可查看或操作他人的个人 PAT。
+          管理实例用户的全局管理员身份、账户状态与密码重置。身份变更实时生效；停用账户或重置密码会立即使该用户既有会话与个人访问令牌失效；管理员不可查看或操作他人的个人 PAT。
         </p>
       </div>
+
+      <Dialog
+        open={!!editingUser}
+        onOpenChange={(open) => {
+          if (!open && !savingEdit) {
+            setEditingUser(undefined);
+            setEditError("");
+          }
+        }}
+      >
+        <DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>编辑用户「{editingUser?.username}」</DialogTitle>
+            <DialogDescription>
+              调整该用户的实例级身份与账户状态；全局管理员身份变更实时生效，停用账户将立即使既有会话与个人访问令牌失效。
+            </DialogDescription>
+          </DialogHeader>
+          {editingUser && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-3 rounded-lg border bg-surface-subtle/50 px-3.5 py-2.5">
+                <div className="flex items-center gap-2.5">
+                  <span className="flex size-7 shrink-0 items-center justify-center rounded-full border bg-card text-xs font-semibold">
+                    {entityInitial(editingUser.username)}
+                  </span>
+                  <div>
+                    <p className="text-sm font-medium">{editingUser.username}</p>
+                    <p className="font-mono text-[11px] text-muted-foreground">ID #{editingUser.id}</p>
+                  </div>
+                </div>
+                {editingUser.id === current.id && <Badge variant="secondary">当前账户</Badge>}
+              </div>
+
+              <div className="flex items-start justify-between gap-4 rounded-lg border p-3.5">
+                <div className="space-y-1">
+                  <label htmlFor="edit-user-admin" className="text-sm font-medium">
+                    全局管理员
+                  </label>
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    {draftAdmin
+                      ? "拥有全部工作空间及全局管理权限（节点、仓库、策略、用户与全局审计）。"
+                      : "仅可访问已被加入的工作空间及已授权的应用。"}
+                  </p>
+                </div>
+                <Switch
+                  id="edit-user-admin"
+                  aria-label="全局管理员"
+                  checked={draftAdmin}
+                  disabled={savingEdit || (isOnlyActiveAdmin && draftAdmin)}
+                  onCheckedChange={setDraftAdmin}
+                />
+              </div>
+
+              <div className="flex items-start justify-between gap-4 rounded-lg border p-3.5">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <label htmlFor="edit-user-active" className="text-sm font-medium">
+                      账户状态
+                    </label>
+                    <StatusFromMeta meta={activeStatusMeta(draftActive ? "ACTIVE" : "DISABLED")} />
+                  </div>
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    正常状态可正常登录并使用个人访问令牌；停用后将立即拒绝访问。
+                  </p>
+                </div>
+                <Switch
+                  id="edit-user-active"
+                  aria-label="启用账户"
+                  checked={draftActive}
+                  disabled={savingEdit || (isOnlyActiveAdmin && draftActive)}
+                  onCheckedChange={setDraftActive}
+                />
+              </div>
+
+              {isOnlyActiveAdmin ? (
+                <Notice tone="info">
+                  当前为实例中最后一位正常状态的全局管理员，请先将其他正常用户设为全局管理员后再降级或停用。
+                </Notice>
+              ) : editingUser.id === current.id && editingUser.instanceAdmin && !draftAdmin ? (
+                <Notice tone="info">取消自身全局管理员身份后，你将立即退出全局管理视角。</Notice>
+              ) : null}
+
+              {editingUser.status === "ACTIVE" && !draftActive && (
+                <Notice tone="info">停用账户后，该用户的既有会话与个人访问令牌将立即失效。</Notice>
+              )}
+
+              {editError && <Notice tone="error">{editError}</Notice>}
+
+              <DialogFooter>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={savingEdit}
+                  onClick={() => {
+                    setEditingUser(undefined);
+                    setEditError("");
+                  }}
+                >
+                  取消
+                </Button>
+                <Button type="button" disabled={savingEdit || !hasEditChanges} onClick={saveEdit}>
+                  {savingEdit ? (
+                    <>
+                      <LoaderCircle className="animate-spin" />
+                      正在保存…
+                    </>
+                  ) : (
+                    "保存更改"
+                  )}
+                </Button>
+              </DialogFooter>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={!!bindingUser} onOpenChange={(open) => !open && setBindingUser(undefined)}>
         <DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] overflow-y-auto">
@@ -330,14 +505,10 @@ function Users() {
                       {entityInitial(user.username)}
                     </span>
                     <div>
-                      <p className="font-medium">
-                        {user.username}
-                        {user.id === current.id && (
-                          <Badge variant="secondary" className="ml-2">
-                            当前账户
-                          </Badge>
-                        )}
-                      </p>
+                      <div className="flex flex-wrap items-center gap-2 font-medium">
+                        <span>{user.username}</span>
+                        {user.id === current.id && <Badge variant="secondary">当前账户</Badge>}
+                      </div>
                       <p className="font-mono text-[11px] text-muted-foreground">ID #{user.id}</p>
                     </div>
                   </div>
@@ -362,6 +533,10 @@ function Users() {
                 title: "安全操作",
                 cell: (user) => (
                   <div className="flex flex-wrap gap-2">
+                    <Button variant="outline" size="sm" onClick={() => openEdit(user)}>
+                      <Pencil className="size-3.5" aria-hidden="true" />
+                      编辑
+                    </Button>
                     <ConfirmAction
                       label={user.status === "ACTIVE" ? "停用" : "启用"}
                       destructive={user.status === "ACTIVE"}

@@ -334,9 +334,11 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 				return
 			}
 			path := strings.TrimPrefix(c.Request.URL.Path, "/")
-			if info, err := fs.Stat(assets, path); err == nil && !info.IsDir() {
-				files.ServeHTTP(c.Writer, c.Request)
-				return
+			if path != "" && path != "placeholder.txt" {
+				if info, err := fs.Stat(assets, path); err == nil && !info.IsDir() {
+					files.ServeHTTP(c.Writer, c.Request)
+					return
+				}
 			}
 			index, err := fs.ReadFile(assets, "index.html")
 			if err != nil {

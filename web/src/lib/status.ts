@@ -240,6 +240,8 @@ const auditActionMap: Record<string, string> = {
   "instance.policy.save": "更新平台执行策略",
   "instance.allocation.set": "更新空间资源分配",
   "instance.user.status": "更新用户状态",
+  "instance.user.admin": "更新全局管理员身份",
+  "instance.user.password-reset": "发起用户密码重置",
   "instance.oauth.client.register": "登记 OAuth 客户端",
   "instance.oauth.client.status": "更新 OAuth 客户端状态",
   "instance.oauth_client.register": "登记 OAuth 客户端",

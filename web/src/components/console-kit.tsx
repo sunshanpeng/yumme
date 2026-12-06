@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Label } from "./ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 import { Textarea } from "./ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "./ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "./ui/table";
@@ -274,13 +275,39 @@ export function DataForm({
                     )}
                   </div>
                   {definition.options ? (
-                    <select {...props} className="w-full">
-                      {definition.options.map((option) => (
-                        <option key={option.value} value={option.value}>
-                          {option.label}
-                        </option>
-                      ))}
-                    </select>
+                    (() => {
+                      const emptyOption = definition.options.find((option) => option.value === "");
+                      const selectableOptions = definition.options.filter((option) => option.value !== "");
+                      const placeholder = emptyOption?.label ?? definition.placeholder ?? "请选择…";
+                      return (
+                        <Select
+                          value={field.state.value}
+                          onValueChange={(nextValue) => {
+                            field.handleChange(nextValue);
+                            field.handleBlur();
+                            setSuccess(false);
+                            onValuesChange?.(definition.name, nextValue);
+                          }}
+                        >
+                          <SelectTrigger
+                            id={fieldID}
+                            aria-invalid={invalid}
+                            aria-describedby={`${fieldID}-description`}
+                            aria-required={definition.required === true}
+                            onBlur={field.handleBlur}
+                          >
+                            <SelectValue placeholder={placeholder} />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {selectableOptions.map((option) => (
+                              <SelectItem key={option.value} value={option.value}>
+                                {option.label}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      );
+                    })()
                   ) : definition.type === "textarea" ? (
                     <Textarea {...props} rows={3} />
                   ) : (

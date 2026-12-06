@@ -185,6 +185,9 @@ func (s *Service) ListUsers(ctx context.Context, supplied authorization.Principa
 }
 
 func (s *Service) SetUserStatus(ctx context.Context, supplied authorization.Principal, userID, status string) error {
+	if !store.ValidID(userID) {
+		return authorization.ErrNotFound
+	}
 	if status != model.UserActive && status != model.UserDisabled {
 		return authorization.ErrInvalid
 	}
@@ -218,6 +221,45 @@ func (s *Service) SetUserStatus(ctx context.Context, supplied authorization.Prin
 			return err
 		}
 		return audit.Record(tx, p.UserID, "instance.user.status", "user", user.ID, nil, nil)
+	})
+}
+
+// SetUserInstanceAdmin 授予或取消指定用户的全局管理员身份；变更不递增 auth_version，
+// 由每次请求内的 Access.Refresh 从数据库实时读取最新身份生效。
+func (s *Service) SetUserInstanceAdmin(ctx context.Context, supplied authorization.Principal, userID string, instanceAdmin bool) error {
+	if !store.ValidID(userID) {
+		return authorization.ErrNotFound
+	}
+	return s.Access.Do(ctx, supplied, true, func(tx *gorm.DB, p authorization.Principal) error {
+		if err := s.Access.RequireInstance(p); err != nil {
+			return err
+		}
+		if err := lockAdminMutation(tx); err != nil {
+			return err
+		}
+		var user model.User
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&user, "id = ?", userID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return authorization.ErrNotFound
+			}
+			return err
+		}
+		if !instanceAdmin && user.InstanceAdmin && user.Status == model.UserActive {
+			var count int64
+			if err := tx.Model(&model.User{}).Where("instance_admin = TRUE AND status = ?", model.UserActive).Count(&count).Error; err != nil {
+				return err
+			}
+			if count <= 1 {
+				return fmt.Errorf("%w: 不能取消最后一位全局管理员身份", authorization.ErrConflict)
+			}
+		}
+		if user.InstanceAdmin == instanceAdmin {
+			return nil
+		}
+		if err := tx.Model(&user).Update("instance_admin", instanceAdmin).Error; err != nil {
+			return err
+		}
+		return audit.Record(tx, p.UserID, "instance.user.admin", "user", user.ID, nil, nil)
 	})
 }
 

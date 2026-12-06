@@ -39,6 +39,7 @@ import { Button } from "../components/ui/button";
 import { Badge } from "../components/ui/badge";
 import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../components/ui/dialog";
 import { DataTable, Empty, Notice, Pager, QueryState } from "../components/console-kit";
 import { CopyableValue } from "../components/copyable-value";
@@ -714,24 +715,26 @@ function DeployModal({
             </div>
 
             {!manualMode && verifiedBuilds.length > 0 ? (
-              <select
-                id="deploy-artifact"
-                className="w-full"
+              <Select
                 value={artifactId}
-                onChange={(event) => {
-                  setArtifactId(event.target.value);
+                onValueChange={(nextValue) => {
+                  setArtifactId(nextValue);
                   setRequest(undefined);
                   setPreflight(undefined);
                 }}
               >
-                <option value="">请选择已验证产物…</option>
-                {verifiedBuilds.map((b) => (
-                  <option key={b.artifact!.id} value={b.artifact!.id}>
-                    {formatRelativeTime(b.createdAt)} · {shortValue(b.artifact!.digest, 14, 6)}（产物{" "}
-                    {shortValue(b.artifact!.id, 8, 4)}）
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger id="deploy-artifact">
+                  <SelectValue placeholder="请选择已验证产物…" />
+                </SelectTrigger>
+                <SelectContent>
+                  {verifiedBuilds.map((b) => (
+                    <SelectItem key={b.artifact!.id} value={b.artifact!.id}>
+                      {formatRelativeTime(b.createdAt)} · {shortValue(b.artifact!.digest, 14, 6)}（产物{" "}
+                      {shortValue(b.artifact!.id, 8, 4)}）
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             ) : (
               <Input
                 id="deploy-artifact"

@@ -17,6 +17,7 @@ service IdentityService {
   rpc RevokeAccessToken(RevokeAccessTokenRequest) returns (RevokeAccessTokenResponse);
   rpc ListUsers(ListUsersRequest) returns (ListUsersResponse);
   rpc SetUserStatus(SetUserStatusRequest) returns (SetUserStatusResponse);
+  rpc SetUserInstanceAdmin(SetUserInstanceAdminRequest) returns (SetUserInstanceAdminResponse);
   rpc CreatePasswordReset(CreatePasswordResetRequest) returns (CreatePasswordResetResponse);
   rpc CreateInvitation(CreateInvitationRequest) returns (CreateInvitationResponse);
   rpc ListInvitations(ListInvitationsRequest) returns (ListInvitationsResponse);
@@ -76,6 +77,8 @@ message ListUsersRequest {}
 message ListUsersResponse { repeated User users = 1; }
 message SetUserStatusRequest { string user_id = 1; string status = 2; }
 message SetUserStatusResponse {}
+message SetUserInstanceAdminRequest { string user_id = 1; bool instance_admin = 2; }
+message SetUserInstanceAdminResponse {}
 message CreatePasswordResetRequest { string user_id = 1; }
 message CreatePasswordResetResponse { string token = 1; }
 message CreateInvitationRequest { string workspace_id = 1; string username = 2; string role = 3; }

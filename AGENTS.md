@@ -33,3 +33,10 @@
 | 构建方式、部署与回滚、启停、资源命名、域名、集群隔离或资源清理 | [yumme-runtime](.agents/skills/yumme-runtime/SKILL.md) |
 | 平台日志、指标、trace、审计标识或观测端点 | [yumme-observability](.agents/skills/yumme-observability/SKILL.md) |
 | 单测、集成测试、冒烟、Playwright E2E 或实机全链路联调验证 | [yumme-verify](.agents/skills/yumme-verify/SKILL.md) |
+
+## 质量与验证硬约束
+
+- **前端控件与导航规范门禁**：`make check-web-controls`（已纳入 `make test` 与 CI）禁止在 `web/src/components/ui/` 外残留裸 `<select>`、`<textarea>`、`<details>`/`<summary>`、原生复选框/单选框或未隐藏 `file` 输入，并禁止在导航条使用隐藏滚动条的横向裁切（须自动换行）。
+- **响应式防裁切验收**：Playwright E2E 须使用 [layout-checks.ts](web/e2e/layout-checks.ts) 在 `375 / 768 / 1024 / 1440` 四档校验页面无横向溢出，且每个可见 `<nav>` 容器及全部导航项无内部横向裁切或超出容器边界。
+- **角色 × 资源闭环核对**：新增、修改或评审任何管理页与产品工作流前，必须按「创建 / 查看 / 编辑（含角色与状态调整）/ 启停 / 删除或撤销 / 审计」完整闭环核对，不只围绕已有按钮写测试而遗漏核心管理动作。
+- **CI 对等门禁**：涉及后端、权限、数据模型、CI 或前端改动时，提交前必须在本地跑通与 `.github/workflows/ci.yml` 完全一致的 `make web-build && go vet ./... && make test && make integration-test`。

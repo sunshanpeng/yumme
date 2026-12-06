@@ -28,6 +28,11 @@ type userStatusInput struct {
 	Status string `json:"status" jsonschema:"用户状态：ACTIVE 或 DISABLED"`
 }
 
+type userInstanceAdminInput struct {
+	UserID        string `json:"userId" jsonschema:"目标用户 ID"`
+	InstanceAdmin bool   `json:"instanceAdmin" jsonschema:"是否授予全局管理员身份"`
+}
+
 type userIDInput struct {
 	UserID string `json:"userId" jsonschema:"目标用户 ID"`
 }
@@ -498,6 +503,18 @@ func registerPlatformTools(server *sdk.Server, s scope) {
 				return nil, failure(err)
 			}
 			return map[string]any{"updated": true, "userId": in.UserID, "status": in.Status}, nil
+		})
+		typedTool(server, "platform_user_set_admin", "授予或取消指定用户的全局管理员身份（仅全局管理员）。", annotations(false, true, true, false), func(ctx context.Context, in userInstanceAdminInput) (any, *sdk.CallToolResult) {
+			if err := s.checkAuth(); err != nil {
+				return nil, err
+			}
+			if !validID(in.UserID) {
+				return nil, toolError("INVALID_ARGUMENT", "用户 ID 无效")
+			}
+			if err := s.services.Identity.SetUserInstanceAdmin(ctx, s.principal, in.UserID, in.InstanceAdmin); err != nil {
+				return nil, failure(err)
+			}
+			return map[string]any{"updated": true, "userId": in.UserID, "instanceAdmin": in.InstanceAdmin}, nil
 		})
 		typedTool(server, "platform_user_password_reset", "为指定用户生成一次性密码重置令牌（仅全局管理员）。", annotations(false, true, false, false), func(ctx context.Context, in userIDInput) (any, *sdk.CallToolResult) {
 			if err := s.checkAuth(); err != nil {

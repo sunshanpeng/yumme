@@ -13,6 +13,7 @@ import {
   LayoutGrid,
   List,
   MailPlus,
+  Pencil,
   Plus,
   Rocket,
   Search,
@@ -29,6 +30,7 @@ import { Button } from "../components/ui/button";
 import { Badge } from "../components/ui/badge";
 import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
+import { Textarea } from "../components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "../components/ui/dialog";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../components/ui/tooltip";
 import {
@@ -205,13 +207,13 @@ export function CreateWorkspaceDialog({
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="create-ws-desc">空间说明</Label>
-            <textarea
+            <Textarea
               id="create-ws-desc"
               rows={3}
               value={description}
               disabled={pending}
               placeholder="选填；简要说明此空间的业务职责"
-              className="flex min-h-[72px] w-full rounded-md border border-input bg-card px-3 py-2 text-sm shadow-xs placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50"
+              className="min-h-[72px]"
               onChange={(event) => setDescription(event.target.value)}
             />
           </div>
@@ -985,7 +987,7 @@ function ApplicationSettingsShell({
   return (
     <div className="grid items-start gap-6 lg:grid-cols-[200px_minmax(0,1fr)] lg:gap-8">
       <nav aria-label="应用设置导航" className="lg:sticky lg:top-28">
-        <div className="segmented-nav w-full lg:hidden">
+        <div className="segmented-nav flex w-full lg:hidden">
           {items.map((item) => (
             <Link key={item.to} to={item.to as never} params={item.params as never} aria-current={item.active ? "page" : undefined}>
               {item.label}
@@ -1114,6 +1116,7 @@ export function ApplicationAccess() {
   const client = useQueryClient();
   const allowed = can(app, "member:write");
   const [grantOpen, setGrantOpen] = useState(false);
+  const [editingMember, setEditingMember] = useState<{ userId: string; username: string; role: string }>();
   const members = useRPC(
     ApplicationService.method.listApplicationMembers,
     { workspaceId: workspace.id, applicationId: app.id, limit: 24, cursor },
@@ -1212,6 +1215,42 @@ export function ApplicationAccess() {
           </Dialog>
         </div>
 
+        <Dialog open={!!editingMember} onOpenChange={(open) => !open && setEditingMember(undefined)}>
+          <DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] overflow-y-auto">
+            <DialogHeader>
+              <DialogTitle>调整「{editingMember?.username}」的应用角色</DialogTitle>
+              <DialogDescription>更新该成员在「{app.name}」中的访问角色，变更立即生效。</DialogDescription>
+            </DialogHeader>
+            {editingMember && (
+              <DataForm
+                key={`${editingMember.userId}:${editingMember.role}`}
+                submitLabel="保存角色更改"
+                toastSuccess={`已更新 ${editingMember.username} 的应用角色`}
+                fields={[
+                  {
+                    name: "role",
+                    label: "应用角色",
+                    value: editingMember.role,
+                    required: true,
+                    options: applicationRoleOptions,
+                    schema: required,
+                  },
+                ]}
+                onSubmit={async (value) => {
+                  await platform.applications.setApplicationMember({
+                    workspaceId: workspace.id,
+                    applicationId: app.id,
+                    userId: editingMember.userId,
+                    role: value.role,
+                  });
+                  setEditingMember(undefined);
+                  await refresh();
+                }}
+              />
+            )}
+          </DialogContent>
+        </Dialog>
+
         <QueryState query={members} fallback={<TableSkeleton rows={3} cols={3} />}>
           {members.data?.members.length ? (
             <>
@@ -1253,20 +1292,32 @@ export function ApplicationAccess() {
                       member.inherited ? (
                         <span className="text-xs text-muted-foreground">在所属管理域维护</span>
                       ) : (
-                        <ConfirmAction
-                          label="移除授权"
-                          destructive
-                          successToast={`已移除 ${member.username} 的应用访问权`}
-                          description={`移除 ${member.username} 对此应用的访问，不会将其移出工作空间。`}
-                          onConfirm={async () => {
-                            await platform.applications.removeApplicationMember({
-                              workspaceId: workspace.id,
-                              applicationId: app.id,
-                              userId: member.userId,
-                            });
-                            await refresh();
-                          }}
-                        />
+                        <div className="flex flex-wrap gap-2">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() =>
+                              setEditingMember({ userId: member.userId, username: member.username, role: member.role })
+                            }
+                          >
+                            <Pencil className="size-3.5" aria-hidden="true" />
+                            编辑角色
+                          </Button>
+                          <ConfirmAction
+                            label="移除授权"
+                            destructive
+                            successToast={`已移除 ${member.username} 的应用访问权`}
+                            description={`移除 ${member.username} 对此应用的访问，不会将其移出工作空间。`}
+                            onConfirm={async () => {
+                              await platform.applications.removeApplicationMember({
+                                workspaceId: workspace.id,
+                                applicationId: app.id,
+                                userId: member.userId,
+                              });
+                              await refresh();
+                            }}
+                          />
+                        </div>
                       ),
                   },
                 ]}

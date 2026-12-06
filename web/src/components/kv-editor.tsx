@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Lock, Plus, Trash2 } from "lucide-react";
 import { Button } from "./ui/button";
+import { Checkbox } from "./ui/checkbox";
 import { Input } from "./ui/input";
 
 export type KVItem = {
@@ -122,9 +123,14 @@ export function KVEditor({
                 </div>
                 <div className="flex items-center justify-between gap-2 sm:justify-end">
                   {allowSensitive && (
-                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border bg-surface-subtle/60 px-2 py-1 text-xs text-muted-foreground">
-                      <input
-                        type="checkbox"
+                    <label
+                      className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border px-2.5 text-xs transition-colors ${
+                        item.sensitive
+                          ? "border-primary/35 bg-accent/60 font-medium text-foreground"
+                          : "bg-surface-subtle/60 text-muted-foreground hover:border-border-strong"
+                      }`}
+                    >
+                      <Checkbox
                         disabled={readOnly || item.keepExisting}
                         checked={!!item.sensitive}
                         onChange={(event) =>

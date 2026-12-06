@@ -116,7 +116,7 @@ test("源码安全上传、快照核对与恶意包真实拒绝", async ({ page 
   await page.getByRole("button", { name: "账户菜单" }).click();
   await page.getByRole("menuitem", { name: "全局管理" }).click();
   await expect(page.getByRole("heading", { name: "全部工作空间" })).toBeVisible();
-  await page.getByRole("button", { name: "创建空间" }).click();
+  await page.getByRole("button", { name: "创建空间" }).first().click();
   const wsDialog = page.getByRole("dialog");
   await wsDialog.getByLabel("工作空间名称").fill(workspaceName);
   await wsDialog.getByLabel("空间标识").fill(slug);
@@ -165,7 +165,7 @@ test("源码安全上传、快照核对与恶意包真实拒绝", async ({ page 
   await page.getByRole("link", { name: "使用此快照创建构建" }).click();
   await expect(page.getByRole("heading", { name: "创建构建", exact: true })).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`builds/new\\?snapshotId=${snapshotId}$`));
-  await expect(page.getByLabel("源码快照")).toHaveValue(snapshotId);
+  await expect(page.getByLabel("源码快照")).toContainText(snapshotId);
   await expect(page.getByText(executionNotReady)).toBeVisible();
   await expect(page.getByText("当前构建资格通过")).toHaveCount(0);
 

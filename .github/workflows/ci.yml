@@ -14,6 +14,7 @@ jobs:
   verify:
     name: 构建检查、前后端单测与真实存储集成测试
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres:18-alpine
@@ -83,8 +84,14 @@ jobs:
           echo "bucket status=${code}"
           test "${code}" = "200" -o "${code}" = "409"
 
-      - name: 运行 go vet、依赖边界与前后端全量测试
+      - name: 运行 go vet、依赖边界与前端控件规范检查
         run: |
           go vet ./...
-          make test
-          make integration-test
+          make check-binary-deps
+          make check-web-controls
+
+      - name: 运行前后端单元测试
+        run: make test
+
+      - name: 运行真实存储集成测试
+        run: make integration-test

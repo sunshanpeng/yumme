@@ -304,4 +304,72 @@ describe("正式页面权限与作用域", () => {
     await user.click(screen.getByRole("button", { name: "已保存，关闭" }));
     expect(screen.queryByText("ym_pat_just-once")).toBeNull();
   });
+  it("全局管理用户列表支持编辑并将普通用户设为全局管理员，且保护最后一位正常管理员", async () => {
+    vi.spyOn(platform, "externalLoginEnabled").mockResolvedValue(false);
+    vi.spyOn(platform.transport, "unary").mockImplementation(async (method) => {
+      const values = method.name === "ListUsers"
+        ? {
+            users: [
+              { id: "user-current", username: "current", status: "ACTIVE", instanceAdmin: true, authVersion: 1n },
+              { id: "user-member", username: "alice", status: "ACTIVE", instanceAdmin: false, authVersion: 1n },
+            ],
+          }
+        : {};
+      return { stream: false, service: method.parent, method, header: new Headers(), trailer: new Headers(), message: create(method.output, values) };
+    });
+    const setAdmin = vi.spyOn(platform.identity, "setUserInstanceAdmin").mockResolvedValue({ $typeName: "platform.v1.SetUserInstanceAdminResponse" });
+    mount("/platform/users", true);
+    const user = userEvent.setup();
+
+    // 最后一位正常全局管理员不可直接取消或停用。
+    const table = await screen.findByRole("table", { name: "实例用户" });
+    const adminRow = within(table).getByRole("row", { name: /user-current/ });
+    await user.click(within(adminRow).getByRole("button", { name: "编辑" }));
+    const adminDialog = await screen.findByRole("dialog");
+    expect((within(adminDialog).getByRole("switch", { name: "全局管理员" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(adminDialog).getByRole("switch", { name: "启用账户" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(within(adminDialog).getByText(/最后一位正常状态的全局管理员/)).toBeTruthy();
+    await user.click(within(adminDialog).getByRole("button", { name: "取消" }));
+
+    // 编辑普通用户：开启全局管理员并保存。
+    const memberRow = within(table).getByRole("row", { name: /alice/ });
+    await user.click(within(memberRow).getByRole("button", { name: "编辑" }));
+    const memberDialog = await screen.findByRole("dialog");
+    const adminSwitch = within(memberDialog).getByRole("switch", { name: "全局管理员" });
+    await user.click(adminSwitch);
+    await user.click(within(memberDialog).getByRole("button", { name: "保存更改" }));
+    expect(setAdmin).toHaveBeenCalledWith({ userId: "user-member", instanceAdmin: true });
+  });
+  it("应用成员与权限支持行内编辑显式成员角色并提交新角色", async () => {
+    vi.spyOn(platform.transport, "unary").mockImplementation(async (method) => {
+      const values =
+        method.name === "GetWorkspace"
+          ? { workspace: { id: "w1", slug: "w1", name: "空间", capabilities: ["workspace:read", "member:write"] } }
+          : method.name === "ListWorkspaces"
+            ? { workspaces: [] }
+            : method.name === "ListApplications"
+              ? { applications: [{ id: "a1", workspaceId: "w1", name: "app1", capabilities: ["member:write"] }] }
+              : method.name === "GetApplication"
+                ? { application: { id: "a1", workspaceId: "w1", name: "app1", capabilities: ["member:write"] } }
+                : method.name === "ListApplicationMembers"
+                  ? { members: [{ userId: "u2", username: "bob", userStatus: "ACTIVE", role: "viewer", inherited: false }] }
+                  : {};
+      return { stream: false, service: method.parent, method, header: new Headers(), trailer: new Headers(), message: create(method.output, values) };
+    });
+    const setMember = vi.spyOn(platform.applications, "setApplicationMember").mockResolvedValue({ $typeName: "platform.v1.SetApplicationMemberResponse" });
+    mount("/w/w1/apps/app1/settings/access");
+    const user = userEvent.setup();
+    const table = await screen.findByRole("table", { name: "应用成员权限" });
+    const row = within(table).getByRole("row", { name: /bob/ });
+    await user.click(within(row).getByRole("button", { name: "编辑角色" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByLabelText("应用角色").textContent).toContain("查看者");
+    await user.click(within(dialog).getByRole("button", { name: "保存角色更改" }));
+    expect(setMember).toHaveBeenCalledWith({
+      workspaceId: "w1",
+      applicationId: "a1",
+      userId: "u2",
+      role: "viewer",
+    });
+  });
 });

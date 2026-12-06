@@ -9,6 +9,7 @@ import { ApplicationService, type Workspace } from "../gen/platform/v1/resources
 import { RuntimeConfigService } from "../gen/platform/v1/runtime_config_pb";
 import { Button } from "../components/ui/button";
 import { Label } from "../components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select";
 import { StatusBadge } from "../components/status-badge";
 import { errorMessage } from "../lib/platform";
 import { invalidateMethods, useRPC } from "../lib/queries";
@@ -274,21 +275,24 @@ function SetupChecks({
               <Label htmlFor="setup-workspace" className="text-xs text-muted-foreground">
                 抽查空间
               </Label>
-              <select
-                id="setup-workspace"
-                className="h-8 w-auto max-w-52 text-xs"
+              <Select
                 value={selectedWorkspaceID}
-                onChange={(event) => {
-                  setWorkspaceID(event.target.value);
+                onValueChange={(nextValue) => {
+                  setWorkspaceID(nextValue);
                   setApplicationID("");
                 }}
               >
-                {workspaces.map((item) => (
-                  <option value={item.id} key={item.id}>
-                    {item.name}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger id="setup-workspace" className="h-8 w-auto min-w-[9rem] max-w-52 text-xs">
+                  <SelectValue placeholder="选择工作空间" />
+                </SelectTrigger>
+                <SelectContent>
+                  {workspaces.map((item) => (
+                    <SelectItem value={item.id} key={item.id}>
+                      {item.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
               <Link className="text-link" to="/platform/allocations">
                 配置资源分配
               </Link>
@@ -308,18 +312,18 @@ function SetupChecks({
                 <Label htmlFor="setup-app" className="text-xs text-muted-foreground">
                   抽查应用
                 </Label>
-                <select
-                  id="setup-app"
-                  className="h-8 w-auto max-w-52 text-xs"
-                  value={app.id}
-                  onChange={(event) => setApplicationID(event.target.value)}
-                >
-                  {apps.data?.applications.map((item) => (
-                    <option value={item.id} key={item.id}>
-                      {item.name}
-                    </option>
-                  ))}
-                </select>
+                <Select value={app.id} onValueChange={setApplicationID}>
+                  <SelectTrigger id="setup-app" className="h-8 w-auto min-w-[9rem] max-w-52 text-xs">
+                    <SelectValue placeholder="选择应用" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {apps.data?.applications.map((item) => (
+                      <SelectItem value={item.id} key={item.id}>
+                        {item.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
                 <Link
                   className="text-link"
                   to="/w/$workspaceSlug/apps/$applicationSlug/deployments"

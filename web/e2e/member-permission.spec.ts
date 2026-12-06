@@ -4,6 +4,7 @@
 // 列表在查询阶段过滤，不是前端隐藏）→ 管理员在应用「成员与权限」授予应用角色 →
 // 可见性真实变化。凭证只读环境变量；邀请链接只在内存流转，不写文件。
 import { expect, type Page, test } from "@playwright/test";
+import { expectCleanResponsiveLayout } from "./layout-checks";
 
 const adminUsername = process.env.YUMME_E2E_USERNAME;
 const adminPassword = process.env.YUMME_E2E_PASSWORD;
@@ -63,7 +64,7 @@ test("邀请成员、一次性激活、登录与权限门控真实流", async ({
   await page.getByRole("button", { name: "账户菜单" }).click();
   await page.getByRole("menuitem", { name: "全局管理" }).click();
   await expect(page.getByRole("heading", { name: "全部工作空间" })).toBeVisible();
-  await page.getByRole("button", { name: "创建空间" }).click();
+  await page.getByRole("button", { name: "创建空间" }).first().click();
   const wsDialog = page.getByRole("dialog");
   await wsDialog.getByLabel("工作空间名称").fill(workspaceName);
   await wsDialog.getByLabel("空间标识").fill(slug);
@@ -92,10 +93,12 @@ test("邀请成员、一次性激活、登录与权限门控真实流", async ({
   await expect(page.getByRole("heading", { name: "工作空间管理" })).toBeVisible();
   await page.getByRole("link", { name: "邀请成员", exact: true }).click();
   await expect(page.getByRole("heading", { name: "邀请成员" })).toBeVisible();
+  await expectCleanResponsiveLayout(page);
   await page.getByRole("button", { name: "创建邀请链接" }).first().click();
   const inviteDialog = page.getByRole("dialog");
   await inviteDialog.getByLabel("受邀用户名").fill(memberUsername);
-  await inviteDialog.getByLabel("空间角色").selectOption({ label: "普通成员" });
+  await inviteDialog.getByLabel("空间角色").click();
+  await page.getByRole("option", { name: "普通成员", exact: true }).click();
   await inviteDialog.getByRole("button", { name: "生成邀请链接" }).click();
 
   // 链接只展示一次：明文含一次性 ym_inv_ 令牌，关闭后不可再现。
@@ -154,17 +157,35 @@ test("邀请成员、一次性激活、登录与权限门控真实流", async ({
   // 管理员在应用「成员与权限」把新成员授为开发者（应用配置中的真实授权入口）。
   await page.goto(`${appPath}/settings/access`);
   await expect(page.getByRole("heading", { name: "成员与权限" })).toBeVisible();
+  await expectCleanResponsiveLayout(page);
   await page.getByRole("button", { name: "授予成员权限" }).first().click();
   const grantDialog = page.getByRole("dialog");
-  const memberOption = grantDialog.getByLabel("空间成员").locator("option").filter({ hasText: memberUsername });
-  const optionValue = await memberOption.getAttribute("value");
-  expect(optionValue, "空间成员下拉应包含受邀新成员").toBeTruthy();
-  await grantDialog.getByLabel("空间成员").selectOption(optionValue!);
-  await grantDialog.getByLabel("应用角色").selectOption("developer");
+  await grantDialog.getByLabel("空间成员").click();
+  await page.getByRole("option", { name: memberUsername, exact: true }).click();
+  await grantDialog.getByLabel("应用角色").click();
+  await page.getByRole("option", { name: /^开发者/ }).click();
   await grantDialog.getByRole("button", { name: "保存应用授权" }).click();
   await expect(grantDialog).toHaveCount(0, { timeout: 10000 });
   const grantRow = await findRow(page, new RegExp(memberUsername), "应用成员授权行");
   await expect(grantRow.getByText("开发者")).toBeVisible();
+
+  // 行内「编辑角色」闭环：先调整为应用管理员并刷新复核持久化，再调回开发者验证权限收敛。
+  await grantRow.getByRole("button", { name: "编辑角色", exact: true }).click();
+  let roleDialog = page.getByRole("dialog");
+  await roleDialog.getByLabel("应用角色").click();
+  await page.getByRole("option", { name: /^应用管理员/ }).click();
+  await roleDialog.getByRole("button", { name: "保存角色更改" }).click();
+  await expect(roleDialog).toHaveCount(0, { timeout: 10000 });
+  await page.reload();
+  const promotedGrantRow = await findRow(page, new RegExp(memberUsername), "升级后的应用成员授权行");
+  await expect(promotedGrantRow.getByText("应用管理员")).toBeVisible({ timeout: 10000 });
+  await promotedGrantRow.getByRole("button", { name: "编辑角色", exact: true }).click();
+  roleDialog = page.getByRole("dialog");
+  await roleDialog.getByLabel("应用角色").click();
+  await page.getByRole("option", { name: /^开发者/ }).click();
+  await roleDialog.getByRole("button", { name: "保存角色更改" }).click();
+  await expect(roleDialog).toHaveCount(0, { timeout: 10000 });
+  await expect((await findRow(page, new RegExp(memberUsername), "恢复开发者后的授权行")).getByText("开发者")).toBeVisible();
 
   // 新成员复核：应用可见性真实变化（可进入应用详情，具备开发者能力入口，
   // 但仍没有成员与权限管理入口——developer 角色不含 member:write）。
@@ -177,6 +198,34 @@ test("邀请成员、一次性激活、登录与权限门控真实流", async ({
   await expect(memberPage.getByRole("link", { name: "构建", exact: true })).toBeVisible();
   await expect(memberPage.getByRole("link", { name: "部署与运行", exact: true })).toBeVisible();
   await expect(memberPage.getByRole("link", { name: "成员与权限" })).toHaveCount(0);
+
+  // 全局管理员在「用户与安全」编辑成员并授予全局管理员身份：无需重新登录即可实时生效，随后收回并复核。
+  await page.goto("/platform/users");
+  await expect(page.getByRole("table", { name: "实例用户" })).toBeVisible();
+  const userRow = await findRow(page, new RegExp(memberUsername), "新成员用户行");
+  await userRow.getByRole("button", { name: "编辑", exact: true }).click();
+  let editDialog = page.getByRole("dialog");
+  await editDialog.getByRole("switch", { name: "全局管理员" }).click();
+  await editDialog.getByRole("button", { name: "保存更改" }).click();
+  await expect(editDialog).toHaveCount(0, { timeout: 10000 });
+  await expect((await findRow(page, new RegExp(memberUsername), "提权后用户行")).getByText("全局管理员")).toBeVisible();
+  await page.reload();
+  await expect((await findRow(page, new RegExp(memberUsername), "提权持久化行")).getByText("全局管理员")).toBeVisible({ timeout: 10000 });
+
+  await memberPage.goto("/platform/users");
+  await expect(memberPage.getByRole("table", { name: "实例用户" })).toBeVisible({ timeout: 10000 });
+
+  const promotedRow = await findRow(page, new RegExp(memberUsername), "收回全局管理员行");
+  await promotedRow.getByRole("button", { name: "编辑", exact: true }).click();
+  editDialog = page.getByRole("dialog");
+  await editDialog.getByRole("switch", { name: "全局管理员" }).click();
+  await editDialog.getByRole("button", { name: "保存更改" }).click();
+  await expect(editDialog).toHaveCount(0, { timeout: 10000 });
+  await page.reload();
+  await expect((await findRow(page, new RegExp(memberUsername), "降级持久化行")).getByText("普通用户")).toBeVisible({ timeout: 10000 });
+
+  await memberPage.goto("/platform/users");
+  await expect(memberPage.getByText("此页面仅供全局管理员使用。")).toBeVisible({ timeout: 10000 });
 
   await memberContext.close();
 });

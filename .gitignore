@@ -17,3 +17,7 @@ __debug_*
 # 会话级工具产物（计划/草稿），不入库
 .zcode/
 .gocache/
+
+# 前端内嵌构建产物由 make web-build 生成，仅保留占位文件以满足 //go:embed dist
+/internal/controlplane/webui/dist/*
+!/internal/controlplane/webui/dist/placeholder.txt

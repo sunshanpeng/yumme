@@ -26,7 +26,7 @@ PostgreSQL 的表关系见 [数据模型 ER 图](data-model-er.md)，字段、�
 - 数据库使用自增 `BIGINT` 主键和 `BIGINT` 资源引用。控制台、CLI、API、Worker 协议中的资源 ID 使用十进制表示，以完整传递 64 位值。OAuth 客户端标识、证书序列号和 Pod UID 等外部业务键按各自协议保存。
 - 数据库禁止外键。成员、源码、构建和发布等关系由领域服务在事务中校验记录、作用域和状态。业务键通过唯一约束管理。删除释放应用名称并保留历史对应的原 ID。发布输入、镜像摘要和运行配置版本可追溯。
 - 开发期使用单份 [Goose 基线](../migrations/031_init.sql) 初始化空库。已有部署按 [空库重建](operations.md#空库重建) 操作。
-- 业务请求进入授权服务后校验数据库中的当前成员关系，使用 Casbin 匹配角色动作。Cookie 会话受 CSRF 与来源保护；PAT 与 OAuth 令牌采用极简全权模型，仅校验受众（`/api` 或 `/mcp`）、撤销状态、有效期与 `AuthVersion`，在业务与平台管理上与当前账户的实时角色权限完全一致；仅账户自举与凭证防提权操作（登录/登出、改密码、PAT 增删查、OAuth 授权同意与个人连接管理、账号联系方式）限定在浏览器会话。OAuth 授权使用授权码和 PKCE，支持 `access` 与 `offline_access` 两个 scope，规范资源限定为 `<base>/api` 与 `<base>/mcp`，支持受管客户端与 CIMD；未建立授权的激活 CIMD 客户端保留 24 小时后由清理循环回收。`/oauth/authorize` 与登录使用同一套来源解析和同样的 20 次/15 分钟上限（授权端点单独计数），来源地址按可信代理网段配置从 `X-Forwarded-For` 解析，解析结果只进频控键。OIDC 登录以 issuer 和 subject 绑定本地账号。
+- 业务请求进入授权服务后校验数据库中的当前成员关系，使用 Casbin 匹配角色动作。Cookie 会话受 CSRF 与来源保护；PAT 与 OAuth 令牌采用极简全权模型，仅校验受众（`/api` 或 `/mcp`）、撤销状态、有效期与 `AuthVersion`，在业务与平台管理上与当前账户的实时角色权限完全一致；仅账户自举与凭证防提权操作（登录/登出、改密码、PAT 增删查、OAuth 授权同意与个人连接管理、账号联系方式）限定在浏览器会话。全局管理员可通过 `IdentityService.SetUserInstanceAdmin` 授予或取消其他用户的全局管理员身份：事务内通过咨询锁（`lockAdminMutation`）保护最后一位正常状态的全局管理员，记录 `instance.user.admin` 审计，且不递增 `auth_version`——由每次请求内的 `Access.Refresh`（以及实时读取最新用户的 `GetSession.WorkspaceSelfCreate`）从 PostgreSQL 读取最新 `instance_admin` 在 Web/API/CLI/MCP 四端即时生效。OAuth 授权使用授权码和 PKCE，支持 `access` 与 `offline_access` 两个 scope，规范资源限定为 `<base>/api` 与 `<base>/mcp`，支持受管客户端与 CIMD；未建立授权的激活 CIMD 客户端保留 24 小时后由清理循环回收。`/oauth/authorize` 与登录使用同一套来源解析和同样的 20 次/15 分钟上限（授权端点单独计数），来源地址按可信代理网段配置从 `X-Forwarded-For` 解析，解析结果只进频控键。OIDC 登录以 issuer 和 subject 绑定本地账号。
 - 构建密钥、运行敏感值和仓库凭据由主密钥保护，查询 DTO 不含明文。worker 只在执行需要的阶段取得该任务所需凭据。数据库与主密钥必须按同一恢复点备份；源码桶建议同点备份，丢失只需重新上传（见 [运维手册](operations.md#6-升级与备份)）。
 - 连接、监听、密钥和证书属于启动配置。优先级为显式命令行 > 配置文件 > 环境变量 > 默认值。运行期平台策略写入数据库的 `instance_settings`，由全局管理员修改并记录审计。配置项及启动方式见 [运维手册](operations.md#2-控制面安装与启动)。
 
@@ -146,18 +146,18 @@ logger.Info("诊断结果", observability.LogObject(box, "diagnostic.finished", 
 | --- | --- |
 | Web | 登录后使用 Connect RPC。空间、应用、全局管理、个人账户由不同路由承载，授权由服务端校验 |
 | CLI | `yumme` 以 PAT 或浏览器 OAuth（`access`）登录，承担目录绑定、本地预览、打包和上传；支持工作空间、应用、构建与运行配置、发布、日志与监控操作 |
-| MCP | 控制面 `/mcp` 提供统一 Streamable HTTP 入口，同时支持 PAT 与 OAuth（resource 为 `<base>/mcp`）；按工作空间、应用、运行配置、源码（含小体积文件直传与大文件上传会话）、构建、发布观测与平台管理模块暴露工具，权限实时等同当前账户 |
+| MCP | 控制面 `/mcp` 提供统一 Streamable HTTP 入口，同时支持 PAT 与 OAuth（resource 为 `<base>/mcp`）；按工作空间、应用、运行配置、源码（含小体积文件直传与大文件上传会话）、构建、发布观测与平台管理模块（含 `platform_user_set_admin`）暴露工具，权限实时等同当前账户 |
 | worker | 单独监听上的 mTLS 网关，证书登记、长连接调度、结果与观测回传；不暴露用户业务接口 |
 
 接口使用稳定 ID、带作用域的游标、结构化错误、修订号或资源代次。应用管理、构建、发布与日志分别授权。调用示例见 [README](../README.md) 与 [身份接入](operations.md#身份接入)。
 
 ## 7. 前端技术选型
 
-生产界面位于 `web/`，由 React 19、TypeScript 与 Vite 构建为 SPA。Go 发行件内嵌构建产物，并通过 Vite 8 / Rolldown 的 `codeSplitting.groups` 将大依赖按 `vendor-react`、`vendor-tanstack`、`vendor-radix`、`vendor-charts`、`vendor-rpc` 拆包，首屏入口 chunk 控制在百 KB 级且无超大包告警。样式基于 Tailwind CSS 4 与中性浅色 OKLCH 语义变量（含状态面/边框、`--log-surface` 深色日志区与 `--chart-limit` 限额参考线）；控件采用入库的 shadcn/ui（Radix，含 `dialog`、`dropdown-menu`、`popover`、`select`、`switch`、`tabs`、`tooltip`、`skeleton`、`separator`、`sonner`）、Lucide 图标和 Recharts 图表（图表主题通过组件根 CSS 变量注入，不注入内联 `<style>`）。路由、服务端状态、表格和表单分别使用 TanStack Router（查询参数采用扁平 `URLSearchParams` 编解码，避免 64 位数字 ID 被 JSON 加引号）、Query、Table、Form，表单校验使用 Zod。依赖实际版本见 [package.json](../web/package.json)。
+生产界面位于 `web/`，由 React 19、TypeScript 与 Vite 构建为 SPA。Go 发行件内嵌 `internal/controlplane/webui/dist/` 构建产物（该目录仅在 Git 中保留 `placeholder.txt` 以满足 `//go:embed dist`，实际静态资源由 `make web-build` 生成），并通过 Vite 8 / Rolldown 的 `codeSplitting.groups` 将大依赖按 `vendor-react`、`vendor-tanstack`、`vendor-radix`、`vendor-charts`、`vendor-rpc` 拆包，首屏入口 chunk 控制在百 KB 级且无超大包告警。样式基于 Tailwind CSS 4 与中性浅色 OKLCH 语义变量（含状态面/边框、`--log-surface` 深色日志区与 `--chart-limit` 限额参考线）；控件采用入库的 shadcn/ui（Radix，含 `dialog`、`dropdown-menu`、`popover`、`select`、`switch`、`tabs`、`tooltip`、`skeleton`、`separator`、`sonner`）、Lucide 图标和 Recharts 图表（图表主题通过组件根 CSS 变量注入，不注入内联 `<style>`）。路由、服务端状态、表格和表单分别使用 TanStack Router（查询参数采用扁平 `URLSearchParams` 编解码，避免 64 位数字 ID 被 JSON 加引号）、Query、Table、Form，表单校验使用 Zod。依赖实际版本见 [package.json](../web/package.json)。
 
 控制面静态托管响应头保持严格 `script-src 'self'`、`object-src 'none'`、`frame-ancestors 'none'`，并允许 `style-src 'self' 'unsafe-inline'` 以兼容 Radix Popper 定位样式。
 
-普通产品入口从工作空间应用列表（消费控制面 BFF 按权限裁剪后的运行摘要）进入应用详情；独立管理路由（全局管理、工作空间管理、个人账户）采用统一左侧分组导航减少作用域混淆。应用详情使用 44px 附着上下文导航条与 `AppIdentityHeader`，将「部署与运行」拆分为 `/deployments`（运行观测）、`/deployments/releases`（发布记录）与 `/deployments/runtime-config`（运行配置）子视图，并将部署新版本及轻量创建操作收口为聚焦 Modal；顶栏提供交互式面包屑切换与 `⌘K` 快速跳转面板。查询键包含当前作用域，变更后刷新相关列表和详情，授权失败按服务端状态呈现。界面使用中文、中性浅色及语义色彩，适应窄屏（已验证 375px/390px 与 1440px 无横向溢出）并保留键盘导航。旧 HTML 原型仅用于回顾早期交互。
+普通产品入口从工作空间应用列表（消费控制面 BFF 按权限裁剪后的运行摘要）进入应用详情；独立管理路由（全局管理、工作空间管理、个人账户）采用统一左侧分组导航减少作用域混淆，`lg` 以下窄屏分段导航、应用详情上下文导航（`.context-nav`）与监控时间窗口选择条（`TabsList`）均支持自动换行展示全部入口，禁止通过隐藏滚动条横向裁切。应用详情使用 44px 附着上下文导航条与 `AppIdentityHeader`，将「部署与运行」拆分为 `/deployments`（运行观测）、`/deployments/releases`（发布记录）与 `/deployments/runtime-config`（运行配置）子视图，并将部署新版本及轻量创建操作收口为聚焦 Modal；顶栏提供交互式面包屑切换与 `⌘K` 快速跳转面板。查询键包含当前作用域，变更后刷新相关列表和详情，授权失败按服务端状态呈现。界面使用中文、中性浅色及语义色彩，适应窄屏（E2E `layout-checks.ts` 在 `375 / 768 / 1024 / 1440` 四档校验页面及全部 `<nav>` 容器无横向溢出或内部裁切）并保留键盘导航。旧 HTML 原型仅用于回顾早期交互。
 
 ## 8. 测试与实机验收
 
@@ -166,7 +166,7 @@ logger.Info("诊断结果", observability.LogObject(box, "diagnostic.finished", 
 | 领域与协议 | 授权与跨作用域拒绝、源码校验与对象存储超时/并发连接池隔离（`internal/domains/source/resilience_test.go`）、任务重投与过期代次、发布冲突、应用删除与卷确认 | `go test ./...`、`make integration-test` |
 | 对象存储适配 | `S3` 与内存实现共用的 12 项契约（往返、分片边界、服务端复制、分页列表、遍历期间删除、取消与失败不留对象、可用性检查）；配置校验、启动失败原因、错误不泄露端点与凭据。默认的 `go test` 跑内存实现和 httptest 假服务，跳过真实存储 | 设置 `TEST_OBJECT_STORE_ENDPOINT`、`_BUCKET`、`_ACCESS_KEY`、`_SECRET_KEY` 后运行 `go test ./internal/infra/objectstore/`；`make integration-test` 已带 compose 的 RustFS |
 | 字段加密 | 工作空间与实例数据密钥的封装身份隔离、并发创建只留一把、损坏的密钥不被重建；可空密文列的 NULL 互转、清空不依赖密钥、失败关闭；账号联系方式的规范化、加密落库、邮箱唯一、令牌身份拒绝与审计不含明文 | `go test ./internal/lib/security/ ./internal/infra/store/ ./internal/domains/identity/`（后两个需要 `TEST_DATABASE_URL`） |
-| 前端 | 按权限导航、状态与表单、跟随与筛选、OAuth（`access`/`offline_access` 与 CIMD/防提权）及响应式 6 组 Playwright 全链路 | `pnpm --dir web test --run`、`pnpm --dir web test:e2e` |
+| 前端 | `make check-web-controls` 静态检查控件规范与导航防裁切；Vitest 覆盖权限导航、状态与表单、跟随筛选与编辑闭环；Playwright 6 组全链路含 `375/768/1024/1440` 四档 `<nav>` 防裁切检查及 OAuth 流程 | `make check-web-controls`、`pnpm --dir web test --run`、`pnpm --dir web test:e2e` |
 | 发行件 | 生成接口与 SPA、统一 `internal/lib/buildinfo` 版本注入（`--version` / `version`）、检查不同二进制依赖、多阶段 Dockerfiles、systemd/K8s 部署模板与 GitHub Actions CI/Release 工作流、迁移、管理员初始化、登录与 OAuth 元数据 | `make generate`、`make web-build`、`make check-binary-deps`、`make smoke`、[Dockerfile](../deploy/server.Dockerfile)、[CHANGELOG](../CHANGELOG.md) |
 | 本机开发环境 | 一键启动脚本：首次初始化、重复运行不重建、迁移基线变化后重建专用库、重置；在 macOS 自带的 bash 3.2 下运行。脚本没有自动化测试，修改后手动执行上述场景 | `make dev`、`scripts/dev.sh prepare`、`scripts/dev.sh reset` |
 | 隔离运行环境 | Linux/AMD64 的 Dockerfile 与 Railpack 构建→仓库→HTTPS；运行日志、监控、断线、回滚、隔离、停启保卷和确认删卷；备份及恢复 | [实机记录与剩余验收项](operations.md#7-验证状态与限制) |

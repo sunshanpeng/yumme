@@ -22,7 +22,9 @@ description: Yumme 测试与全链路验证规范。在运行前后端单测、�
 make web-build && make test && go vet ./...
 ```
 
-涵盖：`web/` 的 `tsc -b && vite build`、内嵌产物同步到 `internal/controlplane/webui/dist/`、`scripts/check-binary-deps.sh`（防止控制面/CLI/worker 依赖越界）、Go 全包 `-race -count=1`、Vitest 前端单测与 `go vet ./...`。
+涵盖：`web/` 的 `tsc -b && vite build`、内嵌产物同步到 `internal/controlplane/webui/dist/`、`scripts/check-binary-deps.sh`（防止控制面/CLI/worker 依赖越界）、`scripts/check-web-controls.sh`（`make check-web-controls`，拦截裸原生表单控件与隐藏滚动条导航裁切）、Go 全包 `-race -count=1`、Vitest 前端单测与 `go vet ./...`。
+
+> CI 对等门禁：涉及代码或构建改动时，提交前本地必须同时跑通 `make web-build && go vet ./... && make test && make integration-test`，与 `.github/workflows/ci.yml` 保持一致。
 
 ## L2 · 真实存储集成与对象存储契约
 
@@ -63,11 +65,19 @@ Playwright 配置（[playwright.config.ts](../../../web/playwright.config.ts)）
    scripts/reset-e2e.sh e2eadmin e2e-admin-password
    ```
 4. 在后台启动临时控制面（使用 `--allow-local-http`，数据库指向 `yumme_e2e`，使用临时随机密钥与本机 Redis / `http://127.0.0.1:9000` RustFS `yumme-test` 桶），轮询管理端口 `/healthz` 返回 `{"status":"ok"}`。
-5. 执行全部 6 组 Playwright E2E（`web/e2e/*.spec.ts`，含 `oauth-flow.spec.ts`）：
+5. 执行全部 6 组 Playwright E2E（`web/e2e/*.spec.ts`，含 `oauth-flow.spec.ts`）；响应式验证必须调用 `web/e2e/layout-checks.ts` 的 `expectCleanResponsiveLayout`，在 `375 / 768 / 1024 / 1440` 四档检查页面无溢出且每个可见 `<nav>` 容器及全部导航项无内部裁切：
    ```bash
    YUMME_E2E_BASE_URL="http://127.0.0.1:<port>" pnpm --dir web exec playwright test --reporter=list
    ```
-6. **清理**：停止临时 `yumme-server` 进程，删除临时输出（如 `web/test-results/`），不留后台进程与测试截图。
+6. **清理**：停止临时 `yumme-server` 进程，删除临时输出（如 `web/test-results/`），不留后台进程与测试截图（并还原 `git checkout -- web/test-results/.last-run.json`）。
+
+## L4.5 · 产品闭环与交互态走查清单
+
+跑过自动化测试后，交付前还须逐项复核以下三类“自动化只围绕已有代码写用例时容易漏掉”的问题：
+
+1. **角色 × 资源闭环核对**：对照页面覆盖的每个管理对象（用户、空间、成员、应用、执行节点、输出仓库、OAuth 客户端等），按「创建 / 查看 / 编辑（含角色与状态调整）/ 启停 / 删除或撤销 / 审计」检查是否缺核心管理入口，不能只验证“页面能打开、已有按钮不报错”。
+2. **交互展开态与窄屏切换走查**：在真实无头浏览器（或本机预览）中不仅看默认静态首屏，还要展开表单弹窗、下拉框（`Select`）、开关（`Switch`）、校验错误态与跨断点（`375 / 768 / 1024 / 1440`）移动/桌面导航切换，确认无裸原生控件、无文案重叠、无末尾导航项静默截断，且无控制台报错与 React DOM 嵌套警告。
+3. **CI 对等复核**：确认所有新改动的静态门禁、单测、真实存储集成测试与 E2E 都在**最后一次编辑之后**全量执行并通过。
 
 ## L5 · 实机（`tencent-sh`）增量部署与全链路联调
 

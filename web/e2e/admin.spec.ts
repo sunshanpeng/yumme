@@ -1,6 +1,7 @@
 // 实例管理员（全局管理）跨页流程：管理入口、页签切换、OAuth 客户端全生命周期。
 // 全部断言基于真实控制面的持久化结果（刷新后复核），凭证只读环境变量，不写死。
 import { expect, type Page, test } from "@playwright/test";
+import { expectCleanResponsiveLayout } from "./layout-checks";
 
 const username = process.env.YUMME_E2E_USERNAME;
 const password = process.env.YUMME_E2E_PASSWORD;
@@ -47,11 +48,6 @@ async function login(page: Page) {
   await expect(page.getByRole("heading", { name: "你的工作空间" })).toBeVisible();
 }
 
-async function expectNoHorizontalOverflow(page: Page, width: number) {
-  await page.setViewportSize({ width, height: 900 });
-  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${width}px 不应出现横向溢出`).toBe(true);
-}
-
 // 页签内容可能是空态或非空表格，两者都是该页签的正确呈现，分别断言各自真实文案。
 async function expectTabShowsEmptyOrTable(page: Page, emptyTitle: string, tableLabel: string) {
   await expect(page.getByRole("heading", { name: emptyTitle }).or(page.getByRole("table", { name: tableLabel }))).toBeVisible();
@@ -74,12 +70,17 @@ test("实例管理员经账户菜单进入全局管理并切换全部页签", as
   const tabs: [string, () => Promise<void>][] = [
     ["用户与安全", async () => {
       await expect(page.getByRole("table", { name: "实例用户" })).toBeVisible();
-      // 实例管理员能看到自己：实例身份、正常状态，以及修复后的「停用用户」操作。
+      // 实例管理员能看到自己：实例身份、正常状态，以及编辑与停用操作。
       const adminRow = page.getByRole("row", { name: new RegExp(username!) });
       await expect(adminRow).toBeVisible();
       await expect(adminRow.getByText("全局管理员")).toBeVisible();
       await expect(adminRow.getByText("正常", { exact: true })).toBeVisible();
       await expect(adminRow.getByRole("button", { name: "停用", exact: true })).toBeVisible();
+      await adminRow.getByRole("button", { name: "编辑", exact: true }).click();
+      const editDialog = page.getByRole("dialog");
+      await expect(editDialog.getByRole("switch", { name: "全局管理员" })).toBeVisible();
+      await expect(editDialog.getByRole("switch", { name: "启用账户" })).toBeVisible();
+      await page.keyboard.press("Escape");
     }],
     ["执行节点", () => expectTabShowsEmptyOrTable(page, "尚未登记节点", "实例执行节点")],
     ["输出仓库", () => expectTabShowsEmptyOrTable(page, "尚未配置输出仓库", "实例输出仓库")],
@@ -105,9 +106,22 @@ test("实例管理员经账户菜单进入全局管理并切换全部页签", as
     await assertTab();
   }
 
-  // 响应式抽查：375/1440 两档无横向溢出。
-  await expectNoHorizontalOverflow(page, 375);
-  await expectNoHorizontalOverflow(page, 1440);
+  // 响应式抽查：375/768/1024/1440 四档无横向溢出，且窄屏全局管理导航全部可见不裁切。
+  await page.goto("/platform/workspaces");
+  await expect(page.getByRole("heading", { name: "全部工作空间" })).toBeVisible();
+  await expectCleanResponsiveLayout(page);
+  await page.setViewportSize({ width: 768, height: 900 });
+  const mobileNav = page.getByRole("navigation", { name: "全局管理导航（移动导航）" });
+  await expect(mobileNav).toBeVisible();
+  for (const label of ["工作空间", "用户与安全", "OAuth 客户端", "执行节点", "输出仓库", "平台策略", "资源分配", "全局审计"]) {
+    const link = mobileNav.getByRole("link", { name: label, exact: true });
+    await expect(link).toBeVisible();
+    const box = await link.boundingBox();
+    expect(box, `${label} 应完整处于 768px 视口内`).not.toBeNull();
+    expect(box!.x).toBeGreaterThanOrEqual(0);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(768);
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
 });
 
 test("OAuth 客户端注册、停用、重新启用、再次停用均真实持久化", async ({ page }) => {
@@ -159,6 +173,5 @@ test("OAuth 客户端注册、停用、重新启用、再次停用均真实持�
   await page.reload();
   await expect((await findRow(page, new RegExp(clientId), "本用例注册的客户端")).getByText("已停用")).toBeVisible({ timeout: 10000 });
 
-  await expectNoHorizontalOverflow(page, 375);
-  await expectNoHorizontalOverflow(page, 1440);
+  await expectCleanResponsiveLayout(page);
 });

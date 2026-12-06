@@ -61,7 +61,7 @@ export function RuntimeMetricsCard() {
           </p>
         </div>
         <Tabs value={String(windowMinutes)} onValueChange={(value) => setWindowMinutes(Number(value))}>
-          <TabsList aria-label="监控时间窗口" className="max-w-full overflow-x-auto">
+          <TabsList aria-label="监控时间窗口" className="h-auto max-w-full flex-wrap">
             {metricWindows.map((option) => (
               <TabsTrigger
                 key={option.minutes}

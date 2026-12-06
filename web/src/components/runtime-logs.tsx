@@ -10,6 +10,7 @@ import {
   Radio,
   Search,
   WrapText,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useApplication } from "../pages/workspaces";
@@ -19,7 +20,10 @@ import { Button } from "./ui/button";
 import { Badge } from "./ui/badge";
 import { Input } from "./ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 import { Empty, Loading, Notice } from "./console-kit";
+
+const ALL_FILTER_VALUE = "__all__";
 
 function highlightText(text: string, term: string) {
   if (!term) return text;
@@ -193,38 +197,51 @@ export function RuntimeLogsCard({ allowFollow }: { allowFollow: boolean }) {
             placeholder="在已加载日志中查找关键词…"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
-            className="h-8 pl-8 text-xs"
+            className="h-8 pl-8 pr-8 text-xs [&::-webkit-search-cancel-button]:hidden"
           />
+          {search && (
+            <button
+              type="button"
+              aria-label="清空日志搜索"
+              onClick={() => setSearch("")}
+              className="absolute right-2 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded-sm text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            >
+              <X className="size-3.5" />
+            </button>
+          )}
         </div>
         {podOptions.length > 0 && (
-          <select
-            aria-label="按 Pod 过滤"
-            className="h-8 w-auto max-w-[14rem] text-xs"
-            value={podUid}
-            onChange={(event) => setPodUid(event.target.value)}
-          >
-            <option value="">全部 Pod</option>
-            {podOptions.map((value) => (
-              <option key={value} value={value}>
-                {value}
-              </option>
-            ))}
-          </select>
+          <Select value={podUid || ALL_FILTER_VALUE} onValueChange={(next) => setPodUid(next === ALL_FILTER_VALUE ? "" : next)}>
+            <SelectTrigger aria-label="按 Pod 过滤" className="h-8 w-auto min-w-[8rem] max-w-[14rem] text-xs">
+              <SelectValue placeholder="全部 Pod" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ALL_FILTER_VALUE}>全部 Pod</SelectItem>
+              {podOptions.map((value) => (
+                <SelectItem key={value} value={value}>
+                  {value}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         )}
         {containerOptions.length > 0 && (
-          <select
-            aria-label="按容器过滤"
-            className="h-8 w-auto max-w-[14rem] text-xs"
-            value={container}
-            onChange={(event) => setContainer(event.target.value)}
+          <Select
+            value={container || ALL_FILTER_VALUE}
+            onValueChange={(next) => setContainer(next === ALL_FILTER_VALUE ? "" : next)}
           >
-            <option value="">全部容器</option>
-            {containerOptions.map((value) => (
-              <option key={value} value={value}>
-                {value}
-              </option>
-            ))}
-          </select>
+            <SelectTrigger aria-label="按容器过滤" className="h-8 w-auto min-w-[8rem] max-w-[14rem] text-xs">
+              <SelectValue placeholder="全部容器" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ALL_FILTER_VALUE}>全部容器</SelectItem>
+              {containerOptions.map((value) => (
+                <SelectItem key={value} value={value}>
+                  {value}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         )}
         <Popover open={filterOpen} onOpenChange={setFilterOpen}>
           <PopoverTrigger asChild>

@@ -217,3 +217,74 @@ func TestPasswordResetSingleUseAndImmediateInvalidation(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSetUserInstanceAdminAndRealtimePermissions(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+
+	// 非全局管理员、未认证、无效/不存在用户及取消最后一位全局管理员均被拒绝。
+	if err := f.service.SetUserInstanceAdmin(ctx, f.viewer, f.viewer.UserID, true); !errors.Is(err, authorization.ErrDenied) {
+		t.Fatalf("非管理员提权未被拒绝: %v", err)
+	}
+	if err := f.service.SetUserInstanceAdmin(ctx, authorization.Principal{}, f.viewer.UserID, true); !errors.Is(err, authorization.ErrUnauthenticated) {
+		t.Fatalf("匿名请求未被拒绝: %v", err)
+	}
+	if err := f.service.SetUserInstanceAdmin(ctx, f.admin, "not-a-number", true); !errors.Is(err, authorization.ErrNotFound) {
+		t.Fatalf("非法用户 ID 错误码: %v", err)
+	}
+	if err := f.service.SetUserInstanceAdmin(ctx, f.admin, "999999", true); !errors.Is(err, authorization.ErrNotFound) {
+		t.Fatalf("不存在用户错误码: %v", err)
+	}
+	if err := f.service.SetUserInstanceAdmin(ctx, f.admin, f.admin.UserID, false); !errors.Is(err, authorization.ErrConflict) {
+		t.Fatalf("取消最后一位全局管理员未返回冲突: %v", err)
+	}
+
+	// 普通成员既有 PAT 初始无全局管理员权限；设为全局管理员后无需重新签发即可实时生效。
+	created, err := f.service.CreateToken(ctx, f.viewer, CreateTokenInput{Name: "member-pat"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	memberPAT, err := f.service.AuthenticatePAT(ctx, created.Plaintext, "https://example.test/api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.service.ListUsers(ctx, memberPAT); !errors.Is(err, authorization.ErrDenied) {
+		t.Fatalf("普通成员 PAT 不应具备全局管理权限: %v", err)
+	}
+
+	if err := f.service.SetUserInstanceAdmin(ctx, f.admin, f.viewer.UserID, true); err != nil {
+		t.Fatalf("授予全局管理员失败: %v", err)
+	}
+	// 幂等重复授予成功。
+	if err := f.service.SetUserInstanceAdmin(ctx, f.admin, f.viewer.UserID, true); err != nil {
+		t.Fatalf("幂等授予失败: %v", err)
+	}
+	users, err := f.service.ListUsers(ctx, memberPAT)
+	if err != nil || len(users) < 2 {
+		t.Fatalf("提权后既有 PAT 未实时获得全局权限: users=%d err=%v", len(users), err)
+	}
+	var auditCount int64
+	if err := f.db.Model(&model.AuditEvent{}).Where("action = ? AND object_id = ?", "instance.user.admin", f.viewer.UserID).Count(&auditCount).Error; err != nil || auditCount != 1 {
+		t.Fatalf("审计记录异常: count=%d err=%v", auditCount, err)
+	}
+
+	// 存在两位正常状态的全局管理员时，可取消原管理员身份；被取消者立即失去全局权限但会话仍有效。
+	if err := f.service.SetUserInstanceAdmin(ctx, f.viewer, f.admin.UserID, false); err != nil {
+		t.Fatalf("取消全局管理员失败: %v", err)
+	}
+	if _, err := f.service.ListUsers(ctx, f.admin); !errors.Is(err, authorization.ErrDenied) {
+		t.Fatalf("取消身份后仍可访问全局用户列表: %v", err)
+	}
+	currentAdmin, err := f.service.Current(ctx, f.admin)
+	if err != nil || currentAdmin.InstanceAdmin {
+		t.Fatalf("取消身份后会话未保留或身份未更新: %+v %v", currentAdmin, err)
+	}
+
+	// 新任唯一全局管理员再次受到最后一位保护。
+	if err := f.service.SetUserInstanceAdmin(ctx, f.viewer, f.viewer.UserID, false); !errors.Is(err, authorization.ErrConflict) {
+		t.Fatalf("新任最后一位全局管理员被降级: %v", err)
+	}
+	if err := f.service.SetUserStatus(ctx, f.viewer, f.viewer.UserID, model.UserDisabled); !errors.Is(err, authorization.ErrConflict) {
+		t.Fatalf("新任最后一位全局管理员被停用: %v", err)
+	}
+}

@@ -63,7 +63,7 @@ test("工作空间、应用、运行配置、构建前置与个人令牌的真�
   await page.getByRole("button", { name: "账户菜单" }).click();
   await page.getByRole("menuitem", { name: "全局管理" }).click();
   await expect(page.getByRole("heading", { name: "全部工作空间" })).toBeVisible();
-  await page.getByRole("button", { name: "创建空间" }).click();
+  await page.getByRole("button", { name: "创建空间" }).first().click();
   const wsDialog = page.getByRole("dialog");
   await wsDialog.getByLabel("工作空间名称").fill(workspaceName);
   await wsDialog.getByLabel("空间标识").fill(slug);
@@ -128,7 +128,8 @@ test("工作空间、应用、运行配置、构建前置与个人令牌的真�
   await page.getByRole("button", { name: "创建令牌" }).click();
   const tokenDialog = page.getByRole("dialog");
   await tokenDialog.getByLabel("令牌名称").fill(tokenName);
-  await tokenDialog.getByLabel("有效期").selectOption({ label: "7 天" });
+  await tokenDialog.getByLabel("有效期").click();
+  await page.getByRole("option", { name: "7 天", exact: true }).click();
   await tokenDialog.getByRole("button", { name: "创建令牌" }).click();
 
   // 明文一次性展示：页面恰好出现一次，标题明确不可再次查看。

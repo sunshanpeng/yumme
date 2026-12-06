@@ -38,6 +38,8 @@ import { Button } from "../components/ui/button";
 import { Badge } from "../components/ui/badge";
 import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select";
+import { Switch } from "../components/ui/switch";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../components/ui/dialog";
 import { ConfirmAction, DataForm, DataTable, Empty, Notice, Pager, QueryState, required } from "../components/console-kit";
 import { CopyableValue } from "../components/copyable-value";
@@ -445,23 +447,25 @@ export function NewBuildPage() {
                 </div>
               </div>
               {!manualSnapshot && readySnapshots.length > 0 ? (
-                <select
-                  id="build-snapshot"
-                  className="w-full"
+                <Select
                   value={snapshotId}
-                  onChange={(event) => {
-                    setSnapshotId(event.target.value);
+                  onValueChange={(nextValue) => {
+                    setSnapshotId(nextValue);
                     clearPreview();
                   }}
                 >
-                  <option value="">选择有效源码快照…</option>
-                  {readySnapshots.map((snap) => (
-                    <option key={snap.id} value={snap.id}>
-                      {formatRelativeTime(snap.createdAt)} · {formatBytes(snap.compressedBytes)} ·{" "}
-                      {snap.dockerfile || "自动识别"}（{shortValue(snap.id, 8, 4)}）
-                    </option>
-                  ))}
-                </select>
+                  <SelectTrigger id="build-snapshot" aria-required="true">
+                    <SelectValue placeholder="选择有效源码快照…" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {readySnapshots.map((snap) => (
+                      <SelectItem key={snap.id} value={snap.id}>
+                        {formatRelativeTime(snap.createdAt)} · {formatBytes(snap.compressedBytes)} ·{" "}
+                        {snap.dockerfile || "自动识别"}（{shortValue(snap.id, 8, 4)}）
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               ) : (
                 <Input
                   id="build-snapshot"
@@ -524,26 +528,27 @@ export function NewBuildPage() {
               </div>
             </div>
 
-            <label className="flex items-start gap-3 rounded-lg border bg-surface-subtle/60 p-3.5 text-sm">
-              <input
-                type="checkbox"
-                className="mt-0.5 size-4"
-                disabled={!can(app, "deployment:write")}
-                checked={autoDeploy}
-                onChange={(event) => {
-                  setAutoDeploy(event.target.checked);
-                  clearPreview();
-                }}
-              />
-              <span>
-                <span className="font-medium">构建成功后尝试自动部署</span>
-                <span className="mt-0.5 block text-xs text-muted-foreground">
+            <div className="flex items-center justify-between gap-4 rounded-lg border bg-surface-subtle/60 p-3.5 text-sm">
+              <div className="min-w-0">
+                <Label htmlFor="build-auto-deploy" className="cursor-pointer font-medium">
+                  构建成功后尝试自动部署
+                </Label>
+                <p className="mt-0.5 text-xs text-muted-foreground">
                   {runtime.data?.config
                     ? `绑定运行配置 v${runtime.data.config.revision.toString()}（${runtime.data.config.confirmed ? "已确认" : "未确认草稿"}）`
                     : "正在读取运行配置…"}
-                </span>
-              </span>
-            </label>
+                </p>
+              </div>
+              <Switch
+                id="build-auto-deploy"
+                disabled={!can(app, "deployment:write")}
+                checked={autoDeploy}
+                onCheckedChange={(checked) => {
+                  setAutoDeploy(checked);
+                  clearPreview();
+                }}
+              />
+            </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
               <Link className="text-link text-xs" to="/w/$workspaceSlug/apps/$applicationSlug/builds/settings" params={params}>
@@ -1237,18 +1242,17 @@ function BuildConfigEditor({
                   className="grid gap-2.5 rounded-lg border bg-surface-subtle/30 p-3 sm:grid-cols-[minmax(0,1.2fr)_90px_minmax(0,1fr)_auto] sm:items-center"
                 >
                   {activeSecrets.length > 0 ? (
-                    <select
-                      aria-label={`密钥引用 ${index + 1}`}
+                    <Select
                       disabled={readOnly}
                       value={ref.secretId}
-                      onChange={(e) => {
-                        const found = activeSecrets.find((s) => s.id === e.target.value);
+                      onValueChange={(nextSecretID) => {
+                        const found = activeSecrets.find((s) => s.id === nextSecretID);
                         setSecretRefs(
                           secretRefs.map((item) =>
                             item.key === ref.key
                               ? {
                                   ...item,
-                                  secretId: e.target.value,
+                                  secretId: nextSecretID,
                                   version: found ? found.currentVersion.toString() : item.version,
                                   name: item.name || found?.name || "",
                                 }
@@ -1257,13 +1261,17 @@ function BuildConfigEditor({
                         );
                       }}
                     >
-                      <option value="">选择本应用密钥…</option>
-                      {activeSecrets.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.name}（最新 v{s.currentVersion.toString()}）
-                        </option>
-                      ))}
-                    </select>
+                      <SelectTrigger aria-label={`密钥引用 ${index + 1}`}>
+                        <SelectValue placeholder="选择本应用密钥…" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {activeSecrets.map((s) => (
+                          <SelectItem key={s.id} value={s.id}>
+                            {s.name}（最新 v{s.currentVersion.toString()}）
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   ) : (
                     <Input
                       aria-label={`密钥 ID ${index + 1}`}

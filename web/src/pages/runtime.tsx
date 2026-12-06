@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Check, LoaderCircle, Plus, Trash2, Wand2 } from "lucide-react";
+import { Check, ChevronRight, LoaderCircle, Lock, Plus, Trash2, Wand2 } from "lucide-react";
 import { toast } from "sonner";
 import { z } from "zod";
 import { DeploymentService } from "../gen/platform/v1/deployment_pb";
@@ -16,6 +16,7 @@ import { KVEditor, type KVItem } from "../components/kv-editor";
 import { StickySaveBar } from "../components/sticky-save-bar";
 import { StatusBadge } from "../components/status-badge";
 import { Button } from "../components/ui/button";
+import { Checkbox } from "../components/ui/checkbox";
 import { EnvImport } from "../components/env-import";
 import { RuntimeChanges } from "../components/runtime-changes";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../components/ui/dialog";
@@ -129,6 +130,7 @@ function RuntimeEditor({ config, workspaceSlug }: { config: RuntimeConfig; works
   const [volumes, setVolumes] = useState<Volume[]>(() =>
     config.volumes.map((v) => ({ ...v, key: crypto.randomUUID(), sizeGiB: v.sizeGib.toString() })),
   );
+  const [probeAdvancedOpen, setProbeAdvancedOpen] = useState(false);
 
   const idempotency = useRef({ fingerprint: "", key: "" });
   const execution = useRPC(InventoryService.method.resolveExecution, {
@@ -539,17 +541,28 @@ function RuntimeEditor({ config, workspaceSlug }: { config: RuntimeConfig; works
                   onChange={(event) => setProbePath(event.target.value)}
                 />
               </div>
-              <details className="rounded-lg border bg-surface-subtle/40 p-3.5">
-                <summary className="cursor-pointer text-xs font-medium text-muted-foreground hover:text-foreground">
-                  探针高级节奏参数（默认：延迟 0s · 间隔 10s · 超时 2s · 失败阈值 3）
-                </summary>
-                <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                  <EditorInput label="初始延迟（秒）" type="number" value={probe.initialDelay} disabled={readOnly} onChange={(initialDelay) => setProbe({ ...probe, initialDelay })} />
-                  <EditorInput label="探测间隔（秒）" type="number" value={probe.period} disabled={readOnly} onChange={(period) => setProbe({ ...probe, period })} />
-                  <EditorInput label="单次超时（秒）" type="number" value={probe.timeout} disabled={readOnly} onChange={(timeout) => setProbe({ ...probe, timeout })} />
-                  <EditorInput label="连续失败阈值" type="number" value={probe.failureThreshold} disabled={readOnly} onChange={(failureThreshold) => setProbe({ ...probe, failureThreshold })} />
-                </div>
-              </details>
+              <div className="rounded-lg border bg-surface-subtle/40">
+                <button
+                  type="button"
+                  aria-expanded={probeAdvancedOpen}
+                  onClick={() => setProbeAdvancedOpen((open) => !open)}
+                  className="flex w-full items-center gap-2 px-3.5 py-2.5 text-left text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+                >
+                  <ChevronRight
+                    className={`size-3.5 shrink-0 transition-transform duration-150 ${probeAdvancedOpen ? "rotate-90" : ""}`}
+                    aria-hidden="true"
+                  />
+                  <span>探针高级节奏参数（默认：延迟 0s · 间隔 10s · 超时 2s · 失败阈值 3）</span>
+                </button>
+                {probeAdvancedOpen && (
+                  <div className="grid gap-3 border-t px-3.5 pb-3.5 pt-3 sm:grid-cols-2">
+                    <EditorInput label="初始延迟（秒）" type="number" value={probe.initialDelay} disabled={readOnly} onChange={(initialDelay) => setProbe({ ...probe, initialDelay })} />
+                    <EditorInput label="探测间隔（秒）" type="number" value={probe.period} disabled={readOnly} onChange={(period) => setProbe({ ...probe, period })} />
+                    <EditorInput label="单次超时（秒）" type="number" value={probe.timeout} disabled={readOnly} onChange={(timeout) => setProbe({ ...probe, timeout })} />
+                    <EditorInput label="连续失败阈值" type="number" value={probe.failureThreshold} disabled={readOnly} onChange={(failureThreshold) => setProbe({ ...probe, failureThreshold })} />
+                  </div>
+                )}
+              </div>
             </section>
           )}
 
@@ -701,15 +714,21 @@ function RuntimeEditor({ config, workspaceSlug }: { config: RuntimeConfig; works
                     />
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-3">
-                        <label className="flex items-center gap-2 text-xs">
-                          <input
-                            type="checkbox"
+                        <label
+                          className={`inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border px-2.5 text-xs transition-colors ${
+                            item.sensitive
+                              ? "border-primary/35 bg-accent/60 font-medium text-foreground"
+                              : "bg-surface-subtle/60 text-muted-foreground hover:border-border-strong"
+                          }`}
+                        >
+                          <Checkbox
                             checked={item.sensitive}
                             disabled={readOnly || item.keepExisting}
                             onChange={(event) =>
                               setFiles(files.map((v) => (v.key === item.key ? { ...v, sensitive: event.target.checked } : v)))
                             }
                           />
+                          <Lock className="size-3" aria-hidden="true" />
                           敏感文件
                         </label>
                         {item.keepExisting && !readOnly && (

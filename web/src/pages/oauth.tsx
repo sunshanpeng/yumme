@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearch } from "@tanstack/react-router";
 import { Plug } from "lucide-react";
 import { Button } from "../components/ui/button";
+import { Checkbox } from "../components/ui/checkbox";
 import { ConfirmAction, Empty, Heading, Notice, QueryState } from "../components/console-kit";
 import { CopyButton, CopyableValue } from "../components/copyable-value";
 import { RelativeTime } from "../components/relative-time";
@@ -262,10 +263,9 @@ export function OAuthConsentPage() {
                     ))}
                 </div>
                 {query.data.offlineAccess && (
-                  <label className="flex items-start gap-3 rounded-lg border bg-surface-subtle/60 p-3.5 text-sm">
-                    <input
-                      className="mt-0.5 size-4"
-                      type="checkbox"
+                  <label className="flex cursor-pointer items-start gap-3 rounded-lg border bg-surface-subtle/60 p-3.5 text-sm transition-colors hover:border-border-strong">
+                    <Checkbox
+                      className="mt-0.5"
                       checked={offline}
                       onChange={(event) => setOffline(event.target.checked)}
                     />

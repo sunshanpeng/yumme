@@ -10,7 +10,7 @@ LDFLAGS := -s -w -X '$(BUILDINFO_PKG).Version=$(VERSION)' -X '$(BUILDINFO_PKG).C
 export GOPROXY ?= https://goproxy.cn,https://proxy.golang.org,direct
 export GOSUMDB ?= sum.golang.google.cn
 
-.PHONY: install generate web-build build build-server build-cli build-worker check-binary-deps test integration-test smoke dev
+.PHONY: install generate web-build build build-server build-cli build-worker check-binary-deps check-web-controls test integration-test smoke dev
 
 install:
 	pnpm --dir web install --frozen-lockfile
@@ -32,7 +32,7 @@ generate:
 
 web-build:
 	pnpm --dir web build
-	rsync -a --delete web/dist/ internal/controlplane/webui/dist/
+	rsync -a --delete --exclude placeholder.txt web/dist/ internal/controlplane/webui/dist/
 
 build: build-server build-cli build-worker
 
@@ -51,7 +51,10 @@ build-worker:
 check-binary-deps:
 	bash scripts/check-binary-deps.sh
 
-test: check-binary-deps
+check-web-controls:
+	bash scripts/check-web-controls.sh
+
+test: check-binary-deps check-web-controls
 	go test ./... -race -count=1
 	pnpm --dir web test --run
 

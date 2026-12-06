@@ -17,7 +17,7 @@ export type SidebarNavGroup = {
   items: SidebarNavItem[];
 };
 
-// 桌面端 208px 左侧分组侧栏 + 移动端水平滚动胶囊栏；统一服务全局管理、空间管理、应用设置与个人账户。
+// 桌面端 208px 左侧分组侧栏 + 移动端自动换行分段导航；统一服务全局管理、空间管理、应用设置与个人账户。
 export function SidebarLayout({
   groups,
   navLabel,
@@ -34,7 +34,7 @@ export function SidebarLayout({
     <div className="page">
       {header}
       <nav aria-label={`${navLabel}（移动导航）`} className="mb-5 lg:hidden">
-        <div className="segmented-nav w-full">
+        <div className="segmented-nav flex w-full">
           {flatItems.map((item) => {
             const Icon = item.icon;
             return (

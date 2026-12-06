@@ -116,6 +116,14 @@ ensure_config() {
 }
 
 build_server() {
+  if [ ! -f internal/controlplane/webui/dist/index.html ]; then
+    if [ ! -d web/node_modules ]; then
+      log "安装前端依赖"
+      make install
+    fi
+    log "构建内嵌前端产物"
+    make web-build
+  fi
   log "构建控制面 ${binary}"
   go build -o "${binary}" ./cmd/yumme-server
 }

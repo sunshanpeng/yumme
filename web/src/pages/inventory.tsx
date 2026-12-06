@@ -16,9 +16,11 @@ import { platform } from "../lib/platform";
 import { invalidateMethods, useRPC } from "../lib/queries";
 import { activeStatusMeta, nodeStatusMeta } from "../lib/status";
 import { Button } from "../components/ui/button";
+import { Checkbox } from "../components/ui/checkbox";
 import { Label } from "../components/ui/label";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select";
+import { Switch } from "../components/ui/switch";
 import {
   ConfirmAction,
   DataForm,
@@ -358,10 +360,12 @@ export function RegistriesPage() {
           {editing && (
             <div className="space-y-4">
               {editing !== "new" && (
-                <label className="flex items-center gap-2 rounded-md border bg-surface-subtle/60 px-3 py-2 text-sm">
-                  <input type="checkbox" checked={replace} onChange={(event) => setReplace(event.target.checked)} />
-                  替换仓库凭据（未勾选则保留原凭据）
-                </label>
+                <div className="flex items-center justify-between gap-3 rounded-md border bg-surface-subtle/60 px-3 py-2.5 text-sm">
+                  <Label htmlFor="registry-replace-cred" className="cursor-pointer font-normal">
+                    替换仓库凭据（未开启则保留原凭据）
+                  </Label>
+                  <Switch id="registry-replace-cred" checked={replace} onCheckedChange={setReplace} />
+                </div>
               )}
               <DataForm
                 key={`${editing === "new" ? "new" : `${editing.id}:${editing.revision}`}:${replace}`}
@@ -695,20 +699,17 @@ function PolicyEditor({ policy }: { policy?: ExecutionPolicy }) {
             await invalidateMethods(client, ["GetExecutionPolicy", "GetWorkspaceAllocation", "ResolveExecution"]);
           }}
         >
-          <label className="flex items-start gap-3 rounded-lg border bg-surface-subtle/60 p-3.5 text-sm">
-            <input
-              type="checkbox"
-              className="mt-0.5 size-4"
-              checked={autoRecovery}
-              onChange={(event) => setAutoRecovery(event.target.checked)}
-            />
-            <span>
-              <span className="font-medium">启用自动恢复策略</span>
-              <span className="mt-0.5 block text-xs text-muted-foreground">
+          <div className="flex items-center justify-between gap-4 rounded-lg border bg-surface-subtle/60 p-3.5 text-sm">
+            <div className="min-w-0">
+              <Label htmlFor="policy-auto-recovery" className="cursor-pointer font-medium">
+                启用自动恢复策略
+              </Label>
+              <p className="mt-0.5 text-xs text-muted-foreground">
                 此处仅保存策略标记，不表示恢复调度已执行。
-              </span>
-            </span>
-          </label>
+              </p>
+            </div>
+            <Switch id="policy-auto-recovery" checked={autoRecovery} onCheckedChange={setAutoRecovery} />
+          </div>
         </DataForm>
       </section>
     </div>
@@ -806,26 +807,32 @@ function AllocationEditor({ workspaceId, allocation }: { workspaceId: string; al
           </div>
           <QueryState query={nodes}>
             <div className="grid gap-2 sm:grid-cols-2">
-              {nodes.data?.nodes.map((node) => (
-                <label
-                  key={node.id}
-                  className="flex cursor-pointer items-center justify-between gap-3 rounded-md border bg-card px-3.5 py-2.5 transition-colors hover:bg-surface-subtle/60"
-                >
-                  <span className="flex min-w-0 items-center gap-2.5">
-                    <input
-                      type="checkbox"
-                      checked={selected.includes(node.id)}
-                      onChange={(event) =>
-                        setSelected((items) =>
-                          event.target.checked ? [...items, node.id] : items.filter((id) => id !== node.id),
-                        )
-                      }
-                    />
-                    <span className="truncate text-sm font-medium">{node.name}</span>
-                  </span>
-                  <StatusFromMeta meta={nodeStatusMeta(node.status)} />
-                </label>
-              ))}
+              {nodes.data?.nodes.map((node) => {
+                const isSelected = selected.includes(node.id);
+                return (
+                  <label
+                    key={node.id}
+                    className={`flex cursor-pointer items-center justify-between gap-3 rounded-md border px-3.5 py-2.5 transition-colors ${
+                      isSelected
+                        ? "border-primary/40 bg-accent/50"
+                        : "border-border bg-card hover:border-border-strong hover:bg-surface-subtle/60"
+                    }`}
+                  >
+                    <span className="flex min-w-0 items-center gap-2.5">
+                      <Checkbox
+                        checked={isSelected}
+                        onChange={(event) =>
+                          setSelected((items) =>
+                            event.target.checked ? [...items, node.id] : items.filter((id) => id !== node.id),
+                          )
+                        }
+                      />
+                      <span className="truncate text-sm font-medium">{node.name}</span>
+                    </span>
+                    <StatusFromMeta meta={nodeStatusMeta(node.status)} />
+                  </label>
+                );
+              })}
             </div>
           </QueryState>
         </fieldset>

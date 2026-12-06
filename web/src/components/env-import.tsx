@@ -1,9 +1,9 @@
 import { useId, useState } from "react";
+import { FileText, UploadCloud } from "lucide-react";
 import { parseEnv, type EnvEntry } from "../lib/env-import";
 import { Notice } from "./console-kit";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "./ui/dialog";
-import { Input } from "./ui/input";
 import { Label } from "./ui/label";
 import { Textarea } from "./ui/textarea";
 
@@ -17,6 +17,7 @@ export function EnvImport({ variables, onApply }: {
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [text, setText] = useState("");
+  const [fileName, setFileName] = useState("");
   const [error, setError] = useState("");
   const [preview, setPreview] = useState<EnvEntry[]>();
   const existing = new Map(variables.map((variable) => [variable.name, variable]));
@@ -28,7 +29,7 @@ export function EnvImport({ variables, onApply }: {
   function close(next: boolean) {
     if (loading) return;
     setOpen(next);
-    if (!next) { setText(""); setPreview(undefined); setError(""); }
+    if (!next) { setText(""); setFileName(""); setPreview(undefined); setError(""); }
   }
 
   function inspect() {
@@ -67,20 +68,50 @@ export function EnvImport({ variables, onApply }: {
         })}
       </ul> : <div className="space-y-3">
         <Label htmlFor={`${id}-file`}>选择文件（选填）</Label>
-        <Input id={`${id}-file`} type="file" accept=".env,text/plain" disabled={loading} onChange={async (event) => {
-          const file = event.target.files?.[0];
-          if (!file) return;
-          setLoading(true);
-          setError("");
-          try {
-            if (file.size > maxImportBytes) throw new Error("导入文件最多 2 MiB。");
-            setText(await file.text());
-          } catch (reason) {
-            setError(reason instanceof Error ? reason.message : "无法读取文件。");
-          } finally {
-            setLoading(false);
-          }
-        }} />
+        <input
+          id={`${id}-file`}
+          type="file"
+          accept=".env,text/plain"
+          disabled={loading}
+          className="sr-only"
+          onChange={async (event) => {
+            const file = event.target.files?.[0];
+            if (!file) return;
+            setLoading(true);
+            setError("");
+            try {
+              if (file.size > maxImportBytes) throw new Error("导入文件最多 2 MiB。");
+              setText(await file.text());
+              setFileName(file.name);
+            } catch (reason) {
+              setError(reason instanceof Error ? reason.message : "无法读取文件。");
+            } finally {
+              setLoading(false);
+            }
+          }}
+        />
+        <label
+          htmlFor={`${id}-file`}
+          className={`flex items-center gap-3 rounded-lg border border-dashed px-3.5 py-2.5 text-sm transition-colors ${
+            loading
+              ? "cursor-not-allowed opacity-50"
+              : fileName
+                ? "cursor-pointer border-success-border bg-success-surface/30"
+                : "cursor-pointer border-border bg-surface-subtle/40 hover:border-border-strong hover:bg-surface-subtle/70"
+          }`}
+        >
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-md border bg-card text-muted-foreground">
+            {fileName ? <FileText className="size-4 text-foreground" /> : <UploadCloud className="size-4" />}
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate font-medium text-foreground">
+              {fileName || "点击选择本地 .env 文件"}
+            </span>
+            <span className="block text-xs text-muted-foreground">
+              支持 .env / 纯文本，单文件最大 2 MiB；也可直接在下方粘贴内容
+            </span>
+          </span>
+        </label>
         <Label htmlFor={`${id}-text`}>.env 内容</Label>
         <Textarea id={`${id}-text`} value={text} rows={7} disabled={loading} onChange={(event) => setText(event.target.value)} spellCheck={false} autoComplete="off" />
       </div>}
