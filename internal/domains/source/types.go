@@ -18,13 +18,19 @@ var (
 const (
 	UploadLifetime    = 10 * time.Minute
 	SnapshotRetention = 7 * 24 * time.Hour
+
+	defaultTxStoreTimeout     = 10 * time.Second
+	defaultMaxConcurrentOpens = 4
 )
 
 // Config.Store 是保存源码归档的对象存储，控制面不使用本地磁盘。
 // Limits 可收紧默认限制，但不可扩大首期认证边界。
+// TxStoreTimeout 与 MaxConcurrentOpens 限制持有数据库事务/行锁期间等待对象存储的时长与并发度。
 type Config struct {
-	Store  objectstore.Store
-	Limits sourcearchive.Limits
+	Store              objectstore.Store
+	Limits             sourcearchive.Limits
+	TxStoreTimeout     time.Duration
+	MaxConcurrentOpens int
 }
 
 type CreateInput struct {

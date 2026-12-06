@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sunshanpeng/yumme/internal/domains/authorization"
@@ -81,6 +83,11 @@ func (s *Service) GetSnapshot(ctx context.Context, principal authorization.Princ
 // 过期元数据可查询，过期原始内容不可读取。物理回收由系统级 Cleanup 执行：确认无
 // 在途构建引用后才删除文件；保留文件不代表延长源快照的可用有效期。
 func (s *Service) OpenSnapshot(ctx context.Context, principal authorization.Principal, workspaceID, applicationID, snapshotID string) (reader io.ReadCloser, result Snapshot, err error) {
+	release, err := s.acquireOpenSlot(ctx)
+	if err != nil {
+		return nil, result, err
+	}
+	defer release()
 	err = s.access.Do(ctx, principal, false, func(tx *gorm.DB, current authorization.Principal) error {
 		if _, _, err := s.access.Application(tx, current, workspaceID, applicationID, authorization.SourceRead); err != nil {
 			return err
@@ -119,19 +126,74 @@ func (s *Service) OpenSnapshot(ctx context.Context, principal authorization.Prin
 	return reader, result, err
 }
 
+// acquireOpenSlot 在进入数据库事务与行锁之前获取并发信号量，确保对象存储慢响应
+// 不会占满整个数据库连接池；拿到读取流后由调用方 defer 立刻释放槽位。
+func (s *Service) acquireOpenSlot(ctx context.Context) (func(), error) {
+	if s.openSem == nil {
+		return func() {}, nil
+	}
+	select {
+	case s.openSem <- struct{}{}:
+		var once sync.Once
+		return func() {
+			once.Do(func() { <-s.openSem })
+		}, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+type cancelOnCloseReader struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+	once   sync.Once
+}
+
+func (r *cancelOnCloseReader) Close() error {
+	var err error
+	r.once.Do(func() {
+		err = r.ReadCloser.Close()
+		r.cancel()
+	})
+	return err
+}
+
 // openStored 打开已存储的归档并返回其长度。键必须通过存储键模式校验；对象缺失或
 // 存储不可用都对外表现为 ErrUnavailable（“请重新上传”），不暴露存储的内部错误。
+// 仅用 txStoreTimeout 限制事务内等待响应头阶段；打开成功后保持父 context 活性直到流关闭。
 // 调用方负责关闭，并应核对长度与数据库记录一致。
 func (s *Service) openStored(ctx context.Context, key string) (io.ReadCloser, int64, error) {
 	if !storageKeyPattern.MatchString(key) {
 		return nil, 0, ErrUnavailable
 	}
-	reader, size, err := s.store.Open(ctx, objectKey(key))
+	openCtx, cancel := context.WithCancel(ctx)
+	var timedOut atomic.Bool
+	var timer *time.Timer
+	if s.txStoreTimeout > 0 {
+		timer = time.AfterFunc(s.txStoreTimeout, func() {
+			timedOut.Store(true)
+			cancel()
+		})
+	}
+	reader, size, err := s.store.Open(openCtx, objectKey(key))
+	stopped := true
+	if timer != nil {
+		stopped = timer.Stop()
+	}
 	if err != nil {
+		cancel()
+		if timedOut.Load() && ctx.Err() == nil {
+			return nil, 0, ErrUnavailable
+		}
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return nil, 0, err
 		}
 		return nil, 0, ErrUnavailable
 	}
-	return reader, size, nil
+	if !stopped && timedOut.Load() {
+		_ = reader.Close()
+		cancel()
+		return nil, 0, ErrUnavailable
+	}
+	return &cancelOnCloseReader{ReadCloser: reader, cancel: cancel}, size, nil
 }

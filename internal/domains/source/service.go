@@ -37,10 +37,12 @@ const partPrefix = objectPrefix + "part/"
 var storageKeyPattern = regexp.MustCompile(`^(upload|snapshot)_[0-9a-f]{32}\.tar\.gz$`)
 
 type Service struct {
-	db     *gorm.DB
-	access *authorization.Access
-	store  objectstore.Store
-	limits sourcearchive.Limits
+	db             *gorm.DB
+	access         *authorization.Access
+	store          objectstore.Store
+	limits         sourcearchive.Limits
+	txStoreTimeout time.Duration
+	openSem        chan struct{}
 }
 
 // NewService 要求注入已配置的对象存储，并在构造时验证它可用于持久化：
@@ -53,12 +55,27 @@ func NewService(db *gorm.DB, access *authorization.Access, config Config) (*Serv
 	if err != nil {
 		return nil, err
 	}
+	txTimeout := config.TxStoreTimeout
+	if txTimeout <= 0 {
+		txTimeout = defaultTxStoreTimeout
+	}
+	maxOpens := config.MaxConcurrentOpens
+	if maxOpens <= 0 {
+		maxOpens = defaultMaxConcurrentOpens
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	if err := config.Store.Check(ctx); err != nil {
 		return nil, err
 	}
-	return &Service{db: db, access: access, store: config.Store, limits: limits}, nil
+	return &Service{
+		db:             db,
+		access:         access,
+		store:          config.Store,
+		limits:         limits,
+		txStoreTimeout: txTimeout,
+		openSem:        make(chan struct{}, maxOpens),
+	}, nil
 }
 
 // Close 应在所有在途调用完成后执行，不接管数据库、Access 或对象存储的生命周期。

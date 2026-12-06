@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -27,8 +28,15 @@ func Open(ctx context.Context, databaseURL string) (*gorm.DB, error) {
 	if err != nil {
 		return nil, errors.New("解析 PostgreSQL 连接配置失败")
 	}
-	sqlDB.SetMaxOpenConns(10)
-	sqlDB.SetMaxIdleConns(5)
+	maxOpen := 25
+	if raw := os.Getenv("YUMME_DB_MAX_OPEN_CONNS"); raw != "" {
+		if parsed, convErr := strconv.Atoi(raw); convErr == nil && parsed >= 5 && parsed <= 200 {
+			maxOpen = parsed
+		}
+	}
+	maxIdle := min(10, maxOpen)
+	sqlDB.SetMaxOpenConns(maxOpen)
+	sqlDB.SetMaxIdleConns(maxIdle)
 	sqlDB.SetConnMaxLifetime(30 * time.Minute)
 	if err := sqlDB.PingContext(ctx); err != nil {
 		_ = sqlDB.Close()

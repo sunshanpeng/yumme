@@ -174,6 +174,11 @@ func (s *Service) OpenBuildGrant(ctx context.Context, id, token string) (reader 
 	if !store.ValidID(id) || !strings.HasPrefix(token, "ym_sg_") || len(token) != 49 {
 		return nil, result, authorization.ErrUnauthenticated
 	}
+	release, err := s.acquireOpenSlot(ctx)
+	if err != nil {
+		return nil, result, err
+	}
+	defer release()
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var value buildGrantRecord
 		if err := tx.Where("id = ? AND token_hash = ? AND expires_at > NOW()", id, security.Digest(token)).Take(&value).Error; err != nil {

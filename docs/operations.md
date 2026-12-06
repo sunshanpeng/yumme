@@ -5,8 +5,8 @@
 ## 1. 构建与依赖
 
 - 工具链：Go（go.mod 声明版本，工具链 1.27.4 验证）、Node（^22/^24/≥26，pnpm 10）、make、openssl（证书）、docker（本地基础设施，可选）。
-- `make build-server` 生成内嵌 Web 控制台的 `bin/yumme-server`（先执行 `make install`）。`make build-cli` 生成 `bin/yumme`，`make build-worker` 生成 `bin/yumme-worker`，这两个目标使用 Go 工具链。
-- 控制面主机安装 `yumme-server`，执行宿主机安装 `yumme-worker`，用户安装 `yumme`。执行宿主机为 Linux/AMD64 时，使用 `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 make build-worker` 构建。构建 Pod 的一次性 runner 由 `cmd/build-runner` 打成镜像。
+- `make build-server` 生成内嵌 Web 控制台的 `bin/yumme-server`（先执行 `make install`）。`make build-cli` 生成 `bin/yumme`，`make build-worker` 生成 `bin/yumme-worker`，这两个目标使用 Go 工具链。三个二进制均通过 `internal/lib/buildinfo` 统一注入编译期版本元信息，并支持 `--version` / `version` 子命令。
+- 控制面主机安装 `yumme-server`，执行宿主机安装 `yumme-worker`，用户安装 `yumme`。执行宿主机为 Linux/AMD64 时，使用 `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 make build-worker` 构建；容器化及标准生产部署模板见 [control-plane Dockerfile](../deploy/server.Dockerfile)、[worker Dockerfile](../deploy/worker.Dockerfile)、[systemd 单元示例](../deploy/systemd/yumme-control.service.example)、[K8s 部署示例](../deploy/kubernetes/control-plane.example.yaml) 与 `.github/workflows/{ci,release}.yml`，变更记录见 [CHANGELOG](../CHANGELOG.md)。构建 Pod 的一次性 runner 由 `cmd/build-runner` 打成镜像。
 - 本地 PostgreSQL、Redis 和 RustFS 通过 `docker compose up -d` 启动。`rustfs-init` 随后创建开发桶 `yumme-source` 与集成测试桶 `yumme-test` 并退出。Compose 项目名为 `yumme`，冒烟脚本默认使用 `yumme-postgres-1` 容器。切换本地 Compose 项目时，先停止占用端口的旧 PostgreSQL、Redis 和 RustFS 容器（RustFS 占用 9000 与 9001）。
 - 本机开发一键启动：`make dev`（脚本 `scripts/dev.sh`）补启动缺失的 compose 容器，首次运行生成密钥并写入 `var/dev/config.yaml`，在专用库 `yumme_dev` 里迁移并创建管理员 `admin`，再前台启动控制面。迁移基线变化时自动丢弃并重建专用库，`scripts/dev.sh reset` 手动重置。脚本不碰默认库 `demo`，也不重建已有容器（compose 的 postgres 没有命名卷，重建会丢数据）。它只服务本机开发，生产部署按下文「控制面安装与启动」。
 - 运行 `yumme-server migrate --database-url …` 通过 Goose 初始化空库。迁移入口使用 PostgreSQL 会话锁，禁止 AutoMigrate。
@@ -46,7 +46,7 @@ OAuth、worker TLS、可观测性），键名与命令行 flag 一致，完整�
 
 ### 对象存储
 
-控制面把源码归档（用户上传的 tar.gz，单个不超过 256 MiB）保存在 S3 兼容对象存储，自身不写本地磁盘。对象存储是必选依赖：启动时写入、读回并删除一个探针对象，桶不存在、凭据无权限、证书不受信任或端点不可达时拒绝启动，错误信息会指出原因。运行期间不可用时：源码上传、完成校验和快照下载返回「源码存储不可用，请重新上传」，构建取源码得到 503（构建失败），过期回收失败后下一轮重试。存储明确拒绝或快速失败时，登录、配置管理和已发布应用不受影响；存储卡住不响应时，持有数据库连接的下载与回收会一直占着连接池（默认 10 个连接），可能拖慢其他请求。启动检查失败会拒绝启动，所以存储故障期间重启控制面会导致整站不可用，运行期间的降级不适用于重启。
+控制面把源码归档（用户上传的 tar.gz，单个不超过 256 MiB）保存在 S3 兼容对象存储，自身不写本地磁盘。对象存储是必选依赖：启动时写入、读回并删除一个探针对象，桶不存在、凭据无权限、证书不受信任或端点不可达时拒绝启动，错误信息会指出原因。运行期间不可用时：源码上传、完成校验和快照下载返回「源码存储不可用，请重新上传」，构建取源码得到 503（构建失败），过期回收失败后下一轮重试。存储明确拒绝或快速失败时，登录、配置管理和已发布应用不受影响；同时控制面默认提供 25 个数据库连接（`MaxIdleConns=10`，可通过 `YUMME_DB_MAX_OPEN_CONNS` 在 `5..200` 之间覆盖），并对事务内对象打开头响应与过期删除实施 10 秒超时及 4 路打开并发上限保护（打开后流式读取体不受该 10 秒超时限制），防止慢速对象存储长期占满连接池。启动检查失败会拒绝启动，所以存储故障期间重启控制面会导致整站不可用，运行期间的降级不适用于重启。
 
 适配层使用路径风格寻址，任何兼容服务都可以使用，默认选择的是 RustFS 1.0.0（Apache-2.0）。已验证的范围是适配层契约与启动检查，见 [技术文档](technical.md#源码归档存储)。部署要点：
 
@@ -165,11 +165,12 @@ OAuth、worker TLS、可观测性），键名与命令行 flag 一致，完整�
 - **PVC 停启保卷、确认删卷、最小 RBAC 与隔离**：带 `local-path`（`WaitForFirstConsumer`）PVC 应用写入数据后 `STOP` 保卷、`START` 恢复数据完整；归档后退出常规列表并可在归档列表查询；`DeleteApplication` 清理 Deployment/Service/Ingress 并保留 PVC 进入 `WAITING_VOLUMES`；错误确认名返回 400 拒绝，输入准确应用名 `DeleteApplicationVolumes` 后彻底删卷并释放名称，重建同名应用获得新 ID（`3 → 4`）。使用 worker 真实 SA token（`--kubeconfig=/dev/null`）核验 [RBAC 配置](../deploy/kubernetes/rbac.example.yaml)：允许 `get/list nodes` 与本节点 `nodes/metrics`（Kubelet `/metrics/resource` 200），拒绝跨节点 `nodes/metrics`、`nodes/proxy`、`pods/exec`、`pods/attach`、`delete namespaces` 与 `*/*`。实测 `kube-router` CNI 下的 `yumme-workspace-isolation` `NetworkPolicy`：同命名空间探针 200，跨命名空间探针连接被拒。
 - **三位置与 PVC 灾备恢复**：已按 §6 在隔离库、隔离 RustFS 桶、原 worker 证书与真实 k3s PVC 上全链演练通过。
 - **本轮实机收口顺带修复并入库的缺陷**：① `yumme-worker` 忽略 `--server-ca-file`；② 宿主长构建期间收到 `RECONCILE` 未续租导致误判 `LOST`；③ 多字节 UTF-8 日志跨分块截断导致 `ReadBuildLogs` 500；④ `ClusterRole/yumme-worker-cluster` 缺 `services:update`（并收紧 `pods`/`events` 权限与补齐 YAML 分隔符）；⑤ `claimResume` 漏填 `Domains`/`TLS` 且 `RECONCILE` 误走 `Apply` 与凭据版本指纹不一致；⑥ 低频运行日志阻塞读流未定时刷出、`PodLogOptions.TailLines=0` 跳过启动日志，以及 K8s 30 秒全局客户端超时导致日志流每 30 秒断流重复回放；⑦ 回滚首版时 `Placement` 结构体直接 `!=` 触发 PostgreSQL `timestamptz` 纳秒截断与时区误判；⑧ Pod 固定 `NodeName` 绕过 scheduler 导致 `WaitForFirstConsumer`（k3s 默认 `local-path`）PVC 永久 `Pending`（改为建 PVC 时预写 `volume.kubernetes.io/selected-node`）。
+- **2026-12-06 增量部署与联调（tencent-sh）**：升级控制面/worker/CLI 至统一 `buildinfo` 版本注入与现代云控制台改版构建，在空表确认后清理旧版 OAuth/PAT 列与关联表，核验三二进制 `version` 输出与服务健康检查；在严格校验 `acceptance-ca.crt` 证书链的公网 HTTPS（`https://122.51.59.201.nip.io`，不使用 `-k`）下验证静态资源与严格 CSP、`accept-ws` BFF 运行摘要与运行时/构建/快照/节点/审计接口（含 `CompareRuntimeConfigs` 与 `PreviewDeployment` 回滚预检）、临时 PAT 下 `yumme` CLI（`version` / `workspace list` / `app list` / `status` / `logs` / `metrics`）、`/.well-known/oauth-protected-resource/mcp`（含 `access`/`offline_access`）、未认证 `/mcp` 401 `WWW-Authenticate`、已认证 `/mcp`（`initialize`、87 工具列表及 `workspace_list`/`app_list`/`runtime_status`/`runtime_metrics`）以及撤销 PAT 后即时 401。内置无头浏览器沙箱对自签 CA 站点 `https://122.51.59.201.nip.io` 返回 `ERR_CONNECTION_CLOSED`，同版本内嵌 Web UI 已通过本机 6 组/19 用例 Playwright E2E（含重构后的 `oauth-flow.spec.ts`）与桌面 Chromium 走查。
 
 ### 7.3 剩余待验收与限制
 
-- 已在真实环境验证：PostgreSQL/Redis 集成测试全绿；真实控制面浏览器 e2e（登录/OAuth 全协议/上传/邀请权限/管理页）；worker mTLS 登记与证书校验真实链路；`make smoke`；Linux/AMD64 实机上的 Dockerfile 与 Railpack 构建推拉、RustFS 对象存储、Traefik/Nginx 反代频控、公网 HTTPS 与自定义域名预置 TLS、运行日志、Kubelet 监控、回滚、停启保卷、确认删卷与名称释放、最小 RBAC、CNI 跨空间隔离及三位置灾备恢复。示例应用见 [部署示例](../examples/README.md)。
-- 发版前仍需验收：目标远程 MCP 客户端的登录与实际应用操作、真实外部 OIDC 身份提供方登录、HAProxy/云负载均衡反代链路、RustFS 生命周期规则到期后的实际清理与多节点/纠删码部署，以及控制台读屏和 WCAG AA。已有协议及浏览器自动化证据见 [技术验证清单](technical.md#8-测试与实机验收)。
+- 已在真实环境验证：PostgreSQL/Redis 集成测试全绿；真实控制面浏览器 6 组 Playwright e2e（登录/OAuth 全协议/上传/邀请权限/管理页/部署观测）；worker mTLS 登记与证书校验真实链路；`make smoke`；Linux/AMD64 实机上的 Dockerfile 与 Railpack 构建推拉、RustFS 对象存储、Traefik/Nginx 反代频控、公网 HTTPS 与自定义域名预置 TLS、运行日志、Kubelet 监控、回滚预检、停启保卷、确认删卷与名称释放、最小 RBAC、CNI 跨空间隔离、三位置灾备恢复，以及严格证书链下的 `yumme` CLI 与远程 `/mcp`。示例应用见 [部署示例](../examples/README.md)。
+- 发版前仍需验收：目标第三方远程 MCP 客户端（如 Cursor / Claude Code）的 OAuth 登录与实际应用操作、真实外部 OIDC 身份提供方登录、公网可信 CA 域名证书下的实机浏览器走查、HAProxy/云负载均衡反代链路、RustFS 生命周期规则到期后的实际清理与多节点/纠删码部署，以及控制台读屏和 WCAG AA。已有协议及浏览器自动化证据见 [技术验证清单](technical.md#8-测试与实机验收)。
 - Railpack Pod 模式目前通过日志查看规划阶段，任务失败对外仍使用通用构建失败码。
 - 第一期不含：多副本、跨节点自动迁移、Git 自动部署、多容器编排、托管数据库、复杂告警/APM/Trace、计费、跨实例自动迁移。
 - rootless BuildKit 不构成对任意陌生租户代码的强隔离承诺；节点权限最小 RBAC 与 NetworkPolicy 是否生效仍取决于安装侧 CNI 与集群配置。

@@ -1,0 +1,90 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  GOPROXY: https://proxy.golang.org,direct
+  GOSUMDB: sum.golang.org
+
+jobs:
+  verify:
+    name: 构建检查、前后端单测与真实存储集成测试
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_DB: demo
+          POSTGRES_USER: demo
+          POSTGRES_PASSWORD: demo
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U demo -d demo"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=15
+      redis:
+        image: redis:8-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=15
+      rustfs:
+        image: rustfs/rustfs:1.0.0
+        env:
+          RUSTFS_ACCESS_KEY: yumme-demo
+          RUSTFS_SECRET_KEY: yumme-demo-secret
+        ports:
+          - 9000:9000
+        options: >-
+          --health-cmd="curl -fsS http://127.0.0.1:9000/health"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 配置 Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: 配置 pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: 配置 Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: 安装前端依赖与构建产物
+        run: |
+          make install
+          make web-build
+
+      - name: 初始化测试对象存储桶
+        run: |
+          code=$(curl -sS -o /dev/null -w '%{http_code}' -X PUT --aws-sigv4 "aws:amz:us-east-1:s3" \
+            --user "yumme-demo:yumme-demo-secret" "http://127.0.0.1:9000/yumme-test")
+          echo "bucket status=${code}"
+          test "${code}" = "200" -o "${code}" = "409"
+
+      - name: 运行 go vet、依赖边界与前后端全量测试
+        run: |
+          go vet ./...
+          make test
+          make integration-test

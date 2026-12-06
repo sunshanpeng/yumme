@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"runtime/debug"
 	"strings"
 	"time"
 
@@ -16,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"github.com/sunshanpeng/yumme/gen/go/platform/v1/platformv1connect"
+	"github.com/sunshanpeng/yumme/internal/lib/buildinfo"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 )
@@ -217,6 +217,7 @@ func Command() *cobra.Command {
 	defaultDir, _ := defaultConfigDir()
 	a := &clientApp{v: v}
 	root := &cobra.Command{Use: "yumme", Short: "通过正式 API 操作 Yumme", SilenceUsage: true, SilenceErrors: true}
+	root.Version = buildinfo.String()
 	root.PersistentFlags().String("profile", "default", "本地配置名称")
 	root.PersistentFlags().String("config-dir", defaultDir, "安全配置目录")
 	root.PersistentFlags().String("server", "", "实例根 URL")
@@ -244,11 +245,7 @@ func Command() *cobra.Command {
 }
 func (a *clientApp) versionCommand() *cobra.Command {
 	return &cobra.Command{Use: "version", Short: "输出客户端版本", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
-		version := "devel"
-		if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
-			version = info.Main.Version
-		}
-		return output(cmd, map[string]string{"version": version})
+		return output(cmd, buildinfo.Current())
 	}}
 }
 func readBounded(r io.Reader, max int64) ([]byte, error) {

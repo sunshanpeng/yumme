@@ -124,10 +124,15 @@ func (s *Service) selectExpiredUploads(ctx context.Context, now time.Time, limit
 }
 
 // removeStored 删除对象，使“对象已删”先于行变更；对象不存在视为已删除（Delete 幂等）。
-// 存储键必须通过模式校验，删除一律限定在 objectPrefix 之下。
+// 存储键必须通过模式校验，删除一律限定在 objectPrefix 之下，并受限于事务短超时。
 func (s *Service) removeStored(ctx context.Context, key string) error {
 	if !storageKeyPattern.MatchString(key) {
 		return ErrUnavailable
+	}
+	if s.txStoreTimeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, s.txStoreTimeout)
+		defer cancel()
 	}
 	return s.store.Delete(ctx, objectKey(key))
 }

@@ -17,6 +17,7 @@ import (
 	platformv1 "github.com/sunshanpeng/yumme/gen/go/platform/v1"
 	"github.com/sunshanpeng/yumme/internal/infra/kube"
 	"github.com/sunshanpeng/yumme/internal/infra/workerexec"
+	"github.com/sunshanpeng/yumme/internal/lib/buildinfo"
 	"github.com/sunshanpeng/yumme/internal/lib/observability"
 	"github.com/sunshanpeng/yumme/internal/lib/startupconfig"
 	"github.com/sunshanpeng/yumme/internal/transport/workerclient"
@@ -25,8 +26,10 @@ import (
 	"k8s.io/client-go/kubernetes"
 )
 
-// workerVersion 是 worker 连接时上报的版本串。
-const workerVersion = "yumme-worker/1"
+// workerAgentVersion 生成 worker 连接控制面时上报的版本串。
+func workerAgentVersion() string {
+	return "yumme-worker/" + buildinfo.Current().Version
+}
 
 func Execute(ctx context.Context, args []string) error {
 	settings, err := startupconfig.Load(args)
@@ -57,6 +60,7 @@ func (h *generationClientHolder) CheckGeneration(ctx context.Context, request *p
 
 func newRoot(settings map[string]any) *cobra.Command {
 	worker, config := startupconfig.NewCommand("yumme-worker", "注册并运行本节点 worker 进程", settings)
+	worker.Version = buildinfo.String()
 	var registerServer, registerToken, registerStateDir, registerCAFile string
 	register := &cobra.Command{Use: "register", Short: "用一次性注册码向控制面登记worker身份", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		var serverCA []byte
@@ -177,7 +181,7 @@ func newRoot(settings map[string]any) *cobra.Command {
 			return err
 		}
 		workerClient, err := workerclient.NewWorkerClient(workerclient.WorkerConfig{
-			URL: runServer, NodeID: identity.NodeID, WorkerID: identity.WorkerID, Version: workerVersion,
+			URL: runServer, NodeID: identity.NodeID, WorkerID: identity.WorkerID, Version: workerAgentVersion(),
 			TLS:     &tls.Config{MinVersion: tls.VersionTLS12, GetClientCertificate: holder.GetClientCertificate, RootCAs: rootCAs},
 			Journal: journal, Executor: executor,
 			Cleanup: func(ctx context.Context, request *platformv1.WorkerCleanupCommand, check func(context.Context) error) (bool, bool, string) {
@@ -248,7 +252,11 @@ func newRoot(settings map[string]any) *cobra.Command {
 	for _, name := range []string{"state-dir", "kube-apiserver", "kube-ca-file", "kube-token-file", "node-name", "build-namespace", "runtime-namespace"} {
 		_ = run.MarkFlagRequired(name)
 	}
-	worker.AddCommand(register, run)
+	versionCmd := &cobra.Command{Use: "version", Short: "输出 worker 版本信息", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+		_, err := fmt.Fprintln(cmd.OutOrStdout(), buildinfo.String())
+		return err
+	}}
+	worker.AddCommand(register, run, versionCmd)
 	return worker
 }
 

@@ -22,7 +22,7 @@ Go 模块路径为 `github.com/sunshanpeng/yumme`。控制面、worker 和构建
 
 PostgreSQL 的表关系见 [数据模型 ER 图](data-model-er.md)，字段、约束和索引见 [逐表数据字典](data-model.md)。
 
-- PostgreSQL 保存用户、成员和授权、集群与登记、工作空间与应用、源码清单、构建及尝试、产物、配置版本、发布、操作、观测及审计。Redis 负责会话、登录与匿名端点频控和在线状态；源码归档字节保存在 S3 兼容对象存储（默认 RustFS，见 [源码归档存储](#源码归档存储)），控制面不使用本地磁盘。Goose 通过前向迁移演进 schema，常用访问使用 GORM 与生成 DAO。
+- PostgreSQL 保存用户、成员和授权、集群与登记、工作空间与应用、源码清单、构建及尝试、产物、配置版本、发布、操作、观测及审计（默认连接池上限 `MaxOpenConns=25`、`MaxIdleConns=min(10, maxOpen)`，可通过环境变量 `YUMME_DB_MAX_OPEN_CONNS` 在 `5..200` 之间覆盖）。Redis 负责会话、登录与匿名端点频控和在线状态；源码归档字节保存在 S3 兼容对象存储（默认 RustFS，见 [源码归档存储](#源码归档存储)），控制面不使用本地磁盘。Goose 通过前向迁移演进 schema，常用访问使用 GORM 与生成 DAO。
 - 数据库使用自增 `BIGINT` 主键和 `BIGINT` 资源引用。控制台、CLI、API、Worker 协议中的资源 ID 使用十进制表示，以完整传递 64 位值。OAuth 客户端标识、证书序列号和 Pod UID 等外部业务键按各自协议保存。
 - 数据库禁止外键。成员、源码、构建和发布等关系由领域服务在事务中校验记录、作用域和状态。业务键通过唯一约束管理。删除释放应用名称并保留历史对应的原 ID。发布输入、镜像摘要和运行配置版本可追溯。
 - 开发期使用单份 [Goose 基线](../migrations/031_init.sql) 初始化空库。已有部署按 [空库重建](operations.md#空库重建) 操作。
@@ -56,8 +56,8 @@ CLI 解析用户授权的本地根路径、构建上下文与忽略规则，预�
 - **对象键与逻辑键**：数据库的 `storage_key` 是逻辑键（上传 `upload_<随机串>.tar.gz`，快照 `snapshot_<同一随机串>.tar.gz`，两张表各有格式约束），`objectKey` 把两者确定性地映射到同一个对象 `source/upload_<随机串>.tar.gz`。对象存储没有改名，因此上传完成转为快照时不复制也不删除，不存在“同一归档有两个对象”的中间态。
 - **上传**：先把请求体顺序写入临时对象 `source/part/part_<随机串>`，同时计算 SHA-256；长度与摘要都匹配后用服务端复制写到最终键，再开短事务提交状态。复制放在事务之前，是为了不让慢 I/O 占用连接池连接和会话行锁。每个请求使用自己的临时对象，校验失败的请求只删除自己的临时对象，不会破坏并发请求已提交的内容。最终键已存在时按摘要核实后复用，不覆盖异物。临时对象在返回前删除，上传中断或存储失败时会话保持可重试。上传跨过会话到期时间、会话行在途中被清理回收时，提交得到「找不到」，刚写出的最终对象随即删除，不留下无人引用的对象。
 - **分片**：`S3.Put` 不足 16 MiB 时单次上传，否则顺序分片上传，内存里只缓冲一片：不足 256 KiB 的小对象只分配自身大小，更大的对象每个并发上传约 16 MiB。只有 `io.EOF` 表示 body 结束，body 返回的其它错误（包括客户端中途断开时 net/http 返回的 `io.ErrUnexpectedEOF`）都按失败处理，不会把截断的内容存成完整对象。失败一律终止分片上传，终止使用独立的、带超时的 context。控制面进程崩溃遗留的未完成分片对 `List` 不可见，由桶的生命周期规则 `AbortIncompleteMultipartUpload` 回收（见 [运维手册](operations.md#对象存储)）。
-- **下载**：下载仍由控制面中转，不使用预签名 URL，worker 只需出站访问控制面。构建授权下载在持有快照共享锁的事务里打开对象，与过期回收互斥。
-- **回收**：沿用既有规则（见 [运维手册](operations.md#5-运行配置与数据保留)），先删对象再改行，对象不存在视为已删。另外按名字模式和 1 小时寿命回收 `source/part/` 下进程崩溃遗留的临时对象；寿命依据存储服务端的修改时间。
+- **下载**：下载仍由控制面中转，不使用预签名 URL，worker 只需出站访问控制面。`OpenSnapshot` / `OpenBuildGrant` 先获取对象打开并发信号量（`source.Config.MaxConcurrentOpens`，默认 4），再进入事务并以 `TxStoreTimeout`（默认 10 秒）约束事务内的元数据与对象打开头响应；通过 `cancelOnCloseReader` 仅保护打开响应头阶段，避免慢速流式读取被中途取消，同时防止慢速对象存储耗尽 PostgreSQL 连接池。
+- **回收**：沿用既有规则（见 [运维手册](operations.md#5-运行配置与数据保留)），先以独立有界删除超时（默认 10 秒）删对象再改行，对象不存在视为已删。另外按名字模式和 1 小时寿命回收 `source/part/` 下进程崩溃遗留的临时对象；寿命依据存储服务端的修改时间。
 - **存储错误**：上传、完成校验和快照下载遇到对象缺失、存储不可用或对象流读取失败，一律对外表现为「源码存储不可用，请重新上传」，不带出存储地址等底层文本；构建取源码返回 503，与授权失败的 401 区分；过期回收的存储错误只记日志并在下一轮重试。读取路径上调用方取消和超时原样透传，上传的 Stat 与 Copy 阶段统一按不可用处理。数据库仍是源码清单的事实源。
 
 验证状态（2026-12-01 本机单节点 + 2026-12-05 `tencent-sh` 实机 RustFS 1.0.0）：
@@ -163,11 +163,11 @@ logger.Info("诊断结果", observability.LogObject(box, "diagnostic.finished", 
 
 | 层级 | 验证内容 | 入口 |
 | --- | --- | --- |
-| 领域与协议 | 授权与跨作用域拒绝、源码校验、任务重投与过期代次、发布冲突、应用删除与卷确认 | `go test ./...`、`make integration-test` |
+| 领域与协议 | 授权与跨作用域拒绝、源码校验与对象存储超时/并发连接池隔离（`internal/domains/source/resilience_test.go`）、任务重投与过期代次、发布冲突、应用删除与卷确认 | `go test ./...`、`make integration-test` |
 | 对象存储适配 | `S3` 与内存实现共用的 12 项契约（往返、分片边界、服务端复制、分页列表、遍历期间删除、取消与失败不留对象、可用性检查）；配置校验、启动失败原因、错误不泄露端点与凭据。默认的 `go test` 跑内存实现和 httptest 假服务，跳过真实存储 | 设置 `TEST_OBJECT_STORE_ENDPOINT`、`_BUCKET`、`_ACCESS_KEY`、`_SECRET_KEY` 后运行 `go test ./internal/infra/objectstore/`；`make integration-test` 已带 compose 的 RustFS |
 | 字段加密 | 工作空间与实例数据密钥的封装身份隔离、并发创建只留一把、损坏的密钥不被重建；可空密文列的 NULL 互转、清空不依赖密钥、失败关闭；账号联系方式的规范化、加密落库、邮箱唯一、令牌身份拒绝与审计不含明文 | `go test ./internal/lib/security/ ./internal/infra/store/ ./internal/domains/identity/`（后两个需要 `TEST_DATABASE_URL`） |
-| 前端 | 按权限导航、状态与表单、跟随与筛选、跨页及响应式流程 | `pnpm --dir web test --run`、`pnpm --dir web test:e2e` |
-| 发行件 | 生成接口与 SPA、检查不同二进制依赖、迁移、管理员初始化、登录与 OAuth 元数据 | `make generate`、`make web-build`、`make check-binary-deps`、`make smoke` |
+| 前端 | 按权限导航、状态与表单、跟随与筛选、OAuth（`access`/`offline_access` 与 CIMD/防提权）及响应式 6 组 Playwright 全链路 | `pnpm --dir web test --run`、`pnpm --dir web test:e2e` |
+| 发行件 | 生成接口与 SPA、统一 `internal/lib/buildinfo` 版本注入（`--version` / `version`）、检查不同二进制依赖、多阶段 Dockerfiles、systemd/K8s 部署模板与 GitHub Actions CI/Release 工作流、迁移、管理员初始化、登录与 OAuth 元数据 | `make generate`、`make web-build`、`make check-binary-deps`、`make smoke`、[Dockerfile](../deploy/server.Dockerfile)、[CHANGELOG](../CHANGELOG.md) |
 | 本机开发环境 | 一键启动脚本：首次初始化、重复运行不重建、迁移基线变化后重建专用库、重置；在 macOS 自带的 bash 3.2 下运行。脚本没有自动化测试，修改后手动执行上述场景 | `make dev`、`scripts/dev.sh prepare`、`scripts/dev.sh reset` |
 | 隔离运行环境 | Linux/AMD64 的 Dockerfile 与 Railpack 构建→仓库→HTTPS；运行日志、监控、断线、回滚、隔离、停启保卷和确认删卷；备份及恢复 | [实机记录与剩余验收项](operations.md#7-验证状态与限制) |
 
