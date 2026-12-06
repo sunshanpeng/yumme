@@ -3,12 +3,14 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math/big"
 	"net/http"
@@ -49,10 +51,19 @@ func TestProductHTTPSourceConfigurationBuildAndDeploymentBoundaries(t *testing.T
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = product.Close() })
-	if _, err = product.Identity.InitializeAdmin(context.Background(), "admin", "safe-integration-password"); err != nil {
+	var suffix [4]byte
+	if _, err := rand.Read(suffix[:]); err != nil {
 		t.Fatal(err)
 	}
-	web.Config.Handler = product.Handler
+	username := fmt.Sprintf("srvadmin-%x", suffix)
+	remoteAddr := fmt.Sprintf("[2001:db8:feed::%x:%x]:5000", suffix[:2], suffix[2:])
+	if _, err = product.Identity.InitializeAdmin(context.Background(), username, "safe-integration-password"); err != nil {
+		t.Fatal(err)
+	}
+	web.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.RemoteAddr = remoteAddr
+		product.Handler.ServeHTTP(w, r)
+	})
 	web.Start()
 	t.Cleanup(web.Close)
 	jar, _ := cookiejar.New(nil)
@@ -75,7 +86,7 @@ func TestProductHTTPSourceConfigurationBuildAndDeploymentBoundaries(t *testing.T
 		}
 	}))
 	identity := platformv1connect.NewIdentityServiceClient(client, base+"/api", csrf)
-	if _, err = identity.Login(context.Background(), connect.NewRequest(&platformv1.LoginRequest{Username: "admin", Password: "safe-integration-password"})); err != nil {
+	if _, err = identity.Login(context.Background(), connect.NewRequest(&platformv1.LoginRequest{Username: username, Password: "safe-integration-password"})); err != nil {
 		t.Fatal(err)
 	}
 	workspaces := platformv1connect.NewWorkspaceServiceClient(client, base+"/api", csrf)

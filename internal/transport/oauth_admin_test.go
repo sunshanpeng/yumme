@@ -41,7 +41,7 @@ func TestOAuthAdminHandlers(t *testing.T) {
 	root := authorization.Principal{UserID: rootUser.ID, AuthVersion: 1}
 	ctx := authorization.WithPrincipal(context.Background(), root)
 	resource := "https://yumme.example/api"
-	registered, err := h.RegisterOAuthClient(ctx, connect.NewRequest(&platformv1.RegisterOAuthClientRequest{ClientId: "web-app", Name: "Web 应用", RedirectUris: []string{"https://web.example/callback"}, Scopes: []string{"application:read"}, Resources: []string{resource}}))
+	registered, err := h.RegisterOAuthClient(ctx, connect.NewRequest(&platformv1.RegisterOAuthClientRequest{ClientId: "web-app", Name: "Web 应用", RedirectUris: []string{"https://web.example/callback"}, Scopes: []string{"access"}, Resources: []string{resource}}))
 	if err != nil {
 		t.Fatal(err)
 	}

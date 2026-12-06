@@ -143,7 +143,7 @@ func TestTxStoreTimeoutAndConcurrencyIsolation(t *testing.T) {
 	}{
 		{"UPDATE execution_nodes SET cluster_node_uid='node-res-uid',os='linux',arch='amd64',last_seen=NOW(),build_ready=TRUE WHERE id=?", []any{node.ID}},
 		{"UPDATE registries SET verified_at=NOW(),verified_revision=revision WHERE id=?", []any{registry.ID}},
-		{"INSERT INTO worker_certificates(serial,node_id,worker_id,certificate_sha256,public_key_sha256,not_before,not_after) VALUES ('r1',?,?,?,?,NOW()-INTERVAL '1 minute',NOW()+INTERVAL '1 day')", []any{node.ID, node.WorkerID, strings.Repeat("1", 64), strings.Repeat("2", 64)}},
+		{"INSERT INTO worker_certificates(serial,node_id,worker_id,certificate_sha256,public_key_sha256,not_before,not_after) VALUES ('a1',?,?,?,?,NOW()-INTERVAL '1 minute',NOW()+INTERVAL '1 day')", []any{node.ID, node.WorkerID, strings.Repeat("1", 64), strings.Repeat("2", 64)}},
 	} {
 		if err := e.db.Exec(item.query, item.args...).Error; err != nil {
 			t.Fatal(err)
@@ -154,7 +154,7 @@ func TestTxStoreTimeoutAndConcurrencyIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	worker := build.WorkerIdentity{NodeID: node.ID, WorkerID: node.WorkerID, CertificateSerial: "r1"}
+	worker := build.WorkerIdentity{NodeID: node.ID, WorkerID: node.WorkerID, CertificateSerial: "a1"}
 	dispatch, err := buildSvc.Claim(ctx, worker)
 	if err != nil {
 		t.Fatal(err)
@@ -174,7 +174,7 @@ func TestTxStoreTimeoutAndConcurrencyIsolation(t *testing.T) {
 	// 1) Open 阻塞超过 TxStoreTimeout 时，OpenSnapshot 与 OpenBuildGrant 快速返回 ErrUnavailable。
 	blockOpen.Store(true)
 	start := time.Now()
-	if _, _, err := svc.OpenSnapshot(ctx, e.viewer, sourceSpaceID, sourceAppID, snapshot.ID); !errors.Is(err, ErrUnavailable) {
+	if _, _, err := svc.OpenSnapshot(ctx, e.developer, sourceSpaceID, sourceAppID, snapshot.ID); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("OpenSnapshot 阻塞超时应返回 ErrUnavailable，实际: %v", err)
 	}
 	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
@@ -190,7 +190,7 @@ func TestTxStoreTimeoutAndConcurrencyIsolation(t *testing.T) {
 	blockOpen.Store(false)
 
 	// 2) Open 快速返回后，调用方慢读超过 TxStoreTimeout（100ms > 60ms）仍可完整读出字节且不触发误取消。
-	reader, _, err := svc.OpenSnapshot(ctx, e.viewer, sourceSpaceID, sourceAppID, snapshot.ID)
+	reader, _, err := svc.OpenSnapshot(ctx, e.developer, sourceSpaceID, sourceAppID, snapshot.ID)
 	if err != nil {
 		t.Fatalf("OpenSnapshot 正常打开失败: %v", err)
 	}
@@ -209,7 +209,7 @@ func TestTxStoreTimeoutAndConcurrencyIsolation(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			r, _, openErr := svc.OpenSnapshot(ctx, e.viewer, sourceSpaceID, sourceAppID, snapshot.ID)
+			r, _, openErr := svc.OpenSnapshot(ctx, e.developer, sourceSpaceID, sourceAppID, snapshot.ID)
 			if r != nil {
 				_ = r.Close()
 			}
@@ -234,7 +234,8 @@ func TestTxStoreTimeoutAndConcurrencyIsolation(t *testing.T) {
 	if err := e.db.Table("builds").Where("id = ?", created.ID).Update("state", build.Succeeded).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := e.db.Table("source_snapshots").Where("id = ?", snapshot.ID).Update("expires_at", time.Now().Add(-time.Hour)).Error; err != nil {
+	now := time.Now()
+	if err := e.db.Table("source_snapshots").Where("id = ?", snapshot.ID).Updates(map[string]any{"created_at": now.Add(-2 * time.Hour), "expires_at": now.Add(-time.Hour)}).Error; err != nil {
 		t.Fatal(err)
 	}
 	blockDelete.Store(true)

@@ -3,9 +3,11 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -39,11 +41,20 @@ func TestOAuthHTTPAndMCPWiring(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = product.Close() })
-	admin, err := product.Identity.InitializeAdmin(context.Background(), "oauthadmin", "oauth-integration-password")
+	var suffix [4]byte
+	if _, err := rand.Read(suffix[:]); err != nil {
+		t.Fatal(err)
+	}
+	username := fmt.Sprintf("oauthadmin-%x", suffix)
+	remoteAddr := fmt.Sprintf("[2001:db8:feed::%x:%x]:5000", suffix[:2], suffix[2:])
+	admin, err := product.Identity.InitializeAdmin(context.Background(), username, "oauth-integration-password")
 	if err != nil {
 		t.Fatal(err)
 	}
-	web.Config.Handler = product.Handler
+	web.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.RemoteAddr = remoteAddr
+		product.Handler.ServeHTTP(w, r)
+	})
 	web.Start()
 	t.Cleanup(web.Close)
 	jar, _ := cookiejar.New(nil)
@@ -66,7 +77,7 @@ func TestOAuthHTTPAndMCPWiring(t *testing.T) {
 		}
 	}))
 	identity := platformv1connect.NewIdentityServiceClient(client, base+"/api", csrf)
-	if _, err = identity.Login(context.Background(), connect.NewRequest(&platformv1.LoginRequest{Username: "oauthadmin", Password: "oauth-integration-password"})); err != nil {
+	if _, err = identity.Login(context.Background(), connect.NewRequest(&platformv1.LoginRequest{Username: username, Password: "oauth-integration-password"})); err != nil {
 		t.Fatal(err)
 	}
 	spaces := platformv1connect.NewWorkspaceServiceClient(client, base+"/api", csrf)

@@ -20,6 +20,7 @@ import (
 )
 
 type collectorHandle struct {
+	ctx     context.Context
 	cancel  context.CancelFunc
 	command *platformv1.WorkerDeploymentCommand
 	change  kube.RuntimeChange
@@ -62,7 +63,7 @@ func (e *Executor) startRuntimeCollector(command *platformv1.WorkerDeploymentCom
 		stale = handle
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	handle := &collectorHandle{cancel: cancel, command: command, change: change, http: http, emitter: emitter}
+	handle := &collectorHandle{ctx: ctx, cancel: cancel, command: command, change: change, http: http, emitter: emitter}
 	e.collectors[key] = handle
 	e.collectorsMu.Unlock()
 	if stale != nil {
@@ -75,6 +76,7 @@ func (e *Executor) startRuntimeCollector(command *platformv1.WorkerDeploymentCom
 	e.wgCollectors.Add(1)
 	go func() {
 		defer e.wgCollectors.Done()
+		defer side.wait()
 		defer cancel()
 		ticker := time.NewTicker(e.options.ObserveInterval)
 		defer ticker.Stop()
@@ -104,6 +106,27 @@ func (e *Executor) startRuntimeCollector(command *platformv1.WorkerDeploymentCom
 // stopRuntimeCollector 停止并回收应用对应的采集器；不存在时为幂等空操作。
 func (e *Executor) stopRuntimeCollector(workspaceID, applicationID string) {
 	e.stopCollectorByKey(collectorKey(workspaceID, applicationID))
+}
+
+// StopAllCollectors 停止当前全部运行采集器并等待其后台协程退出，供节点停机或测试清理使用。
+func (e *Executor) StopAllCollectors() {
+	e.collectorsMu.Lock()
+	handles := make([]*collectorHandle, 0, len(e.collectors))
+	for k, h := range e.collectors {
+		handles = append(handles, h)
+		delete(e.collectors, k)
+	}
+	e.collectorsMu.Unlock()
+	for _, h := range handles {
+		h.cancel()
+	}
+	e.wgCollectors.Wait()
+}
+
+func (e *Executor) collectorHandle(workspaceID, applicationID string) *collectorHandle {
+	e.collectorsMu.Lock()
+	defer e.collectorsMu.Unlock()
+	return e.collectors[collectorKey(workspaceID, applicationID)]
 }
 
 func (e *Executor) stopCollectorByKey(key string) {

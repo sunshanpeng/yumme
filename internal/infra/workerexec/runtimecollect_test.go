@@ -13,7 +13,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -44,7 +43,22 @@ func sidecarExecutor(t *testing.T, adjust func(*Options)) (*Executor, *fake.Clie
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { executor.StopAllCollectors() })
 	return executor, client, generation, newRecordingEmitter()
+}
+
+func waitCollectorsDone(t *testing.T, executor *Executor, timeout time.Duration) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		executor.wgCollectors.Wait()
+	}()
+	select {
+	case <-done:
+	case <-time.After(timeout):
+		t.Fatal("等待采集器后台协程退出超时")
+	}
 }
 
 // startRuntimePod 模拟Deployment控制器为当前发布创建受管Pod；ready 控制PodReady
@@ -335,7 +349,6 @@ func TestMetricsSkipsFirstSampleAndEmitsDelta(t *testing.T) {
 func TestDeployCancelStopsSidecarGoroutines(t *testing.T) {
 	executor, client, _, emitter := sidecarExecutor(t, nil)
 	command := deployCommand("DEPLOY", "operation-1", 1, false)
-	before := runtime.NumGoroutine()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- executor.Deploy(ctx, command, false, emitter) }()
@@ -350,10 +363,19 @@ func TestDeployCancelStopsSidecarGoroutines(t *testing.T) {
 		t.Fatalf("ctx取消应让Deploy返回取消错误: %v", err)
 	}
 	// 新生命周期：采集器挂部署本体，Deploy 返回（甚至 ctx 取消）后采集继续；
-	// 显式停止（部署消失/STOP 语义）后 goroutine 才全部退出。
-	waitFor(t, 2*time.Second, func() bool { return runtime.NumGoroutine() > before })
+	// 显式停止（部署消失/STOP 语义）后句柄移除且协程全部退出。
+	handle := executor.collectorHandle(testWorkspace, testApplication)
+	if handle == nil || handle.ctx.Err() != nil {
+		t.Fatalf("Deploy 取消后运行采集器应保持存活: %+v", handle)
+	}
 	executor.stopRuntimeCollector(testWorkspace, testApplication)
-	waitFor(t, 2*time.Second, func() bool { return runtime.NumGoroutine() <= before })
+	if remaining := executor.collectorHandle(testWorkspace, testApplication); remaining != nil {
+		t.Fatalf("显式停止后采集器句柄未移除: %+v", remaining)
+	}
+	if handle.ctx.Err() == nil {
+		t.Fatal("显式停止后采集器 context 未取消")
+	}
+	waitCollectorsDone(t, executor, 2*time.Second)
 }
 
 // TestRuntimeCollectorReplacedOnGenerationChange 验证采集器按应用替换：
@@ -362,13 +384,12 @@ func TestDeployCancelStopsSidecarGoroutines(t *testing.T) {
 func TestRuntimeCollectorReplacedOnGenerationChange(t *testing.T) {
 	executor, _, _, emitter := sidecarExecutor(t, func(options *Options) {
 		// 部署观察持续失败（非 NotFound）：采集循环保持存活等待显式取消，
-		// goroutine 数量才可作为替换语义的断言依据。
+		// 才可验证句柄替换与显式停止语义。
 		fakeClient := options.Client.(*fake.Clientset)
 		fakeClient.PrependReactor("get", "deployments", func(action ktesting.Action) (bool, kruntime.Object, error) {
 			return true, nil, errors.New("观察故障")
 		})
 	})
-	before := runtime.NumGoroutine()
 	change1, _, err := executor.runtimeChange(deployCommand("DEPLOY", "operation-1", 1, false))
 	if err != nil {
 		t.Fatal(err)
@@ -376,8 +397,11 @@ func TestRuntimeCollectorReplacedOnGenerationChange(t *testing.T) {
 	if err := executor.startRuntimeCollector(deployCommand("DEPLOY", "operation-1", 1, false), change1, false, emitter); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, 2*time.Second, func() bool { return runtime.NumGoroutine() > before })
-	// 同应用提升 generation：旧采集器立即让位，新命令身份接管。
+	h1 := executor.collectorHandle(testWorkspace, testApplication)
+	if h1 == nil || h1.ctx.Err() != nil {
+		t.Fatalf("首次启动后采集器应存活: %+v", h1)
+	}
+	// 同应用提升 generation：旧采集器立即让位并取消，新命令身份接管。
 	change2, _, err := executor.runtimeChange(deployCommand("DEPLOY", "operation-2", 2, false))
 	if err != nil {
 		t.Fatal(err)
@@ -385,12 +409,22 @@ func TestRuntimeCollectorReplacedOnGenerationChange(t *testing.T) {
 	if err := executor.startRuntimeCollector(deployCommand("DEPLOY", "operation-2", 2, false), change2, false, emitter); err != nil {
 		t.Fatal(err)
 	}
+	h2 := executor.collectorHandle(testWorkspace, testApplication)
+	if h2 == nil || h2 == h1 || h1.ctx.Err() == nil || h2.ctx.Err() != nil {
+		t.Fatalf("代际升级应替换并取消旧采集器: h1=%+v h2=%+v", h1, h2)
+	}
 	// 同 release+generation 重复下发（RECONCILE 重放）幂等，不叠加循环。
 	if err := executor.startRuntimeCollector(deployCommand("DEPLOY", "operation-2", 2, false), change2, false, emitter); err != nil {
 		t.Fatal(err)
 	}
+	if got := executor.collectorHandle(testWorkspace, testApplication); got != h2 {
+		t.Fatalf("RECONCILE 重放应幂等复用同一采集器: got=%p want=%p", got, h2)
+	}
 	executor.stopRuntimeCollector(testWorkspace, testApplication)
-	waitFor(t, 2*time.Second, func() bool { return runtime.NumGoroutine() <= before })
+	if remaining := executor.collectorHandle(testWorkspace, testApplication); remaining != nil || h2.ctx.Err() == nil {
+		t.Fatalf("显式停止后采集器应注销且取消: remaining=%+v ctxErr=%v", remaining, h2.ctx.Err())
+	}
+	waitCollectorsDone(t, executor, 2*time.Second)
 }
 
 func TestFollowRuntimeStreamFlushesQuietShortLogOnInterval(t *testing.T) {
@@ -409,7 +443,6 @@ func TestFollowRuntimeStreamFlushesQuietShortLogOnInterval(t *testing.T) {
 	stream := &kube.LogStream{ReadCloser: pr, PodUID: "pod-quiet", PodReleaseID: "rel-1", Container: "app"}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	before := runtime.NumGoroutine()
 	go func() {
 		defer close(done)
 		sidecar.followRuntimeStream(ctx, stream, "pod-quiet", 0, emitter)
@@ -428,6 +461,9 @@ func TestFollowRuntimeStreamFlushesQuietShortLogOnInterval(t *testing.T) {
 		t.Fatal("低频短日志未在观察周期内刷出")
 	}
 	cancel()
-	<-done
-	waitFor(t, 2*time.Second, func() bool { return runtime.NumGoroutine() <= before })
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("关闭跟随流协程退出超时")
+	}
 }

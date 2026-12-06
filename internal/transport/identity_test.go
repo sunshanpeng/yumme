@@ -3,9 +3,11 @@ package transport
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/gob"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -41,7 +43,13 @@ func TestIdentityHTTPRealRedisCSRFAndSessionLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.InitializeAdmin(context.Background(), "admin", "http-secure-password"); err != nil {
+	var suffix [4]byte
+	if _, err := rand.Read(suffix[:]); err != nil {
+		t.Fatal(err)
+	}
+	username := fmt.Sprintf("admin-%x", suffix)
+	remoteAddr := fmt.Sprintf("[2001:db8:feed::%x:%x]:5000", suffix[:2], suffix[2:])
+	if _, err := service.InitializeAdmin(context.Background(), username, "http-secure-password"); err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewUnstartedServer(nil)
@@ -57,7 +65,12 @@ func TestIdentityHTTPRealRedisCSRFAndSessionLifecycle(t *testing.T) {
 	path, handler := NewIdentityHandler(service, manager, zap.NewNop())
 	mux := http.NewServeMux()
 	mux.Handle("/api"+path, http.StripPrefix("/api", handler))
-	server.Config.Handler = manager.Middleware(mux)
+	next := manager.Middleware(mux)
+	server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// 共享 Redis 上 15 分钟登录频控会因重复执行撞上 127.0.0.1，改为随机来源地址隔离。
+		r.RemoteAddr = remoteAddr
+		next.ServeHTTP(w, r)
+	})
 	server.Start()
 	t.Cleanup(server.Close)
 	jar, _ := cookiejar.New(nil)
@@ -84,10 +97,10 @@ func TestIdentityHTTPRealRedisCSRFAndSessionLifecycle(t *testing.T) {
 	if current.Msg.User != nil || current.Msg.CsrfToken == "" {
 		t.Fatal("匿名会话应仅返回CSRF")
 	}
-	if _, err := api.Login(ctx, connect.NewRequest(&platformv1.LoginRequest{Username: "admin", Password: "http-secure-password"})); connect.CodeOf(err) != connect.CodePermissionDenied {
+	if _, err := api.Login(ctx, connect.NewRequest(&platformv1.LoginRequest{Username: username, Password: "http-secure-password"})); connect.CodeOf(err) != connect.CodePermissionDenied {
 		t.Fatalf("无CSRF登录未拒绝: %v", err)
 	}
-	login := connect.NewRequest(&platformv1.LoginRequest{Username: "admin", Password: "http-secure-password"})
+	login := connect.NewRequest(&platformv1.LoginRequest{Username: username, Password: "http-secure-password"})
 	login.Header().Set("X-CSRF-Token", current.Msg.CsrfToken)
 	logged, err := api.Login(ctx, login)
 	if err != nil {
@@ -146,7 +159,7 @@ func TestIdentityHTTPRealRedisCSRFAndSessionLifecycle(t *testing.T) {
 	}
 
 	// 对外JSON含未知托管字段时必须明确拒绝，不能静默丢弃。
-	request, err := http.NewRequest(http.MethodPost, base+"/api/platform.v1.IdentityService/Login", strings.NewReader(`{"username":"admin","password":"http-secure-password","nodeId":"override"}`))
+	request, err := http.NewRequest(http.MethodPost, base+"/api/platform.v1.IdentityService/Login", strings.NewReader(fmt.Sprintf(`{"username":%q,"password":"http-secure-password","nodeId":"override"}`, username)))
 	if err != nil {
 		t.Fatal(err)
 	}
