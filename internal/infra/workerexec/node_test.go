@@ -17,6 +17,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 // testCA 生成测试用自签CA，仅用于本地httptest回环验证，不做真实登记。
@@ -210,5 +214,59 @@ func TestInspectNodeReadsRealNodeFacts(t *testing.T) {
 	}
 	if _, err := InspectNode(context.Background(), client, "unknown-node"); err == nil {
 		t.Fatal("未知节点必须失败")
+	}
+}
+
+func TestInspectClusterAndCapacityAndSymlinkSecretFile(t *testing.T) {
+	_, client := newKubeFixture(t)
+	if _, err := client.CoreV1().Namespaces().Create(context.Background(), &corev1.Namespace{
+		ObjectMeta: metav1.ObjectMeta{Name: "kube-system", UID: "kube-system-cluster-uid"},
+	}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	node, err := client.CoreV1().Nodes().Get(context.Background(), testNodeName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	node.Status.Capacity = corev1.ResourceList{
+		corev1.ResourceCPU:    resource.MustParse("2"),
+		corev1.ResourceMemory: resource.MustParse("4Gi"),
+	}
+	if _, err := client.CoreV1().Nodes().Update(context.Background(), node, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	facts, err := InspectCluster(context.Background(), client)
+	if err != nil {
+		t.Fatalf("InspectCluster 失败: %v", err)
+	}
+	if facts.UID != "uid-kube-system" || facts.OS != "linux" || facts.Arch != "amd64" {
+		t.Fatalf("集群事实不正确: %+v", facts)
+	}
+	report := ReadClusterMachines(context.Background(), client)
+	if len(report.Machines) != 1 || report.Machines[0].CpuMillis != 2000 || report.Machines[0].MemoryMib != 4096 {
+		t.Fatalf("集群机器规格上报不正确: %+v", report.Machines)
+	}
+
+	// Kubernetes Projected Volume / Secret 挂载文件为符号链接指向普通文件，readBoundedFile 应兼容。
+	dir := t.TempDir()
+	realFile := filepath.Join(dir, "real.json")
+	linkFile := filepath.Join(dir, "qual.json")
+	if err := os.WriteFile(realFile, []byte(`{"qualification_id":"cluster-1","build":true,"runtime":true,"ingress":true,"metrics":true,"host_build":true}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(realFile, linkFile); err != nil {
+		t.Fatal(err)
+	}
+	caps, err := LoadInstalledCapabilities(linkFile, "", "", "")
+	if err != nil || !caps.Build || !caps.HostBuild || caps.QualificationID != "cluster-1" {
+		t.Fatalf("host_build 集群级资格文件经符号链接加载应成功: %+v %v", caps, err)
+	}
+	// 指向目录的符号链接仍须被拒绝。
+	dirLink := filepath.Join(dir, "dir-link")
+	if err := os.Symlink(dir, dirLink); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readBoundedFile(dirLink, 1024); err == nil {
+		t.Fatal("指向目录的符号链接必须拒绝")
 	}
 }

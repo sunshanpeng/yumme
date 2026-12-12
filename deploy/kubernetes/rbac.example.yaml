@@ -141,21 +141,19 @@ roleRef:
   kind: Role
   name: yumme-runtime-worker
 ---
-# 节点级权限用于读取本节点及指标，并可列出集群节点。无 nodes/proxy、exec、attach、cluster-admin。
-# Kubelet Webhook授权是否正确执行nodes/metrics+resourceNames须在专用服务器验证。
+# 集群级节点只读与 Kubelet 指标权限（一个集群仅需一个 worker）：
+# 允许读取全部集群节点清单与各节点 /metrics/resource，严禁 nodes/proxy、pods/exec、pods/attach、delete namespaces 与 cluster-admin。
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
   name: yumme-example-node-read
 rules:
   - apiGroups: [""]
-    resources: [nodes, nodes/metrics]
-    resourceNames: [replace-with-exact-worker-node-name]
-    verbs: [get]
-  # 集群机器清单从 Kubernetes 实时读取，只允许列出节点。
-  - apiGroups: [""]
     resources: [nodes]
-    verbs: [list]
+    verbs: [get, list]
+  - apiGroups: [""]
+    resources: [nodes/metrics]
+    verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

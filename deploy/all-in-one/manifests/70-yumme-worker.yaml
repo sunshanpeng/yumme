@@ -1,0 +1,118 @@
+# 集群级 yumme-worker 容器部署（一个 k3s 集群只需运行一个实例，0 PVC 真无状态）。
+# - 不传入 --node-name，自动以 kube-system UID 作为集群身份，由 kube-scheduler 在全集群节点间调度应用；
+# - 自动通过 In-Cluster ServiceAccount 凭据抓取全部就绪节点的 Kubelet /metrics/resource；
+# - mTLS 身份证书经 --state-secret 持久化在 Kubernetes Secret（yumme-system/yumme-worker-identity），
+#   首次登记与 7 天自动轮换均同步回写该 Secret；
+# - 本地状态、journal、/workspace、/run/source-auth、/run/build-auth 全部走有界 emptyDir，
+#   Pod 可在集群内任意节点自由重建或漂移，零持久盘依赖。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: yumme-worker
+  namespace: yumme-system
+  labels:
+    app.kubernetes.io/name: yumme-worker
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: yumme-worker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: yumme-worker
+    spec:
+      serviceAccountName: yumme-worker
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+      containers:
+        - name: worker
+          image: "${IMAGE_YUMME_WORKER}"
+          args:
+            - run
+            - --server
+            - https://yumme-server.yumme-system.svc.cluster.local:8443
+            - --server-ca-file
+            - /etc/yumme/ca/ca.crt
+            - --state-dir
+            - /var/lib/yumme-worker/state
+            - --journal-dir
+            - /var/lib/yumme-worker/journal
+            - --state-secret
+            - yumme-system/yumme-worker-identity
+            - --register-token-file
+            - /etc/yumme/bootstrap/register-token
+            - --qualification-file
+            - /etc/yumme/qualification/qualification.json
+            - --storage-class
+            - local-path
+            - --ingress-class
+            - traefik
+            - --buildkit-addr
+            - tcp://yumme-buildkit.yumme-system.svc.cluster.local:1234
+            - --buildctl-path
+            - /usr/local/bin/buildctl
+            - --railpack-path
+            - /usr/local/bin/railpack
+            - --railpack-frontend-image
+            - "${RAILPACK_FRONTEND_IMAGE}"
+          env:
+            - name: GOMEMLIMIT
+              value: "${WORKER_GOMEMLIMIT}"
+            - name: SSL_CERT_FILE
+              value: /etc/yumme/ca/ca-bundle.crt
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: "${WORKER_CPU_REQUEST}"
+              memory: "${WORKER_MEM_REQUEST}"
+            limits:
+              cpu: "${WORKER_CPU_LIMIT}"
+              memory: "${WORKER_MEM_LIMIT}"
+          volumeMounts:
+            - name: state
+              mountPath: /var/lib/yumme-worker
+            - name: workspace
+              mountPath: /workspace
+            - name: source-auth
+              mountPath: /run/source-auth
+            - name: build-auth
+              mountPath: /run/build-auth
+            - name: ca
+              mountPath: /etc/yumme/ca
+              readOnly: true
+            - name: bootstrap
+              mountPath: /etc/yumme/bootstrap
+              readOnly: true
+            - name: qualification
+              mountPath: /etc/yumme/qualification
+              readOnly: true
+      volumes:
+        - name: state
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: workspace
+          emptyDir:
+            sizeLimit: "${WORKER_WORKSPACE_LIMIT}"
+        - name: source-auth
+          emptyDir:
+            sizeLimit: 16Mi
+        - name: build-auth
+          emptyDir:
+            sizeLimit: 16Mi
+        - name: ca
+          secret:
+            secretName: yumme-ca-bundle
+        - name: bootstrap
+          secret:
+            secretName: yumme-worker-bootstrap
+            optional: true
+        - name: qualification
+          configMap:
+            name: yumme-worker-qualification

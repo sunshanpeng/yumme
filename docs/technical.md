@@ -82,7 +82,7 @@ CLI 解析用户授权的本地根路径、构建上下文与忽略规则，预�
 ### 投递、恢复与输出
 
 - 构建受理以幂等键去重。调度根据节点资格、在线、暂停状态与占用情况选择执行目标。策略、源码、构建方式以及自动发布所需的配置和并发条件在受理时快照。
-- worker 登记使用一次性注册码并签发 mTLS 身份；安装资格与登记的节点 UID、架构及能力逐项核对。心跳和连接代次用于状态与投递。构建阶段覆盖归档下载、规划或构建、推送、镜像校验。
+- worker 登记使用一次性注册码并签发 mTLS 身份（容器内启动支持 `--register-token` / `--register-token-file` 自动引导登记，并可通过 `--state-secret <ns>/<name>` 将 mTLS 证书与 7 天轮换结果持久化在 Kubernetes Secret，实现 0 PVC 真无状态跨节点漂移）；安装资格与集群/节点身份、架构及能力逐项核对。心跳和连接代次用于状态与投递。构建阶段覆盖归档下载、规划或构建、推送、镜像校验。集群级模式下（未指定 `--node-name`，推荐默认）**一个 k3s 集群仅需运行一个 `yumme-worker` 容器**，以不可变的 `kube-system` 命名空间 UID 作为集群身份，通过容器内 `buildctl` + `railpack` 直连集群内无状态 rootless BuildKit 服务（`tcp://yumme-buildkit:1234`），同时向后保留显式 `--node-name` 单节点与宿主机 `unix://` BuildKit 兼容模式。
 - 执行消息按任务或尝试标识、连接约束和事件序号验收。worker 的持久 journal 支持断线后重发；控制面以已确认状态恢复。取消或超时先处理在途任务，最终状态取决于执行确认。
 - 输出仓库由平台统一配置、校验并加密保存凭据；每应用按不可变 ID 生成专用镜像路径。构建校验输出镜像的摘要与目标架构，发布按 digest 拉取。构建日志按块收集并截断，外部仓库管理镜像保留。
 
@@ -98,7 +98,7 @@ CLI 解析用户授权的本地根路径、构建上下文与忽略规则，预�
 | 网络 | 运行命名空间允许同命名空间及 Traefik 的入站流量，实际执行依赖 CNI |
 | 域名与证书 | 控制面按照登记路由核验入口。使用自定义 HTTPS 时，安装方在运行命名空间预置 TLS Secret 并绑定到域名声明 |
 
-无持久卷的单实例应用采用滚动更新，允许额外一个副本；挂载持久卷的应用采用先停后建，避免多个进程同时写入，创建 PVC 时预写 `volume.kubernetes.io/selected-node` 以兼容固定 `NodeName` 下的 `WaitForFirstConsumer` 存储类（如 k3s 默认 `local-path`）。配置文件通过 ConfigMap 或 Secret 只读挂载。发布完成至少需要目标副本就绪、镜像 digest 与期望值一致、旧副本退出；HTTP 应用还需匹配的 Service 端点及配置路径的入口验证。恢复旧版本以独立发布记录追踪，回滚校验冻结运行位置时仅比对位置业务身份字段，不因数据库时间戳精度或时区差异误判。
+无持久卷的单实例应用采用滚动更新，允许额外一个副本；挂载持久卷的应用采用先停后建，避免多个进程同时写入。在集群级 worker 模式下，应用 Pod 与构建 Pod 不再硬编码 `NodeName`（改用 `kubernetes.io/os=linux`、`kubernetes.io/arch=amd64` 的 `NodeSelector` 交由 `kube-scheduler` 在集群内所有就绪节点间自动调度，新加入的 `k3s agent` 立即可用），PVC 亦不预写 `volume.kubernetes.io/selected-node`，交由调度器与 `WaitForFirstConsumer` 自动完成卷绑定；显式 `--node-name` 单节点兼容模式保留固定 `NodeName` 与预写 `selected-node` 行为。配置文件通过 ConfigMap 或 Secret 只读挂载。发布完成至少需要目标副本就绪、镜像 digest 与期望值一致、旧副本退出；HTTP 应用还需匹配的 Service 端点及配置路径的入口验证。恢复旧版本以独立发布记录追踪，回滚校验冻结运行位置时仅比对位置业务身份字段，不因数据库时间戳精度或时区差异误判。
 
 归档保留历史与应用名。活动构建和占用结束后，控制面可受理删除，在 `application_cleanup_jobs` 记录清理阶段并发给匹配的执行节点。任务带短租约和版本，worker 删除前验证连接和租约，检查 Kubernetes 平台标识与工作空间、应用归属，使用 UID 和 resourceVersion 做删除前置条件。清理请求可在掉线后重领，归属冲突、权限不足或 Kubernetes 错误可处理后重试。共享命名空间、网络规则、TLS Secret 继续由相应所有者管理。
 
@@ -110,7 +110,7 @@ CLI 解析用户授权的本地根路径、构建上下文与忽略规则，预�
 
 - **应用观察**来自 Kubernetes Deployment、Pod 状态和事件；控制面通过登记的路由探测应用入口。观测保留时间、节点、实例或发布标识，过期后不能当作当前健康。
 - **应用日志**来自 Kubernetes 容器日志 API，按 Pod UID、容器、重启序号及块序号去重。worker 使用独立的不设全局请求超时的流式客户端跟随日志（未指定 `TailLines` 时不传 `0`，避免跳过启动日志），并按观察间隔定时刷出低频短日志；构建日志在脱敏窗口与分块边界保持 UTF-8 字符完整。worker 的运行日志消息仍用当前操作代次来鉴权，并携带来源 Pod 的发布 ID。新 Pod 出现前继续采集旧 Pod 时，日志仍归旧发布。历史无发布元数据的块仍可无版本筛选地读取。游标绑定应用和筛选条件，控制台跟随从尾部游标增量读取，并按 Pod UID、容器和重启序号分别流式解码 UTF-8。
-- **应用指标**由 worker 读取 Kubelet 资源指标，按平台归属标签关联 Pod，CPU 基于相同容器启动身份的 counter 差值，内存是 working set。控制面保存 24 小时采样，按时间窗口返回趋势及缺测状态。
+- **应用指标**由 worker 读取 Kubelet 资源指标，按平台归属标签关联 Pod，CPU 基于相同容器启动身份的 counter 差值，内存是 working set。集群级模式下，单个 `yumme-worker` 通过 `nodes:list` 动态发现集群内全部就绪节点的 `InternalIP`，使用最小权限 `nodes/metrics: get`（严禁 `nodes/proxy`）抓取各节点 `https://<InternalIP>:10250/metrics/resource` 并汇总全集群受管 Pod 指标，心跳同时上报每台集群机器的 `cpu_millis` 与 `memory_mib` 容量。控制面保存 24 小时采样，按时间窗口返回趋势及缺测状态。
 - **平台信号**通过 `internal/lib/observability` 统一。W3C trace context 贯穿 HTTP、Connect、后台与 worker；响应 `X-Trace-Id`、JSON 日志字段与审计关联使用同一 trace ID。管理监听提供 `/healthz`，启用后提供 Prometheus `/metrics`；OTLP push 可独立启用。采集配置与数据限制见 [运维手册](operations.md)。
 - **平台日志的敏感字段**通过日志专用结构体输出。HTTP 和 Connect 默认省略完整入参和出参。`YUMME_GORM_DEBUG=1` 保留带占位符的 SQL 模板与 PostgreSQL 的 SQLSTATE，参数值和错误正文仅供调用方处理。敏感值通过绑定参数传入 SQL。
 
@@ -167,7 +167,7 @@ logger.Info("诊断结果", observability.LogObject(box, "diagnostic.finished", 
 | 对象存储适配 | `S3` 与内存实现共用的 12 项契约（往返、分片边界、服务端复制、分页列表、遍历期间删除、取消与失败不留对象、可用性检查）；配置校验、启动失败原因、错误不泄露端点与凭据。默认的 `go test` 跑内存实现和 httptest 假服务，跳过真实存储 | 设置 `TEST_OBJECT_STORE_ENDPOINT`、`_BUCKET`、`_ACCESS_KEY`、`_SECRET_KEY` 后运行 `go test ./internal/infra/objectstore/`；`make integration-test` 已带 compose 的 RustFS |
 | 字段加密 | 工作空间与实例数据密钥的封装身份隔离、并发创建只留一把、损坏的密钥不被重建；可空密文列的 NULL 互转、清空不依赖密钥、失败关闭；账号联系方式的规范化、加密落库、邮箱唯一、令牌身份拒绝与审计不含明文 | `go test ./internal/lib/security/ ./internal/infra/store/ ./internal/domains/identity/`（后两个需要 `TEST_DATABASE_URL`） |
 | 前端 | `make check-web-controls` 静态检查控件规范与导航防裁切；Vitest 覆盖权限导航、状态与表单、跟随筛选与编辑闭环；Playwright 6 组全链路含 `375/768/1024/1440` 四档 `<nav>` 防裁切检查及 OAuth 流程 | `make check-web-controls`、`pnpm --dir web test --run`、`pnpm --dir web test:e2e` |
-| 发行件 | 生成接口与 SPA、统一 `internal/lib/buildinfo` 版本注入（`--version` / `version`）、检查不同二进制依赖、多阶段 Dockerfiles、systemd/K8s 部署模板与 GitHub Actions CI/Release 工作流、迁移、管理员初始化、登录与 OAuth 元数据 | `make generate`、`make web-build`、`make check-binary-deps`、`make smoke`、[Dockerfile](../deploy/server.Dockerfile)、[CHANGELOG](../CHANGELOG.md) |
+| 发行件 | 生成接口与 SPA、统一 `internal/lib/buildinfo` 版本注入（`--version` / `version`）、检查不同二进制依赖、多阶段 Dockerfiles（`worker.Dockerfile` 内置 `buildctl` 与固定校验 Railpack v0.43.0）、全容器化 k3s 单机一键安装（含 `2c4g`/`standard` 两档、内置可关闭轻量仓库与国内外分流）、AI 友好 `join.sh` 脚本、systemd/K8s 部署模板与 GitHub Actions CI/Release（含 GHCR 镜像发布）工作流 | `make generate`、`make web-build`、`make check-binary-deps`、`make smoke`、`scripts/install.sh --dry-run --json`、`scripts/join.sh --dry-run --json`、[All-in-One 部署指南](../deploy/all-in-one/README.md)、[CHANGELOG](../CHANGELOG.md) |
 | 本机开发环境 | 一键启动脚本：首次初始化、重复运行不重建、迁移基线变化后重建专用库、重置；在 macOS 自带的 bash 3.2 下运行。脚本没有自动化测试，修改后手动执行上述场景 | `make dev`、`scripts/dev.sh prepare`、`scripts/dev.sh reset` |
 | 隔离运行环境 | Linux/AMD64 的 Dockerfile 与 Railpack 构建→仓库→HTTPS；运行日志、监控、断线、回滚、隔离、停启保卷和确认删卷；备份及恢复 | [实机记录与剩余验收项](operations.md#7-验证状态与限制) |
 

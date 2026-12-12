@@ -30,31 +30,31 @@ func TestMetricsActualIntervalStartupAndMissing(t *testing.T) {
 	_ = client.Tracker().Add(p)
 	m := &MetricsCollector{adapter: a, previous: map[metricIdentity]cpuPoint{}}
 	at := time.Unix(1000, 0)
-	first, err := m.samples(ctx, metricText(100, 10, 1024), at)
+	first, err := m.samples(ctx, [][]byte{metricText(100, 10, 1024)}, at)
 	if err != nil || len(first) != 1 || first[0].CPUCores != nil || *first[0].MemoryWorkingSetBytes != 1024 || first[0].PodUID != p.UID {
 		t.Fatal(first, err)
 	}
-	next, err := m.samples(ctx, metricText(115, 10, 2048), at.Add(45*time.Second))
+	next, err := m.samples(ctx, [][]byte{metricText(115, 10, 2048)}, at.Add(45*time.Second))
 	if err != nil || next[0].CPUCores == nil || *next[0].CPUCores != 1.0/3 {
 		t.Fatal(next, err)
 	}
-	reset, err := m.samples(ctx, metricText(1, 10, 2048), at.Add(time.Minute))
+	reset, err := m.samples(ctx, [][]byte{metricText(1, 10, 2048)}, at.Add(time.Minute))
 	if err != nil || reset[0].CPUCores != nil {
 		t.Fatal(reset, err)
 	}
-	startup, err := m.samples(ctx, metricText(30, 20, 2048), at.Add(90*time.Second))
+	startup, err := m.samples(ctx, [][]byte{metricText(30, 20, 2048)}, at.Add(90*time.Second))
 	if err != nil || startup[0].CPUCores != nil {
 		t.Fatal(startup, err)
 	}
-	missing, err := m.samples(ctx, []byte(""), at.Add(2*time.Minute))
+	missing, err := m.samples(ctx, [][]byte{[]byte("")}, at.Add(2*time.Minute))
 	if err != nil || len(missing) != 0 {
 		t.Fatal(missing, err)
 	}
-	resumed, err := m.samples(ctx, metricText(60, 20, 2048), at.Add(150*time.Second))
+	resumed, err := m.samples(ctx, [][]byte{metricText(60, 20, 2048)}, at.Add(150*time.Second))
 	if err != nil || resumed[0].CPUCores != nil {
 		t.Fatal(resumed, err)
 	}
-	if _, err := m.samples(ctx, []byte("malformed {"), at); err == nil {
+	if _, err := m.samples(ctx, [][]byte{[]byte("malformed {")}, at); err == nil {
 		t.Fatal("无效Prometheus文本未拒绝")
 	}
 }

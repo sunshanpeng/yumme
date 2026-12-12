@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -86,16 +87,17 @@ func newRoot(settings map[string]any) *cobra.Command {
 	}
 
 	var (
-		runServer, runStateDir, kubeAPIServer, kubeCAFile, kubeTokenFile string
-		runServerCAFile                                                  string
+		runServer, runStateDir, runStateSecret, kubeAPIServer, kubeCAFile, kubeTokenFile string
+		runServerCAFile, runRegisterToken, runRegisterTokenFile                          string
 		nodeName, buildNamespace, runtimeNamespace                       string
 		storageClass, ingressClass, runnerImage, buildKitImage           string
 		qualificationFile, journalDir                                    string
 		observeInterval, rotationCheckInterval                           time.Duration
 		buildKitAddr, hostBuildCtl, kubeletMetricsEndpoint               string
+		kubeletPort                                                      int
 		railpackFrontendImage, railpackPath                              string
 	)
-	run := &cobra.Command{Use: "run", Short: "以已登记身份运行worker执行内核", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+	run := &cobra.Command{Use: "run", Short: "以已登记身份运行worker执行内核（未指定--node-name时以集群级模式运行）", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		obs, err := observability.Start(cmd.Context(), observability.Options{ServiceName: "yumme-worker", OTLPEndpoint: config.GetString("otel-endpoint"), LogLevel: config.GetString("log-level")})
 		if err != nil {
 			return err
@@ -106,6 +108,69 @@ func newRoot(settings map[string]any) *cobra.Command {
 			defer cancel()
 			_ = obs.Shutdown(shutdownCtx)
 		}()
+		var runServerCA []byte
+		if runServerCAFile != "" {
+			data, err := os.ReadFile(runServerCAFile)
+			if err != nil {
+				return err
+			}
+			runServerCA = data
+		}
+		if kubeAPIServer == "" && kubeCAFile == "" && kubeTokenFile == "" {
+			if api, ca, tok, ok := workerexec.InClusterKubeDefaults(); ok {
+				kubeAPIServer, kubeCAFile, kubeTokenFile = api, ca, tok
+			}
+		}
+		restConfig, err := workerexec.NodeRESTConfig(kubeAPIServer, kubeCAFile, kubeTokenFile)
+		if err != nil {
+			return err
+		}
+		client, err := kubernetes.NewForConfig(restConfig)
+		if err != nil {
+			return err
+		}
+		var stateSecretNS, stateSecretName string
+		if strings.TrimSpace(runStateSecret) != "" {
+			stateSecretNS, stateSecretName, err = workerexec.ParseStateSecretRef(runStateSecret)
+			if err != nil {
+				return err
+			}
+		}
+		// 容器化无状态模式：优先从 Kubernetes Secret 恢复 mTLS 证书到本地临时目录（0 PVC）。
+		if stateSecretName != "" {
+			if _, statErr := os.Stat(filepath.Join(runStateDir, workerexec.StateIdentityFile)); errors.Is(statErr, os.ErrNotExist) {
+				if _, err := workerexec.RestoreStateFromSecret(cmd.Context(), client, stateSecretNS, stateSecretName, runStateDir); err != nil {
+					return err
+				}
+			}
+		}
+		// 支持容器化自动引导：状态目录尚无身份文件且提供一次性注册码时，启动前自动完成登记，
+		// 并在启用 --state-secret 时立即同步持久化到 Kubernetes Secret。
+		if _, statErr := os.Stat(filepath.Join(runStateDir, workerexec.StateIdentityFile)); errors.Is(statErr, os.ErrNotExist) {
+			token := strings.TrimSpace(runRegisterToken)
+			if token == "" && runRegisterTokenFile != "" {
+				raw, err := os.ReadFile(runRegisterTokenFile)
+				if err != nil {
+					return err
+				}
+				token = strings.TrimSpace(string(raw))
+			}
+			if token != "" {
+				if runServer == "" {
+					return errors.New("worker自动登记必须显式提供 --server")
+				}
+				if _, err := workerexec.Register(cmd.Context(), workerexec.RegisterOptions{
+					Server: runServer, Token: token, StateDir: runStateDir, ServerCA: runServerCA,
+				}); err != nil {
+					return err
+				}
+				if stateSecretName != "" {
+					if err := workerexec.SyncStateToSecret(cmd.Context(), client, stateSecretNS, stateSecretName, runStateDir); err != nil {
+						return err
+					}
+				}
+			}
+		}
 		keyPEM, certPEM, caPEM, identity, err := workerexec.LoadNodeState(runStateDir)
 		if err != nil {
 			return err
@@ -116,43 +181,38 @@ func newRoot(settings map[string]any) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		var runServerCA []byte
-		if runServerCAFile != "" {
-			data, err := os.ReadFile(runServerCAFile)
-			if err != nil {
-				return err
-			}
-			runServerCA = data
-		}
 		if runServer == "" {
 			runServer = identity.Server
 		}
-		restConfig, err := workerexec.NodeRESTConfig(kubeAPIServer, kubeCAFile, kubeTokenFile)
-		if err != nil {
-			return err
-		}
-		client, err := kubernetes.NewForConfig(restConfig)
-		if err != nil {
-			return err
-		}
-		// 节点UID/OS/arch只从真实kube API读取，不推断、不缓存。
-		facts, err := workerexec.InspectNode(cmd.Context(), client, nodeName)
-		if err != nil {
-			return err
+		// 未指定 --node-name 时启用集群级模式（一个集群只需一个 worker）；显式指定时保持单节点兼容模式。
+		clusterMode := strings.TrimSpace(nodeName) == ""
+		var facts workerexec.NodeFacts
+		var node kube.NodeTarget
+		if clusterMode {
+			facts, err = workerexec.InspectCluster(cmd.Context(), client)
+			if err != nil {
+				return err
+			}
+			node = kube.NodeTarget{Name: "cluster", UID: types.UID(facts.UID)}
+		} else {
+			facts, err = workerexec.InspectNode(cmd.Context(), client, nodeName)
+			if err != nil {
+				return err
+			}
+			node = kube.NodeTarget{Name: nodeName, UID: types.UID(facts.UID)}
 		}
 		capabilities, err := workerexec.LoadInstalledCapabilities(qualificationFile, runnerImage, buildKitImage, railpackFrontendImage)
 		if err != nil {
 			return err
 		}
-		node := kube.NodeTarget{Name: nodeName, UID: types.UID(facts.UID)}
-		adapter, err := kube.NewFromRESTConfig(restConfig, kube.Config{Node: node, BuildNamespace: buildNamespace, RuntimeNamespace: runtimeNamespace, Installed: capabilities, StorageClass: storageClass, IngressClass: ingressClass})
+		adapter, err := kube.NewFromRESTConfig(restConfig, kube.Config{Node: node, ClusterMode: clusterMode, BuildNamespace: buildNamespace, RuntimeNamespace: runtimeNamespace, Installed: capabilities, StorageClass: storageClass, IngressClass: ingressClass})
 		if err != nil {
 			return err
 		}
 		guard := &generationClientHolder{}
 		runOptions := workerexec.Options{Adapter: adapter, Client: client, Node: node, BuildNamespace: buildNamespace, RuntimeNamespace: runtimeNamespace, Generation: workerexec.GenerationGuard(guard), ObserveInterval: observeInterval, Installed: capabilities, BuildKitAddr: buildKitAddr, HostBuildCtl: hostBuildCtl, RailpackPath: railpackPath}
-		// 指标采集双重失败关闭：安装资格 metrics=true 且显式提供 kubelet metrics 地址。
-		if capabilities.Metrics && kubeletMetricsEndpoint != "" {
+		// 指标采集双重失败关闭：安装资格 metrics=true 且（单节点模式显式提供端点，或集群级模式自动按集群节点抓取）。
+		if capabilities.Metrics && (clusterMode || kubeletMetricsEndpoint != "") {
 			caData, err := os.ReadFile(kubeCAFile)
 			if err != nil {
 				return err
@@ -162,7 +222,7 @@ func newRoot(settings map[string]any) *cobra.Command {
 				return err
 			}
 			runOptions.MetricsEnabled = true
-			runOptions.KubeletMetrics = &kube.MetricsConfig{Endpoint: kubeletMetricsEndpoint, CAData: caData, BearerToken: string(tokenData)}
+			runOptions.KubeletMetrics = &kube.MetricsConfig{Endpoint: kubeletMetricsEndpoint, ClusterScope: clusterMode, KubeletPort: kubeletPort, CAData: caData, BearerToken: strings.TrimSpace(string(tokenData))}
 		}
 		executor, err := workerexec.NewExecutor(runOptions)
 		if err != nil {
@@ -214,9 +274,18 @@ func newRoot(settings map[string]any) *cobra.Command {
 		// 自动证书轮换：到达身份文件的 RotateAfter 即向控制面换发新证书并
 		// 回填 holder；失败只记录并按检查间隔重试（服务端7天窗口兜底），
 		// 不影响窗口内旧证书的现有连接。
-		rotation, err := workerexec.NewRotationManager(workerexec.RotationManagerConfig{Server: runServer, StateDir: runStateDir, ServerCA: runServerCA, RotationCheckInterval: rotationCheckInterval, OnRotationError: func(err error) {
-			fmt.Fprintln(cmd.ErrOrStderr(), "worker轮换错误:", err)
-		}}, holder)
+		rotationCfg := workerexec.RotationManagerConfig{
+			Server: runServer, StateDir: runStateDir, ServerCA: runServerCA, RotationCheckInterval: rotationCheckInterval,
+			OnRotationError: func(err error) {
+				fmt.Fprintln(cmd.ErrOrStderr(), "worker轮换错误:", err)
+			},
+		}
+		if stateSecretName != "" {
+			rotationCfg.OnRotated = func(syncCtx context.Context) error {
+				return workerexec.SyncStateToSecret(syncCtx, client, stateSecretNS, stateSecretName, runStateDir)
+			}
+		}
+		rotation, err := workerexec.NewRotationManager(rotationCfg, holder)
 		if err != nil {
 			return err
 		}
@@ -228,30 +297,32 @@ func newRoot(settings map[string]any) *cobra.Command {
 		return workerClient.Run(cmd.Context())
 	}}
 	run.Flags().StringVar(&runServer, "server", "", "控制面 worker 专用HTTPS入口地址（缺省用身份文件记录值）")
-	run.Flags().StringVar(&runStateDir, "state-dir", "", "worker状态目录（0700）")
+	run.Flags().StringVar(&runStateDir, "state-dir", "", "worker状态目录（0700；启用 --state-secret 时可使用 emptyDir）")
+	run.Flags().StringVar(&runStateSecret, "state-secret", "", "可选将 worker mTLS 证书持久化到 Kubernetes Secret（<namespace>/<name>，实现 0 PVC 真无状态）")
 	run.Flags().StringVar(&runServerCAFile, "server-ca-file", "", "可选控制面CA证书PEM路径（自签部署，与 register 同义）")
+	run.Flags().StringVar(&runRegisterToken, "register-token", "", "可选一次性注册码（状态目录尚无证书时自动完成登记）")
+	run.Flags().StringVar(&runRegisterTokenFile, "register-token-file", "", "可选一次性注册码文件路径（状态目录尚无证书时自动完成登记）")
 	run.Flags().DurationVar(&rotationCheckInterval, "rotation-check-interval", time.Hour, "证书轮换检查间隔（默认1小时）")
-	run.Flags().StringVar(&kubeAPIServer, "kube-apiserver", "", "Kubernetes HTTPS API server地址（绝不读取kubeconfig）")
-	run.Flags().StringVar(&kubeCAFile, "kube-ca-file", "", "集群CA证书PEM路径")
-	run.Flags().StringVar(&kubeTokenFile, "kube-token-file", "", "受限服务账户令牌文件路径")
-	run.Flags().StringVar(&nodeName, "node-name", "", "本节点在集群中的名称")
-	run.Flags().StringVar(&buildNamespace, "build-namespace", "", "构建Job所在命名空间")
-	run.Flags().StringVar(&runtimeNamespace, "runtime-namespace", "", "应用运行时所在命名空间")
+	run.Flags().StringVar(&kubeAPIServer, "kube-apiserver", "", "Kubernetes HTTPS API server地址（容器内留空时自动读取 In-Cluster 服务地址，绝不读取 kubeconfig）")
+	run.Flags().StringVar(&kubeCAFile, "kube-ca-file", "", "集群CA证书PEM路径（容器内留空时自动读取 ServiceAccount CA）")
+	run.Flags().StringVar(&kubeTokenFile, "kube-token-file", "", "受限服务账户令牌文件路径（容器内留空时自动读取 ServiceAccount Token）")
+	run.Flags().StringVar(&nodeName, "node-name", "", "可选单节点模式目标节点名；留空启用集群级模式（一个集群仅需一个 worker）")
+	run.Flags().StringVar(&buildNamespace, "build-namespace", "yumme-build", "兼容回退用构建Job命名空间（默认 yumme-build）")
+	run.Flags().StringVar(&runtimeNamespace, "runtime-namespace", "yumme-runtime", "兼容回退用应用运行时命名空间（默认 yumme-runtime）")
 	run.Flags().StringVar(&storageClass, "storage-class", "", "可选持久卷StorageClass")
 	run.Flags().StringVar(&ingressClass, "ingress-class", "", "可选IngressClass")
 	run.Flags().StringVar(&runnerImage, "runner-image", "", "可选runner镜像（digest钉住，覆盖资格文件）")
 	run.Flags().StringVar(&buildKitImage, "buildkit-image", "", "可选BuildKit镜像（digest钉住，覆盖资格文件）")
 	run.Flags().StringVar(&qualificationFile, "qualification-file", "", "可选安装资格JSON文件（缺失时全部能力关闭）")
 	run.Flags().StringVar(&journalDir, "journal-dir", "", "可选事件journal目录（缺省为state-dir/journal）")
-	run.Flags().StringVar(&buildKitAddr, "buildkit-addr", "", "宿主构建模式：节点级 rootless BuildKit 守护 socket 地址（资格 host_build=true 时必填）")
-	run.Flags().StringVar(&hostBuildCtl, "buildctl-path", "", "宿主构建模式：buildctl 固定二进制路径（资格 host_build=true 时必填）")
+	run.Flags().StringVar(&buildKitAddr, "buildkit-addr", "", "构建服务地址：支持容器内 tcp://yumme-buildkit:1234 或宿主机 unix://...（资格 host_build=true 时必填）")
+	run.Flags().StringVar(&hostBuildCtl, "buildctl-path", "", "buildctl 固定二进制路径（资格 host_build=true 时必填）")
 	run.Flags().StringVar(&railpackFrontendImage, "railpack-frontend-image", "", "可选 Railpack BuildKit 前端镜像（digest 钉住，覆盖资格文件）；与所用 Railpack 版本配套。未配置时本节点拒绝没有 Dockerfile 的构建")
-	run.Flags().StringVar(&railpackPath, "railpack-path", "", "宿主构建模式：Railpack 固定二进制路径（与 --railpack-frontend-image 同时配置才接受没有 Dockerfile 的构建；Pod 模式随 runner 镜像提供）")
-	run.Flags().StringVar(&kubeletMetricsEndpoint, "kubelet-metrics-endpoint", "", "节点 kubelet metrics 地址（如 https://节点IP:10250/metrics；资格 metrics=true 时与 --metrics-enabled 同开）")
+	run.Flags().StringVar(&railpackPath, "railpack-path", "", "Railpack 固定二进制路径（与 --railpack-frontend-image 同时配置才接受没有 Dockerfile 的构建；Pod 模式随 runner 镜像提供）")
+	run.Flags().StringVar(&kubeletMetricsEndpoint, "kubelet-metrics-endpoint", "", "可选单节点 kubelet metrics 地址；集群级模式留空时自动抓取全部就绪节点")
+	run.Flags().IntVar(&kubeletPort, "kubelet-port", 10250, "集群级模式抓取各节点 kubelet /metrics/resource 使用的 HTTPS 端口")
 	run.Flags().DurationVar(&observeInterval, "observe-interval", 0, "可选部署观察间隔（默认5秒）")
-	for _, name := range []string{"state-dir", "kube-apiserver", "kube-ca-file", "kube-token-file", "node-name", "build-namespace", "runtime-namespace"} {
-		_ = run.MarkFlagRequired(name)
-	}
+	_ = run.MarkFlagRequired("state-dir")
 	versionCmd := &cobra.Command{Use: "version", Short: "输出 worker 版本信息", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		_, err := fmt.Fprintln(cmd.OutOrStdout(), buildinfo.String())
 		return err

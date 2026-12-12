@@ -68,7 +68,11 @@ type InstalledCapabilities struct {
 }
 
 type Config struct {
-	Node                             NodeTarget
+	Node NodeTarget
+	// ClusterMode 为真时表示集群级 worker（一个 k3s 集群仅需一个 worker）：
+	// Node.UID 为 kube-system 命名空间 UID，应用与构建 Pod 不再硬编码 NodeName，
+	// 交由 kube-scheduler 在集群内所有就绪的 linux/amd64 节点间自动调度。
+	ClusterMode                      bool
 	BuildNamespace, RuntimeNamespace string
 	Installed                        InstalledCapabilities
 	BuildDeadline                    time.Duration
@@ -149,6 +153,19 @@ func owns(meta metav1.Object, expected map[string]string, uid types.UID) error {
 	return nil
 }
 func (a *Adapter) checkNodeIdentity(ctx context.Context, target NodeTarget) error {
+	if a.config.ClusterMode {
+		if target.UID != a.config.Node.UID {
+			return fmt.Errorf("%w: 不允许迁移到其他集群", ErrOwnership)
+		}
+		ns, err := a.client.CoreV1().Namespaces().Get(ctx, "kube-system", metav1.GetOptions{})
+		if err != nil {
+			return err
+		}
+		if ns.UID != target.UID {
+			return ErrOwnership
+		}
+		return nil
+	}
 	if target != a.config.Node {
 		return fmt.Errorf("%w: 不允许迁移到其他节点", ErrOwnership)
 	}
@@ -162,7 +179,34 @@ func (a *Adapter) checkNodeIdentity(ctx context.Context, target NodeTarget) erro
 	return nil
 }
 
+func nodeReadyLinuxAMD64(node *corev1.Node) bool {
+	if node == nil || node.Status.NodeInfo.OperatingSystem != "linux" || node.Status.NodeInfo.Architecture != "amd64" || node.Spec.Unschedulable {
+		return false
+	}
+	for _, c := range node.Status.Conditions {
+		if c.Type == corev1.NodeReady && c.Status == corev1.ConditionTrue {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *Adapter) checkNode(ctx context.Context, target NodeTarget) error {
+	if a.config.ClusterMode {
+		if err := a.checkNodeIdentity(ctx, target); err != nil {
+			return err
+		}
+		nodes, err := a.client.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
+		if err != nil {
+			return err
+		}
+		for i := range nodes.Items {
+			if nodeReadyLinuxAMD64(&nodes.Items[i]) {
+				return nil
+			}
+		}
+		return fmt.Errorf("%w: 集群内没有就绪且可调度的 linux/amd64 节点", ErrNotReady)
+	}
 	if target != a.config.Node {
 		return fmt.Errorf("%w: 不允许迁移到其他节点", ErrOwnership)
 	}

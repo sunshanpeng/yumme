@@ -91,7 +91,35 @@ OBJECT_STORE_ACCESS_KEY=yumme-demo OBJECT_STORE_SECRET_KEY=yumme-demo-secret \
 打开 <http://127.0.0.1:8080>，用 `admin init` 创建的账号登录。`--allow-local-http`
 只允许回环地址明文访问，生产部署必须 HTTPS（见 `docs/operations.md`）。
 
-## 控制面与 worker 分离
+## 生产自部署（单机 2 核 4G 一键安装与多机扩容）
+
+Yumme 采用**先装 k3s、全组件容器化部署**，且**一个 k3s 集群只需运行一个集群级 `yumme-worker`**（后续扩容无需重复装 worker）：
+
+| 主机数量 | 部署方式 | 核心特性 |
+| --- | --- | --- |
+| **1 台主机**（最低 **2C4G**，推荐 4C8G+） | `sudo bash scripts/install.sh ...` | 自动装 k3s，在 `yumme-system` 中容器化部署 PG、Redis、RustFS、内置轻量私有仓库（默认开启，可 `--external-registry` 关闭）、无状态 rootless BuildKit、`yumme-server` 与 1 个集群级 `yumme-worker` |
+| **2 台及以上**（同集群扩容） | 新机器执行 `sudo bash scripts/join.sh ...`（或原生 `k3s agent`） | 自动同步国内外镜像加速与私有仓库信任；加入后由 `kube-scheduler` 自动调度并纳入全集群指标采集 |
+
+示例（支持 `--region cn|global|auto` 区分国内外网络，支持 `--non-interactive --dry-run --json` 便于 AI Agent 直接执行）：
+
+```bash
+# 第一台主机一键安装（国内网络，自动按内存启用 2c4g 轻量档或 standard 档）
+sudo bash scripts/install.sh \
+  --console-domain control.example.com \
+  --app-domain apps.example.com \
+  --region cn --profile auto --setup-swap \
+  --non-interactive --json
+
+# 后续节点加入同一集群（第一台安装完成后会直接输出含 token 与仓库 CA 的完整命令）
+sudo bash scripts/join.sh \
+  --server-url https://<主节点内网IP>:6443 \
+  --token <k3s-node-token> \
+  --region cn --non-interactive --json
+```
+
+完整拓扑、2C4G 内存预算与参数说明见 [All-in-One 部署指南](deploy/all-in-one/README.md) 与 [运维手册](docs/operations.md#0-部署拓扑与一键安装一眼看懂)。
+
+## 控制面与 worker 分离（手动部署参考）
 
 控制面启用 worker 登记（生成 CA 与服务端证书）：
 

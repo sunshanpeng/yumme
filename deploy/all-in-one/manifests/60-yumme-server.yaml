@@ -1,0 +1,173 @@
+# Yumme 无状态控制面（yumme-server）与数据库初始化迁移 Job。
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: yumme-server-bootstrap
+  namespace: yumme-system
+spec:
+  backoffLimit: 6
+  template:
+    spec:
+      restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+      containers:
+        - name: bootstrap
+          image: "${IMAGE_YUMME_SERVER}"
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              /usr/local/bin/yumme-server migrate --database-url "${DATABASE_URL}"
+              printf '%s\n' "${INITIAL_ADMIN_PASSWORD}" | /usr/local/bin/yumme-server admin init \
+                --database-url "${DATABASE_URL}" \
+                --username "${INITIAL_ADMIN_USERNAME}" \
+                --password-stdin || true
+          envFrom:
+            - secretRef:
+                name: yumme-server-secrets
+          env:
+            - name: INITIAL_ADMIN_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: yumme-bootstrap-admin
+                  key: ADMIN_USERNAME
+            - name: INITIAL_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: yumme-bootstrap-admin
+                  key: ADMIN_PASSWORD
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: yumme-server
+  namespace: yumme-system
+  labels:
+    app.kubernetes.io/name: yumme-server
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: yumme-server
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: yumme-server
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+      containers:
+        - name: server
+          image: "${IMAGE_YUMME_SERVER}"
+          args:
+            - serve
+            - --config
+            - /etc/yumme/control.yaml
+          envFrom:
+            - secretRef:
+                name: yumme-server-secrets
+          env:
+            - name: YUMME_DB_MAX_OPEN_CONNS
+              value: "${SERVER_DB_MAX_OPEN_CONNS}"
+            - name: GOMEMLIMIT
+              value: "${SERVER_GOMEMLIMIT}"
+            - name: SSL_CERT_FILE
+              value: /etc/yumme/ca/ca-bundle.crt
+          ports:
+            - name: public
+              containerPort: 8080
+            - name: admin
+              containerPort: 8082
+            - name: worker
+              containerPort: 8443
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: admin
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: admin
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: "${SERVER_CPU_REQUEST}"
+              memory: "${SERVER_MEM_REQUEST}"
+            limits:
+              cpu: "${SERVER_CPU_LIMIT}"
+              memory: "${SERVER_MEM_LIMIT}"
+          volumeMounts:
+            - name: config
+              mountPath: /etc/yumme/control.yaml
+              subPath: control.yaml
+              readOnly: true
+            - name: worker-tls
+              mountPath: /etc/yumme/tls
+              readOnly: true
+            - name: ca
+              mountPath: /etc/yumme/ca
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: yumme-server-config
+        - name: worker-tls
+          secret:
+            secretName: yumme-worker-tls
+        - name: ca
+          secret:
+            secretName: yumme-ca-bundle
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: yumme-server
+  namespace: yumme-system
+spec:
+  selector:
+    app.kubernetes.io/name: yumme-server
+  ports:
+    - name: public
+      port: 8080
+      targetPort: public
+    - name: worker
+      port: 8443
+      targetPort: worker
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: yumme-server-public
+  namespace: yumme-system
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts:
+        - "${CONSOLE_DOMAIN}"
+      secretName: yumme-console-tls
+  rules:
+    - host: "${CONSOLE_DOMAIN}"
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: yumme-server
+                port:
+                  name: public

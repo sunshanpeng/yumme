@@ -149,7 +149,7 @@ func (r *Runtime) Observe(ctx context.Context, c RuntimeChange, http bool) (Runt
 			e.Reasons = append(e.Reasons, "pod "+p.Name+" 的ReplicaSet本轮未观察到，等待控制器收敛")
 			continue
 		}
-		if p.Spec.NodeName != c.Release.Placement.Name {
+		if !a.config.ClusterMode && p.Spec.NodeName != c.Release.Placement.Name {
 			return e, fmt.Errorf("%w: pod %s 不属于本节点受管ReplicaSet", ErrOwnership, p.Name)
 		}
 		pe := PodEvidence{UID: p.UID, Name: p.Name, ReleaseID: p.Labels[LabelRelease], Phase: string(p.Status.Phase), Ready: podReady(p), Deleting: p.DeletionTimestamp != nil}
@@ -384,7 +384,7 @@ func (r *Runtime) FollowLogs(ctx context.Context, c RuntimeChange, request LogRe
 	if expectedRelease == "" {
 		expectedRelease = c.Release.ID
 	}
-	if p.Labels[LabelRelease] != expectedRelease || p.Spec.NodeName != c.Release.Placement.Name {
+	if p.Labels[LabelRelease] != expectedRelease || (!a.config.ClusterMode && p.Spec.NodeName != c.Release.Placement.Name) {
 		return nil, ErrOwnership
 	}
 	return a.followPodLogs(ctx, p, request)

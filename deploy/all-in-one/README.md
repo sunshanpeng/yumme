@@ -1,0 +1,75 @@
+# Yumme 单机 All-in-One（最低 2 核 4G）与多机扩展部署指南
+
+本目录提供一套**先装 k3s、全组件容器化部署**的标准部署方案，适用于单机快速起步，也支持后续随时加机器平滑扩容。
+
+## 一眼看懂：按主机数量的部署方式
+
+| 主机数量 | 推荐部署方式 | 核心特点 |
+| --- | --- | --- |
+| **1 台主机**（最低 **2C4G**，推荐 4C8G+） | 运行 [scripts/install.sh](../../scripts/install.sh) | 先安装 k3s，再在 `yumme-system` 中容器化部署 PostgreSQL、Redis、RustFS、内置私有仓库（可关闭）、无状态 rootless BuildKit、`yumme-server` 与 1 个集群级 `yumme-worker`；不额外安装 Docker |
+| **2 台及以上（同集群扩容）** | 新机器运行 [scripts/join.sh](../../scripts/join.sh)（或原生 `k3s agent`） | **一个 k3s 集群只需要一个 `yumme-worker`**；新节点加入后自动进入 `kube-scheduler` 调度池并纳入全集群 Kubelet 指标采集，不需要在新节点重复安装 `yumme-worker` 或 BuildKit |
+| **多台分离（高负载生产）** | 数据面（PG/Redis/S3/仓库）外迁至独立主机或云托管，执行机保持 1 集群 1 worker + 多台 `k3s agent` | 控制面严格无状态，可随时迁移重建；构建节点可通过给 `yumme-buildkit` 设置 `nodeSelector` 隔离到专用高配节点 |
+
+### 有状态 vs 无状态边界（极简 2 个 PVC）
+
+整个 `yumme-system` 命名空间**只有 2 个有状态 PVC**：
+- **有状态（带 PVC）**：`yumme-postgres`（业务事实源）与 `yumme-rustfs`（S3 对象存储，分两桶存放源码归档 `yumme-source` 与内置私有仓库镜像层 `yumme-registry`）；
+- **无状态（0 PVC，可随时重建或跨节点漂移）**：`yumme-server`、`yumme-worker`（mTLS 证书经 `--state-secret` 存于 Kubernetes Secret）、`yumme-buildkit`（有界 `emptyDir` 缓存）、`yumme-registry`（S3 后端直连 RustFS `yumme-registry` 桶）、`yumme-redis`（纯内存会话/频控缓存）。
+
+## 2 核 4G（`2c4g` 轻量档）内存与防 OOM 基线
+
+`scripts/install.sh --profile auto` 检测到主机内存 ≤ 4.5 GiB 时自动应用 [profiles/2c4g.env](profiles/2c4g.env)：
+
+- **全栈跑在 k3s 内（不叠加 Docker）**：k3s 关闭 `servicelb` 与 `metrics-server`（Yumme 直采 Kubelet `/metrics/resource`）；
+- **常驻底座约 1.2~1.5 GiB**：PG `shared_buffers=64MB` / `YUMME_DB_MAX_OPEN_CONNS=10`、Redis `64mb` 关闭持久化、RustFS `256Mi` 上限、内置 `registry:2` `128Mi` 上限、`yumme-server` / `yumme-worker` 配置 `GOMEMLIMIT`；
+- **构建防 OOM**：BuildKit `max-parallelism=1`、缓存上限 `4Gi` 并开启自动 GC；推荐配合 `--setup-swap` 为宿主机准备 2~4 GiB Swap。
+
+## 国内外网络适配
+
+- **国内环境（`--region cn`）**：自动启用 `INSTALL_K3S_MIRROR=cn`，为 k3s 和 BuildKit 生成镜像加速配置，并支持 `--image-registry` 与 `--registry-mirror` 覆盖；
+- **国外环境（`--region global`）**：直连 `get.k3s.io`、Docker Hub 与 `ghcr.io`；
+- **自动探测（`--region auto`，默认）**：探测网络连通性后自动选择。
+
+## 快速执行（人类与 AI Agent 通用）
+
+### 1. 第一台主机一键安装
+
+```bash
+sudo bash scripts/install.sh \
+  --console-domain control.example.com \
+  --app-domain apps.example.com \
+  --region cn \
+  --profile auto \
+  --setup-swap \
+  --non-interactive \
+  --json
+```
+
+关闭内置私有仓库、改用外部镜像仓库（2C4G 下更省内存和磁盘）：
+
+```bash
+sudo bash scripts/install.sh \
+  --console-domain control.example.com \
+  --app-domain apps.example.com \
+  --external-registry \
+  --region global \
+  --non-interactive \
+  --json
+```
+
+### 2. 后续节点一键加入集群（AI Agent 友好）
+
+第一台主机安装完成后会在 JSON 结果（`join_command`）中输出完整命令，也可手动传入参数执行：
+
+```bash
+sudo bash scripts/join.sh \
+  --server-url https://<主节点内网IP>:6443 \
+  --token <k3s-node-token> \
+  --region cn \
+  --registry-endpoint <主节点内网IP>:30500 \
+  --registry-ca-file /path/to/yumme-internal-ca.crt \
+  --non-interactive \
+  --json
+```
+
+> 两个脚本均支持 `--dry-run`（仅执行环境预检，不改动系统）、`--non-interactive`（无任何交互提示）和 `--json`（标准输出只打印结构化 JSON，日志走 stderr），可直接由 AI Agent 调度执行并解析结果。

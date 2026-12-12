@@ -1,0 +1,65 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: yumme-redis
+  namespace: yumme-system
+  labels:
+    app.kubernetes.io/name: yumme-redis
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: yumme-redis
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: yumme-redis
+    spec:
+      containers:
+        - name: redis
+          image: "${IMAGE_REDIS}"
+          command: ["sh", "-ec"]
+          args:
+            - |
+              exec redis-server \
+                --save "" \
+                --appendonly no \
+                --maxmemory "${REDIS_MAXMEMORY}" \
+                --maxmemory-policy allkeys-lru \
+                --requirepass "${REDIS_PASSWORD}"
+          env:
+            - name: REDIS_MAXMEMORY
+              value: "${REDIS_MAXMEMORY}"
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: yumme-infra-secrets
+                  key: REDIS_PASSWORD
+          ports:
+            - name: redis
+              containerPort: 6379
+          readinessProbe:
+            exec:
+              command: ["sh", "-ec", "redis-cli -a \"$REDIS_PASSWORD\" ping | grep -q PONG"]
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: "${REDIS_CPU_REQUEST}"
+              memory: "${REDIS_MEM_REQUEST}"
+            limits:
+              cpu: "${REDIS_CPU_LIMIT}"
+              memory: "${REDIS_MEM_LIMIT}"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: yumme-redis
+  namespace: yumme-system
+spec:
+  selector:
+    app.kubernetes.io/name: yumme-redis
+  ports:
+    - name: redis
+      port: 6379
+      targetPort: redis

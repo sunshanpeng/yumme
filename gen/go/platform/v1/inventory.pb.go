@@ -3216,6 +3216,8 @@ type ClusterMachine struct {
 	KubeletVersion string                 `protobuf:"bytes,5,opt,name=kubelet_version,json=kubeletVersion,proto3" json:"kubelet_version,omitempty"`
 	Ready          bool                   `protobuf:"varint,6,opt,name=ready,proto3" json:"ready,omitempty"`
 	Schedulable    bool                   `protobuf:"varint,7,opt,name=schedulable,proto3" json:"schedulable,omitempty"`
+	CpuMillis      int64                  `protobuf:"varint,8,opt,name=cpu_millis,json=cpuMillis,proto3" json:"cpu_millis,omitempty"`
+	MemoryMib      int64                  `protobuf:"varint,9,opt,name=memory_mib,json=memoryMib,proto3" json:"memory_mib,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -3297,6 +3299,20 @@ func (x *ClusterMachine) GetSchedulable() bool {
 		return x.Schedulable
 	}
 	return false
+}
+
+func (x *ClusterMachine) GetCpuMillis() int64 {
+	if x != nil {
+		return x.CpuMillis
+	}
+	return 0
+}
+
+func (x *ClusterMachine) GetMemoryMib() int64 {
+	if x != nil {
+		return x.MemoryMib
+	}
+	return 0
 }
 
 type ListClusterMachinesRequest struct {
@@ -3674,7 +3690,7 @@ const file_platform_v1_inventory_proto_rawDesc = "" +
 	"\x1dSetWorkspaceSelfCreateRequest\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\"T\n" +
 	"\x1eSetWorkspaceSelfCreateResponse\x122\n" +
-	"\x15workspace_self_create\x18\x01 \x01(\bR\x13workspaceSelfCreate\"\xbb\x01\n" +
+	"\x15workspace_self_create\x18\x01 \x01(\bR\x13workspaceSelfCreate\"\xf9\x01\n" +
 	"\x0eClusterMachine\x12\x10\n" +
 	"\x03uid\x18\x01 \x01(\tR\x03uid\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x0e\n" +
@@ -3682,7 +3698,11 @@ const file_platform_v1_inventory_proto_rawDesc = "" +
 	"\x04arch\x18\x04 \x01(\tR\x04arch\x12'\n" +
 	"\x0fkubelet_version\x18\x05 \x01(\tR\x0ekubeletVersion\x12\x14\n" +
 	"\x05ready\x18\x06 \x01(\bR\x05ready\x12 \n" +
-	"\vschedulable\x18\a \x01(\bR\vschedulable\"\x1c\n" +
+	"\vschedulable\x18\a \x01(\bR\vschedulable\x12\x1d\n" +
+	"\n" +
+	"cpu_millis\x18\b \x01(\x03R\tcpuMillis\x12\x1d\n" +
+	"\n" +
+	"memory_mib\x18\t \x01(\x03R\tmemoryMib\"\x1c\n" +
 	"\x1aListClusterMachinesRequest\"\xad\x01\n" +
 	"\x1bListClusterMachinesResponse\x127\n" +
 	"\bmachines\x18\x01 \x03(\v2\x1b.platform.v1.ClusterMachineR\bmachines\x12\x1f\n" +

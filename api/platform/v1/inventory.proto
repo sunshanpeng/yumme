@@ -122,6 +122,7 @@ message SetWorkspaceSelfCreateResponse { bool workspace_self_create = 1; }
 message ClusterMachine {
   string uid = 1; string name = 2; string os = 3; string arch = 4; string kubelet_version = 5;
   bool ready = 6; bool schedulable = 7;
+  int64 cpu_millis = 8; int64 memory_mib = 9;
 }
 message ListClusterMachinesRequest {}
 message ListClusterMachinesResponse {

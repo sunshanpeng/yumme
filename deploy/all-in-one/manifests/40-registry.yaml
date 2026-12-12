@@ -1,0 +1,138 @@
+# 内置轻量私有镜像仓库（registry:2，默认开启，可通过 --external-registry 关闭）。
+# 镜像层数据直接存入 RustFS 的 yumme-registry 桶（S3 后端），容器自身 0 PVC 真无状态。
+# 暴露集群内 Service 与 NodePort（默认 30500），配合 install.sh / join.sh 自动同步 registries.yaml 信任。
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: yumme-registry
+  namespace: yumme-system
+  labels:
+    app.kubernetes.io/name: yumme-registry
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: yumme-registry
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: yumme-registry
+    spec:
+      initContainers:
+        # 使用 registry:2 镜像内置的 htpasswd 生成 bcrypt 哈希（registry:2 仅接受 bcrypt），
+        # 不依赖宿主机安装 apache2-utils。
+        - name: init-htpasswd
+          image: "${IMAGE_REGISTRY}"
+          command: ["sh", "-ec"]
+          args:
+            - htpasswd -Bbn "$REGISTRY_USER" "$REGISTRY_PASSWORD" > /auth/htpasswd
+          env:
+            - name: REGISTRY_USER
+              valueFrom:
+                secretKeyRef:
+                  name: yumme-registry-auth
+                  key: REGISTRY_USER
+            - name: REGISTRY_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: yumme-registry-auth
+                  key: REGISTRY_PASSWORD
+          volumeMounts:
+            - name: auth
+              mountPath: /auth
+      containers:
+        - name: registry
+          image: "${IMAGE_REGISTRY}"
+          env:
+            - name: REGISTRY_HTTP_ADDR
+              value: 0.0.0.0:5000
+            - name: REGISTRY_HTTP_TLS_CERTIFICATE
+              value: /certs/tls.crt
+            - name: REGISTRY_HTTP_TLS_KEY
+              value: /certs/tls.key
+            - name: REGISTRY_AUTH
+              value: htpasswd
+            - name: REGISTRY_AUTH_HTPASSWD_REALM
+              value: Yumme Registry
+            - name: REGISTRY_AUTH_HTPASSWD_PATH
+              value: /auth/htpasswd
+            - name: REGISTRY_STORAGE
+              value: s3
+            - name: REGISTRY_STORAGE_S3_REGION
+              value: us-east-1
+            - name: REGISTRY_STORAGE_S3_REGIONENDPOINT
+              value: https://yumme-rustfs.yumme-system.svc.cluster.local:9000
+            - name: REGISTRY_STORAGE_S3_BUCKET
+              value: yumme-registry
+            - name: REGISTRY_STORAGE_S3_ROOTDIRECTORY
+              value: /registry
+            - name: REGISTRY_STORAGE_S3_FORCEPATHSTYLE
+              value: "true"
+            - name: REGISTRY_STORAGE_S3_SECURE
+              value: "true"
+            - name: REGISTRY_STORAGE_S3_ACCESSKEY
+              valueFrom:
+                secretKeyRef:
+                  name: yumme-infra-secrets
+                  key: RUSTFS_ACCESS_KEY
+            - name: REGISTRY_STORAGE_S3_SECRETKEY
+              valueFrom:
+                secretKeyRef:
+                  name: yumme-infra-secrets
+                  key: RUSTFS_SECRET_KEY
+            - name: REGISTRY_STORAGE_DELETE_ENABLED
+              value: "true"
+            - name: SSL_CERT_FILE
+              value: /etc/yumme/ca/ca-bundle.crt
+          ports:
+            - name: https
+              containerPort: 5000
+          readinessProbe:
+            httpGet:
+              path: /v2/
+              port: https
+              scheme: HTTPS
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: "${REGISTRY_CPU_REQUEST}"
+              memory: "${REGISTRY_MEM_REQUEST}"
+            limits:
+              cpu: "${REGISTRY_CPU_LIMIT}"
+              memory: "${REGISTRY_MEM_LIMIT}"
+          volumeMounts:
+            - name: tls
+              mountPath: /certs
+              readOnly: true
+            - name: auth
+              mountPath: /auth
+              readOnly: true
+            - name: ca
+              mountPath: /etc/yumme/ca
+              readOnly: true
+      volumes:
+        - name: tls
+          secret:
+            secretName: yumme-registry-tls
+        - name: auth
+          emptyDir:
+            sizeLimit: 1Mi
+        - name: ca
+          secret:
+            secretName: yumme-ca-bundle
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: yumme-registry
+  namespace: yumme-system
+spec:
+  type: NodePort
+  selector:
+    app.kubernetes.io/name: yumme-registry
+  ports:
+    - name: https
+      port: 5000
+      targetPort: https
+      nodePort: ${REGISTRY_NODE_PORT}

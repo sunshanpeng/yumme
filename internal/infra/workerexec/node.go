@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -340,19 +341,76 @@ func NodeRESTConfig(apiserver, caFile, tokenFile string) (*rest.Config, error) {
 	return &rest.Config{Host: apiserver, TLSClientConfig: rest.TLSClientConfig{Insecure: false, CAData: caPEM}, BearerTokenFile: tokenFile}, nil
 }
 
-// readBoundedFile 只接受普通文件；拒绝链接与超限内容，避免TOCTOU式滥用。
+// InClusterKubeDefaults 在 Kubernetes Pod 容器内运行且未显式传入 API 参数时，
+// 从 KUBERNETES_SERVICE_HOST/PORT 与标准 ServiceAccount 挂载目录推导显式 HTTPS 参数；
+// 仍会经 NodeRESTConfig 严格校验 HTTPS 与 CA，不读取 kubeconfig。
+func InClusterKubeDefaults() (apiserver, caFile, tokenFile string, ok bool) {
+	host := strings.TrimSpace(os.Getenv("KUBERNETES_SERVICE_HOST"))
+	port := strings.TrimSpace(os.Getenv("KUBERNETES_SERVICE_PORT"))
+	if host == "" || port == "" {
+		return "", "", "", false
+	}
+	const (
+		defaultCA    = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
+		defaultToken = "/var/run/secrets/kubernetes.io/serviceaccount/token"
+	)
+	if _, err := os.Stat(defaultCA); err != nil {
+		return "", "", "", false
+	}
+	if _, err := os.Stat(defaultToken); err != nil {
+		return "", "", "", false
+	}
+	return "https://" + net.JoinHostPort(host, port), defaultCA, defaultToken, true
+}
+
+// readBoundedFile 读取受限大小的普通文件；兼容 Kubernetes Secret/ConfigMap Projected Volume 的
+// 符号链接原子切换（校验解析后的最终目标必须为普通文件且不超限），拒绝目录、设备与超限文件。
 func readBoundedFile(name string, limit int64) ([]byte, error) {
-	info, err := os.Lstat(name)
+	info, err := os.Stat(name)
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
+	if !info.Mode().IsRegular() {
 		return nil, errors.New("必须是普通文件")
 	}
 	if info.Size() > limit || info.Size() == 0 {
 		return nil, errors.New("文件为空或超过大小上限")
 	}
 	return os.ReadFile(name)
+}
+
+// InspectCluster 读取集群级不可变身份（kube-system 命名空间 UID）与集群内受支持架构，
+// 供一个集群只运行一个 yumme-worker 的集群级模式使用。
+func InspectCluster(ctx context.Context, client kubernetes.Interface) (NodeFacts, error) {
+	ns, err := client.CoreV1().Namespaces().Get(ctx, "kube-system", metav1.GetOptions{})
+	if err != nil {
+		return NodeFacts{}, fmt.Errorf("workerexec: 读取 kube-system 命名空间失败: %w", err)
+	}
+	if ns.UID == "" {
+		return NodeFacts{}, errors.New("workerexec: kube-system 命名空间缺少UID事实")
+	}
+	nodes, err := client.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return NodeFacts{}, fmt.Errorf("workerexec: 列出集群节点失败: %w", err)
+	}
+	if len(nodes.Items) == 0 {
+		return NodeFacts{}, errors.New("workerexec: 集群内没有可用节点")
+	}
+	osName, arch := "", ""
+	for i := range nodes.Items {
+		info := nodes.Items[i].Status.NodeInfo
+		if info.OperatingSystem == "linux" && info.Architecture == "amd64" {
+			osName, arch = info.OperatingSystem, info.Architecture
+			break
+		}
+		if osName == "" && info.OperatingSystem != "" && info.Architecture != "" {
+			osName, arch = info.OperatingSystem, info.Architecture
+		}
+	}
+	if osName == "" || arch == "" {
+		return NodeFacts{}, errors.New("workerexec: 集群节点缺少系统与架构信息")
+	}
+	return NodeFacts{UID: string(ns.UID), OS: osName, Arch: arch}, nil
 }
 
 // InspectNode 从真实 kube API 读取节点 UID/OS/arch；不读取本机缓存或推断值。
@@ -446,7 +504,7 @@ func LoadInstalledCapabilities(path, runnerImage, buildKitImage, railpackFronten
 	if railpackFrontendImage != "" {
 		capabilities.RailpackFrontendImage = railpackFrontendImage
 	}
-	if capabilities.Build && (!pinnedDigest(capabilities.RunnerImage) || !pinnedDigest(capabilities.BuildKitImage)) {
+	if capabilities.Build && !capabilities.HostBuild && (!pinnedDigest(capabilities.RunnerImage) || !pinnedDigest(capabilities.BuildKitImage)) {
 		return kube.InstalledCapabilities{}, errors.New("workerexec: 开启build能力必须提供digest钉住的--runner-image与--buildkit-image")
 	}
 	// 前端镜像等同于在 BuildKit 内执行的代码：配置了就必须 digest 钉住，不接受 tag；留空只是不开放 Railpack。

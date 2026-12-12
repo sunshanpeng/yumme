@@ -8,23 +8,30 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/prometheus/common/expfmt"
 	prommodel "github.com/prometheus/common/model"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
 )
 
-// MetricsConfig 由安装者显式配置本节点Kubelet的证书、URL及nodes/metrics凭证。
-// 不读取kubeconfig，不走nodes/proxy，不允许跳过TLS验证或重定向携带凭证。
+// MetricsConfig 由安装者显式配置 Kubelet 证书、URL 及 nodes/metrics 凭证。
+// 单节点模式须显式给出 Endpoint；集群级模式（ClusterScope=true）按 nodes:list 动态发现
+// 全部就绪节点 InternalIP 并以同一受限凭据抓取各节点 /metrics/resource，不走 nodes/proxy，
+// 不读取 kubeconfig，不允许跳过 TLS 验证或重定向携带凭证。
 type MetricsConfig struct {
 	Endpoint                             string
+	ClusterScope                         bool
+	KubeletPort                          int
 	CAData, ClientCertificate, ClientKey []byte
 	BearerToken                          string
 }
@@ -32,6 +39,8 @@ type MetricsCollector struct {
 	adapter         *Adapter
 	client          *http.Client
 	endpoint, token string
+	clusterScope    bool
+	kubeletPort     int
 	mu              sync.Mutex
 	previous        map[metricIdentity]cpuPoint
 }
@@ -54,9 +63,28 @@ type MetricSample struct {
 }
 
 func (a *Adapter) Metrics(config MetricsConfig) (*MetricsCollector, error) {
-	endpoint, err := url.Parse(config.Endpoint)
-	if err != nil || endpoint.Scheme != "https" || endpoint.Hostname() == "" || endpoint.User != nil || endpoint.Path != "/metrics/resource" || endpoint.RawQuery != "" || endpoint.ForceQuery || endpoint.Fragment != "" || len(config.CAData) == 0 {
-		return nil, fmt.Errorf("%w: 必须显式配置本node kubelet HTTPS/metrics/resource与CA", ErrInvalid)
+	if len(config.CAData) == 0 {
+		return nil, fmt.Errorf("%w: 必须显式配置kubelet CA", ErrInvalid)
+	}
+	kubeletPort := config.KubeletPort
+	if config.ClusterScope {
+		if kubeletPort == 0 {
+			kubeletPort = 10250
+		}
+		if kubeletPort < 1 || kubeletPort > 65535 {
+			return nil, fmt.Errorf("%w: kubelet端口无效", ErrInvalid)
+		}
+		if config.Endpoint != "" {
+			endpoint, err := url.Parse(config.Endpoint)
+			if err != nil || endpoint.Scheme != "https" || endpoint.Hostname() == "" || endpoint.User != nil || endpoint.Path != "/metrics/resource" || endpoint.RawQuery != "" || endpoint.ForceQuery || endpoint.Fragment != "" {
+				return nil, fmt.Errorf("%w: kubelet HTTPS/metrics/resource地址无效", ErrInvalid)
+			}
+		}
+	} else {
+		endpoint, err := url.Parse(config.Endpoint)
+		if err != nil || endpoint.Scheme != "https" || endpoint.Hostname() == "" || endpoint.User != nil || endpoint.Path != "/metrics/resource" || endpoint.RawQuery != "" || endpoint.ForceQuery || endpoint.Fragment != "" {
+			return nil, fmt.Errorf("%w: 必须显式配置本node kubelet HTTPS/metrics/resource与CA", ErrInvalid)
+		}
 	}
 	roots := x509.NewCertPool()
 	if !roots.AppendCertsFromPEM(config.CAData) {
@@ -75,17 +103,11 @@ func (a *Adapter) Metrics(config MetricsConfig) (*MetricsCollector, error) {
 	}
 	transport := &http.Transport{TLSClientConfig: tlsConfig, Proxy: nil, ResponseHeaderTimeout: 10 * time.Second}
 	client := &http.Client{Transport: transport, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	return &MetricsCollector{adapter: a, client: client, endpoint: config.Endpoint, token: config.BearerToken, previous: map[metricIdentity]cpuPoint{}}, nil
+	return &MetricsCollector{adapter: a, client: client, endpoint: config.Endpoint, token: config.BearerToken, clusterScope: config.ClusterScope, kubeletPort: kubeletPort, previous: map[metricIdentity]cpuPoint{}}, nil
 }
 func (m *MetricsCollector) Close() { m.client.CloseIdleConnections() }
-func (m *MetricsCollector) Collect(ctx context.Context) ([]MetricSample, error) {
-	if err := m.adapter.capability("metrics"); err != nil {
-		return nil, err
-	}
-	if err := m.adapter.checkNode(ctx, m.adapter.config.Node); err != nil {
-		return nil, err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.endpoint, nil)
+func (m *MetricsCollector) fetchEndpoint(ctx context.Context, endpoint string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -108,78 +130,163 @@ func (m *MetricsCollector) Collect(ctx context.Context) ([]MetricSample, error) 
 	if len(data) > maxBytes {
 		return nil, fmt.Errorf("kubelet metrics超出8MiB边界")
 	}
-	return m.samples(ctx, data, time.Now().UTC())
+	return data, nil
+}
+func (m *MetricsCollector) clusterEndpoints(ctx context.Context) ([]string, error) {
+	if m.endpoint != "" {
+		return []string{m.endpoint}, nil
+	}
+	nodes, err := m.adapter.client.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]struct{}{}
+	endpoints := make([]string, 0, len(nodes.Items))
+	for i := range nodes.Items {
+		node := &nodes.Items[i]
+		ready := false
+		for _, c := range node.Status.Conditions {
+			if c.Type == corev1.NodeReady && c.Status == corev1.ConditionTrue {
+				ready = true
+				break
+			}
+		}
+		if !ready {
+			continue
+		}
+		var ip string
+		for _, addr := range node.Status.Addresses {
+			if addr.Type == corev1.NodeInternalIP && strings.TrimSpace(addr.Address) != "" {
+				ip = strings.TrimSpace(addr.Address)
+				break
+			}
+		}
+		if ip == "" {
+			continue
+		}
+		target := "https://" + net.JoinHostPort(ip, strconv.Itoa(m.kubeletPort)) + "/metrics/resource"
+		if _, ok := seen[target]; ok {
+			continue
+		}
+		seen[target] = struct{}{}
+		endpoints = append(endpoints, target)
+	}
+	if len(endpoints) == 0 {
+		return nil, fmt.Errorf("%w: 集群内没有具备InternalIP的就绪节点", ErrNotReady)
+	}
+	return endpoints, nil
+}
+func (m *MetricsCollector) Collect(ctx context.Context) ([]MetricSample, error) {
+	if err := m.adapter.capability("metrics"); err != nil {
+		return nil, err
+	}
+	if err := m.adapter.checkNode(ctx, m.adapter.config.Node); err != nil {
+		return nil, err
+	}
+	if !m.clusterScope {
+		data, err := m.fetchEndpoint(ctx, m.endpoint)
+		if err != nil {
+			return nil, err
+		}
+		return m.samples(ctx, [][]byte{data}, time.Now().UTC())
+	}
+	endpoints, err := m.clusterEndpoints(ctx)
+	if err != nil {
+		return nil, err
+	}
+	payloads := make([][]byte, 0, len(endpoints))
+	var lastErr error
+	for _, endpoint := range endpoints {
+		data, err := m.fetchEndpoint(ctx, endpoint)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		payloads = append(payloads, data)
+	}
+	if len(payloads) == 0 {
+		return nil, lastErr
+	}
+	return m.samples(ctx, payloads, time.Now().UTC())
 }
 func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) && v >= 0 }
 
 type scrapeKey struct{ namespace, pod, container string }
 type resourceValues struct{ cpu, memory, start *float64 }
 
-func (m *MetricsCollector) samples(ctx context.Context, data []byte, at time.Time) ([]MetricSample, error) {
-	parser := expfmt.NewTextParser(prommodel.LegacyValidation)
-	families, err := parser.TextToMetricFamilies(bytes.NewReader(data))
-	if err != nil {
-		return nil, fmt.Errorf("kubelet Prometheus文本无效: %w", err)
-	}
+func (m *MetricsCollector) samples(ctx context.Context, payloads [][]byte, at time.Time) ([]MetricSample, error) {
 	values := map[scrapeKey]*resourceValues{}
-	for _, name := range []string{"container_cpu_usage_seconds_total", "container_memory_working_set_bytes", "container_start_time_seconds"} {
-		family := families[name]
-		if family == nil {
-			continue
+	for _, data := range payloads {
+		nodeValues := map[scrapeKey]*resourceValues{}
+		parser := expfmt.NewTextParser(prommodel.LegacyValidation)
+		families, err := parser.TextToMetricFamilies(bytes.NewReader(data))
+		if err != nil {
+			return nil, fmt.Errorf("kubelet Prometheus文本无效: %w", err)
 		}
-		for _, metric := range family.Metric {
-			key := scrapeKey{}
-			for _, label := range metric.Label {
-				switch label.GetName() {
-				case "namespace":
-					key.namespace = label.GetValue()
-				case "pod":
-					key.pod = label.GetValue()
-				case "container":
-					key.container = label.GetValue()
-				}
-			}
-			// 命名空间按空间派生（prod-<slug>，2026-10-26 设计）：按前缀匹配本环境
-			// 的运行命名空间；旧固定命名空间保留兼容。
-			if !strings.HasPrefix(key.namespace, EnvProd+"-") && key.namespace != m.adapter.config.RuntimeNamespace || key.pod == "" || key.container != "app" {
+		for _, name := range []string{"container_cpu_usage_seconds_total", "container_memory_working_set_bytes", "container_start_time_seconds"} {
+			family := families[name]
+			if family == nil {
 				continue
 			}
-			var value float64
-			if name == "container_cpu_usage_seconds_total" {
-				if metric.Counter == nil {
+			for _, metric := range family.Metric {
+				key := scrapeKey{}
+				for _, label := range metric.Label {
+					switch label.GetName() {
+					case "namespace":
+						key.namespace = label.GetValue()
+					case "pod":
+						key.pod = label.GetValue()
+					case "container":
+						key.container = label.GetValue()
+					}
+				}
+				// 命名空间按空间派生（prod-<slug>，2026-10-26 设计）：按前缀匹配本环境
+				// 的运行命名空间；旧固定命名空间保留兼容。
+				if !strings.HasPrefix(key.namespace, EnvProd+"-") && key.namespace != m.adapter.config.RuntimeNamespace || key.pod == "" || key.container != "app" {
 					continue
 				}
-				value = metric.Counter.GetValue()
-			} else {
-				if metric.Gauge == nil {
+				var value float64
+				if name == "container_cpu_usage_seconds_total" {
+					if metric.Counter == nil {
+						continue
+					}
+					value = metric.Counter.GetValue()
+				} else {
+					if metric.Gauge == nil {
+						continue
+					}
+					value = metric.Gauge.GetValue()
+				}
+				if !finite(value) {
 					continue
 				}
-				value = metric.Gauge.GetValue()
+				entry := nodeValues[key]
+				if entry == nil {
+					entry = &resourceValues{}
+					nodeValues[key] = entry
+				}
+				switch name {
+				case "container_cpu_usage_seconds_total":
+					if entry.cpu != nil {
+						return nil, fmt.Errorf("重复CPU指标身份")
+					}
+					entry.cpu = ptr(value)
+				case "container_memory_working_set_bytes":
+					if entry.memory != nil {
+						return nil, fmt.Errorf("重复内存指标身份")
+					}
+					entry.memory = ptr(value)
+				case "container_start_time_seconds":
+					if entry.start != nil {
+						return nil, fmt.Errorf("重复启动指标身份")
+					}
+					entry.start = ptr(value)
+				}
 			}
-			if !finite(value) {
-				continue
-			}
-			entry := values[key]
-			if entry == nil {
-				entry = &resourceValues{}
+		}
+		for key, entry := range nodeValues {
+			if _, exists := values[key]; !exists {
 				values[key] = entry
-			}
-			switch name {
-			case "container_cpu_usage_seconds_total":
-				if entry.cpu != nil {
-					return nil, fmt.Errorf("重复CPU指标身份")
-				}
-				entry.cpu = ptr(value)
-			case "container_memory_working_set_bytes":
-				if entry.memory != nil {
-					return nil, fmt.Errorf("重复内存指标身份")
-				}
-				entry.memory = ptr(value)
-			case "container_start_time_seconds":
-				if entry.start != nil {
-					return nil, fmt.Errorf("重复启动指标身份")
-				}
-				entry.start = ptr(value)
 			}
 		}
 	}
@@ -193,7 +300,7 @@ func (m *MetricsCollector) samples(ctx context.Context, data []byte, at time.Tim
 	next := map[metricIdentity]cpuPoint{}
 	result := []MetricSample{}
 	for _, pod := range pods.Items {
-		if pod.UID == "" || pod.Spec.NodeName != m.adapter.config.Node.Name || terminalPod(&pod) || !validIdentity(pod.Labels[LabelApplication]) || !validIdentity(pod.Labels[LabelRelease]) || !validIdentity(pod.Labels[LabelWorkspace]) {
+		if pod.UID == "" || (!m.adapter.config.ClusterMode && !m.clusterScope && pod.Spec.NodeName != m.adapter.config.Node.Name) || terminalPod(&pod) || !validIdentity(pod.Labels[LabelApplication]) || !validIdentity(pod.Labels[LabelRelease]) || !validIdentity(pod.Labels[LabelWorkspace]) {
 			continue
 		}
 		entry := values[scrapeKey{pod.Namespace, pod.Name, "app"}]

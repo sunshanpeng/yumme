@@ -258,6 +258,8 @@ type RotationManagerConfig struct {
 	ServerCA []byte
 	// RotationCheckInterval 到期检查间隔（默认 1 小时）；轮换失败按同一间隔重试。
 	RotationCheckInterval time.Duration
+	// OnRotated 证书轮换并更新本地状态后的可选回调（如将新证书同步回写至 Kubernetes Secret）。
+	OnRotated func(context.Context) error
 	// OnRotationError 轮换失败的观测出口（不影响运行，仅在窗口内重试）。
 	OnRotationError func(error)
 }
@@ -267,12 +269,13 @@ type RotationManagerConfig struct {
 // OnRotationError 观测并按检查间隔重试（服务端 7 天窗口提供充足兜底）。
 // ctx 取消后 Run 返回，不留下未退出的定时器。
 type RotationManager struct {
-	options  RotateOptions
-	interval time.Duration
-	holder   *CertificateHolder
-	onError  func(error)
-	mu       sync.Mutex
-	state    NodeState
+	options   RotateOptions
+	interval  time.Duration
+	holder    *CertificateHolder
+	onRotated func(context.Context) error
+	onError   func(error)
+	mu        sync.Mutex
+	state     NodeState
 }
 
 // NewRotationManager 装配轮换管理器：启动即读取状态目录身份文件（拿到
@@ -300,11 +303,12 @@ func NewRotationManager(config RotationManagerConfig, holder *CertificateHolder)
 		interval = time.Hour
 	}
 	return &RotationManager{
-		options:  RotateOptions{Server: server, StateDir: config.StateDir, ServerCA: config.ServerCA},
-		interval: interval,
-		holder:   holder,
-		onError:  config.OnRotationError,
-		state:    state,
+		options:   RotateOptions{Server: server, StateDir: config.StateDir, ServerCA: config.ServerCA},
+		interval:  interval,
+		holder:    holder,
+		onRotated: config.OnRotated,
+		onError:   config.OnRotationError,
+		state:     state,
 	}, nil
 }
 
@@ -350,6 +354,11 @@ func (m *RotationManager) rotateOnce(ctx context.Context) {
 	if err := m.holder.Update(certPEM, keyPEM); err != nil {
 		m.report(err)
 		return
+	}
+	if m.onRotated != nil {
+		if err := m.onRotated(ctx); err != nil {
+			m.report(fmt.Errorf("workerexec: 轮换后同步状态失败: %w", err))
+		}
 	}
 	m.mu.Lock()
 	m.state = state

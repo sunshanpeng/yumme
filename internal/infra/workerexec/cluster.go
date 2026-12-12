@@ -27,9 +27,12 @@ func ReadClusterMachines(ctx context.Context, client kubernetes.Interface) *plat
 			return c.Type == corev1.NodeReady && c.Status == corev1.ConditionTrue
 		})
 		info := node.Status.NodeInfo
+		cpuMillis := node.Status.Capacity.Cpu().MilliValue()
+		memoryMiB := node.Status.Capacity.Memory().Value() / (1024 * 1024)
 		report.Machines = append(report.Machines, &platformv1.ClusterMachine{
 			Uid: string(node.UID), Name: node.Name, Os: info.OperatingSystem, Arch: info.Architecture,
 			KubeletVersion: info.KubeletVersion, Ready: ready, Schedulable: !node.Spec.Unschedulable,
+			CpuMillis: cpuMillis, MemoryMib: memoryMiB,
 		})
 	}
 	slices.SortFunc(report.Machines, func(a, b *platformv1.ClusterMachine) int { return strings.Compare(a.Name, b.Name) })

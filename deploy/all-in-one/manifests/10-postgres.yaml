@@ -1,0 +1,92 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: yumme-postgres-data
+  namespace: yumme-system
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: "${PG_STORAGE_SIZE}"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: yumme-postgres
+  namespace: yumme-system
+  labels:
+    app.kubernetes.io/name: yumme-postgres
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: yumme-postgres
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: yumme-postgres
+    spec:
+      containers:
+        - name: postgres
+          image: "${IMAGE_POSTGRES}"
+          args:
+            - -c
+            - shared_buffers=${PG_SHARED_BUFFERS}
+            - -c
+            - work_mem=${PG_WORK_MEM}
+            - -c
+            - max_connections=${PG_MAX_CONNECTIONS}
+          env:
+            - name: POSTGRES_DB
+              value: yumme
+            - name: POSTGRES_USER
+              value: yumme
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: yumme-infra-secrets
+                  key: POSTGRES_PASSWORD
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          ports:
+            - name: pg
+              containerPort: 5432
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "yumme", "-d", "yumme"]
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["pg_isready", "-U", "yumme", "-d", "yumme"]
+            initialDelaySeconds: 15
+            periodSeconds: 15
+          resources:
+            requests:
+              cpu: "${PG_CPU_REQUEST}"
+              memory: "${PG_MEM_REQUEST}"
+            limits:
+              cpu: "${PG_CPU_LIMIT}"
+              memory: "${PG_MEM_LIMIT}"
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: yumme-postgres-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: yumme-postgres
+  namespace: yumme-system
+spec:
+  selector:
+    app.kubernetes.io/name: yumme-postgres
+  ports:
+    - name: pg
+      port: 5432
+      targetPort: pg

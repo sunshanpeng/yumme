@@ -233,7 +233,13 @@ func (a *Adapter) buildObjects(t BuildTask) (*batchv1.Job, *corev1.Secret, error
 	mounts := []corev1.VolumeMount{{Name: "workspace", MountPath: "/workspace"}, {Name: "state", MountPath: "/home/user/.local/share/buildkit"}, {Name: "auth", MountPath: "/run/build-auth", ReadOnly: true}, {Name: "runner-runtime", MountPath: "/run/yumme-runtime"}}
 	prepare := corev1.Container{Name: "prepare", Image: a.config.Installed.RunnerImage, ImagePullPolicy: corev1.PullIfNotPresent, Command: []string{"/usr/local/bin/yumme-runner"}, Args: []string{"prepare", "--source-uri=" + t.Source.URI, "--grant-file=/run/source-auth/source-token", "--archive-sha256=" + t.Source.ArchiveSHA256, fmt.Sprintf("--max-bytes=%d", t.Source.MaxBytes), "--destination=/workspace/source", "--dockerfile=" + t.Dockerfile}, SecurityContext: security.DeepCopy(), Resources: buildResources(), VolumeMounts: []corev1.VolumeMount{mounts[0], {Name: "source-auth", MountPath: "/run/source-auth", ReadOnly: true}}}
 	build := corev1.Container{Name: "build", Image: a.config.Installed.RunnerImage, ImagePullPolicy: corev1.PullIfNotPresent, Command: []string{"/usr/local/bin/yumme-runner"}, Args: args, SecurityContext: security, Resources: buildResources(), VolumeMounts: mounts, Env: []corev1.EnvVar{{Name: "DOCKER_CONFIG", Value: "/run/build-auth"}}, TerminationMessagePath: "/dev/termination-log", TerminationMessagePolicy: corev1.TerminationMessageReadFile}
-	job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: t.JobName, Namespace: a.buildNamespace(t), Labels: l, Annotations: annotations}, Spec: batchv1.JobSpec{BackoffLimit: ptr(int32(0)), ActiveDeadlineSeconds: ptr(int64(a.config.BuildDeadline.Seconds())), Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: copyLabels(l)}, Spec: corev1.PodSpec{NodeName: t.Node.Name, AutomountServiceAccountToken: ptr(false), RestartPolicy: corev1.RestartPolicyNever, SecurityContext: sec, EnableServiceLinks: ptr(false), Volumes: []corev1.Volume{workspace, state, auth, runtime, {Name: "source-auth", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: name, DefaultMode: ptr(int32(0440)), Items: []corev1.KeyToPath{{Key: "source-token", Path: "source-token"}}}}}}, InitContainers: []corev1.Container{prepare}, Containers: []corev1.Container{build}}}}}
+	podSpec := corev1.PodSpec{AutomountServiceAccountToken: ptr(false), RestartPolicy: corev1.RestartPolicyNever, SecurityContext: sec, EnableServiceLinks: ptr(false), Volumes: []corev1.Volume{workspace, state, auth, runtime, {Name: "source-auth", VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: name, DefaultMode: ptr(int32(0440)), Items: []corev1.KeyToPath{{Key: "source-token", Path: "source-token"}}}}}}, InitContainers: []corev1.Container{prepare}, Containers: []corev1.Container{build}}
+	if a.config.ClusterMode {
+		podSpec.NodeSelector = map[string]string{"kubernetes.io/os": "linux", "kubernetes.io/arch": "amd64"}
+	} else {
+		podSpec.NodeName = t.Node.Name
+	}
+	job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: t.JobName, Namespace: a.buildNamespace(t), Labels: l, Annotations: annotations}, Spec: batchv1.JobSpec{BackoffLimit: ptr(int32(0)), ActiveDeadlineSeconds: ptr(int64(a.config.BuildDeadline.Seconds())), Template: corev1.PodTemplateSpec{ObjectMeta: metav1.ObjectMeta{Labels: copyLabels(l)}, Spec: podSpec}}}
 	return job, secret, nil
 }
 func (a *Adapter) verifyJob(t BuildTask, job *batchv1.Job) error {
@@ -261,7 +267,7 @@ func (a *Adapter) verifyJob(t BuildTask, job *batchv1.Job) error {
 
 // verifyExistingJob 用持久 UID 和已绑定的受管身份恢复只读观察；没有 UID 不能使用此路径。
 // 创建时的完整快照校验仍由 verifyJob 完成，恢复时绝不以不完整材料创建或覆盖资源。
-func verifyExistingJob(t BuildTask, job *batchv1.Job) error {
+func (a *Adapter) verifyExistingJob(t BuildTask, job *batchv1.Job) error {
 	if t.JobUID == "" || job.UID != t.JobUID || job.DeletionTimestamp != nil {
 		return ErrOwnership
 	}
@@ -269,7 +275,7 @@ func verifyExistingJob(t BuildTask, job *batchv1.Job) error {
 		return err
 	}
 	p := job.Spec.Template.Spec
-	if p.NodeName != t.Node.Name || p.HostNetwork || p.HostPID || p.HostIPC || p.AutomountServiceAccountToken == nil || *p.AutomountServiceAccountToken || len(p.Containers) != 1 || len(p.InitContainers) != 1 || len(p.EphemeralContainers) != 0 || p.RestartPolicy != corev1.RestartPolicyNever || job.Spec.BackoffLimit == nil || *job.Spec.BackoffLimit != 0 {
+	if (!a.config.ClusterMode && p.NodeName != t.Node.Name) || p.HostNetwork || p.HostPID || p.HostIPC || p.AutomountServiceAccountToken == nil || *p.AutomountServiceAccountToken || len(p.Containers) != 1 || len(p.InitContainers) != 1 || len(p.EphemeralContainers) != 0 || p.RestartPolicy != corev1.RestartPolicyNever || job.Spec.BackoffLimit == nil || *job.Spec.BackoffLimit != 0 {
 		return ErrOwnership
 	}
 	for _, volume := range p.Volumes {
@@ -373,7 +379,7 @@ func (a *Adapter) Reconcile(ctx context.Context, t BuildTask) (BuildEvidence, er
 	// 重连时控制面只提供已持久化的 Job UID 与任务身份，不重新发送可能已过期的秘密。
 	// 首次创建已验证完整 spec；此后必须绑定不可变 UID、受管标签和保守安全约束，
 	// 不用缺失的临时源码授权伪造原始快照并误判所有重连。
-	if err = verifyExistingJob(t, job); err != nil {
+	if err = a.verifyExistingJob(t, job); err != nil {
 		return BuildEvidence{}, err
 	}
 	return a.buildEvidence(ctx, t, job)

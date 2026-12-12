@@ -8,7 +8,8 @@
 - **现代云控制台界面与交互改版**：重构全局 52px 吸顶顶栏、交互式面包屑切换器与 `⌘K` 快速跳转面板；统一全局管理、工作空间管理与个人账户的左侧分组导航；将应用「部署与运行」拆分为「运行观测（控制 + 实时日志 + 监控曲线）」「发布记录」「运行配置」三个视图；支持拖拽上传源码快照、分页浏览源码快照列表及文件清单弹窗、下拉直选快照构建与聚焦弹窗一键部署。
 - **控制面只读 BFF 聚合与源码快照列表接口**：新增 `SourceService.ListSourceSnapshots` 分页接口与 `ApplicationRuntimeSummary` 只读运行摘要（严格按单应用 `capabilities` 裁剪），补充审计列表 `actor_username` 解析。
 - **统一四端权限与实例级远程 MCP 入口**：Web 控制台、API、CLI 与远程 `/mcp` 实时共用同一账户角色权限，支持 PAT 与 OAuth（`access` / `offline_access`），提供 `source_upload_files` 等全套交付工具。
-- **生产分发与版本注入**：新增 `internal/lib/buildinfo` 与控制面 / worker / CLI 统一 `version`（`--version`）信息注入；新增 `deploy/server.Dockerfile`、`deploy/worker.Dockerfile`、`deploy/systemd/*.example`、`deploy/kubernetes/control-plane.example.yaml` 及 GitHub Actions CI/Release 工作流。
+- **生产分发与版本注入**：新增 `internal/lib/buildinfo` 与控制面 / worker / CLI 统一 `version`（`--version`）信息注入；新增 `deploy/server.Dockerfile`、`deploy/worker.Dockerfile`（内置 `buildctl` 与校验版 Railpack v0.43.0）、`deploy/systemd/*.example`、`deploy/kubernetes/control-plane.example.yaml` 及 GitHub Actions CI/Release（含 GHCR 容器镜像发布）工作流。
+- **集群级单 `yumme-worker` 与全容器化一键部署（最低 2C4G）**：一个 k3s 集群仅需运行一个集群级 `yumme-worker`（解绑 `NodeName`/PVC 固定节点交由 `kube-scheduler`、自动抓取全集群就绪节点 Kubelet `/metrics/resource`、上报集群机器 CPU/内存规格、支持容器内 In-Cluster 凭据与 `--state-secret` 将 mTLS 证书持久化至 K8s Secret 实现 0 PVC 真无状态）；新增 `deploy/all-in-one/` 全容器化清单（支持 `2c4g`/`standard` 档位、默认内置可关闭且直存 RustFS S3 的无状态轻量 `registry:2` 与无状态 rootless BuildKit，全平台仅 PG 与 RustFS 带 PVC），以及区分国内/国外网络且对 AI Agent 友好的 `scripts/install.sh` 与 `scripts/join.sh`。
 
 ### 改进
 - **对象存储慢 I/O 与数据库连接池隔离**：PostgreSQL 默认最大连接池由 10 提升至 25（支持 `YUMME_DB_MAX_OPEN_CONNS` 调优）；为事务内对象存储 `Open` / `Delete` 增加 `10s` 短超时与并发信号量保护，降低对象存储异常对全站请求的拖慢风险。

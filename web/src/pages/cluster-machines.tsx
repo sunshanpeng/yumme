@@ -7,6 +7,19 @@ import { TableSkeleton } from "../components/skeletons";
 import { StatusBadge } from "../components/status-badge";
 import { useRPC } from "../lib/queries";
 
+function formatNodeCapacity(cpuMillis: bigint, memoryMib: bigint): string {
+  const parts: string[] = [];
+  if (cpuMillis > 0n) {
+    const cores = Number(cpuMillis) / 1000;
+    parts.push(`${Number.isInteger(cores) ? cores : cores.toFixed(1)}C`);
+  }
+  if (memoryMib > 0n) {
+    const gib = Number(memoryMib) / 1024;
+    parts.push(gib >= 1 ? `${gib >= 10 ? gib.toFixed(0) : gib.toFixed(1)} GiB` : `${memoryMib.toString()} MiB`);
+  }
+  return parts.length > 0 ? parts.join(" / ") : "—";
+}
+
 export function ClusterMachines() {
   const query = useRPC(InventoryService.method.listClusterMachines, {}, { refetchInterval: 15000 });
   return (
@@ -25,7 +38,7 @@ export function ClusterMachines() {
           刷新机器清单
         </Button>
       </div>
-      <QueryState query={query} fallback={<TableSkeleton rows={2} cols={5} />}>
+      <QueryState query={query} fallback={<TableSkeleton rows={2} cols={6} />}>
         {query.data?.reason ? (
           <Notice>{query.data.reason}</Notice>
         ) : (
@@ -37,6 +50,7 @@ export function ClusterMachines() {
               columns={[
                 { id: "name", title: "机器", cell: (node) => <span className="break-all font-medium">{node.name}</span> },
                 { id: "platform", title: "系统与架构", cell: (node) => <code className="inline-code">{node.os}/{node.arch}</code> },
+                { id: "capacity", title: "规格", cell: (node) => <span className="tabular-nums text-xs">{formatNodeCapacity(node.cpuMillis, node.memoryMib)}</span> },
                 { id: "kubelet", title: "Kubelet 版本", cell: (node) => <span className="tabular-nums text-xs">{node.kubeletVersion || "—"}</span> },
                 {
                   id: "ready",

@@ -1,6 +1,17 @@
 # Yumme 第一期运维手册
 
-面向自部署与独立托管实例的安装、配置、升级与限制说明。产品只含控制面（`yumme-server serve`）与 worker（`yumme-worker run`）两类常驻进程；CLI 为按需启动的客户端。PostgreSQL、Redis、S3 兼容对象存储（默认 RustFS）、Kubernetes（k3s）、镜像仓库是安装方自备的外部基础设施，产品不内置也不分发这些服务。控制面无状态，不把业务数据写入本地磁盘：配置来自环境变量、命令行参数或只读挂载的配置文件，源码归档保存在对象存储。使用路径见 [产品文档](product.md)，实现及验证边界见 [技术文档](technical.md)。
+面向自部署与独立托管实例的安装、配置、升级与限制说明。产品只含控制面（`yumme-server serve`）与 worker（`yumme-worker run`）两类常驻进程；CLI 为按需启动的客户端。PostgreSQL、Redis、S3 兼容对象存储（默认 RustFS）、Kubernetes（k3s）、镜像仓库是安装方自备的外部基础设施，产品代码本身不内置这些服务；面向自部署开箱体验，仓库另提供先装 k3s、再全容器化部署上述依赖的一键安装脚本与清单（见下文「部署拓扑与一键安装」）。控制面无状态，不把业务数据写入本地磁盘：配置来自环境变量、命令行参数或只读挂载的配置文件，源码归档保存在对象存储。使用路径见 [产品文档](product.md)，实现及验证边界见 [技术文档](technical.md)。
+
+## 0. 部署拓扑与一键安装（一眼看懂）
+
+| 主机数量 | 推荐部署方式 | 核心说明 |
+| --- | --- | --- |
+| **1 台主机（最低 2 核 4G，推荐 4C8G+）** | 运行 [scripts/install.sh](../scripts/install.sh) 全容器化 All-in-One | 先装 k3s（关闭 `servicelb` 与 `metrics-server`，不额外安装 Docker），在 `yumme-system` 中容器化部署 PG、Redis、RustFS、内置轻量私有仓库（默认开启，S3 后端直存 RustFS `yumme-registry` 桶，可 `--external-registry` 关闭）、无状态 rootless BuildKit、`yumme-server` 与 1 个集群级无状态 `yumme-worker`（证书存 K8s Secret，0 PVC）。整个平台仅 PG 与 RustFS 带 PVC；检测到 ≤4.5 GiB 内存自动启用 [2c4g.env](../deploy/all-in-one/profiles/2c4g.env) 轻量调优 |
+| **2 台及以上（同集群平滑扩容）** | 新机器运行 [scripts/join.sh](../scripts/join.sh)（或原生 `k3s agent`） | **一个 k3s 集群只需要运行一个集群级 `yumme-worker`**。新节点加入后自动进入 `kube-scheduler` 调度池并纳入全集群 Kubelet 指标采集，不需要在新节点重复装 `yumme-worker` 或 BuildKit |
+| **多台分离（控制数据与执行解耦）** | 将 PG/Redis/RustFS/仓库外迁至独立机或云托管，执行集群保持 1 个集群级 worker + N 台 `k3s agent` | 控制面无状态可随时迁移重建；构建负载可通过给 `yumme-buildkit` 设置 `nodeSelector` 隔离至高配节点 |
+
+- **国内外网络分流**：`scripts/install.sh` 与 `scripts/join.sh` 支持 `--region cn|global|auto`。国内（`cn`）自动切换 `INSTALL_K3S_MIRROR=cn`、写入 `/etc/rancher/k3s/registries.yaml` 镜像加速并为 BuildKit 同步加速源，同时支持 `--image-registry` 与 `--registry-mirror` 覆盖；国外（`global`）直连官方源。
+- **对 AI Agent 友好**：两个脚本均支持 `--non-interactive`（全参数/环境变量无交互）、`--dry-run`（仅环境与网络预检，不改动系统）和 `--json`（stdout 严格输出单行 JSON，日志全部走 stderr，含明确退出码与可复制的 `join_command`）。详尽命令与 2C4G 内存预算见 [All-in-One 部署指南](../deploy/all-in-one/README.md)。
 
 ## 1. 构建与依赖
 
@@ -88,7 +99,9 @@ OAuth、worker TLS、可观测性），键名与命令行 flag 一致，完整�
 2. 全局管理员创建执行节点并签发一次性注册码（全局管理或 `InventoryService.CreateNode` + `EnrollmentService.CreateNodeRegistration`）。
 3. worker 机上：`yumme-worker register --server https://控制面:8443 --token <一次性码> --state-dir /var/lib/yumme-worker --server-ca-file <控制面CA>`。状态目录 0700（私钥/证书/CA/身份），注册码一次性、不可重放。
 4. 安装资格：全局管理员先在控制面登记节点验收记录（`RegisterNodeQualification`，含 cluster_node_uid/OS/arch/能力位与验收证据）；worker 以 `--qualification-file` 提供同一记录，控制面逐项核对一致才置能力就绪。任何不一致或缺失即失败关闭——不自报即信。
-5. `yumme-worker run` 需要显式传入 `--state-dir`、`--kube-apiserver`、`--kube-ca-file`、`--kube-token-file`、`--node-name`、`--build-namespace` 和 `--runtime-namespace`。可选 `--storage-class`、`--ingress-class`、`--runner-image`、`--buildkit-image`，镜像必须固定 digest。缺少 `--qualification-file` 时全部能力关闭。`--journal-dir` 用于持久化事件，默认是状态目录下的 `journal`。
+5. `yumme-worker run` 支持两种运行形态：
+   - **集群级模式（推荐默认，不传 `--node-name`）**：一个 k3s 集群只需运行 1 个 `yumme-worker`（可容器化跑在 `yumme-system`）。容器内留空 `--kube-apiserver`/`--kube-ca-file`/`--kube-token-file` 时自动读取标准 In-Cluster ServiceAccount 凭据（仍经 HTTPS/CA 校验，绝不读 kubeconfig），以 `kube-system` 命名空间 UID 为集群身份，交由 `kube-scheduler` 在全集群节点间调度并自动按 `nodes:list` 抓取全部就绪节点的 Kubelet `/metrics/resource`；支持 `--register-token-file` 自动引导首次登记。
+   - **单节点兼容模式（显式传入 `--node-name`）**：需显式传入 `--state-dir`、`--kube-apiserver`、`--kube-ca-file`、`--kube-token-file`、`--node-name`、`--build-namespace` 和 `--runtime-namespace`。可选 `--storage-class`、`--ingress-class`、`--runner-image`、`--buildkit-image`（非 `host_build` 时镜像必须固定 digest）。缺少 `--qualification-file` 时全部能力关闭。`--journal-dir` 用于持久化事件，默认是状态目录下的 `journal`。
 6. 证书轮换：7 天轮换窗（`/worker/rotate` 自动）；轮换与撤销不影响在途构建下载（节点粒度信任），节点全部证书撤销才阻断。
 
 「全局管理 → 执行节点」的集群机器清单读取默认运行节点 worker 的最新心跳。worker 服务账号需要 Kubernetes `nodes:list`，示例权限见 [RBAC 配置](../deploy/kubernetes/rbac.example.yaml)。单次最多 256 台，超过上限时标明截断。worker 离线、上报过期或权限不足时，页面显示原因；调度封锁一列反映节点的 `spec.unschedulable`。
@@ -170,7 +183,7 @@ OAuth、worker TLS、可观测性），键名与命令行 flag 一致，完整�
 ### 7.3 剩余待验收与限制
 
 - 已在真实环境验证：PostgreSQL/Redis 集成测试全绿；真实控制面浏览器 6 组 Playwright e2e（登录/OAuth 全协议/上传/邀请权限/管理页/部署观测）；worker mTLS 登记与证书校验真实链路；`make smoke`；Linux/AMD64 实机上的 Dockerfile 与 Railpack 构建推拉、RustFS 对象存储、Traefik/Nginx 反代频控、公网 HTTPS 与自定义域名预置 TLS、运行日志、Kubelet 监控、回滚预检、停启保卷、确认删卷与名称释放、最小 RBAC、CNI 跨空间隔离、三位置灾备恢复，以及严格证书链下的 `yumme` CLI 与远程 `/mcp`。示例应用见 [部署示例](../examples/README.md)。
-- 发版前仍需验收：目标第三方远程 MCP 客户端（如 Cursor / Claude Code）的 OAuth 登录与实际应用操作、真实外部 OIDC 身份提供方登录、公网可信 CA 域名证书下的实机浏览器走查、HAProxy/云负载均衡反代链路、RustFS 生命周期规则到期后的实际清理与多节点/纠删码部署，以及控制台读屏和 WCAG AA。已有协议及浏览器自动化证据见 [技术验证清单](technical.md#8-测试与实机验收)。
+- 发版前仍需验收：目标第三方远程 MCP 客户端（如 Cursor / Claude Code）的 OAuth 登录与实际应用操作、真实外部 OIDC 身份提供方登录、公网可信 CA 域名证书下的实机浏览器走查、2 核 4G 实机下 `scripts/install.sh`（国内/国外全容器化 + 容器内 rootless BuildKit + 内置 `registry:2`）与第二台机器 `scripts/join.sh` 跨节点调度及多节点指标抓取实机验证、HAProxy/云负载均衡反代链路、RustFS 生命周期规则到期后的实际清理与多节点/纠删码部署，以及控制台读屏和 WCAG AA。已有协议及浏览器自动化证据见 [技术验证清单](technical.md#8-测试与实机验收)。
 - Railpack Pod 模式目前通过日志查看规划阶段，任务失败对外仍使用通用构建失败码。
 - 第一期不含：多副本、跨节点自动迁移、Git 自动部署、多容器编排、托管数据库、复杂告警/APM/Trace、计费、跨实例自动迁移。
 - rootless BuildKit 不构成对任意陌生租户代码的强隔离承诺；节点权限最小 RBAC 与 NetworkPolicy 是否生效仍取决于安装侧 CNI 与集群配置。

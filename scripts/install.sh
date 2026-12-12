@@ -1,0 +1,772 @@
+#!/usr/bin/env bash
+# Yumme 单机 All-in-One 一键安装脚本（先装 k3s，全组件容器化部署）。
+#
+# 特性：
+#   - 最低支持 2 核 4G（--profile auto 自动启用 2c4g 轻量调优与 Swap 建议/配置）；
+#   - 一个集群只运行一个集群级 yumme-worker，后续加机器仅需 scripts/join.sh（或原生 k3s agent）；
+#   - 默认内置轻量私有镜像仓库（registry:2），可通过 --external-registry 关闭；
+#   - 原生区分国内与国外网络环境（--region cn|global|auto）；
+#   - 对 AI Agent 友好：支持 --non-interactive、--dry-run、--json（stdout 仅输出 JSON，日志走 stderr）。
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+ALL_IN_ONE_DIR="${YUMME_ALL_IN_ONE_DIR:-${REPO_ROOT}/deploy/all-in-one}"
+
+# 默认参数（均支持同名环境变量覆盖）
+CONSOLE_DOMAIN="${YUMME_CONSOLE_DOMAIN:-}"
+APP_DOMAIN="${YUMME_APP_DOMAIN:-}"
+REGION="${YUMME_REGION:-auto}"
+PROFILE="${YUMME_PROFILE:-auto}"
+ADMIN_USERNAME="${YUMME_ADMIN_USERNAME:-admin}"
+ENABLE_INTERNAL_REGISTRY="${YUMME_INTERNAL_REGISTRY:-true}"
+REGISTRY_NODE_PORT="${YUMME_REGISTRY_NODE_PORT:-30500}"
+NODE_IP="${YUMME_NODE_IP:-}"
+SETUP_SWAP="${YUMME_SETUP_SWAP:-false}"
+SWAP_SIZE_MB="${YUMME_SWAP_SIZE_MB:-2048}"
+TLS_CERT_FILE="${YUMME_TLS_CERT_FILE:-}"
+TLS_KEY_FILE="${YUMME_TLS_KEY_FILE:-}"
+IMAGE_REGISTRY="${YUMME_IMAGE_REGISTRY:-}"
+REGISTRY_MIRROR="${YUMME_REGISTRY_MIRROR:-}"
+YUMME_VERSION="${YUMME_VERSION:-latest}"
+RAILPACK_FRONTEND_IMAGE="${YUMME_RAILPACK_FRONTEND_IMAGE:-ghcr.io/railwayapp/railpack-frontend:v0.43.0@sha256:6cc1f2cc70b47bb28d984c94b2d5a01725408e529d7999a319bc5be3a2413627}"
+NON_INTERACTIVE=false
+DRY_RUN=false
+JSON_OUTPUT=false
+FORCE=false
+
+CURRENT_STAGE="init"
+EXIT_REPORTED=false
+
+usage() {
+  cat >&2 <<'EOF'
+用法：
+  sudo bash scripts/install.sh --console-domain <控制台域名> --app-domain <应用根域名> [选项]
+
+必填参数：
+  --console-domain <domain>     控制台访问域名（例如 control.example.com）
+  --app-domain <domain>         应用默认根域名，需与控制台分属不同可注册域或独立后缀（例如 apps.example.com）
+
+常用选项：
+  --region <auto|cn|global>     网络区域：国内(cn)、国外(global)或自动探测(auto，默认)
+  --profile <auto|2c4g|standard>资源档位：自动按内存检测(auto，默认)、2核4G轻量档(2c4g)或标准档(standard)
+  --node-ip <ip>                显式指定本机内网 IP（用于 k3s tls-san 与集群内访问，缺省自动检测）
+  --admin-username <name>       初始全局管理员用户名（默认 admin）
+  --external-registry           关闭内置私有镜像仓库（改用外部仓库，2C4G 更省内存与磁盘）
+  --registry-node-port <port>   内置私有仓库 NodePort（默认 30500）
+  --setup-swap                  2C4G 主机未配置 Swap 时自动创建 /swapfile（默认 2048 MiB）
+  --swap-size-mb <mb>           自动创建的 Swap 大小（MiB，默认 2048）
+  --tls-cert-file <path>        可选控制台公网 TLS 证书 PEM 路径（留空则自动生成自签证书）
+  --tls-key-file <path>         可选控制台公网 TLS 私钥 PEM 路径
+  --version <tag>               Yumme 容器镜像标签（默认 latest）
+  --image-registry <prefix>     覆盖 Yumme 镜像前缀（如 registry.cn-hangzhou.aliyuncs.com/your-ns）
+  --registry-mirror <url>       覆盖国内 Docker Hub 镜像加速地址（逗号分隔可填多个）
+  --non-interactive             非交互模式（AI Agent 推荐）
+  --dry-run                     仅执行环境与资源预检，不改动系统
+  --json                        在 stdout 输出严格 JSON 结果（日志全部输出到 stderr）
+  --force                       忽略最低资源/端口软告警继续执行
+  -h, --help                    显示帮助
+
+退出码约定：
+  0  成功 / dry-run 预检通过
+  2  参数无效或缺失
+  10 权限不足或系统/架构不支持
+  11 宿主机硬件资源不足或关键端口冲突
+  12 网络连通性或镜像源检查失败
+  20 k3s 安装或集群就绪失败
+  30 Yumme 组件部署或初始化校验失败
+EOF
+}
+
+log() {
+  printf '[yumme-install][%s] %s\n' "${CURRENT_STAGE}" "$*" >&2
+}
+
+json_escape() {
+  local s="${1:-}"
+  s="${s//\\/\\\\}"
+  s="${s//\"/\\\"}"
+  s="${s//$'\n'/\\n}"
+  s="${s//$'\r'/\\r}"
+  s="${s//$'\t'/\\t}"
+  printf '%s' "${s}"
+}
+
+emit_error() {
+  local code="$1"
+  local message="$2"
+  local hint="${3:-}"
+  EXIT_REPORTED=true
+  if [[ "${JSON_OUTPUT}" == "true" ]]; then
+    printf '{"ok":false,"code":%d,"stage":"%s","message":"%s","hint":"%s"}\n' \
+      "${code}" "$(json_escape "${CURRENT_STAGE}")" "$(json_escape "${message}")" "$(json_escape "${hint}")"
+  else
+    printf '[yumme-install][ERROR][code=%d][stage=%s] %s\n' "${code}" "${CURRENT_STAGE}" "${message}" >&2
+    if [[ -n "${hint}" ]]; then
+      printf '[yumme-install][HINT] %s\n' "${hint}" >&2
+    fi
+  fi
+  exit "${code}"
+}
+
+on_unexpected_exit() {
+  local status=$?
+  if [[ "${status}" -ne 0 && "${EXIT_REPORTED}" != "true" ]]; then
+    if [[ "${JSON_OUTPUT}" == "true" ]]; then
+      printf '{"ok":false,"code":%d,"stage":"%s","message":"安装过程中发生未预期错误，请查看 stderr 日志","hint":"重新运行脚本（支持幂等）或使用 --dry-run 排查"}\n' \
+        "${status}" "$(json_escape "${CURRENT_STAGE}")"
+    fi
+  fi
+}
+trap on_unexpected_exit EXIT
+
+# 解析参数
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --console-domain) CONSOLE_DOMAIN="${2:-}"; shift 2 ;;
+    --app-domain) APP_DOMAIN="${2:-}"; shift 2 ;;
+    --region) REGION="${2:-}"; shift 2 ;;
+    --profile) PROFILE="${2:-}"; shift 2 ;;
+    --node-ip) NODE_IP="${2:-}"; shift 2 ;;
+    --admin-username) ADMIN_USERNAME="${2:-}"; shift 2 ;;
+    --external-registry) ENABLE_INTERNAL_REGISTRY=false; shift ;;
+    --registry-node-port) REGISTRY_NODE_PORT="${2:-}"; shift 2 ;;
+    --setup-swap) SETUP_SWAP=true; shift ;;
+    --swap-size-mb) SWAP_SIZE_MB="${2:-}"; shift 2 ;;
+    --tls-cert-file) TLS_CERT_FILE="${2:-}"; shift 2 ;;
+    --tls-key-file) TLS_KEY_FILE="${2:-}"; shift 2 ;;
+    --version) YUMME_VERSION="${2:-}"; shift 2 ;;
+    --image-registry) IMAGE_REGISTRY="${2:-}"; shift 2 ;;
+    --registry-mirror) REGISTRY_MIRROR="${2:-}"; shift 2 ;;
+    --non-interactive) NON_INTERACTIVE=true; shift ;;
+    --dry-run) DRY_RUN=true; shift ;;
+    --json) JSON_OUTPUT=true; shift ;;
+    --force) FORCE=true; shift ;;
+    -h|--help) usage; EXIT_REPORTED=true; exit 0 ;;
+    *) emit_error 2 "未知参数: $1" "执行 --help 查看可用参数" ;;
+  esac
+done
+
+# 校验基础参数
+CURRENT_STAGE="validate-args"
+if [[ -z "${CONSOLE_DOMAIN}" ]]; then
+  emit_error 2 "缺少必填参数 --console-domain" "请指定控制台域名，例如 --console-domain control.example.com"
+fi
+if [[ -z "${APP_DOMAIN}" ]]; then
+  emit_error 2 "缺少必填参数 --app-domain" "请指定应用根域名，例如 --app-domain apps.example.com"
+fi
+if [[ "${CONSOLE_DOMAIN}" == "${APP_DOMAIN}" ]]; then
+  emit_error 2 "--console-domain 与 --app-domain 不能相同" "请使用不同域名，例如 control.example.com 与 apps.example.com"
+fi
+case "${REGION}" in
+  auto|cn|global) ;;
+  *) emit_error 2 "无效的 --region: ${REGION}" "仅支持 auto、cn 或 global" ;;
+esac
+case "${PROFILE}" in
+  auto|2c4g|standard) ;;
+  *) emit_error 2 "无效的 --profile: ${PROFILE}" "仅支持 auto、2c4g 或 standard" ;;
+esac
+if [[ -n "${TLS_CERT_FILE}" || -n "${TLS_KEY_FILE}" ]]; then
+  if [[ -z "${TLS_CERT_FILE}" || -z "${TLS_KEY_FILE}" ]]; then
+    emit_error 2 "--tls-cert-file 与 --tls-key-file 必须同时提供" ""
+  fi
+  if [[ ! -f "${TLS_CERT_FILE}" || ! -f "${TLS_KEY_FILE}" ]]; then
+    emit_error 2 "指定的 TLS 证书或私钥文件不存在" ""
+  fi
+fi
+if [[ ! -d "${ALL_IN_ONE_DIR}/manifests" ]]; then
+  emit_error 2 "未找到部署清单目录: ${ALL_IN_ONE_DIR}/manifests" "请在 Yumme 仓库目录执行或设置 YUMME_ALL_IN_ONE_DIR"
+fi
+
+# 检测宿主机系统、硬件与网络
+CURRENT_STAGE="preflight"
+OS_NAME="$(uname -s | tr '[:upper:]' '[:lower:]')"
+ARCH_RAW="$(uname -m)"
+case "${ARCH_RAW}" in
+  x86_64|amd64) ARCH="amd64" ;;
+  aarch64|arm64) ARCH="arm64" ;;
+  *) ARCH="${ARCH_RAW}" ;;
+esac
+
+detect_cpu_cores() {
+  if command -v nproc >/dev/null 2>&1; then
+    nproc
+  elif [[ "${OS_NAME}" == "darwin" ]]; then
+    sysctl -n hw.ncpu
+  else
+    echo 2
+  fi
+}
+
+detect_mem_mib() {
+  if [[ -r /proc/meminfo ]]; then
+    awk '/MemTotal:/ {printf "%d", $2/1024}' /proc/meminfo
+  elif [[ "${OS_NAME}" == "darwin" ]]; then
+    awk -v b="$(sysctl -n hw.memsize)" 'BEGIN {printf "%d", b/1024/1024}'
+  else
+    echo 4096
+  fi
+}
+
+detect_swap_mib() {
+  if [[ -r /proc/meminfo ]]; then
+    awk '/SwapTotal:/ {printf "%d", $2/1024}' /proc/meminfo
+  else
+    echo 0
+  fi
+}
+
+detect_disk_avail_gib() {
+  df -Pk / 2>/dev/null | awk 'NR==2 {printf "%d", $4/1024/1024}'
+}
+
+detect_node_ip() {
+  if [[ -n "${NODE_IP}" ]]; then
+    printf '%s' "${NODE_IP}"
+    return
+  fi
+  if command -v ip >/dev/null 2>&1; then
+    ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") {print $(i+1); exit}}' || true
+  fi
+}
+
+detect_region() {
+  if [[ "${REGION}" != "auto" ]]; then
+    printf '%s' "${REGION}"
+    return
+  fi
+  # 自动探测：若直连 GitHub 超时但可连阿里云/rancher.cn，则判定为国内网络
+  if command -v curl >/dev/null 2>&1; then
+    if curl -fsS --connect-timeout 3 --max-time 5 -o /dev/null https://get.k3s.io 2>/dev/null; then
+      printf 'global'
+      return
+    fi
+    if curl -fsS --connect-timeout 3 --max-time 5 -o /dev/null https://rancher-mirror.rancher.cn 2>/dev/null; then
+      printf 'cn'
+      return
+    fi
+  fi
+  printf 'global'
+}
+
+CPU_CORES="$(detect_cpu_cores)"
+MEM_MIB="$(detect_mem_mib)"
+SWAP_MIB="$(detect_swap_mib)"
+DISK_AVAIL_GIB="$(detect_disk_avail_gib)"
+DETECTED_IP="$(detect_node_ip)"
+if [[ -z "${DETECTED_IP}" ]]; then
+  DETECTED_IP="127.0.0.1"
+fi
+RESOLVED_REGION="$(detect_region)"
+
+RESOLVED_PROFILE="${PROFILE}"
+if [[ "${RESOLVED_PROFILE}" == "auto" ]]; then
+  if [[ "${MEM_MIB}" -le 4608 || "${CPU_CORES}" -le 2 ]]; then
+    RESOLVED_PROFILE="2c4g"
+  else
+    RESOLVED_PROFILE="standard"
+  fi
+fi
+
+# 载入档位调优参数
+# shellcheck source=/dev/null
+source "${ALL_IN_ONE_DIR}/profiles/${RESOLVED_PROFILE}.env"
+
+# 按国内外网络配置默认镜像源与加速地址
+configure_images_for_region() {
+  if [[ "${RESOLVED_REGION}" == "cn" ]]; then
+    K3S_INSTALL_URL="https://rancher-mirror.rancher.cn/k3s/k3s-install.sh"
+    K3S_INSTALL_MIRROR="cn"
+    DEFAULT_DOCKER_MIRRORS="${REGISTRY_MIRROR:-https://docker.m.daocloud.io,https://docker.1ms.run}"
+    DEFAULT_GHCR_MIRRORS="https://ghcr.m.daocloud.io"
+    DEFAULT_YUMME_PREFIX="${IMAGE_REGISTRY:-ghcr.m.daocloud.io/sunshanpeng}"
+    IMAGE_POSTGRES="docker.m.daocloud.io/library/postgres:18-alpine"
+    IMAGE_REDIS="docker.m.daocloud.io/library/redis:8-alpine"
+    IMAGE_RUSTFS="docker.m.daocloud.io/rustfs/rustfs:1.0.0"
+    IMAGE_REGISTRY="docker.m.daocloud.io/library/registry:2.8.3"
+    IMAGE_BUILDKIT="docker.m.daocloud.io/moby/buildkit:v0.20.2-rootless"
+  else
+    K3S_INSTALL_URL="https://get.k3s.io"
+    K3S_INSTALL_MIRROR=""
+    DEFAULT_DOCKER_MIRRORS="${REGISTRY_MIRROR:-}"
+    DEFAULT_GHCR_MIRRORS=""
+    DEFAULT_YUMME_PREFIX="${IMAGE_REGISTRY:-ghcr.io/sunshanpeng}"
+    IMAGE_POSTGRES="postgres:18-alpine"
+    IMAGE_REDIS="redis:8-alpine"
+    IMAGE_RUSTFS="rustfs/rustfs:1.0.0"
+    IMAGE_REGISTRY="registry:2.8.3"
+    IMAGE_BUILDKIT="moby/buildkit:v0.20.2-rootless"
+  fi
+  IMAGE_YUMME_SERVER="${DEFAULT_YUMME_PREFIX}/yumme-server:${YUMME_VERSION}"
+  IMAGE_YUMME_WORKER="${DEFAULT_YUMME_PREFIX}/yumme-worker:${YUMME_VERSION}"
+}
+configure_images_for_region
+
+WARNINGS=()
+if [[ "${OS_NAME}" != "linux" && "${DRY_RUN}" != "true" ]]; then
+  emit_error 10 "生产安装仅支持 Linux 主机（当前: ${OS_NAME}）" "本地开发请使用 make dev；若仅做配置预检可加 --dry-run"
+fi
+if [[ "${ARCH}" != "amd64" && "${DRY_RUN}" != "true" && "${FORCE}" != "true" ]]; then
+  emit_error 10 "当前一期执行构建与运行仅认证 linux/amd64（当前: ${ARCH}）" "如需强行测试请追加 --force"
+fi
+if [[ "${EUID:-$(id -u)}" -ne 0 && "${DRY_RUN}" != "true" ]]; then
+  emit_error 10 "安装 k3s 与系统配置需要 root 权限" "请使用 sudo bash scripts/install.sh ..."
+fi
+if [[ "${CPU_CORES}" -lt 2 && "${FORCE}" != "true" ]]; then
+  emit_error 11 "CPU 核数不足（检测到 ${CPU_CORES} 核，最低要求 2 核）" "请升级主机或使用 --force 覆盖"
+fi
+if [[ "${MEM_MIB}" -lt 3500 && "${FORCE}" != "true" ]]; then
+  emit_error 11 "物理内存不足（检测到 ${MEM_MIB} MiB，最低要求 4 GiB / 约 3500 MiB 可用物理内存）" "请升级至 2C4G 及以上或使用 --force 覆盖"
+fi
+if [[ "${DISK_AVAIL_GIB}" -lt 15 ]]; then
+  WARNINGS+=("根分区可用空间仅 ${DISK_AVAIL_GIB} GiB，建议至少 30 GiB")
+fi
+if [[ "${RESOLVED_PROFILE}" == "2c4g" && "${SWAP_MIB}" -lt 1024 && "${SETUP_SWAP}" != "true" ]]; then
+  WARNINGS+=("2C4G 主机当前 Swap 仅 ${SWAP_MIB} MiB，强烈建议追加 --setup-swap 开启 2GiB Swap 防止源码构建峰值 OOM")
+fi
+for bin in curl openssl; do
+  if ! command -v "${bin}" >/dev/null 2>&1; then
+    emit_error 10 "缺少必需命令: ${bin}" "请先安装 ${bin}（如 apt-get install -y curl openssl）"
+  fi
+done
+
+log "环境检测完成: os=${OS_NAME}/${ARCH} cpu=${CPU_CORES}C mem=${MEM_MIB}MiB swap=${SWAP_MIB}MiB disk=${DISK_AVAIL_GIB}GiB ip=${DETECTED_IP}"
+log "生效方案: region=${RESOLVED_REGION} profile=${RESOLVED_PROFILE} internal_registry=${ENABLE_INTERNAL_REGISTRY} server_image=${IMAGE_YUMME_SERVER}"
+
+# dry-run 模式：直接输出结构化预检结果并退出
+if [[ "${DRY_RUN}" == "true" ]]; then
+  EXIT_REPORTED=true
+  if [[ "${JSON_OUTPUT}" == "true" ]]; then
+    warn_json="[]"
+    if [[ ${#WARNINGS[@]} -gt 0 ]]; then
+      warn_json="["
+      for i in "${!WARNINGS[@]}"; do
+        [[ "$i" -gt 0 ]] && warn_json+=","
+        warn_json+="\"$(json_escape "${WARNINGS[$i]}")\""
+      done
+      warn_json+="]"
+    fi
+    printf '{"ok":true,"dry_run":true,"stage":"preflight","os":"%s","arch":"%s","cpu_cores":%d,"memory_mib":%d,"swap_mib":%d,"disk_avail_gib":%d,"node_ip":"%s","region":"%s","profile":"%s","internal_registry":%s,"console_url":"https://%s","app_domain":"%s","images":{"server":"%s","worker":"%s","postgres":"%s","redis":"%s","rustfs":"%s","buildkit":"%s","registry":"%s"},"warnings":%s}\n' \
+      "${OS_NAME}" "${ARCH}" "${CPU_CORES}" "${MEM_MIB}" "${SWAP_MIB}" "${DISK_AVAIL_GIB}" \
+      "$(json_escape "${DETECTED_IP}")" "${RESOLVED_REGION}" "${RESOLVED_PROFILE}" "${ENABLE_INTERNAL_REGISTRY}" \
+      "$(json_escape "${CONSOLE_DOMAIN}")" "$(json_escape "${APP_DOMAIN}")" \
+      "$(json_escape "${IMAGE_YUMME_SERVER}")" "$(json_escape "${IMAGE_YUMME_WORKER}")" \
+      "$(json_escape "${IMAGE_POSTGRES}")" "$(json_escape "${IMAGE_REDIS}")" \
+      "$(json_escape "${IMAGE_RUSTFS}")" "$(json_escape "${IMAGE_BUILDKIT}")" "$(json_escape "${IMAGE_REGISTRY}")" \
+      "${warn_json}"
+  else
+    log "预检通过（--dry-run 未改动系统）"
+    for w in "${WARNINGS[@]+"${WARNINGS[@]}"}"; do
+      log "注意: ${w}"
+    done
+  fi
+  exit 0
+fi
+
+# 准备配置目录与 Swap
+CURRENT_STAGE="host-prepare"
+YUMME_ETC="/etc/yumme"
+mkdir -p "${YUMME_ETC}/certs" "${YUMME_ETC}/rendered"
+chmod 0700 "${YUMME_ETC}"
+
+if [[ "${SETUP_SWAP}" == "true" && "${SWAP_MIB}" -lt 1024 ]]; then
+  log "正在创建 ${SWAP_SIZE_MB} MiB Swap 文件 /swapfile ..."
+  if [[ ! -f /swapfile ]]; then
+    dd if=/dev/zero of=/swapfile bs=1M count="${SWAP_SIZE_MB}" status=none
+    chmod 0600 /swapfile
+    mkswap /swapfile >/dev/null
+  fi
+  swapon /swapfile || true
+  if ! grep -q '^/swapfile ' /etc/fstab 2>/dev/null; then
+    printf '/swapfile none swap sw 0 0\n' >> /etc/fstab
+  fi
+  SWAP_MIB="$(detect_swap_mib)"
+  log "Swap 已就绪: ${SWAP_MIB} MiB"
+fi
+
+# 生成内部自签 CA 与服务证书（幂等：已存在则复用）
+CURRENT_STAGE="certs-and-secrets"
+CA_KEY="${YUMME_ETC}/certs/internal-ca.key"
+CA_CRT="${YUMME_ETC}/certs/internal-ca.crt"
+if [[ ! -f "${CA_KEY}" || ! -f "${CA_CRT}" ]]; then
+  openssl genrsa -out "${CA_KEY}" 2048 2>/dev/null
+  openssl req -x509 -new -nodes -key "${CA_KEY}" -sha256 -days 3650 \
+    -subj "/CN=yumme-internal-ca" -out "${CA_CRT}" 2>/dev/null
+  chmod 0600 "${CA_KEY}"
+fi
+
+issue_cert() {
+  local name="$1"
+  local cn="$2"
+  local san="$3"
+  local key_out="${YUMME_ETC}/certs/${name}.key"
+  local crt_out="${YUMME_ETC}/certs/${name}.crt"
+  if [[ -f "${key_out}" && -f "${crt_out}" ]]; then
+    return
+  fi
+  local tmp_cfg
+  tmp_cfg="$(mktemp)"
+  cat > "${tmp_cfg}" <<EOF
+[req]
+distinguished_name = dn
+req_extensions = v3_req
+prompt = no
+[dn]
+CN = ${cn}
+[v3_req]
+subjectAltName = ${san}
+keyUsage = digitalSignature, keyEncipherment
+extendedKeyUsage = serverAuth
+EOF
+  openssl genrsa -out "${key_out}" 2048 2>/dev/null
+  openssl req -new -key "${key_out}" -config "${tmp_cfg}" -out "${tmp_cfg}.csr" 2>/dev/null
+  openssl x509 -req -in "${tmp_cfg}.csr" -CA "${CA_CRT}" -CAkey "${CA_KEY}" -CAcreateserial \
+    -out "${crt_out}" -days 1825 -sha256 -extensions v3_req -extfile "${tmp_cfg}" 2>/dev/null
+  chmod 0600 "${key_out}"
+  rm -f "${tmp_cfg}" "${tmp_cfg}.csr"
+}
+
+issue_cert "rustfs" "yumme-rustfs" "DNS:yumme-rustfs,DNS:yumme-rustfs.yumme-system.svc,DNS:yumme-rustfs.yumme-system.svc.cluster.local"
+issue_cert "worker-server" "yumme-server" "DNS:yumme-server,DNS:yumme-server.yumme-system.svc,DNS:yumme-server.yumme-system.svc.cluster.local,DNS:${CONSOLE_DOMAIN},IP:${DETECTED_IP}"
+if [[ "${ENABLE_INTERNAL_REGISTRY}" == "true" ]]; then
+  issue_cert "registry" "yumme-registry" "DNS:yumme-registry,DNS:yumme-registry.yumme-system.svc,DNS:yumme-registry.yumme-system.svc.cluster.local,IP:${DETECTED_IP},IP:127.0.0.1"
+fi
+if [[ -z "${TLS_CERT_FILE}" ]]; then
+  issue_cert "console" "${CONSOLE_DOMAIN}" "DNS:${CONSOLE_DOMAIN},DNS:*.${APP_DOMAIN}"
+  TLS_CERT_FILE="${YUMME_ETC}/certs/console.crt"
+  TLS_KEY_FILE="${YUMME_ETC}/certs/console.key"
+fi
+
+# 生成或复用随机密钥与初始凭据
+CRED_FILE="${YUMME_ETC}/credentials.env"
+if [[ -f "${CRED_FILE}" ]]; then
+  # shellcheck source=/dev/null
+  source "${CRED_FILE}"
+else
+  SESSION_KEY="$(openssl rand -base64 32)"
+  CSRF_KEY="$(openssl rand -base64 32)"
+  MASTER_KEY="$(openssl rand -base64 32)"
+  OAUTH_KEY="$(openssl rand -base64 32)"
+  POSTGRES_PASSWORD="$(openssl rand -hex 20)"
+  REDIS_PASSWORD="$(openssl rand -hex 20)"
+  RUSTFS_ACCESS_KEY="yumme-$(openssl rand -hex 8)"
+  RUSTFS_SECRET_KEY="$(openssl rand -hex 24)"
+  REGISTRY_USER="yumme"
+  REGISTRY_PASSWORD="$(openssl rand -hex 20)"
+  ADMIN_PASSWORD="$(openssl rand -base64 18 | tr -dc 'A-Za-z0-9' | head -c 20)"
+  umask 0077
+  cat > "${CRED_FILE}" <<EOF
+SESSION_KEY='${SESSION_KEY}'
+CSRF_KEY='${CSRF_KEY}'
+MASTER_KEY='${MASTER_KEY}'
+OAUTH_KEY='${OAUTH_KEY}'
+POSTGRES_PASSWORD='${POSTGRES_PASSWORD}'
+REDIS_PASSWORD='${REDIS_PASSWORD}'
+RUSTFS_ACCESS_KEY='${RUSTFS_ACCESS_KEY}'
+RUSTFS_SECRET_KEY='${RUSTFS_SECRET_KEY}'
+REGISTRY_USER='${REGISTRY_USER}'
+REGISTRY_PASSWORD='${REGISTRY_PASSWORD}'
+ADMIN_USERNAME='${ADMIN_USERNAME}'
+ADMIN_PASSWORD='${ADMIN_PASSWORD}'
+EOF
+  chmod 0600 "${CRED_FILE}"
+fi
+
+# 生成 k3s registries.yaml（区分国内/国外镜像加速，并自动信任内置私有仓库 CA）
+CURRENT_STAGE="install-k3s"
+mkdir -p /etc/rancher/k3s
+cp -f "${CA_CRT}" /etc/rancher/k3s/yumme-internal-ca.crt
+chmod 0644 /etc/rancher/k3s/yumme-internal-ca.crt
+
+REGISTRY_ENDPOINT="${DETECTED_IP}:${REGISTRY_NODE_PORT}"
+{
+  echo "mirrors:"
+  if [[ -n "${DEFAULT_DOCKER_MIRRORS}" ]]; then
+    echo '  "docker.io":'
+    echo "    endpoint:"
+    IFS=',' read -ra _mirrors <<< "${DEFAULT_DOCKER_MIRRORS}"
+    for m in "${_mirrors[@]}"; do
+      m="$(echo "${m}" | xargs)"
+      [[ -n "${m}" ]] && printf '      - "%s"\n' "${m}"
+    done
+  fi
+  if [[ -n "${DEFAULT_GHCR_MIRRORS}" ]]; then
+    echo '  "ghcr.io":'
+    echo "    endpoint:"
+    printf '      - "%s"\n' "${DEFAULT_GHCR_MIRRORS}"
+  fi
+  if [[ "${ENABLE_INTERNAL_REGISTRY}" == "true" ]]; then
+    echo "configs:"
+    printf '  "%s":\n' "${REGISTRY_ENDPOINT}"
+    echo "    tls:"
+    echo '      ca_file: "/etc/rancher/k3s/yumme-internal-ca.crt"'
+    printf '  "yumme-registry.yumme-system.svc.cluster.local:5000":\n'
+    echo "    tls:"
+    echo '      ca_file: "/etc/rancher/k3s/yumme-internal-ca.crt"'
+  fi
+} > /etc/rancher/k3s/registries.yaml
+
+if ! command -v k3s >/dev/null 2>&1; then
+  log "正在安装 k3s（region=${RESOLVED_REGION}，关闭 servicelb 与 metrics-server 以适配 2C4G）..."
+  K3S_ARGS="--disable=servicelb --disable=metrics-server --write-kubeconfig-mode=0600 --tls-san=${DETECTED_IP} --tls-san=${CONSOLE_DOMAIN}"
+  if [[ -n "${K3S_INSTALL_MIRROR}" ]]; then
+    curl -sfL "${K3S_INSTALL_URL}" | INSTALL_K3S_MIRROR="${K3S_INSTALL_MIRROR}" INSTALL_K3S_EXEC="${K3S_ARGS}" sh - || \
+      emit_error 20 "k3s 安装失败（国内镜像源）" "请检查网络连通性或重试"
+  else
+    curl -sfL "${K3S_INSTALL_URL}" | INSTALL_K3S_EXEC="${K3S_ARGS}" sh - || \
+      emit_error 20 "k3s 安装失败" "请检查网络连通性，国内主机请使用 --region cn"
+  fi
+else
+  log "检测到已安装 k3s，重载配置并复用现有集群"
+  systemctl reload-or-restart k3s || true
+fi
+
+export KUBECONFIG=/etc/rancher/k3s/k3s.yaml
+log "等待 k3s 节点就绪..."
+for _ in $(seq 1 60); do
+  if k3s kubectl get nodes 2>/dev/null | grep -q ' Ready '; then
+    break
+  fi
+  sleep 2
+done
+if ! k3s kubectl get nodes 2>/dev/null | grep -q ' Ready '; then
+  emit_error 20 "k3s 节点未能在预期时间内进入 Ready 状态" "请执行 systemctl status k3s 与 journalctl -u k3s 排查"
+fi
+
+# 渲染清单模板的纯 POSIX/awk 替换（不依赖 envsubst）
+render_template() {
+  local src="$1"
+  local dst="$2"
+  export PG_SHARED_BUFFERS PG_WORK_MEM PG_MAX_CONNECTIONS PG_CPU_REQUEST PG_CPU_LIMIT PG_MEM_REQUEST PG_MEM_LIMIT PG_STORAGE_SIZE
+  export REDIS_MAXMEMORY REDIS_CPU_REQUEST REDIS_CPU_LIMIT REDIS_MEM_REQUEST REDIS_MEM_LIMIT
+  export RUSTFS_CPU_REQUEST RUSTFS_CPU_LIMIT RUSTFS_MEM_REQUEST RUSTFS_MEM_LIMIT RUSTFS_STORAGE_SIZE
+  export REGISTRY_CPU_REQUEST REGISTRY_CPU_LIMIT REGISTRY_MEM_REQUEST REGISTRY_MEM_LIMIT REGISTRY_NODE_PORT
+  export BUILDKIT_MAX_PARALLELISM BUILDKIT_GC_KEEP_STORAGE_MB BUILDKIT_CACHE_SIZE_LIMIT BUILDKIT_CPU_REQUEST BUILDKIT_CPU_LIMIT BUILDKIT_MEM_REQUEST BUILDKIT_MEM_LIMIT
+  export SERVER_DB_MAX_OPEN_CONNS SERVER_GOMEMLIMIT SERVER_CPU_REQUEST SERVER_CPU_LIMIT SERVER_MEM_REQUEST SERVER_MEM_LIMIT
+  export WORKER_GOMEMLIMIT WORKER_CPU_REQUEST WORKER_CPU_LIMIT WORKER_MEM_REQUEST WORKER_MEM_LIMIT WORKER_WORKSPACE_LIMIT
+  export IMAGE_POSTGRES IMAGE_REDIS IMAGE_RUSTFS IMAGE_REGISTRY IMAGE_BUILDKIT IMAGE_YUMME_SERVER IMAGE_YUMME_WORKER
+  export CONSOLE_DOMAIN RAILPACK_FRONTEND_IMAGE
+  python3 - "$src" "$dst" <<'PY' 2>/dev/null || perl -pe 's/\$\{([A-Za-z0-9_]+)\}/exists $ENV{$1} ? $ENV{$1} : $&/ge' "$src" > "$dst"
+import os, re, sys
+src, dst = sys.argv[1], sys.argv[2]
+with open(src, "r", encoding="utf-8") as f:
+    text = f.read()
+text = re.sub(r"\$\{([A-Za-z0-9_]+)\}", lambda m: os.environ.get(m.group(1), m.group(0)), text)
+with open(dst, "w", encoding="utf-8") as f:
+    f.write(text)
+PY
+}
+
+# 创建命名空间、RBAC、Secrets 与 ConfigMaps
+CURRENT_STAGE="deploy-infra"
+k3s kubectl apply -f "${ALL_IN_ONE_DIR}/manifests/00-namespace-rbac.yaml" >&2
+
+# 组合系统 CA + 内部 CA
+CA_BUNDLE="${YUMME_ETC}/certs/ca-bundle.crt"
+if [[ -f /etc/ssl/certs/ca-certificates.crt ]]; then
+  cat /etc/ssl/certs/ca-certificates.crt "${CA_CRT}" > "${CA_BUNDLE}"
+else
+  cp -f "${CA_CRT}" "${CA_BUNDLE}"
+fi
+
+k3s kubectl -n yumme-system create secret generic yumme-internal-ca \
+  --from-file=ca.crt="${CA_CRT}" --dry-run=client -o yaml | k3s kubectl apply -f - >&2
+k3s kubectl -n yumme-system create secret generic yumme-ca-bundle \
+  --from-file=ca.crt="${CA_CRT}" --from-file=ca-bundle.crt="${CA_BUNDLE}" \
+  --dry-run=client -o yaml | k3s kubectl apply -f - >&2
+k3s kubectl -n yumme-system create secret generic yumme-rustfs-tls \
+  --from-file=rustfs_cert.pem="${YUMME_ETC}/certs/rustfs.crt" \
+  --from-file=rustfs_key.pem="${YUMME_ETC}/certs/rustfs.key" \
+  --dry-run=client -o yaml | k3s kubectl apply -f - >&2
+k3s kubectl -n yumme-system create secret generic yumme-worker-tls \
+  --from-file=worker-ca.crt="${CA_CRT}" \
+  --from-file=worker-ca.key="${CA_KEY}" \
+  --from-file=worker.crt="${YUMME_ETC}/certs/worker-server.crt" \
+  --from-file=worker.key="${YUMME_ETC}/certs/worker-server.key" \
+  --dry-run=client -o yaml | k3s kubectl apply -f - >&2
+k3s kubectl -n yumme-system create secret tls yumme-console-tls \
+  --cert="${TLS_CERT_FILE}" --key="${TLS_KEY_FILE}" \
+  --dry-run=client -o yaml | k3s kubectl apply -f - >&2
+k3s kubectl -n yumme-system create secret generic yumme-infra-secrets \
+  --from-literal=POSTGRES_PASSWORD="${POSTGRES_PASSWORD}" \
+  --from-literal=REDIS_PASSWORD="${REDIS_PASSWORD}" \
+  --from-literal=RUSTFS_ACCESS_KEY="${RUSTFS_ACCESS_KEY}" \
+  --from-literal=RUSTFS_SECRET_KEY="${RUSTFS_SECRET_KEY}" \
+  --dry-run=client -o yaml | k3s kubectl apply -f - >&2
+
+DATABASE_URL="postgres://yumme:${POSTGRES_PASSWORD}@yumme-postgres.yumme-system.svc.cluster.local:5432/yumme?sslmode=disable"
+REDIS_URL="redis://:${REDIS_PASSWORD}@yumme-redis.yumme-system.svc.cluster.local:6379/0"
+
+k3s kubectl -n yumme-system create secret generic yumme-server-secrets \
+  --from-literal=DATABASE_URL="${DATABASE_URL}" \
+  --from-literal=REDIS_ADDR="${REDIS_URL}" \
+  --from-literal=SESSION_KEY="${SESSION_KEY}" \
+  --from-literal=CSRF_KEY="${CSRF_KEY}" \
+  --from-literal=MASTER_KEY="${MASTER_KEY}" \
+  --from-literal=OAUTH_KEY="${OAUTH_KEY}" \
+  --from-literal=OBJECT_STORE_ACCESS_KEY="${RUSTFS_ACCESS_KEY}" \
+  --from-literal=OBJECT_STORE_SECRET_KEY="${RUSTFS_SECRET_KEY}" \
+  --dry-run=client -o yaml | k3s kubectl apply -f - >&2
+
+k3s kubectl -n yumme-system create secret generic yumme-bootstrap-admin \
+  --from-literal=ADMIN_USERNAME="${ADMIN_USERNAME}" \
+  --from-literal=ADMIN_PASSWORD="${ADMIN_PASSWORD}" \
+  --dry-run=client -o yaml | k3s kubectl apply -f - >&2
+
+# 生成控制面只读配置文件（信任 k3s 集群 Pod 网段 10.42.0.0/16 作为可信 Traefik 代理）
+cat > "${YUMME_ETC}/rendered/control.yaml" <<EOF
+public-addr: "0.0.0.0:8080"
+admin-addr: "127.0.0.1:8082"
+worker-addr: "0.0.0.0:8443"
+public-base-url: "https://${CONSOLE_DOMAIN}"
+behind-tls-proxy: true
+trusted-proxy-cidrs:
+  - "10.42.0.0/16"
+  - "127.0.0.1/32"
+object-store-endpoint: "https://yumme-rustfs.yumme-system.svc.cluster.local:9000"
+object-store-bucket: "yumme-source"
+object-store-region: "us-east-1"
+worker-ca-cert: "/etc/yumme/tls/worker-ca.crt"
+worker-ca-key: "/etc/yumme/tls/worker-ca.key"
+worker-cert: "/etc/yumme/tls/worker.crt"
+worker-key: "/etc/yumme/tls/worker.key"
+log-level: "info"
+EOF
+k3s kubectl -n yumme-system create configmap yumme-server-config \
+  --from-file=control.yaml="${YUMME_ETC}/rendered/control.yaml" \
+  --dry-run=client -o yaml | k3s kubectl apply -f - >&2
+
+# 生成 BuildKit 配置（按区域写加速源、按档位限并发与 GC、并信任内置仓库 CA）
+{
+  echo "[worker.oci]"
+  echo "  max-parallelism = ${BUILDKIT_MAX_PARALLELISM}"
+  echo "  gc = true"
+  echo "  gckeepstorage = ${BUILDKIT_GC_KEEP_STORAGE_MB}"
+  if [[ -n "${DEFAULT_DOCKER_MIRRORS}" ]]; then
+    echo '[registry."docker.io"]'
+    printf '  mirrors = ['
+    IFS=',' read -ra _bmirrors <<< "${DEFAULT_DOCKER_MIRRORS}"
+    _first=true
+    for m in "${_bmirrors[@]}"; do
+      m="$(echo "${m}" | sed -E 's#^https?://##' | xargs)"
+      if [[ -n "${m}" ]]; then
+        [[ "${_first}" != "true" ]] && printf ', '
+        printf '"%s"' "${m}"
+        _first=false
+      fi
+    done
+    echo ']'
+  fi
+  if [[ -n "${DEFAULT_GHCR_MIRRORS}" ]]; then
+    _gm="$(echo "${DEFAULT_GHCR_MIRRORS}" | sed -E 's#^https?://##')"
+    echo '[registry."ghcr.io"]'
+    printf '  mirrors = ["%s"]\n' "${_gm}"
+  fi
+  if [[ "${ENABLE_INTERNAL_REGISTRY}" == "true" ]]; then
+    printf '[registry."%s"]\n' "${REGISTRY_ENDPOINT}"
+    echo '  ca = ["/etc/buildkit/certs/ca.crt"]'
+    echo '[registry."yumme-registry.yumme-system.svc.cluster.local:5000"]'
+    echo '  ca = ["/etc/buildkit/certs/ca.crt"]'
+  fi
+} > "${YUMME_ETC}/rendered/buildkitd.toml"
+k3s kubectl -n yumme-system create configmap yumme-buildkit-config \
+  --from-file=buildkitd.toml="${YUMME_ETC}/rendered/buildkitd.toml" \
+  --dry-run=client -o yaml | k3s kubectl apply -f - >&2
+
+# 部署基础容器（PG / Redis / RustFS / BuildKit）
+for tpl in 10-postgres.yaml 20-redis.yaml 30-rustfs.yaml 50-buildkit.yaml; do
+  render_template "${ALL_IN_ONE_DIR}/manifests/${tpl}" "${YUMME_ETC}/rendered/${tpl}"
+  k3s kubectl apply -f "${YUMME_ETC}/rendered/${tpl}" >&2
+done
+
+log "等待 PostgreSQL、Redis、RustFS 与 BuildKit 就绪..."
+k3s kubectl -n yumme-system rollout status deployment/yumme-postgres --timeout=180s >&2 || emit_error 30 "PostgreSQL 启动超时" "执行 kubectl -n yumme-system describe pod -l app.kubernetes.io/name=yumme-postgres 排查"
+k3s kubectl -n yumme-system rollout status deployment/yumme-redis --timeout=120s >&2 || emit_error 30 "Redis 启动超时" ""
+k3s kubectl -n yumme-system rollout status deployment/yumme-rustfs --timeout=180s >&2 || emit_error 30 "RustFS 启动超时" ""
+k3s kubectl -n yumme-system wait --for=condition=complete job/yumme-rustfs-init --timeout=180s >&2 || emit_error 30 "RustFS 桶初始化失败" ""
+k3s kubectl -n yumme-system rollout status deployment/yumme-buildkit --timeout=180s >&2 || emit_error 30 "BuildKit 容器启动超时" ""
+
+# 内置私有镜像仓库依赖 RustFS 的 yumme-registry 桶（0 PVC 无状态），在 rustfs-init 就绪后部署。
+if [[ "${ENABLE_INTERNAL_REGISTRY}" == "true" ]]; then
+  k3s kubectl -n yumme-system create secret tls yumme-registry-tls \
+    --cert="${YUMME_ETC}/certs/registry.crt" --key="${YUMME_ETC}/certs/registry.key" \
+    --dry-run=client -o yaml | k3s kubectl apply -f - >&2
+  k3s kubectl -n yumme-system create secret generic yumme-registry-auth \
+    --from-literal=REGISTRY_USER="${REGISTRY_USER}" \
+    --from-literal=REGISTRY_PASSWORD="${REGISTRY_PASSWORD}" \
+    --dry-run=client -o yaml | k3s kubectl apply -f - >&2
+  render_template "${ALL_IN_ONE_DIR}/manifests/40-registry.yaml" "${YUMME_ETC}/rendered/40-registry.yaml"
+  k3s kubectl apply -f "${YUMME_ETC}/rendered/40-registry.yaml" >&2
+  k3s kubectl -n yumme-system rollout status deployment/yumme-registry --timeout=180s >&2 || emit_error 30 "内置私有仓库启动超时" ""
+fi
+
+# 部署控制面并初始化迁移/管理员
+CURRENT_STAGE="deploy-controlplane"
+render_template "${ALL_IN_ONE_DIR}/manifests/60-yumme-server.yaml" "${YUMME_ETC}/rendered/60-yumme-server.yaml"
+k3s kubectl apply -f "${YUMME_ETC}/rendered/60-yumme-server.yaml" >&2
+k3s kubectl -n yumme-system wait --for=condition=complete job/yumme-server-bootstrap --timeout=180s >&2 || emit_error 30 "数据库迁移或管理员初始化失败" "执行 kubectl -n yumme-system logs job/yumme-server-bootstrap 排查"
+k3s kubectl -n yumme-system rollout status deployment/yumme-server --timeout=180s >&2 || emit_error 30 "yumme-server 启动超时" "执行 kubectl -n yumme-system logs deployment/yumme-server 排查"
+
+# 引导集群级 worker 资格文件并部署集群级 worker（一个集群仅一个 worker）
+CURRENT_STAGE="deploy-worker"
+CLUSTER_UID="$(k3s kubectl get namespace kube-system -o jsonpath='{.metadata.uid}')"
+cat > "${YUMME_ETC}/rendered/qualification.json" <<EOF
+{
+  "qualification_id": "all-in-one-${CLUSTER_UID}",
+  "build": true,
+  "runtime": true,
+  "ingress": true,
+  "metrics": true,
+  "host_build": true,
+  "railpack_frontend_image": "${RAILPACK_FRONTEND_IMAGE}"
+}
+EOF
+k3s kubectl -n yumme-system create configmap yumme-worker-qualification \
+  --from-file=qualification.json="${YUMME_ETC}/rendered/qualification.json" \
+  --dry-run=client -o yaml | k3s kubectl apply -f - >&2
+
+render_template "${ALL_IN_ONE_DIR}/manifests/70-yumme-worker.yaml" "${YUMME_ETC}/rendered/70-yumme-worker.yaml"
+k3s kubectl apply -f "${YUMME_ETC}/rendered/70-yumme-worker.yaml" >&2
+
+# 生成可供后续节点直接执行的 join 命令（AI Agent 友好）
+K3S_NODE_TOKEN=""
+if [[ -r /var/lib/rancher/k3s/server/node-token ]]; then
+  K3S_NODE_TOKEN="$(tr -d '\r\n' < /var/lib/rancher/k3s/server/node-token)"
+fi
+CA_B64="$(base64 < "${CA_CRT}" | tr -d '\r\n')"
+JOIN_CMD="sudo bash scripts/join.sh --server-url https://${DETECTED_IP}:6443 --token '${K3S_NODE_TOKEN}' --region ${RESOLVED_REGION}"
+if [[ "${ENABLE_INTERNAL_REGISTRY}" == "true" ]]; then
+  JOIN_CMD+=" --registry-endpoint ${REGISTRY_ENDPOINT} --registry-ca-b64 '${CA_B64}'"
+fi
+JOIN_CMD+=" --non-interactive --json"
+
+CURRENT_STAGE="done"
+EXIT_REPORTED=true
+if [[ "${JSON_OUTPUT}" == "true" ]]; then
+  printf '{"ok":true,"stage":"done","region":"%s","profile":"%s","cluster_uid":"%s","node_ip":"%s","console_url":"https://%s","app_domain":"%s","admin_username":"%s","credentials_file":"%s","internal_registry":{"enabled":%s,"endpoint":"%s","username":"%s"},"qualification_id":"all-in-one-%s","join_command":"%s"}\n' \
+    "${RESOLVED_REGION}" "${RESOLVED_PROFILE}" "$(json_escape "${CLUSTER_UID}")" "$(json_escape "${DETECTED_IP}")" \
+    "$(json_escape "${CONSOLE_DOMAIN}")" "$(json_escape "${APP_DOMAIN}")" \
+    "$(json_escape "${ADMIN_USERNAME}")" "$(json_escape "${CRED_FILE}")" \
+    "${ENABLE_INTERNAL_REGISTRY}" "$(json_escape "${REGISTRY_ENDPOINT}")" "$(json_escape "${REGISTRY_USER}")" \
+    "$(json_escape "${CLUSTER_UID}")" "$(json_escape "${JOIN_CMD}")"
+else
+  cat >&2 <<EOF
+
+============================================================
+Yumme 单机 All-in-One 部署完成！
+  控制台地址:     https://${CONSOLE_DOMAIN}
+  应用根域名:     *.${APP_DOMAIN}
+  管理员账号:     ${ADMIN_USERNAME}（初始密码与密钥保存在 ${CRED_FILE}，权限 0600）
+  生效配置:       region=${RESOLVED_REGION}, profile=${RESOLVED_PROFILE}
+  集群身份 UID:   ${CLUSTER_UID}（集群级单 worker 模式）
+  内置私有仓库:   enabled=${ENABLE_INTERNAL_REGISTRY} (${REGISTRY_ENDPOINT})
+
+下一步：
+  1. 登录控制台「全局管理 → 执行节点」创建集群节点并签发注册码写入 Secret yumme-worker-bootstrap（若尚未绑定），
+     再登记资格 ID all-in-one-${CLUSTER_UID}（cluster_node_uid=${CLUSTER_UID}）。
+  2. 后续扩展新节点（无需再装 yumme-worker），在新机器上直接执行：
+     ${JOIN_CMD}
+============================================================
+EOF
+fi

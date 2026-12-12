@@ -1,0 +1,102 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: yumme-system
+  labels:
+    app.kubernetes.io/part-of: yumme
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: yumme-worker
+  namespace: yumme-system
+---
+# 集群级 worker 最小权限：一个 k3s 集群只需一个 yumme-worker。
+# 仅授权受管命名空间/工作负载管理、节点只读与各节点 Kubelet /metrics/resource 抓取；
+# 严禁 nodes/proxy、pods/exec、pods/attach、delete namespaces 与 cluster-admin。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: yumme-cluster-worker
+rules:
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [get, list, create]
+  - apiGroups: [networking.k8s.io]
+    resources: [networkpolicies]
+    verbs: [get, list, create, update]
+  - apiGroups: [batch]
+    resources: [jobs]
+    verbs: [get, list, create, delete]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list, delete]
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [list]
+  - apiGroups: [""]
+    resources: [secrets, configmaps, persistentvolumeclaims]
+    verbs: [get, list, create, delete]
+  - apiGroups: [""]
+    resources: [services]
+    verbs: [get, list, create, update, delete]
+  - apiGroups: [""]
+    resources: [pods/log]
+    verbs: [get]
+  - apiGroups: [apps]
+    resources: [deployments, replicasets]
+    verbs: [get, list, create, update, delete]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses]
+    verbs: [get, list, create, update, delete]
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [list]
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get, list]
+  - apiGroups: [""]
+    resources: [nodes/metrics]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: yumme-cluster-worker
+subjects:
+  - kind: ServiceAccount
+    name: yumme-worker
+    namespace: yumme-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: yumme-cluster-worker
+---
+# 仅限 yumme-system 内持久化 worker 自身 mTLS 身份 Secret（实现 0 PVC 真无状态），不放宽到其他 Secret。
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: yumme-worker-identity-secret
+  namespace: yumme-system
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [create]
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [yumme-worker-identity]
+    verbs: [get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: yumme-worker-identity-secret
+  namespace: yumme-system
+subjects:
+  - kind: ServiceAccount
+    name: yumme-worker
+    namespace: yumme-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: yumme-worker-identity-secret
