@@ -42,12 +42,13 @@ AI Agent 替用户执行 `scripts/install.sh` 前，应**主动向用户询问�
 
 对应行为约定：交互终端（非 `--non-interactive` 且未传 `--acme-email`/`--tls-cert-file`）下脚本会在预检后主动询问上述三点；`--non-interactive` 模式绝不等待 stdin，未提供邮箱与证书时会在 `--dry-run --json` 的 `warnings` 中提示自签证书边界。若用户已有公网证书，则改传 `--tls-cert-file`/`--tls-key-file`。
 
-### 1. 第一台主机一键安装（含自动 HTTPS 与零手工闭环初始化）
+### 1. 第一台主机免 `git clone` 单行一键安装（含自动 HTTPS 与零手工闭环初始化）
 
-传入 `--acme-email` 时自动为 k3s 内置 Traefik 启用 Let's Encrypt（HTTP-01）自动签发公网可信 HTTPS 证书，同时覆盖控制台域名与全部应用域名（未传时支持 `--tls-cert-file`/`--tls-key-file` 或自动自签证书）。安装脚本会自动完成集群节点创建、资格登记、worker 首次 mTLS 注册、内置私有仓库校验、平台策略保存与默认工作空间 `main` 额度分配，安装结束打开浏览器即可直接新建应用部署：
+无需克隆仓库：`scripts/install.sh` 检测到本机无 `deploy/all-in-one/` 时会自动按版本拉取对应部署清单包（Release 优先下载 `yumme-deploy-<version>.tar.gz` 并校对 `SHA256SUMS.txt`，`latest`/`main` 回退拉取轻量清单文件，国内自动走多源加速代理）。传入 `--acme-email` 时自动为 k3s 内置 Traefik 启用 Let's Encrypt（HTTP-01）自动签发公网可信 HTTPS 证书，同时覆盖控制台域名与全部应用域名（未传时交互终端经 `/dev/tty` 询问确认，或支持 `--tls-cert-file`/`--tls-key-file` 与自动自签证书）。安装脚本会自动完成集群节点创建、资格登记、worker 首次 mTLS 注册、内置私有仓库校验、平台策略保存与默认工作空间 `main` 额度分配，安装结束打开浏览器即可直接新建应用部署：
 
 ```bash
-sudo bash scripts/install.sh \
+# 国内主机单行一键安装（自动走国内镜像源与 GitHub 代理）
+curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/sunshanpeng/yumme/main/scripts/install.sh | sudo bash -s -- \
   --console-domain control.example.com \
   --app-domain apps.example.com \
   --acme-email ops@example.com \
@@ -58,10 +59,10 @@ sudo bash scripts/install.sh \
   --json
 ```
 
-关闭内置私有仓库、改用外部镜像仓库（2C4G 下更省内存和磁盘）：
+国外主机直连 GitHub，或关闭内置私有仓库、改用外部镜像仓库（2C4G 下更省内存和磁盘）：
 
 ```bash
-sudo bash scripts/install.sh \
+curl -fsSL https://raw.githubusercontent.com/sunshanpeng/yumme/main/scripts/install.sh | sudo bash -s -- \
   --console-domain control.example.com \
   --app-domain apps.example.com \
   --external-registry \
@@ -70,17 +71,19 @@ sudo bash scripts/install.sh \
   --json
 ```
 
-### 2. 后续节点一键加入集群（AI Agent 友好）
+> 离线或私有内网场景仍支持在本地仓库目录执行 `sudo bash scripts/install.sh ...`，或通过 `--bundle-url <tar.gz>` / `YUMME_ALL_IN_ONE_DIR` 指定自定义部署清单来源。
 
-第一台主机安装完成后会在 JSON 结果（`join_command`）中输出完整命令，也可手动传入参数执行：
+### 2. 后续节点免 `git clone` 一键加入集群（AI Agent 友好）
+
+第一台主机安装完成后会在 JSON 结果（`join_command`）中直接输出可粘贴的免 `git clone` 单行加入命令，也可手动传入参数执行：
 
 ```bash
-sudo bash scripts/join.sh \
+curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/sunshanpeng/yumme/main/scripts/join.sh | sudo bash -s -- \
   --server-url https://<主节点内网IP>:6443 \
   --token <k3s-node-token> \
   --region cn \
   --registry-endpoint <主节点内网IP>:30500 \
-  --registry-ca-file /path/to/yumme-internal-ca.crt \
+  --registry-ca-b64 '<主节点内部CA的Base64>' \
   --non-interactive \
   --json
 ```

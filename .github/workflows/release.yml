@@ -70,6 +70,11 @@ jobs:
             done
           done
 
+          tar -czf "dist/yumme-deploy-${VERSION}.tar.gz" \
+            deploy/all-in-one \
+            scripts/install.sh \
+            scripts/join.sh
+
           (cd dist && sha256sum yumme-* > SHA256SUMS.txt)
           ls -lh dist
 

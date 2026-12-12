@@ -10,9 +10,19 @@
 
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-ALL_IN_ONE_DIR="${YUMME_ALL_IN_ONE_DIR:-${REPO_ROOT}/deploy/all-in-one}"
+# 支持本地仓库执行与 `curl -fsSL ... | sudo bash -s -- ...` 免 git clone 远程管道执行
+SCRIPT_PATH="${BASH_SOURCE[0]:-}"
+SCRIPT_DIR=""
+REPO_ROOT=""
+if [[ -n "${SCRIPT_PATH}" && -f "${SCRIPT_PATH}" ]]; then
+  SCRIPT_DIR="$(cd "$(dirname "${SCRIPT_PATH}")" && pwd)"
+  REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+fi
+ALL_IN_ONE_DIR="${YUMME_ALL_IN_ONE_DIR:-}"
+if [[ -z "${ALL_IN_ONE_DIR}" && -n "${REPO_ROOT}" && -d "${REPO_ROOT}/deploy/all-in-one/manifests" ]]; then
+  ALL_IN_ONE_DIR="${REPO_ROOT}/deploy/all-in-one"
+fi
+TEMP_BUNDLE_DIR=""
 
 # 默认参数（均支持同名环境变量覆盖）
 CONSOLE_DOMAIN="${YUMME_CONSOLE_DOMAIN:-}"
@@ -32,6 +42,8 @@ ACME_STAGING="${YUMME_ACME_STAGING:-false}"
 IMAGE_REGISTRY="${YUMME_IMAGE_REGISTRY:-}"
 REGISTRY_MIRROR="${YUMME_REGISTRY_MIRROR:-}"
 YUMME_VERSION="${YUMME_VERSION:-latest}"
+GITHUB_REPO="${YUMME_GITHUB_REPO:-sunshanpeng/yumme}"
+BUNDLE_URL="${YUMME_BUNDLE_URL:-}"
 RAILPACK_FRONTEND_IMAGE="${YUMME_RAILPACK_FRONTEND_IMAGE:-ghcr.io/railwayapp/railpack-frontend:v0.43.0@sha256:39cd5231c0a33c8809eb0ec0b72d60de890125e5016531701f2eb8866722ee94}"
 NON_INTERACTIVE=false
 DRY_RUN=false
@@ -51,6 +63,11 @@ STAGE_WORKER_S=0
 usage() {
   cat >&2 <<'EOF'
 用法：
+  # 方式 1（免 git clone 单行远程安装，国内示例）：
+  curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/sunshanpeng/yumme/main/scripts/install.sh | sudo bash -s -- \
+    --console-domain <控制台域名> --app-domain <应用根域名> --region cn [选项]
+
+  # 方式 2（国外或本地仓库执行）：
   sudo bash scripts/install.sh --console-domain <控制台域名> --app-domain <应用根域名> [选项]
 
 必填参数：
@@ -71,6 +88,8 @@ usage() {
   --tls-cert-file <path>        可选控制台公网 TLS 证书 PEM 路径（与 --acme-email 互斥；均不传则生成自签证书）
   --tls-key-file <path>         可选控制台公网 TLS 私钥 PEM 路径
   --version <tag>               Yumme 容器镜像标签（默认 latest）
+  --repo <owner/repo>           远程拉取部署清单时的 GitHub 仓库（默认 sunshanpeng/yumme）
+  --bundle-url <url>            显式指定远程部署清单压缩包（yumme-deploy-*.tar.gz）下载地址
   --image-registry <prefix>     覆盖 Yumme 镜像前缀（如 registry.cn-hangzhou.aliyuncs.com/your-ns）
   --registry-mirror <url>       覆盖国内 Docker Hub 镜像加速地址（逗号分隔可填多个）
   --non-interactive             非交互模式（AI Agent 推荐）
@@ -121,8 +140,11 @@ emit_error() {
   exit "${code}"
 }
 
-on_unexpected_exit() {
+on_exit() {
   local status=$?
+  if [[ -n "${TEMP_BUNDLE_DIR}" && -d "${TEMP_BUNDLE_DIR}" ]]; then
+    rm -rf "${TEMP_BUNDLE_DIR}" 2>/dev/null || true
+  fi
   if [[ "${status}" -ne 0 && "${EXIT_REPORTED}" != "true" ]]; then
     if [[ "${JSON_OUTPUT}" == "true" ]]; then
       printf '{"ok":false,"code":%d,"stage":"%s","message":"安装过程中发生未预期错误，请查看 stderr 日志","hint":"重新运行脚本（支持幂等）或使用 --dry-run 排查"}\n' \
@@ -130,7 +152,7 @@ on_unexpected_exit() {
     fi
   fi
 }
-trap on_unexpected_exit EXIT
+trap on_exit EXIT
 
 # 解析参数
 while [[ $# -gt 0 ]]; do
@@ -150,6 +172,8 @@ while [[ $# -gt 0 ]]; do
     --tls-cert-file) TLS_CERT_FILE="${2:-}"; shift 2 ;;
     --tls-key-file) TLS_KEY_FILE="${2:-}"; shift 2 ;;
     --version) YUMME_VERSION="${2:-}"; shift 2 ;;
+    --repo) GITHUB_REPO="${2:-}"; shift 2 ;;
+    --bundle-url) BUNDLE_URL="${2:-}"; shift 2 ;;
     --image-registry) IMAGE_REGISTRY="${2:-}"; shift 2 ;;
     --registry-mirror) REGISTRY_MIRROR="${2:-}"; shift 2 ;;
     --non-interactive) NON_INTERACTIVE=true; shift ;;
@@ -204,8 +228,8 @@ else
   TLS_MODE="self-signed"
   INGRESS_CERT_RESOLVER=""
 fi
-if [[ ! -d "${ALL_IN_ONE_DIR}/manifests" ]]; then
-  emit_error 2 "未找到部署清单目录: ${ALL_IN_ONE_DIR}/manifests" "请在 Yumme 仓库目录执行或设置 YUMME_ALL_IN_ONE_DIR"
+if [[ -n "${YUMME_ALL_IN_ONE_DIR:-}" && ! -d "${ALL_IN_ONE_DIR}/manifests" ]]; then
+  emit_error 2 "显式指定的 YUMME_ALL_IN_ONE_DIR 缺少 manifests 目录: ${ALL_IN_ONE_DIR}" "请检查路径或取消该环境变量以自动远程拉取"
 fi
 
 # 检测宿主机系统、硬件与网络
@@ -297,6 +321,111 @@ if [[ "${RESOLVED_PROFILE}" == "auto" ]]; then
     RESOLVED_PROFILE="standard"
   fi
 fi
+
+# 当通过 `curl | sudo bash` 远程执行且本机没有 deploy/all-in-one 时，自动拉取对应版本清单包（单次 HTTP 请求）
+ensure_all_in_one_bundle() {
+  if [[ -n "${ALL_IN_ONE_DIR}" && -d "${ALL_IN_ONE_DIR}/manifests" && -f "${ALL_IN_ONE_DIR}/profiles/${RESOLVED_PROFILE}.env" ]]; then
+    return 0
+  fi
+  if ! command -v curl >/dev/null 2>&1; then
+    emit_error 10 "缺少必需命令: curl" "请先安装 curl 以拉取远程部署清单"
+  fi
+  if ! command -v tar >/dev/null 2>&1; then
+    emit_error 10 "缺少必需命令: tar" "请先安装 tar 以解压远程部署清单"
+  fi
+  TEMP_BUNDLE_DIR="$(mktemp -d)"
+
+  # 按优先级构建单文件压缩包候选地址：
+  # 1) 显式 --bundle-url；
+  # 2) Release 轻量部署包 yumme-deploy-<tag>.tar.gz（约 15KB，支持 SHA256SUMS.txt 严格校验）；
+  # 3) GitHub 分支/标签归档压缩包（约 1.2MB，单次请求，覆盖 main / latest / 早期 rc）。
+  local tarball_urls=()
+  if [[ -n "${BUNDLE_URL}" ]]; then
+    tarball_urls+=("${BUNDLE_URL}")
+  else
+    local raw_targets=()
+    if [[ "${YUMME_VERSION}" == v* ]]; then
+      raw_targets+=(
+        "https://github.com/${GITHUB_REPO}/releases/download/${YUMME_VERSION}/yumme-deploy-${YUMME_VERSION}.tar.gz"
+        "https://github.com/${GITHUB_REPO}/archive/refs/tags/${YUMME_VERSION}.tar.gz"
+      )
+    else
+      raw_targets+=(
+        "https://github.com/${GITHUB_REPO}/archive/refs/heads/main.tar.gz"
+      )
+    fi
+    local target
+    for target in "${raw_targets[@]}"; do
+      if [[ "${RESOLVED_REGION}" == "cn" ]]; then
+        tarball_urls+=(
+          "https://ghfast.top/${target}"
+          "https://gh-proxy.com/${target}"
+          "${target}"
+        )
+      else
+        tarball_urls+=("${target}")
+      fi
+    done
+  fi
+
+  local tar_file="${TEMP_BUNDLE_DIR}/bundle.tar.gz"
+  local extract_dir="${TEMP_BUNDLE_DIR}/extracted"
+  local url
+  for url in "${tarball_urls[@]}"; do
+    rm -rf "${extract_dir}" "${tar_file}"
+    mkdir -p "${extract_dir}"
+    if ! curl -fsSL --connect-timeout 5 --max-time 20 -o "${tar_file}" "${url}" 2>/dev/null; then
+      continue
+    fi
+    # 若拉取的是 Release yumme-deploy-<tag>.tar.gz 且同源存在 SHA256SUMS.txt，则严格校验摘要
+    if [[ -z "${BUNDLE_URL}" && "${url}" == *"/releases/download/"*"/yumme-deploy-"*".tar.gz" ]]; then
+      local sums_url="${url%/*}/SHA256SUMS.txt"
+      local sums_file="${TEMP_BUNDLE_DIR}/SHA256SUMS.txt"
+      local tar_name="yumme-deploy-${YUMME_VERSION}.tar.gz"
+      if curl -fsSL --connect-timeout 3 --max-time 8 -o "${sums_file}" "${sums_url}" 2>/dev/null; then
+        local expected_sha
+        expected_sha="$(awk -v f="${tar_name}" '$2==f || $2=="*"f {print $1; exit}' "${sums_file}" || true)"
+        if [[ -n "${expected_sha}" ]]; then
+          local actual_sha=""
+          if command -v sha256sum >/dev/null 2>&1; then
+            actual_sha="$(sha256sum "${tar_file}" | awk '{print $1}')"
+          elif command -v shasum >/dev/null 2>&1; then
+            actual_sha="$(shasum -a 256 "${tar_file}" | awk '{print $1}')"
+          fi
+          if [[ -n "${actual_sha}" && "${actual_sha}" != "${expected_sha}" ]]; then
+            log "警告：部署清单包 SHA-256 校验不匹配（${url}），切换备用源..."
+            continue
+          fi
+        fi
+      fi
+    fi
+    if tar -xzf "${tar_file}" -C "${extract_dir}" 2>/dev/null; then
+      local found_dir=""
+      if [[ -d "${extract_dir}/deploy/all-in-one/manifests" ]]; then
+        found_dir="${extract_dir}/deploy/all-in-one"
+      else
+        local cand
+        for cand in "${extract_dir}"/*/deploy/all-in-one; do
+          if [[ -d "${cand}/manifests" ]]; then
+            found_dir="${cand}"
+            break
+          fi
+        done
+      fi
+      if [[ -n "${found_dir}" && -f "${found_dir}/profiles/${RESOLVED_PROFILE}.env" ]]; then
+        ALL_IN_ONE_DIR="${found_dir}"
+        log "已自动拉取远程部署清单包: ${url}"
+        return 0
+      fi
+    fi
+  done
+
+  if [[ -n "${BUNDLE_URL}" ]]; then
+    emit_error 12 "无法下载或解压 --bundle-url 指定的部署清单包: ${BUNDLE_URL}" "请检查下载地址连通性与压缩包结构（需包含 deploy/all-in-one/manifests）"
+  fi
+  emit_error 12 "无法从远程拉取部署清单包（repo=${GITHUB_REPO}, version=${YUMME_VERSION}, region=${RESOLVED_REGION}）" "国内主机请加 --region cn，或手动下载仓库后设置 YUMME_ALL_IN_ONE_DIR / --bundle-url"
+}
+ensure_all_in_one_bundle
 
 # 载入档位调优参数
 # shellcheck source=/dev/null
@@ -401,8 +530,15 @@ if [[ "${DRY_RUN}" == "true" ]]; then
   exit 0
 fi
 
-# 交互模式下的 Let's Encrypt 邮箱确认。--non-interactive 模式绝不等待 stdin，直接按已传参数执行。
-if [[ "${NON_INTERACTIVE}" != "true" && -z "${ACME_EMAIL}" && -z "${TLS_CERT_FILE}" && -z "${TLS_KEY_FILE}" && -t 0 ]]; then
+# 交互模式下的 Let's Encrypt 邮箱确认。
+# 兼容 `curl | sudo bash` 场景（stdin 是管道时经 /dev/tty 交互）；--non-interactive 或无控制终端时绝不阻塞。
+_acme_tty=""
+if [[ -t 0 ]]; then
+  _acme_tty="/dev/stdin"
+elif [[ -t 2 && -r /dev/tty ]]; then
+  _acme_tty="/dev/tty"
+fi
+if [[ "${NON_INTERACTIVE}" != "true" && -z "${ACME_EMAIL}" && -z "${TLS_CERT_FILE}" && -z "${TLS_KEY_FILE}" && -n "${_acme_tty}" ]]; then
   cat >&2 <<'EOF'
 
 [yumme-install] 是否配置 Let's Encrypt 自动 HTTPS？
@@ -414,7 +550,7 @@ EOF
   acme_reply=""
   while true; do
     printf '%s' "[yumme-install] 请输入 Let's Encrypt 邮箱（直接回车跳过，使用自签证书）: " >&2
-    read -r acme_reply || acme_reply=""
+    read -r acme_reply < "${_acme_tty}" || acme_reply=""
     if [[ -z "${acme_reply}" ]]; then
       log "未提供 --acme-email，将使用自签证书；后续可补传 --acme-email 幂等重跑切换自动 HTTPS"
       break
@@ -1033,13 +1169,22 @@ fi
 STAGE_WORKER_S=$(( $(date +%s) - _t_worker_start ))
 ELAPSED_SECONDS=$(( $(date +%s) - INSTALL_START_TS ))
 
-# 生成可供后续节点直接执行的 join 命令（AI Agent 友好）
+# 生成可供后续节点直接执行的免 git clone 单行 join 命令（AI Agent 友好）
 K3S_NODE_TOKEN=""
 if [[ -r /var/lib/rancher/k3s/server/node-token ]]; then
   K3S_NODE_TOKEN="$(tr -d '\r\n' < /var/lib/rancher/k3s/server/node-token)"
 fi
 CA_B64="$(base64 < "${CA_CRT}" | tr -d '\r\n')"
-JOIN_CMD="sudo bash scripts/join.sh --server-url https://${DETECTED_IP}:6443 --token '${K3S_NODE_TOKEN}' --region ${RESOLVED_REGION}"
+JOIN_REF="main"
+if [[ "${YUMME_VERSION}" == v* ]]; then
+  JOIN_REF="${YUMME_VERSION}"
+fi
+if [[ "${RESOLVED_REGION}" == "cn" ]]; then
+  JOIN_SCRIPT_URL="https://gh-proxy.com/https://raw.githubusercontent.com/${GITHUB_REPO}/${JOIN_REF}/scripts/join.sh"
+else
+  JOIN_SCRIPT_URL="https://raw.githubusercontent.com/${GITHUB_REPO}/${JOIN_REF}/scripts/join.sh"
+fi
+JOIN_CMD="curl -fsSL ${JOIN_SCRIPT_URL} | sudo bash -s -- --server-url https://${DETECTED_IP}:6443 --token '${K3S_NODE_TOKEN}' --region ${RESOLVED_REGION}"
 if [[ "${ENABLE_INTERNAL_REGISTRY}" == "true" ]]; then
   JOIN_CMD+=" --registry-endpoint ${REGISTRY_ENDPOINT} --registry-ca-b64 '${CA_B64}'"
 fi

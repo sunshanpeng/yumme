@@ -29,6 +29,11 @@ EXIT_REPORTED=false
 usage() {
   cat >&2 <<'EOF'
 用法：
+  # 免 git clone 远程执行（国内示例）：
+  curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/sunshanpeng/yumme/main/scripts/join.sh | sudo bash -s -- \
+    --server-url https://<主节点IP>:6443 --token <k3s-node-token> --region cn [选项]
+
+  # 或在仓库目录执行：
   sudo bash scripts/join.sh --server-url https://<主节点IP>:6443 --token <k3s-node-token> [选项]
 
 必填参数：
