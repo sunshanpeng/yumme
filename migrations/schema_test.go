@@ -61,6 +61,17 @@ func TestSchemaUsesBigintIdentityAndNoForeignKeys(t *testing.T) {
 	}
 }
 
+func TestBaselineMigrationVersionIsOne(t *testing.T) {
+	db := testkit.OpenDatabase(t)
+	var maxVersion int64
+	if err := db.Raw(`SELECT COALESCE(MAX(version_id), 0) FROM goose_db_version WHERE is_applied`).Scan(&maxVersion).Error; err != nil {
+		t.Fatal(err)
+	}
+	if maxVersion != 1 {
+		t.Errorf("goose_db_version 最大已应用版本 = %d，期望空库基线从 01_init.sql（v0.1.0，版本号 1）开始", maxVersion)
+	}
+}
+
 func TestIsolatedSchemasMigrateConcurrently(t *testing.T) {
 	databaseURL := os.Getenv("TEST_DATABASE_URL")
 	if databaseURL == "" {

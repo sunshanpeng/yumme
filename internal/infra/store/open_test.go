@@ -128,8 +128,8 @@ func TestMigrationsAreVersionedAndRepeatable(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(MAX(version_id), 0) FROM goose_db_version WHERE version_id > 0 AND is_applied`).Scan(&count, &version); err != nil {
 		t.Fatal(err)
 	}
-	if count != 1 || version != 31 {
-		t.Fatalf("已应用 %d 个迁移，最高版本 %d，期望只应用基线 31", count, version)
+	if count != 1 || version != 1 {
+		t.Fatalf("已应用 %d 个迁移，最高版本 %d，期望只应用基线 01_init.sql（版本号 1，对应 v0.1.0）", count, version)
 	}
 	var tables int
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = current_schema() AND table_name IN ('users', 'applications', 'commands', 'workers')`).Scan(&tables); err != nil {

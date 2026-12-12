@@ -19,13 +19,13 @@ spec:
         app.kubernetes.io/name: yumme-registry
     spec:
       initContainers:
-        # 使用 registry:2 镜像内置的 htpasswd 生成 bcrypt 哈希（registry:2 仅接受 bcrypt），
-        # 不依赖宿主机安装 apache2-utils。
+        # 复用已拉取的 yumme-server 镜像生成 registry:2 要求的 bcrypt htpasswd，
+        # 无需额外拉取 httpd 镜像，显著缩短冷启动耗时；凭据经 Secret 注入且走 stdin。
         - name: init-htpasswd
-          image: "${IMAGE_REGISTRY}"
-          command: ["sh", "-ec"]
+          image: "${IMAGE_YUMME_SERVER}"
+          command: ["/bin/sh", "-ec"]
           args:
-            - htpasswd -Bbn "$REGISTRY_USER" "$REGISTRY_PASSWORD" > /auth/htpasswd
+            - printf '%s\n' "$REGISTRY_PASSWORD" | /usr/local/bin/yumme-server admin htpasswd --username "$REGISTRY_USER" --password-stdin > /auth/htpasswd
           env:
             - name: REGISTRY_USER
               valueFrom:
@@ -46,6 +46,8 @@ spec:
           env:
             - name: REGISTRY_HTTP_ADDR
               value: 0.0.0.0:5000
+            - name: REGISTRY_HTTP_DEBUG_ADDR
+              value: 0.0.0.0:5001
             - name: REGISTRY_HTTP_TLS_CERTIFICATE
               value: /certs/tls.crt
             - name: REGISTRY_HTTP_TLS_KEY
@@ -82,18 +84,27 @@ spec:
                   key: RUSTFS_SECRET_KEY
             - name: REGISTRY_STORAGE_DELETE_ENABLED
               value: "true"
+            # S3 后端默认对 blob GET 返回 307 跳转到 RustFS；关闭重定向让 registry
+            # 自行代理 blobs，控制面产物回验（registryclient 主机白名单）与运行时
+            # 节点拉取都只需信任 registry 单一入口，避免跳转目标的解析与信任问题。
+            - name: REGISTRY_STORAGE_REDIRECT_DISABLE
+              value: "true"
             - name: SSL_CERT_FILE
               value: /etc/yumme/ca/ca-bundle.crt
           ports:
             - name: https
               containerPort: 5000
+            - name: debug
+              containerPort: 5001
           readinessProbe:
+            # 受 htpasswd 保护后 /v2/ 对匿名请求固定返回 401，
+            # readiness 改用免认证的内建 /debug/health 端点。
             httpGet:
-              path: /v2/
-              port: https
-              scheme: HTTPS
-            initialDelaySeconds: 3
-            periodSeconds: 5
+              path: /debug/health
+              port: debug
+              scheme: HTTP
+            initialDelaySeconds: 2
+            periodSeconds: 3
           resources:
             requests:
               cpu: "${REGISTRY_CPU_REQUEST}"

@@ -12,6 +12,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -165,8 +166,30 @@ type hostMountFile struct {
 	value []byte
 }
 
+// clearDirContents 清空固定契约目录的全部内容但保留目录本身。
+// 背景（2026-12-12 实机验收发现）：全容器化部署下 /run/build-auth 等固定路径是
+// worker Pod 的 emptyDir 挂载点，挂载点不可 unlink，RemoveAll 整目录必然
+// permission denied；宿主二进制部署下该路径是普通目录。本函数对两种形态都正确：
+// 目录不存在视为已清理，存在则只删除子条目。
+func clearDirContents(dir string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	for _, entry := range entries {
+		if err := os.RemoveAll(filepath.Join(dir, entry.Name())); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func writeHostFiles(dir string, files []hostMountFile) error {
-	if err := os.RemoveAll(dir); err != nil {
+	// 固定契约目录本身保留（容器化部署下是挂载点），只清空内容。
+	if err := clearDirContents(dir); err != nil {
 		return err
 	}
 	if len(files) == 0 {
@@ -175,8 +198,10 @@ func writeHostFiles(dir string, files []hostMountFile) error {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
-	// MkdirAll 受 umask 影响，显式设置才能保证 0700。
-	if err := os.Chmod(dir, 0700); err != nil {
+	// MkdirAll 受 umask 影响，显式设置才能保证 0700。容器化部署下该目录是 kubelet
+	// 建立的挂载点（属主 root、组为 fsGroup=运行身份），非属主进程 chmod 必然 EPERM；
+	// 此时组权限恰为 worker 运行身份，保密性与 0700 等价，忽略该失败。
+	if err := os.Chmod(dir, 0700); err != nil && !errors.Is(err, os.ErrPermission) {
 		return err
 	}
 	for _, file := range files {
@@ -323,8 +348,9 @@ func (e *Executor) hostBuildRun(ctx context.Context, command *platformv1.WorkerB
 	}
 
 	// 构建密钥文件：固定目录、0700/0600，构建结束（含失败、取消）无条件清理。
-	// defer 先于写入登记，写到一半失败也不会残留。
-	defer os.RemoveAll(buildrunner.BuildAuthDir)
+	// defer 先于写入登记，写到一半失败也不会残留。目录本身是容器化部署的挂载点，
+	// 只能清空内容，不能删除。
+	defer func() { _ = clearDirContents(buildrunner.BuildAuthDir) }()
 	if railpack {
 		err = writeHostMounts(buildrunner.BuildAuthDir, mounts)
 	} else {

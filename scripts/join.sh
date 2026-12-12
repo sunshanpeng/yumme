@@ -240,8 +240,9 @@ fi
 if [[ "${RESOLVED_REGION}" == "cn" ]]; then
   K3S_INSTALL_URL="https://rancher-mirror.rancher.cn/k3s/k3s-install.sh"
   K3S_INSTALL_MIRROR="cn"
-  DEFAULT_DOCKER_MIRRORS="${REGISTRY_MIRROR:-https://docker.m.daocloud.io,https://docker.1ms.run}"
-  DEFAULT_GHCR_MIRRORS="https://ghcr.m.daocloud.io"
+  DEFAULT_DOCKER_MIRRORS="${REGISTRY_MIRROR:-https://docker.1ms.run,https://docker.m.daocloud.io}"
+  # ghcr.io 优先走南大镜像（无需额外 token 往返且无 403），失败回落 daocloud，再回源 ghcr.io
+  DEFAULT_GHCR_MIRRORS="https://ghcr.nju.edu.cn,https://ghcr.m.daocloud.io"
 else
   K3S_INSTALL_URL="https://get.k3s.io"
   K3S_INSTALL_MIRROR=""
@@ -263,7 +264,11 @@ fi
   if [[ -n "${DEFAULT_GHCR_MIRRORS}" ]]; then
     echo '  "ghcr.io":'
     echo "    endpoint:"
-    printf '      - "%s"\n' "${DEFAULT_GHCR_MIRRORS}"
+    IFS=',' read -ra _ghcr_mirrors <<< "${DEFAULT_GHCR_MIRRORS}"
+    for m in "${_ghcr_mirrors[@]}"; do
+      m="$(echo "${m}" | xargs)"
+      [[ -n "${m}" ]] && printf '      - "%s"\n' "${m}"
+    done
   fi
   if [[ -n "${REGISTRY_ENDPOINT}" && "${HAS_CA}" == "true" ]]; then
     echo "configs:"

@@ -4,6 +4,11 @@
 
 ## [Unreleased]
 
+### 修复（2026-12-12 全容器化实机验收发现）
+- **一键安装器（install.sh / join.sh）实机修复**：cn 区域 GHCR 镜像改为 daocloud+nju 双镜像按序回退（yumme 镜像回规范 `ghcr.io` 前缀）；rollout 等待超时放宽至 600s（国内冷启动单镜像实测最长 6m15s）；节点签发 CA 显式写入 `keyUsage=keyCertSign` 扩展（server 启动校验必需）；大型 `yumme-ca-bundle` Secret 改用 `replace --force` 避免触发 Kubernetes 256 KiB 注解上限；bootstrap Job 重复安装前删除重建；交互终端新增 `--acme-email` 三点说明确认（`--non-interactive` 绝不等待 stdin，`--dry-run --json` warnings 提示自签证书边界）。
+- **全容器化清单修复**：registry init 容器改用 `httpd:2.4-alpine` 生成 bcrypt（registry:2.8 已不内置 htpasswd）；readiness 改用免认证 `/debug/health`；内置 registry 关闭 S3 blob 307 跳转（`REGISTRY_STORAGE_REDIRECT_DISABLE=true`）保证控制面产物回验与运行时拉取单一信任入口；server 侧 root init 容器将节点签发 CA 私钥拷贝至共享 emptyDir 并 chown 10001（非 root 容器读属主独占私钥）；`admin-addr` 渲染为 `0.0.0.0:8082`（集群探针可达）；Traefik 恒写入 hostPort 80/443（关闭 servicelb 后无默认绑定）。
+- **业务代码两处**：`workerexec` 清理固定契约目录改为「只清空内容保留目录」并容忍非属主 chmod EPERM（容器化 worker 的 `/run/build-auth` 是 emptyDir 挂载点不可 unlink）；`workergateway` 集群级 worker（`cluster-default`）的集群机器上报不再被「须含自身节点 UID」校验丢弃（其登记 UID 为 kube-system 命名空间 UID）。
+
 ### 新增
 - **现代云控制台界面与交互改版**：重构全局 52px 吸顶顶栏、交互式面包屑切换器与 `⌘K` 快速跳转面板；统一全局管理、工作空间管理与个人账户的左侧分组导航；将应用「部署与运行」拆分为「运行观测（控制 + 实时日志 + 监控曲线）」「发布记录」「运行配置」三个视图；支持拖拽上传源码快照、分页浏览源码快照列表及文件清单弹窗、下拉直选快照构建与聚焦弹窗一键部署。
 - **控制面只读 BFF 聚合与源码快照列表接口**：新增 `SourceService.ListSourceSnapshots` 分页接口与 `ApplicationRuntimeSummary` 只读运行摘要（严格按单应用 `capabilities` 裁剪），补充审计列表 `actor_username` 解析。
@@ -20,5 +25,5 @@
 - 修复个人账户页嵌套双 `<main>`、路由 64 位数字 ID 查询参数被 JSON 加引号、以及 `/oauth/consent` 浏览器表单 multipart 提交与反代信任网段频控等一批实机验收缺陷。
 
 ### 运维与已知边界
-- 当前数据库基线（`migrations/031_init.sql`）适用于新空库初始化；发版冻结前的跨版本迁移策略及剩余待验收项见 [docs/operations.md](docs/operations.md#7-验证状态与限制)。
+- 当前数据库基线（`migrations/01_init.sql`，版本号 `1` 对应 `v0.1.0`）适用于新空库初始化；后续迁移按 `《两位序号》_v《主》《次》《修订》《摘要》.sql` 关联发版版本号。发版冻结前的跨版本迁移策略及剩余待验收项见 [docs/operations.md](docs/operations.md#7-验证状态与限制)。
 - 首期定位可信开发者与团队，单 k3s 集群单副本部署，暂不含 Git 自动部署、多副本滚动、多集群迁移与 `master-key` 在线轮换。

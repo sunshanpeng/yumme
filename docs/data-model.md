@@ -1,6 +1,6 @@
 # Yumme 数据字典
 
-本页记录 PostgreSQL `public` schema 执行 [Goose 空库基线](../migrations/031_init.sql) 后的结构，共 55 张表和 690 个字段，包含旧 demo 表及 Goose 迁移记录。表间关系见 [ER 图](data-model-er.md)。
+本页记录 PostgreSQL `public` schema 执行 [Goose 空库基线](../migrations/01_init.sql) 后的结构，共 55 张表和 690 个字段，包含旧 demo 表及 Goose 迁移记录。表间关系见 [ER 图](data-model-er.md)。
 
 所有表均使用单列自增 `BIGINT` 主键。数据库外键数为 0。字段类型、可空性、默认值、约束和索引以 PostgreSQL 系统目录为准。表的用途及字段含义结合迁移和 Go 模型说明。Redis 会话、节点在线状态及对象存储中的源码归档属于其他存储路径。详见[技术文档](technical.md)。
 

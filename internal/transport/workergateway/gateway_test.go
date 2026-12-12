@@ -456,3 +456,33 @@ func TestClusterMachinesFollowHeartbeatSession(t *testing.T) {
 		t.Fatal("断开的连接仍暴露机器清单")
 	}
 }
+
+func TestClusterMachinesAcceptsClusterScopedWorkerAndRejectsEmpty(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s := &session{ctx: ctx, identity: enrollment.Identity{NodeID: "cluster-node", WorkerID: "custom-cluster-worker"}}
+	gateway := &Gateway{sessions: map[string]*session{"cluster-node": s}}
+
+	// 集群级单 worker 使用 kube-system UID 作为节点身份，与任何具体物理机 UID 均不同，仍应正常存储。
+	report := &platformv1.ClusterMachinesReport{
+		Machines: []*platformv1.ClusterMachine{{
+			Uid:       "physical-node-uid-1",
+			Name:      "node-1",
+			Ready:     true,
+			CpuMillis: 2000,
+			MemoryMib: 3724,
+		}},
+	}
+	gateway.storeClusterMachines(s, "kube-system-uid-xyz", report)
+	view, expires := gateway.ClusterMachines("cluster-node")
+	if view == nil || len(view.GetMachines()) != 1 || view.GetMachines()[0].GetName() != "node-1" || expires.IsZero() {
+		t.Fatalf("集群级单 worker 上报机器清单未生效：%+v", view)
+	}
+
+	// 空且未截断的上报应被拒绝，不会作为有效清单存储。
+	gateway.storeClusterMachines(s, "kube-system-uid-xyz", &platformv1.ClusterMachinesReport{})
+	afterEmpty, _ := gateway.ClusterMachines("cluster-node")
+	if afterEmpty != nil {
+		t.Fatalf("空上报不应被存储为有效清单：%+v", afterEmpty)
+	}
+}

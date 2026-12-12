@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -11,8 +12,11 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"golang.org/x/crypto/bcrypt"
 
 	"github.com/sunshanpeng/yumme/internal/domains/authorization"
 	"github.com/sunshanpeng/yumme/internal/domains/identity"
@@ -107,5 +111,31 @@ func TestRunBootstrapClusterIdempotent(t *testing.T) {
 	}
 	if second.NodeID != first.NodeID || second.RegistryID != first.RegistryID || second.PolicyRevision != 1 || second.WorkspaceID != first.WorkspaceID {
 		t.Fatalf("二次执行未保持幂等: first=%+v second=%+v", first, second)
+	}
+}
+
+func TestAdminHtpasswdCommand(t *testing.T) {
+	cmd := newAdminHtpasswdCommand()
+	var stdout bytes.Buffer
+	cmd.SetIn(strings.NewReader("super-secret-reg-pass\n"))
+	cmd.SetOut(&stdout)
+	cmd.SetArgs([]string{"--username", "yumme", "--password-stdin"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("admin htpasswd 执行失败: %v", err)
+	}
+	line := strings.TrimSpace(stdout.String())
+	user, hash, ok := strings.Cut(line, ":")
+	if !ok || user != "yumme" || !strings.HasPrefix(hash, "$2") {
+		t.Fatalf("htpasswd 输出格式异常: %q", line)
+	}
+	if err := bcrypt.CompareHashAndPassword([]byte(hash), []byte("super-secret-reg-pass")); err != nil {
+		t.Fatalf("bcrypt 哈希校验失败: %v", err)
+	}
+
+	// 缺少 --password-stdin 时必须拒绝。
+	badCmd := newAdminHtpasswdCommand()
+	badCmd.SetArgs([]string{"--username", "yumme"})
+	if err := badCmd.Execute(); err == nil {
+		t.Fatal("缺少 --password-stdin 未报错")
 	}
 }

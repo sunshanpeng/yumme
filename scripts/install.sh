@@ -32,7 +32,7 @@ ACME_STAGING="${YUMME_ACME_STAGING:-false}"
 IMAGE_REGISTRY="${YUMME_IMAGE_REGISTRY:-}"
 REGISTRY_MIRROR="${YUMME_REGISTRY_MIRROR:-}"
 YUMME_VERSION="${YUMME_VERSION:-latest}"
-RAILPACK_FRONTEND_IMAGE="${YUMME_RAILPACK_FRONTEND_IMAGE:-ghcr.io/railwayapp/railpack-frontend:v0.43.0@sha256:6cc1f2cc70b47bb28d984c94b2d5a01725408e529d7999a319bc5be3a2413627}"
+RAILPACK_FRONTEND_IMAGE="${YUMME_RAILPACK_FRONTEND_IMAGE:-ghcr.io/railwayapp/railpack-frontend:v0.43.0@sha256:39cd5231c0a33c8809eb0ec0b72d60de890125e5016531701f2eb8866722ee94}"
 NON_INTERACTIVE=false
 DRY_RUN=false
 JSON_OUTPUT=false
@@ -40,6 +40,13 @@ FORCE=false
 
 CURRENT_STAGE="init"
 EXIT_REPORTED=false
+INSTALL_START_TS="$(date +%s)"
+STAGE_K3S_S=0
+STAGE_PREPULL_S=0
+STAGE_INFRA_S=0
+STAGE_CONTROLPLANE_S=0
+STAGE_BOOTSTRAP_S=0
+STAGE_WORKER_S=0
 
 usage() {
   cat >&2 <<'EOF'
@@ -300,26 +307,23 @@ configure_images_for_region() {
   if [[ "${RESOLVED_REGION}" == "cn" ]]; then
     K3S_INSTALL_URL="https://rancher-mirror.rancher.cn/k3s/k3s-install.sh"
     K3S_INSTALL_MIRROR="cn"
-    DEFAULT_DOCKER_MIRRORS="${REGISTRY_MIRROR:-https://docker.m.daocloud.io,https://docker.1ms.run}"
-    DEFAULT_GHCR_MIRRORS="https://ghcr.m.daocloud.io"
-    DEFAULT_YUMME_PREFIX="${IMAGE_REGISTRY:-ghcr.m.daocloud.io/sunshanpeng}"
-    IMAGE_POSTGRES="docker.m.daocloud.io/library/postgres:18-alpine"
-    IMAGE_REDIS="docker.m.daocloud.io/library/redis:8-alpine"
-    IMAGE_RUSTFS="docker.m.daocloud.io/rustfs/rustfs:1.0.0"
-    IMAGE_REGISTRY="docker.m.daocloud.io/library/registry:2.8.3"
-    IMAGE_BUILDKIT="docker.m.daocloud.io/moby/buildkit:v0.20.2-rootless"
+    # 国内镜像按实测速度与稳定性排序，并经 registries.yaml 自动故障转移：
+    # docker.io 使用统一规范镜像名，避免写死单一镜像导致慢源无法回退。
+    DEFAULT_DOCKER_MIRRORS="${REGISTRY_MIRROR:-https://docker.1ms.run,https://docker.m.daocloud.io}"
+    # ghcr.io 优先走南大镜像（无需额外 token 往返且无 403），失败回落 daocloud，再回源 ghcr.io
+    DEFAULT_GHCR_MIRRORS="https://ghcr.nju.edu.cn,https://ghcr.m.daocloud.io"
   else
     K3S_INSTALL_URL="https://get.k3s.io"
     K3S_INSTALL_MIRROR=""
     DEFAULT_DOCKER_MIRRORS="${REGISTRY_MIRROR:-}"
     DEFAULT_GHCR_MIRRORS=""
-    DEFAULT_YUMME_PREFIX="${IMAGE_REGISTRY:-ghcr.io/sunshanpeng}"
-    IMAGE_POSTGRES="postgres:18-alpine"
-    IMAGE_REDIS="redis:8-alpine"
-    IMAGE_RUSTFS="rustfs/rustfs:1.0.0"
-    IMAGE_REGISTRY="registry:2.8.3"
-    IMAGE_BUILDKIT="moby/buildkit:v0.20.2-rootless"
   fi
+  DEFAULT_YUMME_PREFIX="${IMAGE_REGISTRY:-ghcr.io/sunshanpeng}"
+  IMAGE_POSTGRES="docker.io/library/postgres:18-alpine"
+  IMAGE_REDIS="docker.io/library/redis:8-alpine"
+  IMAGE_RUSTFS="docker.io/rustfs/rustfs:1.0.0"
+  IMAGE_REGISTRY="docker.io/library/registry:2.8.3"
+  IMAGE_BUILDKIT="docker.io/moby/buildkit:v0.20.2-rootless"
   IMAGE_YUMME_SERVER="${DEFAULT_YUMME_PREFIX}/yumme-server:${YUMME_VERSION}"
   IMAGE_YUMME_WORKER="${DEFAULT_YUMME_PREFIX}/yumme-worker:${YUMME_VERSION}"
 }
@@ -346,6 +350,9 @@ if [[ "${DISK_AVAIL_GIB}" -lt 15 ]]; then
 fi
 if [[ "${RESOLVED_PROFILE}" == "2c4g" && "${SWAP_MIB}" -lt 1024 && "${SETUP_SWAP}" != "true" ]]; then
   WARNINGS+=("2C4G 主机当前 Swap 仅 ${SWAP_MIB} MiB，强烈建议追加 --setup-swap 开启 2GiB Swap 防止源码构建峰值 OOM")
+fi
+if [[ "${NON_INTERACTIVE}" == "true" && -z "${ACME_EMAIL}" && -z "${TLS_CERT_FILE}" ]]; then
+  WARNINGS+=("未提供 --acme-email 或 --tls-cert-file，将使用自签证书（浏览器会有不安全提示）；生产公网建议向用户询问邮箱并传入 --acme-email 开启 Let's Encrypt 自动 HTTPS")
 fi
 for bin in curl openssl; do
   if ! command -v "${bin}" >/dev/null 2>&1; then
@@ -386,6 +393,36 @@ if [[ "${DRY_RUN}" == "true" ]]; then
   exit 0
 fi
 
+# 交互模式下的 Let's Encrypt 邮箱确认。--non-interactive 模式绝不等待 stdin，直接按已传参数执行。
+if [[ "${NON_INTERACTIVE}" != "true" && -z "${ACME_EMAIL}" && -z "${TLS_CERT_FILE}" && -z "${TLS_KEY_FILE}" && -t 0 ]]; then
+  cat >&2 <<'EOF'
+
+[yumme-install] 是否配置 Let's Encrypt 自动 HTTPS？
+  1. 用途：邮箱仅用于向 Let's Encrypt 注册免费公网 HTTPS 证书，并接收续期失败与紧急安全通知，不是登录账号。
+  2. 非必填：直接回车跳过。
+  3. 影响：填写邮箱（且域名已解析、80/443 公网可达）→ 控制台与所有应用域名自动签发并无感续期公网可信 HTTPS；
+          跳过 → 使用自签证书，浏览器会提示「不安全」，后续可随时补传 --acme-email 幂等重跑切换。
+EOF
+  acme_reply=""
+  while true; do
+    printf '%s' "[yumme-install] 请输入 Let's Encrypt 邮箱（直接回车跳过，使用自签证书）: " >&2
+    read -r acme_reply || acme_reply=""
+    if [[ -z "${acme_reply}" ]]; then
+      log "未提供 --acme-email，将使用自签证书；后续可补传 --acme-email 幂等重跑切换自动 HTTPS"
+      break
+    fi
+    if [[ "${acme_reply}" != *@*.* ]]; then
+      printf '%s\n' "[yumme-install] 邮箱格式无效（应形如 name@example.com），请重新输入或直接回车跳过" >&2
+      continue
+    fi
+    ACME_EMAIL="${acme_reply}"
+    TLS_MODE="acme"
+    INGRESS_CERT_RESOLVER="letsencrypt"
+    log "已启用 Let's Encrypt 自动 HTTPS（邮箱已登记，不回显于日志）"
+    break
+  done
+fi
+
 # 准备配置目录与 Swap
 CURRENT_STAGE="host-prepare"
 YUMME_ETC="/etc/yumme"
@@ -413,8 +450,14 @@ CA_KEY="${YUMME_ETC}/certs/internal-ca.key"
 CA_CRT="${YUMME_ETC}/certs/internal-ca.crt"
 if [[ ! -f "${CA_KEY}" || ! -f "${CA_CRT}" ]]; then
   openssl genrsa -out "${CA_KEY}" 2048 2>/dev/null
+  # 显式声明 keyUsage=keyCertSign：yumme-server 启动时校验节点签发 CA 必须
+  # 含 KeyUsageCertSign（openssl req -x509 默认不写 keyUsage 扩展）。
   openssl req -x509 -new -nodes -key "${CA_KEY}" -sha256 -days 3650 \
-    -subj "/CN=yumme-internal-ca" -out "${CA_CRT}" 2>/dev/null
+    -subj "/CN=yumme-internal-ca" \
+    -addext "basicConstraints=critical,CA:TRUE" \
+    -addext "keyUsage=critical,keyCertSign,cRLSign" \
+    -addext "subjectKeyIdentifier=hash" \
+    -out "${CA_CRT}" 2>/dev/null
   chmod 0600 "${CA_KEY}"
 fi
 
@@ -497,6 +540,7 @@ fi
 
 # 生成 k3s registries.yaml（区分国内/国外镜像加速，并自动信任内置私有仓库 CA）
 CURRENT_STAGE="install-k3s"
+_t_k3s_start="$(date +%s)"
 mkdir -p /etc/rancher/k3s
 cp -f "${CA_CRT}" /etc/rancher/k3s/yumme-internal-ca.crt
 chmod 0644 /etc/rancher/k3s/yumme-internal-ca.crt
@@ -516,7 +560,11 @@ REGISTRY_ENDPOINT="${DETECTED_IP}:${REGISTRY_NODE_PORT}"
   if [[ -n "${DEFAULT_GHCR_MIRRORS}" ]]; then
     echo '  "ghcr.io":'
     echo "    endpoint:"
-    printf '      - "%s"\n' "${DEFAULT_GHCR_MIRRORS}"
+    IFS=',' read -ra _ghcr_mirrors <<< "${DEFAULT_GHCR_MIRRORS}"
+    for m in "${_ghcr_mirrors[@]}"; do
+      m="$(echo "${m}" | xargs)"
+      [[ -n "${m}" ]] && printf '      - "%s"\n' "${m}"
+    done
   fi
   if [[ "${ENABLE_INTERNAL_REGISTRY}" == "true" ]]; then
     echo "configs:"
@@ -529,11 +577,12 @@ REGISTRY_ENDPOINT="${DETECTED_IP}:${REGISTRY_NODE_PORT}"
   fi
 } > /etc/rancher/k3s/registries.yaml
 
-if [[ "${TLS_MODE}" == "acme" ]]; then
-  log "正在写入 k3s Traefik ACME（Let's Encrypt）自动 HTTPS 配置..."
-  mkdir -p /var/lib/rancher/k3s/server/manifests
-  {
-    cat <<EOF
+# 关闭 servicelb 后无 klipper-lb 绑定宿主端口，必须显式给 Traefik 配置 hostPort 80/443，
+# 否则控制台与应用入口从公网不可达；ACME 模式在此配置上叠加 Let's Encrypt 参数。
+log "正在写入 k3s Traefik 配置（hostPort 80/443）..."
+mkdir -p /var/lib/rancher/k3s/server/manifests
+{
+  cat <<EOF
 apiVersion: helm.cattle.io/v1
 kind: HelmChartConfig
 metadata:
@@ -541,6 +590,14 @@ metadata:
   namespace: kube-system
 spec:
   valuesContent: |-
+    ports:
+      web:
+        hostPort: 80
+      websecure:
+        hostPort: 443
+EOF
+  if [[ "${TLS_MODE}" == "acme" ]]; then
+    cat <<EOF
     persistence:
       enabled: true
       size: 64Mi
@@ -554,8 +611,8 @@ EOF
     if [[ "${ACME_STAGING}" == "true" ]]; then
       echo '      - "--certificatesresolvers.letsencrypt.acme.caserver=https://acme-staging-v02.api.letsencrypt.org/directory"'
     fi
-  } > /var/lib/rancher/k3s/server/manifests/yumme-traefik-config.yaml
-fi
+  fi
+} > /var/lib/rancher/k3s/server/manifests/yumme-traefik-config.yaml
 
 if ! command -v k3s >/dev/null 2>&1; then
   log "正在安装 k3s（region=${RESOLVED_REGION}，关闭 servicelb 与 metrics-server 以适配 2C4G）..."
@@ -583,6 +640,76 @@ done
 if ! k3s kubectl get nodes 2>/dev/null | grep -q ' Ready '; then
   emit_error 20 "k3s 节点未能在预期时间内进入 Ready 状态" "请执行 systemctl status k3s 与 journalctl -u k3s 排查"
 fi
+STAGE_K3S_S=$(( $(date +%s) - _t_k3s_start ))
+log "k3s 节点已就绪（耗时 ${STAGE_K3S_S}s）"
+
+# 并行预拉取全部平台镜像与 k3s local-path helper 镜像（经 k3s crictl 走 registries.yaml 加速与故障转移），
+# 避免后续 PVC 供给与各 Deployment 串行拉镜像拖慢冷启动。
+CURRENT_STAGE="prepull-images"
+_t_prepull_start="$(date +%s)"
+LOCAL_PATH_HELPER_IMAGE=""
+for _ in $(seq 1 15); do
+  LOCAL_PATH_HELPER_IMAGE="$(k3s kubectl -n kube-system get cm local-path-config -o jsonpath='{.data.helperPod\.yaml}' 2>/dev/null \
+    | sed -n 's/^[[:space:]]*image:[[:space:]]*["'\'']*\([^"'\'' ]*\)["'\'']*$/\1/p' | head -n 1 || true)"
+  [[ -n "${LOCAL_PATH_HELPER_IMAGE}" ]] && break
+  sleep 1
+done
+if [[ -z "${LOCAL_PATH_HELPER_IMAGE}" ]]; then
+  LOCAL_PATH_HELPER_IMAGE="rancher/mirrored-library-busybox:1.38.0"
+fi
+# 补全 docker.io 前缀以命中 registries.yaml 的 docker.io 镜像加速规则
+if [[ "${LOCAL_PATH_HELPER_IMAGE}" != *.*/* ]]; then
+  LOCAL_PATH_HELPER_IMAGE="docker.io/${LOCAL_PATH_HELPER_IMAGE}"
+fi
+
+PREPULL_IMAGES=(
+  "${LOCAL_PATH_HELPER_IMAGE}"
+  "${IMAGE_POSTGRES}"
+  "${IMAGE_REDIS}"
+  "${IMAGE_RUSTFS}"
+  "${IMAGE_BUILDKIT}"
+  "${IMAGE_YUMME_SERVER}"
+  "${IMAGE_YUMME_WORKER}"
+)
+if [[ "${ENABLE_INTERNAL_REGISTRY}" == "true" ]]; then
+  PREPULL_IMAGES+=("${IMAGE_REGISTRY}")
+fi
+
+prepull_one_image() {
+  local img="$1"
+  if [[ -n "$(k3s crictl images -q "${img}" 2>/dev/null || true)" ]]; then
+    log "镜像已缓存，跳过预拉: ${img}"
+    return 0
+  fi
+  local t0 t1
+  t0="$(date +%s)"
+  local attempt
+  for attempt in 1 2; do
+    if k3s crictl pull "${img}" >/dev/null 2>&1; then
+      t1="$(date +%s)"
+      log "镜像预拉完成 (${((t1 - t0))}s): ${img}"
+      return 0
+    fi
+    sleep 1
+  done
+  log "警告：镜像预拉失败（将交由 kubelet 启动时回退拉取）: ${img}"
+  return 0
+}
+
+log "正在并行预拉取 ${#PREPULL_IMAGES[@]} 个镜像（并发度 4，含 local-path 辅助镜像）..."
+_prepull_pids=()
+for _img in "${PREPULL_IMAGES[@]}"; do
+  prepull_one_image "${_img}" &
+  _prepull_pids+=("$!")
+  while [[ "$(jobs -pr | wc -l | tr -d ' ')" -ge 4 ]]; do
+    sleep 0.5
+  done
+done
+for _pid in "${_prepull_pids[@]}"; do
+  wait "${_pid}" || true
+done
+STAGE_PREPULL_S=$(( $(date +%s) - _t_prepull_start ))
+log "镜像并行预拉阶段完成（耗时 ${STAGE_PREPULL_S}s）"
 
 # 渲染清单模板的纯 POSIX/awk 替换（不依赖 envsubst）
 render_template() {
@@ -610,6 +737,7 @@ PY
 
 # 创建命名空间、RBAC、Secrets 与 ConfigMaps
 CURRENT_STAGE="deploy-infra"
+_t_infra_start="$(date +%s)"
 k3s kubectl apply -f "${ALL_IN_ONE_DIR}/manifests/00-namespace-rbac.yaml" >&2
 
 # 组合系统 CA + 内部 CA
@@ -622,9 +750,12 @@ fi
 
 k3s kubectl -n yumme-system create secret generic yumme-internal-ca \
   --from-file=ca.crt="${CA_CRT}" --dry-run=client -o yaml | k3s kubectl apply -f - >&2
+# 系统信任捆绑包约 220KB：kubectl apply 客户端会把完整输入写入 last-applied-configuration 注解，
+# 超过 Kubernetes 256KiB 注解上限，故改用 replace --force（删除重建、不落该注解，幂等不受影响）。
 k3s kubectl -n yumme-system create secret generic yumme-ca-bundle \
   --from-file=ca.crt="${CA_CRT}" --from-file=ca-bundle.crt="${CA_BUNDLE}" \
-  --dry-run=client -o yaml | k3s kubectl apply -f - >&2
+  --dry-run=client -o yaml \
+  | k3s kubectl replace --force -f - >&2
 k3s kubectl -n yumme-system create secret generic yumme-rustfs-tls \
   --from-file=rustfs_cert.pem="${YUMME_ETC}/certs/rustfs.crt" \
   --from-file=rustfs_key.pem="${YUMME_ETC}/certs/rustfs.key" \
@@ -669,7 +800,9 @@ k3s kubectl -n yumme-system create secret generic yumme-bootstrap-admin \
 # 生成控制面只读配置文件（信任 k3s 集群 Pod 网段 10.42.0.0/16 作为可信 Traefik 代理）
 cat > "${YUMME_ETC}/rendered/control.yaml" <<EOF
 public-addr: "0.0.0.0:8080"
-admin-addr: "127.0.0.1:8082"
+# 全容器化部署下健康探针与 Prometheus 抓取来自集群内（Pod IP），admin 必须监听全部网卡；
+# /healthz 与 /metrics 只出现在 admin 监听，公网入口（Traefik Ingress）不转发该端口。
+admin-addr: "0.0.0.0:8082"
 worker-addr: "0.0.0.0:8443"
 public-base-url: "https://${CONSOLE_DOMAIN}"
 behind-tls-proxy: true
@@ -711,9 +844,21 @@ k3s kubectl -n yumme-system create configmap yumme-server-config \
     echo ']'
   fi
   if [[ -n "${DEFAULT_GHCR_MIRRORS}" ]]; then
-    _gm="$(echo "${DEFAULT_GHCR_MIRRORS}" | sed -E 's#^https?://##')"
     echo '[registry."ghcr.io"]'
-    printf '  mirrors = ["%s"]\n' "${_gm}"
+    _gm_first=true
+    printf '  mirrors = ['
+    IFS=',' read -ra _ghcr_ms <<< "${DEFAULT_GHCR_MIRRORS}"
+    for m in "${_ghcr_ms[@]}"; do
+      m="$(echo "${m}" | xargs | sed -E 's#^https?://##')"
+      [[ -z "${m}" ]] && continue
+      if [[ "${_gm_first}" == "true" ]]; then
+        printf '"%s"' "${m}"
+        _gm_first=false
+      else
+        printf ', "%s"' "${m}"
+      fi
+    done
+    echo ']'
   fi
   if [[ "${ENABLE_INTERNAL_REGISTRY}" == "true" ]]; then
     printf '[registry."%s"]\n' "${REGISTRY_ENDPOINT}"
@@ -727,19 +872,25 @@ k3s kubectl -n yumme-system create configmap yumme-buildkit-config \
   --dry-run=client -o yaml | k3s kubectl apply -f - >&2
 
 # 部署基础容器（PG / Redis / RustFS / BuildKit）
+# rustfs-init Job 模板不可变，重复安装/升级前先删除旧 Job（建桶本身对 409 幂等）。
+k3s kubectl -n yumme-system delete job yumme-rustfs-init --ignore-not-found >/dev/null 2>&1 || true
 for tpl in 10-postgres.yaml 20-redis.yaml 30-rustfs.yaml 50-buildkit.yaml; do
   render_template "${ALL_IN_ONE_DIR}/manifests/${tpl}" "${YUMME_ETC}/rendered/${tpl}"
   k3s kubectl apply -f "${YUMME_ETC}/rendered/${tpl}" >&2
 done
 
-log "等待 PostgreSQL、Redis、RustFS 与 BuildKit 就绪..."
-k3s kubectl -n yumme-system rollout status deployment/yumme-postgres --timeout=180s >&2 || emit_error 30 "PostgreSQL 启动超时" "执行 kubectl -n yumme-system describe pod -l app.kubernetes.io/name=yumme-postgres 排查"
-k3s kubectl -n yumme-system rollout status deployment/yumme-redis --timeout=120s >&2 || emit_error 30 "Redis 启动超时" ""
-k3s kubectl -n yumme-system rollout status deployment/yumme-rustfs --timeout=180s >&2 || emit_error 30 "RustFS 启动超时" ""
-k3s kubectl -n yumme-system wait --for=condition=complete job/yumme-rustfs-init --timeout=180s >&2 || emit_error 30 "RustFS 桶初始化失败" ""
-k3s kubectl -n yumme-system rollout status deployment/yumme-buildkit --timeout=180s >&2 || emit_error 30 "BuildKit 容器启动超时" ""
+log "等待 PostgreSQL、Redis 与 RustFS 就绪..."
+# 镜像已并行预拉，基础数据面就绪后即刻并行启动内置仓库与控制面，减少串行等待
+k3s kubectl -n yumme-system rollout status deployment/yumme-postgres --timeout=600s >&2 || emit_error 30 "PostgreSQL 启动超时" "执行 kubectl -n yumme-system describe pod -l app.kubernetes.io/name=yumme-postgres 排查"
+k3s kubectl -n yumme-system rollout status deployment/yumme-redis --timeout=600s >&2 || emit_error 30 "Redis 启动超时" ""
+k3s kubectl -n yumme-system rollout status deployment/yumme-rustfs --timeout=600s >&2 || emit_error 30 "RustFS 启动超时" ""
+k3s kubectl -n yumme-system wait --for=condition=complete job/yumme-rustfs-init --timeout=600s >&2 || emit_error 30 "RustFS 桶初始化失败" ""
+STAGE_INFRA_S=$(( $(date +%s) - _t_infra_start ))
+log "基础数据面已就绪（耗时 ${STAGE_INFRA_S}s）"
 
-# 内置私有镜像仓库依赖 RustFS 的 yumme-registry 桶（0 PVC 无状态），在 rustfs-init 就绪后部署。
+# 并行部署内置私有镜像仓库（如开启）与控制面（含数据库迁移/管理员初始化）
+CURRENT_STAGE="deploy-controlplane"
+_t_cp_start="$(date +%s)"
 if [[ "${ENABLE_INTERNAL_REGISTRY}" == "true" ]]; then
   k3s kubectl -n yumme-system create secret tls yumme-registry-tls \
     --cert="${YUMME_ETC}/certs/registry.crt" --key="${YUMME_ETC}/certs/registry.key" \
@@ -750,12 +901,12 @@ if [[ "${ENABLE_INTERNAL_REGISTRY}" == "true" ]]; then
     --dry-run=client -o yaml | k3s kubectl apply -f - >&2
   render_template "${ALL_IN_ONE_DIR}/manifests/40-registry.yaml" "${YUMME_ETC}/rendered/40-registry.yaml"
   k3s kubectl apply -f "${YUMME_ETC}/rendered/40-registry.yaml" >&2
-  k3s kubectl -n yumme-system rollout status deployment/yumme-registry --timeout=180s >&2 || emit_error 30 "内置私有仓库启动超时" ""
 fi
 
-# 部署控制面并初始化迁移/管理员
-CURRENT_STAGE="deploy-controlplane"
 render_template "${ALL_IN_ONE_DIR}/manifests/60-yumme-server.yaml" "${YUMME_ETC}/rendered/60-yumme-server.yaml"
+# Job 模板不可变更（Pod 模板字段 immutable）：重复安装/升级时先删旧 bootstrap Job 再重新创建，
+# 迁移与 admin init 均为幂等操作，删除重建不影响结果。
+k3s kubectl -n yumme-system delete job yumme-server-bootstrap --ignore-not-found >/dev/null 2>&1 || true
 k3s kubectl apply -f "${YUMME_ETC}/rendered/60-yumme-server.yaml" >&2
 if [[ "${TLS_MODE}" == "acme" ]]; then
   render_template "${ALL_IN_ONE_DIR}/manifests/61-console-ingress-acme.yaml" "${YUMME_ETC}/rendered/61-console-ingress.yaml"
@@ -763,11 +914,19 @@ else
   render_template "${ALL_IN_ONE_DIR}/manifests/61-console-ingress-static.yaml" "${YUMME_ETC}/rendered/61-console-ingress.yaml"
 fi
 k3s kubectl apply -f "${YUMME_ETC}/rendered/61-console-ingress.yaml" >&2
-k3s kubectl -n yumme-system wait --for=condition=complete job/yumme-server-bootstrap --timeout=180s >&2 || emit_error 30 "数据库迁移或管理员初始化失败" "执行 kubectl -n yumme-system logs job/yumme-server-bootstrap 排查"
-k3s kubectl -n yumme-system rollout status deployment/yumme-server --timeout=180s >&2 || emit_error 30 "yumme-server 启动超时" "执行 kubectl -n yumme-system logs deployment/yumme-server 排查"
+
+k3s kubectl -n yumme-system wait --for=condition=complete job/yumme-server-bootstrap --timeout=600s >&2 || emit_error 30 "数据库迁移或管理员初始化失败" "执行 kubectl -n yumme-system logs job/yumme-server-bootstrap 排查"
+k3s kubectl -n yumme-system rollout status deployment/yumme-server --timeout=600s >&2 || emit_error 30 "yumme-server 启动超时" "执行 kubectl -n yumme-system logs deployment/yumme-server 排查"
+if [[ "${ENABLE_INTERNAL_REGISTRY}" == "true" ]]; then
+  k3s kubectl -n yumme-system rollout status deployment/yumme-registry --timeout=600s >&2 || emit_error 30 "内置私有仓库启动超时" ""
+fi
+k3s kubectl -n yumme-system rollout status deployment/yumme-buildkit --timeout=600s >&2 || emit_error 30 "BuildKit 容器启动超时" ""
+STAGE_CONTROLPLANE_S=$(( $(date +%s) - _t_cp_start ))
+log "控制面、内置仓库与 BuildKit 已就绪（耗时 ${STAGE_CONTROLPLANE_S}s）"
 
 # 全自动闭环引导：创建集群执行节点、登记资格、签发注册码、登记并校验内置仓库、保存平台策略与默认工作空间配额
 CURRENT_STAGE="bootstrap-cluster"
+_t_boot_start="$(date +%s)"
 CLUSTER_UID="$(k3s kubectl get namespace kube-system -o jsonpath='{.metadata.uid}')"
 QUAL_ID="all-in-one-${CLUSTER_UID}"
 BOOTSTRAP_ARGS=(
@@ -808,9 +967,11 @@ if [[ -n "${REG_TOKEN}" ]]; then
     --from-literal=register-token="${REG_TOKEN}" \
     --dry-run=client -o yaml | k3s kubectl apply -f - >&2
 fi
+STAGE_BOOTSTRAP_S=$(( $(date +%s) - _t_boot_start ))
 
 # 部署集群级无状态 worker（一个集群仅一个 worker，0 PVC）
 CURRENT_STAGE="deploy-worker"
+_t_worker_start="$(date +%s)"
 cat > "${YUMME_ETC}/rendered/qualification.json" <<EOF
 {
   "qualification_id": "${QUAL_ID}",
@@ -828,7 +989,7 @@ k3s kubectl -n yumme-system create configmap yumme-worker-qualification \
 
 render_template "${ALL_IN_ONE_DIR}/manifests/70-yumme-worker.yaml" "${YUMME_ETC}/rendered/70-yumme-worker.yaml"
 k3s kubectl apply -f "${YUMME_ETC}/rendered/70-yumme-worker.yaml" >&2
-k3s kubectl -n yumme-system rollout status deployment/yumme-worker --timeout=180s >&2 || \
+k3s kubectl -n yumme-system rollout status deployment/yumme-worker --timeout=600s >&2 || \
   emit_error 30 "yumme-worker 启动超时" "执行 kubectl -n yumme-system logs deployment/yumme-worker 排查"
 
 # 等待 worker 自动完成首次登记并将 mTLS 证书写入 Secret 后，清理临时一次性注册码 Secret
@@ -838,9 +999,11 @@ if [[ -n "${REG_TOKEN}" ]]; then
       k3s kubectl -n yumme-system delete secret yumme-worker-bootstrap --ignore-not-found >/dev/null 2>&1 || true
       break
     fi
-    sleep 2
+    sleep 1
   done
 fi
+STAGE_WORKER_S=$(( $(date +%s) - _t_worker_start ))
+ELAPSED_SECONDS=$(( $(date +%s) - INSTALL_START_TS ))
 
 # 生成可供后续节点直接执行的 join 命令（AI Agent 友好）
 K3S_NODE_TOKEN=""
@@ -857,7 +1020,8 @@ JOIN_CMD+=" --non-interactive --json"
 CURRENT_STAGE="done"
 EXIT_REPORTED=true
 if [[ "${JSON_OUTPUT}" == "true" ]]; then
-  printf '{"ok":true,"stage":"done","region":"%s","profile":"%s","tls_mode":"%s","cluster_uid":"%s","node_ip":"%s","console_url":"https://%s","app_domain":"%s","admin_username":"%s","credentials_file":"%s","default_workspace":"%s","policy_revision":%s,"internal_registry":{"enabled":%s,"endpoint":"%s","username":"%s","verified":%s},"qualification_id":"%s","join_command":"%s"}\n' \
+  printf '{"ok":true,"stage":"done","elapsed_seconds":%d,"stage_seconds":{"k3s":%d,"prepull":%d,"infra":%d,"controlplane":%d,"bootstrap":%d,"worker":%d},"region":"%s","profile":"%s","tls_mode":"%s","cluster_uid":"%s","node_ip":"%s","console_url":"https://%s","app_domain":"%s","admin_username":"%s","credentials_file":"%s","default_workspace":"%s","policy_revision":%s,"internal_registry":{"enabled":%s,"endpoint":"%s","username":"%s","verified":%s},"qualification_id":"%s","join_command":"%s"}\n' \
+    "${ELAPSED_SECONDS}" "${STAGE_K3S_S}" "${STAGE_PREPULL_S}" "${STAGE_INFRA_S}" "${STAGE_CONTROLPLANE_S}" "${STAGE_BOOTSTRAP_S}" "${STAGE_WORKER_S}" \
     "${RESOLVED_REGION}" "${RESOLVED_PROFILE}" "${TLS_MODE}" "$(json_escape "${CLUSTER_UID}")" "$(json_escape "${DETECTED_IP}")" \
     "$(json_escape "${CONSOLE_DOMAIN}")" "$(json_escape "${APP_DOMAIN}")" \
     "$(json_escape "${ADMIN_USERNAME}")" "$(json_escape "${CRED_FILE}")" \
@@ -868,7 +1032,8 @@ else
   cat >&2 <<EOF
 
 ============================================================
-Yumme 单机 All-in-One 全自动部署完成（开箱即用）！
+Yumme 单机 All-in-One 全自动部署完成（开箱即用，总耗时 ${ELAPSED_SECONDS}s）！
+  分阶段耗时:     k3s=${STAGE_K3S_S}s, prepull=${STAGE_PREPULL_S}s, infra=${STAGE_INFRA_S}s, controlplane=${STAGE_CONTROLPLANE_S}s, bootstrap=${STAGE_BOOTSTRAP_S}s, worker=${STAGE_WORKER_S}s
   控制台地址:     https://${CONSOLE_DOMAIN}（HTTPS 模式: ${TLS_MODE}）
   应用根域名:     *.${APP_DOMAIN}
   管理员账号:     ${ADMIN_USERNAME}（初始密码查看: sudo grep '^ADMIN_' ${CRED_FILE}）

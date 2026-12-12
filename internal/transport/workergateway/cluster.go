@@ -24,18 +24,18 @@ func (g *Gateway) storeClusterMachines(s *session, uid string, report *platformv
 		}
 		s.clusterMachines = &platformv1.ClusterMachinesReport{ErrorCode: report.ErrorCode}
 	} else {
-		hasWorker := false
+		if !report.Truncated && len(report.Machines) == 0 {
+			return
+		}
 		seen := make(map[string]bool, len(report.Machines))
 		for _, node := range report.Machines {
 			if node.GetUid() == "" || len(node.Uid) > 256 || seen[node.Uid] || node.Name == "" || len(node.Name) > 253 || len(node.Os) > 32 || len(node.Arch) > 32 || len(node.KubeletVersion) > 100 {
 				return
 			}
 			seen[node.Uid] = true
-			hasWorker = hasWorker || node.Uid == uid
 		}
-		if !report.Truncated && !hasWorker {
-			return
-		}
+		// 集群级 worker 的 cluster_node_uid 为 kube-system 命名空间 UID（不等于任何单机节点 UID），
+		// 节点级 worker 则是单机节点 UID；只要已认证会话上报了非空合法机器清单即予采信，不硬编码 worker_id。
 		s.clusterMachines = proto.CloneOf(report)
 	}
 	s.machinesObservedAt = time.Now().UTC()

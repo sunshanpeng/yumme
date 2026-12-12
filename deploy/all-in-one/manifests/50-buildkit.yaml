@@ -41,8 +41,8 @@ spec:
           readinessProbe:
             exec:
               command: ["buildctl", "--addr", "unix:///run/user/1000/buildkit/buildkitd.sock", "debug", "workers"]
-            initialDelaySeconds: 5
-            periodSeconds: 10
+            initialDelaySeconds: 2
+            periodSeconds: 5
           resources:
             requests:
               cpu: "${BUILDKIT_CPU_REQUEST}"

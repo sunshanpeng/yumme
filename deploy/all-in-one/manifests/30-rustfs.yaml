@@ -56,8 +56,8 @@ spec:
               path: /health
               port: s3
               scheme: HTTPS
-            initialDelaySeconds: 5
-            periodSeconds: 5
+            initialDelaySeconds: 2
+            periodSeconds: 3
           resources:
             requests:
               cpu: "${RUSTFS_CPU_REQUEST}"

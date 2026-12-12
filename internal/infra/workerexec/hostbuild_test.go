@@ -101,12 +101,61 @@ func TestWriteHostSecretsPrivateFilesAndCleanup(t *testing.T) {
 		}
 	}
 
-	// 本次没有密钥：清掉残留并且不创建目录。
+	// 本次没有密钥：清空残留内容；目录本身保留（容器化部署下是挂载点不可 unlink）。
 	if err := writeHostSecrets(dir, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(dir); !os.IsNotExist(err) {
-		t.Fatalf("无密钥时目录应已清理: %v", err)
+	info, err = os.Stat(dir)
+	if err != nil || !info.IsDir() {
+		t.Fatalf("无密钥时目录本身应保留: %v", err)
+	}
+	entries, err = os.ReadDir(dir)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("无密钥时目录应已清空: %v %v", entries, err)
+	}
+}
+
+// TestClearDirContentsKeepsMountPointDir 验证固定契约目录在容器化部署形态下
+// （挂载点不可 unlink）的正确清理：内容清空、目录保留；目录不存在时无害返回。
+func TestClearDirContentsKeepsMountPointDir(t *testing.T) {
+	// 目录不存在：视为已清理。
+	if err := clearDirContents(filepath.Join(t.TempDir(), "absent")); err != nil {
+		t.Fatalf("目录不存在应返回 nil: %v", err)
+	}
+
+	// 模拟挂载点：目录已存在，内含文件与嵌套子目录。
+	dir := filepath.Join(t.TempDir(), "build-auth")
+	if err := os.MkdirAll(filepath.Join(dir, "nested", "deep"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "secret-0"), []byte("old"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "nested", "deep", "arg-0"), []byte("old"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := clearDirContents(dir); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(dir)
+	if err != nil || !info.IsDir() {
+		t.Fatalf("挂载点目录本身必须保留: %v", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("目录应已清空: %v %v", entries, err)
+	}
+
+	// 清空后再写：目录保留语义下 writeHostFiles 可正常复用同一目录，权限规则不变。
+	if err := writeHostSecrets(dir, []kube.BuildSecret{{ID: "a", Value: []byte("v1")}}); err != nil {
+		t.Fatal(err)
+	}
+	entries, err = os.ReadDir(dir)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("复用目录应只含本次文件: %v %v", entries, err)
+	}
+	if info, err := os.Stat(filepath.Join(dir, "secret-0")); err != nil || info.Mode().Perm() != 0600 {
+		t.Fatalf("复用目录内新文件应为 0600: %v %v", info, err)
 	}
 }
 
