@@ -307,11 +307,19 @@ configure_images_for_region() {
   if [[ "${RESOLVED_REGION}" == "cn" ]]; then
     K3S_INSTALL_URL="https://rancher-mirror.rancher.cn/k3s/k3s-install.sh"
     K3S_INSTALL_MIRROR="cn"
-    # 国内镜像按实测速度与稳定性排序，并经 registries.yaml 自动故障转移：
-    # docker.io 使用统一规范镜像名，避免写死单一镜像导致慢源无法回退。
-    DEFAULT_DOCKER_MIRRORS="${REGISTRY_MIRROR:-https://docker.1ms.run,https://docker.m.daocloud.io}"
-    # ghcr.io 优先走南大镜像（无需额外 token 往返且无 403），失败回落 daocloud，再回源 ghcr.io
-    DEFAULT_GHCR_MIRRORS="https://ghcr.nju.edu.cn,https://ghcr.m.daocloud.io"
+    if [[ -n "${REGISTRY_MIRROR}" ]]; then
+      DEFAULT_DOCKER_MIRRORS="${REGISTRY_MIRROR}"
+    else
+      # 自动探测云厂商内网免鉴权加速源（如腾讯云内网 30+ MB/s），非对应云 2 秒内跳过并回退公网加速源
+      _cn_docker_mirrors=""
+      _tc_code="$(curl -sS --connect-timeout 2 --max-time 3 -o /dev/null -w '%{http_code}' https://mirror.ccs.tencentyun.com/v2/ 2>/dev/null || true)"
+      if [[ "${_tc_code}" == "200" || "${_tc_code}" == "401" ]]; then
+        _cn_docker_mirrors="https://mirror.ccs.tencentyun.com,"
+      fi
+      DEFAULT_DOCKER_MIRRORS="${_cn_docker_mirrors}https://docker.m.daocloud.io,https://docker.1ms.run"
+    fi
+    # ghcr.io 优先走实测层吞吐最快的镜像源（~1.8 MB/s），失败按序回退，全部失败仍回源 ghcr.io
+    DEFAULT_GHCR_MIRRORS="https://ghcr.dockerproxy.net,https://ghcr.nju.edu.cn,https://ghcr.m.daocloud.io"
   else
     K3S_INSTALL_URL="https://get.k3s.io"
     K3S_INSTALL_MIRROR=""
@@ -618,10 +626,10 @@ if ! command -v k3s >/dev/null 2>&1; then
   log "正在安装 k3s（region=${RESOLVED_REGION}，关闭 servicelb 与 metrics-server 以适配 2C4G）..."
   K3S_ARGS="--disable=servicelb --disable=metrics-server --write-kubeconfig-mode=0600 --tls-san=${DETECTED_IP} --tls-san=${CONSOLE_DOMAIN}"
   if [[ -n "${K3S_INSTALL_MIRROR}" ]]; then
-    curl -sfL "${K3S_INSTALL_URL}" | INSTALL_K3S_MIRROR="${K3S_INSTALL_MIRROR}" INSTALL_K3S_EXEC="${K3S_ARGS}" sh - || \
+    curl -sfL "${K3S_INSTALL_URL}" | INSTALL_K3S_MIRROR="${K3S_INSTALL_MIRROR}" INSTALL_K3S_EXEC="${K3S_ARGS}" sh - >&2 || \
       emit_error 20 "k3s 安装失败（国内镜像源）" "请检查网络连通性或重试"
   else
-    curl -sfL "${K3S_INSTALL_URL}" | INSTALL_K3S_EXEC="${K3S_ARGS}" sh - || \
+    curl -sfL "${K3S_INSTALL_URL}" | INSTALL_K3S_EXEC="${K3S_ARGS}" sh - >&2 || \
       emit_error 20 "k3s 安装失败" "请检查网络连通性，国内主机请使用 --region cn"
   fi
 else
@@ -663,13 +671,12 @@ if [[ "${LOCAL_PATH_HELPER_IMAGE}" != *.*/* ]]; then
 fi
 
 PREPULL_IMAGES=(
+  "${IMAGE_YUMME_SERVER}"
   "${LOCAL_PATH_HELPER_IMAGE}"
   "${IMAGE_POSTGRES}"
   "${IMAGE_REDIS}"
   "${IMAGE_RUSTFS}"
   "${IMAGE_BUILDKIT}"
-  "${IMAGE_YUMME_SERVER}"
-  "${IMAGE_YUMME_WORKER}"
 )
 if [[ "${ENABLE_INTERNAL_REGISTRY}" == "true" ]]; then
   PREPULL_IMAGES+=("${IMAGE_REGISTRY}")
@@ -677,7 +684,7 @@ fi
 
 prepull_one_image() {
   local img="$1"
-  if [[ -n "$(k3s crictl images -q "${img}" 2>/dev/null || true)" ]]; then
+  if k3s crictl inspecti -q "${img}" >/dev/null 2>&1; then
     log "镜像已缓存，跳过预拉: ${img}"
     return 0
   fi
@@ -685,9 +692,9 @@ prepull_one_image() {
   t0="$(date +%s)"
   local attempt
   for attempt in 1 2; do
-    if k3s crictl pull "${img}" >/dev/null 2>&1; then
+    if timeout 240 k3s crictl pull "${img}" >/dev/null 2>&1; then
       t1="$(date +%s)"
-      log "镜像预拉完成 (${((t1 - t0))}s): ${img}"
+      log "镜像预拉完成 ($((t1 - t0))s): ${img}"
       return 0
     fi
     sleep 1
@@ -696,12 +703,16 @@ prepull_one_image() {
   return 0
 }
 
-log "正在并行预拉取 ${#PREPULL_IMAGES[@]} 个镜像（并发度 4，含 local-path 辅助镜像）..."
+log "正在并行预拉取 $(( ${#PREPULL_IMAGES[@]} + 1 )) 个镜像（yumme-worker 后台异步预拉，其余 4 并发）..."
+# yumme-worker 在最后阶段才部署且体积较大，独立后台预拉，与数据面/控制面启动完全重叠，不阻塞主链路。
+prepull_one_image "${IMAGE_YUMME_WORKER}" &
+_worker_prepull_pid="$!"
+
 _prepull_pids=()
 for _img in "${PREPULL_IMAGES[@]}"; do
   prepull_one_image "${_img}" &
   _prepull_pids+=("$!")
-  while [[ "$(jobs -pr | wc -l | tr -d ' ')" -ge 4 ]]; do
+  while [[ "$(jobs -pr | wc -l | tr -d ' ')" -ge 5 ]]; do
     sleep 0.5
   done
 done
@@ -709,7 +720,7 @@ for _pid in "${_prepull_pids[@]}"; do
   wait "${_pid}" || true
 done
 STAGE_PREPULL_S=$(( $(date +%s) - _t_prepull_start ))
-log "镜像并行预拉阶段完成（耗时 ${STAGE_PREPULL_S}s）"
+log "前置镜像并行预拉完成（耗时 ${STAGE_PREPULL_S}s，yumme-worker 若未完将在后台继续）"
 
 # 渲染清单模板的纯 POSIX/awk 替换（不依赖 envsubst）
 render_template() {
@@ -953,9 +964,23 @@ if [[ "${ENABLE_INTERNAL_REGISTRY}" == "true" ]]; then
   )
 fi
 log "正在自动完成集群节点、资格、仓库、平台策略与默认工作空间闭环初始化..."
-BOOTSTRAP_JSON="$(k3s kubectl -n yumme-system exec deployment/yumme-server -- \
-  env REGISTRY_PASSWORD="${REGISTRY_PASSWORD}" "${BOOTSTRAP_ARGS[@]}")" || \
+# 内置仓库 Pod 刚 Ready 时 kube-proxy NodePort 规则可能存在 1-2 秒同步窗口；bootstrap-cluster 完全幂等，短重试即可消除竞态。
+BOOTSTRAP_JSON=""
+_boot_ok=false
+for _boot_try in 1 2 3 4 5; do
+  if BOOTSTRAP_JSON="$(k3s kubectl -n yumme-system exec deployment/yumme-server -- \
+    env REGISTRY_PASSWORD="${REGISTRY_PASSWORD}" "${BOOTSTRAP_ARGS[@]}")"; then
+    _boot_ok=true
+    break
+  fi
+  if [[ "${_boot_try}" -lt 5 ]]; then
+    log "集群引导第 ${_boot_try} 次遇到瞬态未就绪，2s 后幂等重试..."
+    sleep 2
+  fi
+done
+if [[ "${_boot_ok}" != "true" ]]; then
   emit_error 30 "集群全自动引导失败" "执行 kubectl -n yumme-system logs deployment/yumme-server 排查"
+fi
 
 REG_TOKEN="$(printf '%s' "${BOOTSTRAP_JSON}" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("registrationToken",""))' 2>/dev/null || true)"
 REGISTRY_VERIFIED="$(printf '%s' "${BOOTSTRAP_JSON}" | python3 -c 'import json,sys; print("true" if json.load(sys.stdin).get("registryVerified") else "false")' 2>/dev/null || echo false)"
@@ -972,6 +997,9 @@ STAGE_BOOTSTRAP_S=$(( $(date +%s) - _t_boot_start ))
 # 部署集群级无状态 worker（一个集群仅一个 worker，0 PVC）
 CURRENT_STAGE="deploy-worker"
 _t_worker_start="$(date +%s)"
+if [[ -n "${_worker_prepull_pid:-}" ]]; then
+  wait "${_worker_prepull_pid}" || true
+fi
 cat > "${YUMME_ETC}/rendered/qualification.json" <<EOF
 {
   "qualification_id": "${QUAL_ID}",

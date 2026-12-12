@@ -120,6 +120,19 @@ spec:
           args:
             - |
               endpoint="https://yumme-rustfs.yumme-system.svc.cluster.local:9000"
+              # 等待 RustFS 监听就绪，避免首次运行因竞争退出触发 Kubernetes Job 指数退避（白等 1-2 分钟）
+              ready=false
+              for _ in $(seq 1 45); do
+                if curl -fsS --cacert /ca/ca.crt --connect-timeout 2 --max-time 3 -o /dev/null "${endpoint}/health" 2>/dev/null; then
+                  ready=true
+                  break
+                fi
+                sleep 1
+              done
+              if [ "${ready}" != "true" ]; then
+                echo "等待 RustFS /health 就绪超时" >&2
+                exit 1
+              fi
               lifecycle='<LifecycleConfiguration><Rule><ID>abort-incomplete-multipart</ID><Filter><Prefix></Prefix></Filter><Status>Enabled</Status><AbortIncompleteMultipartUpload><DaysAfterInitiation>1</DaysAfterInitiation></AbortIncompleteMultipartUpload></Rule></LifecycleConfiguration>'
               for bucket in yumme-source yumme-registry; do
                 code=$(curl -sS --cacert /ca/ca.crt -o /dev/null -w '%{http_code}' \

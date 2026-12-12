@@ -240,9 +240,18 @@ fi
 if [[ "${RESOLVED_REGION}" == "cn" ]]; then
   K3S_INSTALL_URL="https://rancher-mirror.rancher.cn/k3s/k3s-install.sh"
   K3S_INSTALL_MIRROR="cn"
-  DEFAULT_DOCKER_MIRRORS="${REGISTRY_MIRROR:-https://docker.1ms.run,https://docker.m.daocloud.io}"
-  # ghcr.io 优先走南大镜像（无需额外 token 往返且无 403），失败回落 daocloud，再回源 ghcr.io
-  DEFAULT_GHCR_MIRRORS="https://ghcr.nju.edu.cn,https://ghcr.m.daocloud.io"
+  if [[ -n "${REGISTRY_MIRROR}" ]]; then
+    DEFAULT_DOCKER_MIRRORS="${REGISTRY_MIRROR}"
+  else
+    _cn_docker_mirrors=""
+    _tc_code="$(curl -sS --connect-timeout 2 --max-time 3 -o /dev/null -w '%{http_code}' https://mirror.ccs.tencentyun.com/v2/ 2>/dev/null || true)"
+    if [[ "${_tc_code}" == "200" || "${_tc_code}" == "401" ]]; then
+      _cn_docker_mirrors="https://mirror.ccs.tencentyun.com,"
+    fi
+    DEFAULT_DOCKER_MIRRORS="${_cn_docker_mirrors}https://docker.m.daocloud.io,https://docker.1ms.run"
+  fi
+  # ghcr.io 优先走实测层吞吐最快的镜像源，失败按序回退，全部失败仍回源 ghcr.io
+  DEFAULT_GHCR_MIRRORS="https://ghcr.dockerproxy.net,https://ghcr.nju.edu.cn,https://ghcr.m.daocloud.io"
 else
   K3S_INSTALL_URL="https://get.k3s.io"
   K3S_INSTALL_MIRROR=""
@@ -290,10 +299,10 @@ fi
 
 log "正在将节点 ${EFFECTIVE_NODE_NAME} 加入集群 ${SERVER_URL}（region=${RESOLVED_REGION}）..."
 if [[ -n "${K3S_INSTALL_MIRROR}" ]]; then
-  curl -sfL "${K3S_INSTALL_URL}" | INSTALL_K3S_MIRROR="${K3S_INSTALL_MIRROR}" K3S_URL="${SERVER_URL}" K3S_TOKEN="${TOKEN}" INSTALL_K3S_EXEC="${AGENT_EXEC}" sh - || \
+  curl -sfL "${K3S_INSTALL_URL}" | INSTALL_K3S_MIRROR="${K3S_INSTALL_MIRROR}" K3S_URL="${SERVER_URL}" K3S_TOKEN="${TOKEN}" INSTALL_K3S_EXEC="${AGENT_EXEC}" sh - >&2 || \
     emit_error 20 "k3s-agent 安装失败（国内镜像源）" "请检查网络或令牌是否正确"
 else
-  curl -sfL "${K3S_INSTALL_URL}" | K3S_URL="${SERVER_URL}" K3S_TOKEN="${TOKEN}" INSTALL_K3S_EXEC="${AGENT_EXEC}" sh - || \
+  curl -sfL "${K3S_INSTALL_URL}" | K3S_URL="${SERVER_URL}" K3S_TOKEN="${TOKEN}" INSTALL_K3S_EXEC="${AGENT_EXEC}" sh - >&2 || \
     emit_error 20 "k3s-agent 安装失败" "国内主机请使用 --region cn"
 fi
 
