@@ -4,10 +4,10 @@
 
 ## [Unreleased]
 
-### 修复（2026-12-12 全容器化实机验收发现）
-- **一键安装器（install.sh / join.sh）实机修复**：cn 区域 GHCR 镜像改为 daocloud+nju 双镜像按序回退（yumme 镜像回规范 `ghcr.io` 前缀）；rollout 等待超时放宽至 600s（国内冷启动单镜像实测最长 6m15s）；节点签发 CA 显式写入 `keyUsage=keyCertSign` 扩展（server 启动校验必需）；大型 `yumme-ca-bundle` Secret 改用 `replace --force` 避免触发 Kubernetes 256 KiB 注解上限；bootstrap Job 重复安装前删除重建；交互终端新增 `--acme-email` 三点说明确认（`--non-interactive` 绝不等待 stdin，`--dry-run --json` warnings 提示自签证书边界）。
-- **全容器化清单修复**：registry init 容器改用 `httpd:2.4-alpine` 生成 bcrypt（registry:2.8 已不内置 htpasswd）；readiness 改用免认证 `/debug/health`；内置 registry 关闭 S3 blob 307 跳转（`REGISTRY_STORAGE_REDIRECT_DISABLE=true`）保证控制面产物回验与运行时拉取单一信任入口；server 侧 root init 容器将节点签发 CA 私钥拷贝至共享 emptyDir 并 chown 10001（非 root 容器读属主独占私钥）；`admin-addr` 渲染为 `0.0.0.0:8082`（集群探针可达）；Traefik 恒写入 hostPort 80/443（关闭 servicelb 后无默认绑定）。
-- **业务代码两处**：`workerexec` 清理固定契约目录改为「只清空内容保留目录」并容忍非属主 chmod EPERM（容器化 worker 的 `/run/build-auth` 是 emptyDir 挂载点不可 unlink）；`workergateway` 集群级 worker（`cluster-default`）的集群机器上报不再被「须含自身节点 UID」校验丢弃（其登记 UID 为 kube-system 命名空间 UID）。
+### 修复与优化（2026-12-12 全容器化实机验收与冷启动提速）
+- **免 `git clone` 单行安装与冷启动提速（`install.sh` / `join.sh`）**：支持 `curl -fsSL ... | sudo bash -s -- ...` 单行远程安装与扩容（无本地清单时自动拉取 Release `yumme-deploy-<tag>.tar.gz` 并校对 `SHA256SUMS.txt` 或回退归档包）；cn 区域自动探测腾讯云内网免鉴权加速源（`mirror.ccs.tencentyun.com`）并回退公网加速源，GHCR 优先 `ghcr.dockerproxy.net` 按序回退；k3s 就绪后 4 并发 `k3s crictl pull` 预拉前置镜像及 `local-path` 辅助镜像，并将 `yumme-worker` 独立后台异步预拉（2C4G 实测 83 秒冷装就绪）；`k3s-install.sh` 日志重定向至 stderr 保证 `--json` stdout 严格纯 JSON；节点签发 CA 显式写入 `keyUsage=keyCertSign` 扩展；`yumme-ca-bundle` 改用 `replace --force` 避开 256 KiB 注解上限；bootstrap/rustfs-init Job 重复安装前删除重建；`bootstrap-cluster` 增加短重试消除 `kube-proxy` NodePort 同步竞态；交互终端支持经 `/dev/tty` 询问 `--acme-email`（`--non-interactive` 绝不等待 stdin，`--dry-run --json` warnings 提示自签证书边界）。
+- **全容器化清单与 `admin htpasswd`**：新增 `yumme-server admin htpasswd --username ... --password-stdin`，`yumme-registry` init 容器直接复用 `yumme-server` 镜像（省去额外 `httpd` 拉取）；readiness 改用免认证 `/debug/health`；关闭 S3 blob 307 跳转（`REGISTRY_STORAGE_REDIRECT_DISABLE=true`）；`yumme-rustfs-init` 容器内先等待 `/health` 就绪再建桶（消除 2 分钟 Job 退避）；server 侧 root init 容器拷贝 CA 私钥至有界 `emptyDir`（1Mi）并 `chown 10001`；`admin-addr` 渲染为 `0.0.0.0:8082`；Traefik 恒写入 `hostPort` 80/443（并已在真实备案域名完成 Let's Encrypt 控制台与应用域名自动 HTTPS 实机验收）。
+- **业务代码两处**：`workerexec` 清理固定契约目录改为「只清空内容保留目录」并容忍挂载点 chmod EPERM（容器化 worker 的 `/run/build-auth` 是 `emptyDir` 挂载点不可 unlink）；`workergateway` 放宽集群级 worker（登记 UID 为 `kube-system` 命名空间 UID）的集群机器清单上报校验（拒绝空未截断上报，不硬编码特定 `worker_id`）。
 
 ### 新增
 - **现代云控制台界面与交互改版**：重构全局 52px 吸顶顶栏、交互式面包屑切换器与 `⌘K` 快速跳转面板；统一全局管理、工作空间管理与个人账户的左侧分组导航；将应用「部署与运行」拆分为「运行观测（控制 + 实时日志 + 监控曲线）」「发布记录」「运行配置」三个视图；支持拖拽上传源码快照、分页浏览源码快照列表及文件清单弹窗、下拉直选快照构建与聚焦弹窗一键部署。
