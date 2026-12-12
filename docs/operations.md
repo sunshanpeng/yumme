@@ -10,6 +10,7 @@
 | **2 台及以上（同集群平滑扩容）** | 新机器运行 [scripts/join.sh](../scripts/join.sh)（或原生 `k3s agent`） | **一个 k3s 集群只需要运行一个集群级 `yumme-worker`**。新节点加入后自动进入 `kube-scheduler` 调度池并纳入全集群 Kubelet 指标采集，不需要在新节点重复装 `yumme-worker` 或 BuildKit |
 | **多台分离（控制数据与执行解耦）** | 将 PG/Redis/RustFS/仓库外迁至独立机或云托管，执行集群保持 1 个集群级 worker + N 台 `k3s agent` | 控制面无状态可随时迁移重建；构建负载可通过给 `yumme-buildkit` 设置 `nodeSelector` 隔离至高配节点 |
 
+- **自动 HTTPS（Traefik ACME）与零手工闭环初始化**：`scripts/install.sh` 传入 `--acme-email <email>`（可配合 `--acme-staging` 测试）时自动生成 k3s Traefik `HelmChartConfig` 开启 Let's Encrypt HTTP-01（持久化 `/data/acme.json`），为控制台与全部应用域名（经 worker `--ingress-cert-resolver=letsencrypt`）自动签发公网 HTTPS 证书；脚本同时调用 `yumme-server admin bootstrap-cluster` 幂等完成集群执行节点、集群资格、worker 一次性注册码与首次 mTLS 登记、内置私有仓库校验、默认平台策略及默认工作空间 `main` 额度分配，安装完毕开箱即用。
 - **国内外网络分流**：`scripts/install.sh` 与 `scripts/join.sh` 支持 `--region cn|global|auto`。国内（`cn`）自动切换 `INSTALL_K3S_MIRROR=cn`、写入 `/etc/rancher/k3s/registries.yaml` 镜像加速并为 BuildKit 同步加速源，同时支持 `--image-registry` 与 `--registry-mirror` 覆盖；国外（`global`）直连官方源。
 - **对 AI Agent 友好**：两个脚本均支持 `--non-interactive`（全参数/环境变量无交互）、`--dry-run`（仅环境与网络预检，不改动系统）和 `--json`（stdout 严格输出单行 JSON，日志全部走 stderr，含明确退出码与可复制的 `join_command`）。详尽命令与 2C4G 内存预算见 [All-in-One 部署指南](../deploy/all-in-one/README.md)。
 
@@ -112,7 +113,7 @@ OAuth、worker TLS、可观测性），键名与命令行 flag 一致，完整�
 
 - 公网入口必须由可信反向代理以 HTTPS 终止，并把全部路径（包括 `/auth/`、`/api/`、`/transfer/`、`/oauth/`、`/mcp/`、`/.well-known/`）转发到 `--public-addr` 且保留原始 Host 头（传输与会话校验 Host 必须等于 `--public-base-url` host，防 DNS 重绑定）；`/transfer/` 的大文件上传需放宽反代的 body 上限（源码上限见运行配置）。管理监听 `--admin-addr`（/healthz、/metrics）不进反向代理，Prometheus 抓取走管理网络或带访问控制的内部通道。
 - 反向代理须设置 `X-Forwarded-For`，并用 `--trusted-proxy-cidrs`（配置文件键同名）把代理地址声明为可信：命中时登录与匿名端点频控按转发链右起第一个不可信地址计数。代理必须把对端地址追加到已有转发链（nginx 的 `$proxy_add_x_forwarded_for`；HAProxy `option forwardfor` 追加的独立头行会被合并成一条链处理），不能原样透传客户端自带的头。网段只列代理自身的地址，不要写客户端所在的网段，前缀长度 0 会被拒绝；还要用网络策略或安全组限制只有代理能访问 `--public-addr`，否则同网段的其他主机可以自带转发头。未配置时按直连对端地址计数：代理后全部请求共享同一计数器，登录成败、邀请接受、密码重置共用一个计数，`/oauth/authorize` 单独计数，各自在 15 分钟内第 21 次起被拒。代理未携带转发头或链路畸形时回退对端地址计数。解析结果只用于频控，不参与身份与授权判断。2026-12-05 已在 `tencent-sh` 真实 Traefik 与 Nginx（`$proxy_add_x_forwarded_for`）反代链路上实机验收来源解析、伪造头折叠、`/oauth/authorize` 独立计数及缺失网段时的连带拒绝；HAProxy 与云负载均衡链路仍待实机验证。
-- 应用自定义域名 HTTPS：管理员预置 TLS Secret 并通过 `SetDomainTLSSecret` 绑定到域名声明；发布领取时全部域名绑定同一非空 Secret 才下发 HTTPS，否则失败关闭。Traefik/ACME 编排属安装侧职责。
+- 应用 HTTPS：支持两种模式——① 在安装时传入 `--acme-email` 启用 Traefik Let's Encrypt ACME（worker 透传 `--ingress-cert-resolver=letsencrypt`），未绑定静态 Secret 的应用域名自动签发公网证书；② 管理员预置 TLS Secret 并通过 `SetDomainTLSSecret` 绑定到域名声明（优先级高于自动 ACME），发布领取时全部域名绑定同一非空 Secret 才下发静态 `spec.tls`，否则失败关闭。
 - 本地开发可用 `--allow-local-http`。
 
 ## 5. 运行配置与数据保留

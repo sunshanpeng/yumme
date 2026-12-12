@@ -105,6 +105,26 @@ func (s *Service) Authenticate(ctx context.Context, username, password string) (
 	return view(user), principal(user), nil
 }
 
+// ResolveAdminPrincipal 仅供本机控制面维护命令（如 admin bootstrap-cluster）按用户名
+// 解析正常状态的全局管理员身份，用于经正式领域服务执行幂等初始化并记录完整审计。
+func (s *Service) ResolveAdminPrincipal(ctx context.Context, username string) (authorization.Principal, error) {
+	username = strings.ToLower(strings.TrimSpace(username))
+	if username == "" {
+		return authorization.Principal{}, authorization.ErrInvalid
+	}
+	var user model.User
+	if err := s.DB.WithContext(ctx).First(&user, "username = ?", username).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return authorization.Principal{}, authorization.ErrNotFound
+		}
+		return authorization.Principal{}, err
+	}
+	if user.Status != model.UserActive || !user.InstanceAdmin {
+		return authorization.Principal{}, authorization.ErrDenied
+	}
+	return principal(user), nil
+}
+
 func (s *Service) Current(ctx context.Context, supplied authorization.Principal) (UserView, error) {
 	var result UserView
 	err := s.Access.Do(ctx, supplied, false, func(tx *gorm.DB, current authorization.Principal) error {

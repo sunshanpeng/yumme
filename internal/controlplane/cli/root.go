@@ -84,7 +84,7 @@ func NewRoot(assets fs.FS, settings map[string]any) *cobra.Command {
 	initAdmin.Flags().StringVar(&username, "username", "", "管理员用户名")
 	initAdmin.Flags().BoolVar(&passwordStdin, "password-stdin", false, "从标准输入读取密码，避免命令历史或进程参数泄露")
 	_ = initAdmin.MarkFlagRequired("username")
-	admin.AddCommand(initAdmin)
+	admin.AddCommand(initAdmin, newBootstrapClusterCommand(config))
 	serve := &cobra.Command{Use: "serve", Short: "启动正式产品控制面", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		obs, err := observability.Start(cmd.Context(), observability.Options{ServiceName: "yumme-control-plane", OTLPEndpoint: config.GetString("otel-endpoint"), MetricsPull: config.GetBool("metrics-pull"), LogLevel: config.GetString("log-level")})
 		if err != nil {

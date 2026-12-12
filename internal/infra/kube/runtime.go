@@ -334,6 +334,13 @@ func (r *Runtime) objects(c RuntimeChange, m runtimeconfig.Materialized, route R
 			ingress.Spec.TLS = []networkingv1.IngressTLS{{Hosts: hosts, SecretName: route.TLSSecretName}}
 		} else if route.TLSSecretName != "" {
 			return objects, ErrInvalid
+		} else if a.config.IngressCertResolver != "" {
+			if ingress.Annotations == nil {
+				ingress.Annotations = map[string]string{}
+			}
+			ingress.Annotations["traefik.ingress.kubernetes.io/router.entrypoints"] = "web,websecure"
+			ingress.Annotations["traefik.ingress.kubernetes.io/router.tls"] = "true"
+			ingress.Annotations["traefik.ingress.kubernetes.io/router.tls.certresolver"] = a.config.IngressCertResolver
 		}
 		objects.ingress = ingress
 	} else if len(route.Hosts) > 0 || route.HTTPS || route.TLSSecretName != "" {

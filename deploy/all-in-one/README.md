@@ -32,12 +32,15 @@
 
 ## 快速执行（人类与 AI Agent 通用）
 
-### 1. 第一台主机一键安装
+### 1. 第一台主机一键安装（含自动 HTTPS 与零手工闭环初始化）
+
+传入 `--acme-email` 时自动为 k3s 内置 Traefik 启用 Let's Encrypt（HTTP-01）自动签发公网可信 HTTPS 证书，同时覆盖控制台域名与全部应用域名（未传时支持 `--tls-cert-file`/`--tls-key-file` 或自动自签证书）。安装脚本会自动完成集群节点创建、资格登记、worker 首次 mTLS 注册、内置私有仓库校验、平台策略保存与默认工作空间 `main` 额度分配，安装结束打开浏览器即可直接新建应用部署：
 
 ```bash
 sudo bash scripts/install.sh \
   --console-domain control.example.com \
   --app-domain apps.example.com \
+  --acme-email ops@example.com \
   --region cn \
   --profile auto \
   --setup-swap \

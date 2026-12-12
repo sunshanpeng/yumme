@@ -1,0 +1,26 @@
+# 控制台公网 Ingress（手工证书或自签证书模式；未传 --acme-email 时使用）。
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: yumme-server-public
+  namespace: yumme-system
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts:
+        - "${CONSOLE_DOMAIN}"
+      secretName: yumme-console-tls
+  rules:
+    - host: "${CONSOLE_DOMAIN}"
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: yumme-server
+                port:
+                  name: public

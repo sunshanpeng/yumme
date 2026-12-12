@@ -103,10 +103,11 @@ Yumme 采用**先装 k3s、全组件容器化部署**，且**一个 k3s 集群�
 示例（支持 `--region cn|global|auto` 区分国内外网络，支持 `--non-interactive --dry-run --json` 便于 AI Agent 直接执行）：
 
 ```bash
-# 第一台主机一键安装（国内网络，自动按内存启用 2c4g 轻量档或 standard 档）
+# 第一台主机一键安装（国内网络，传入 --acme-email 开启 Let's Encrypt 自动 HTTPS，自动闭环初始化 worker/仓库/默认工作空间）
 sudo bash scripts/install.sh \
   --console-domain control.example.com \
   --app-domain apps.example.com \
+  --acme-email ops@example.com \
   --region cn --profile auto --setup-swap \
   --non-interactive --json
 

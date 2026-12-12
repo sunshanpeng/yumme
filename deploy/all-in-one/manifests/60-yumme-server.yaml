@@ -114,7 +114,20 @@ spec:
               subPath: control.yaml
               readOnly: true
             - name: worker-tls
-              mountPath: /etc/yumme/tls
+              mountPath: /etc/yumme/tls/worker-ca.crt
+              subPath: worker-ca.crt
+              readOnly: true
+            - name: worker-tls
+              mountPath: /etc/yumme/tls/worker-ca.key
+              subPath: worker-ca.key
+              readOnly: true
+            - name: worker-tls
+              mountPath: /etc/yumme/tls/worker.crt
+              subPath: worker.crt
+              readOnly: true
+            - name: worker-tls
+              mountPath: /etc/yumme/tls/worker.key
+              subPath: worker.key
               readOnly: true
             - name: ca
               mountPath: /etc/yumme/ca
@@ -126,6 +139,7 @@ spec:
         - name: worker-tls
           secret:
             secretName: yumme-worker-tls
+            defaultMode: 0400
         - name: ca
           secret:
             secretName: yumme-ca-bundle
@@ -145,29 +159,3 @@ spec:
     - name: worker
       port: 8443
       targetPort: worker
----
-apiVersion: networking.k8s.io/v1
-kind: Ingress
-metadata:
-  name: yumme-server-public
-  namespace: yumme-system
-  annotations:
-    traefik.ingress.kubernetes.io/router.entrypoints: websecure
-    traefik.ingress.kubernetes.io/router.tls: "true"
-spec:
-  ingressClassName: traefik
-  tls:
-    - hosts:
-        - "${CONSOLE_DOMAIN}"
-      secretName: yumme-console-tls
-  rules:
-    - host: "${CONSOLE_DOMAIN}"
-      http:
-        paths:
-          - path: /
-            pathType: Prefix
-            backend:
-              service:
-                name: yumme-server
-                port:
-                  name: public

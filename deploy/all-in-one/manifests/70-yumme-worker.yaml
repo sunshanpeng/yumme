@@ -51,6 +51,7 @@ spec:
             - local-path
             - --ingress-class
             - traefik
+            - --ingress-cert-resolver=${INGRESS_CERT_RESOLVER}
             - --buildkit-addr
             - tcp://yumme-buildkit.yumme-system.svc.cluster.local:1234
             - --buildctl-path

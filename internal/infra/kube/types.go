@@ -38,7 +38,8 @@ var (
 	ErrNotReady   = errors.New("节点尚未通过所需能力资格检查")
 	ErrGeneration = errors.New("操作已被新的期望generation替代")
 	ErrJobLost    = errors.New("已确认的Job消失，禁止在同一attempt补跑")
-	digestPattern = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
+	digestPattern       = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
+	certResolverPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$`)
 )
 
 type NodeTarget struct {
@@ -75,9 +76,12 @@ type Config struct {
 	ClusterMode                      bool
 	BuildNamespace, RuntimeNamespace string
 	Installed                        InstalledCapabilities
-	BuildDeadline                    time.Duration
-	StorageClass                     string
-	IngressClass                     string
+	BuildDeadline       time.Duration
+	StorageClass        string
+	IngressClass        string
+	// IngressCertResolver 为可选的 Traefik ACME certResolver 名称（如 letsencrypt）。
+	// 启用后，未显式绑定预置 TLS Secret 的 HTTP 应用 Ingress 自动注入 Traefik ACME 注解以签发公网 HTTPS 证书。
+	IngressCertResolver string
 }
 
 type Adapter struct {
@@ -104,6 +108,9 @@ func New(client kubernetes.Interface, config Config) (*Adapter, error) {
 	}
 	if config.BuildDeadline < time.Second || config.BuildDeadline > 2*time.Hour {
 		return nil, fmt.Errorf("%w: 构建deadline必须为1秒至2小时", ErrInvalid)
+	}
+	if config.IngressCertResolver != "" && !certResolverPattern.MatchString(config.IngressCertResolver) {
+		return nil, fmt.Errorf("%w: IngressCertResolver 名称不合法", ErrInvalid)
 	}
 	return &Adapter{client: client, config: config}, nil
 }

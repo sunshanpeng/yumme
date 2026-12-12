@@ -90,7 +90,7 @@ func newRoot(settings map[string]any) *cobra.Command {
 		runServer, runStateDir, runStateSecret, kubeAPIServer, kubeCAFile, kubeTokenFile string
 		runServerCAFile, runRegisterToken, runRegisterTokenFile                          string
 		nodeName, buildNamespace, runtimeNamespace                       string
-		storageClass, ingressClass, runnerImage, buildKitImage           string
+		storageClass, ingressClass, ingressCertResolver, runnerImage, buildKitImage string
 		qualificationFile, journalDir                                    string
 		observeInterval, rotationCheckInterval                           time.Duration
 		buildKitAddr, hostBuildCtl, kubeletMetricsEndpoint               string
@@ -205,7 +205,7 @@ func newRoot(settings map[string]any) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		adapter, err := kube.NewFromRESTConfig(restConfig, kube.Config{Node: node, ClusterMode: clusterMode, BuildNamespace: buildNamespace, RuntimeNamespace: runtimeNamespace, Installed: capabilities, StorageClass: storageClass, IngressClass: ingressClass})
+		adapter, err := kube.NewFromRESTConfig(restConfig, kube.Config{Node: node, ClusterMode: clusterMode, BuildNamespace: buildNamespace, RuntimeNamespace: runtimeNamespace, Installed: capabilities, StorageClass: storageClass, IngressClass: ingressClass, IngressCertResolver: ingressCertResolver})
 		if err != nil {
 			return err
 		}
@@ -311,6 +311,7 @@ func newRoot(settings map[string]any) *cobra.Command {
 	run.Flags().StringVar(&runtimeNamespace, "runtime-namespace", "yumme-runtime", "兼容回退用应用运行时命名空间（默认 yumme-runtime）")
 	run.Flags().StringVar(&storageClass, "storage-class", "", "可选持久卷StorageClass")
 	run.Flags().StringVar(&ingressClass, "ingress-class", "", "可选IngressClass")
+	run.Flags().StringVar(&ingressCertResolver, "ingress-cert-resolver", "", "可选Traefik ACME certResolver 名称（如 letsencrypt），用于未绑定预置 Secret 的应用自动签发 HTTPS 证书")
 	run.Flags().StringVar(&runnerImage, "runner-image", "", "可选runner镜像（digest钉住，覆盖资格文件）")
 	run.Flags().StringVar(&buildKitImage, "buildkit-image", "", "可选BuildKit镜像（digest钉住，覆盖资格文件）")
 	run.Flags().StringVar(&qualificationFile, "qualification-file", "", "可选安装资格JSON文件（缺失时全部能力关闭）")

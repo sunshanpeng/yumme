@@ -96,7 +96,7 @@ CLI 解析用户授权的本地根路径、构建上下文与忽略规则，预�
 | 运行对象 | Deployment 为 `<应用名>-<部署名>`（首期 `default`），资源按受管标签、空间、应用及冻结节点校验归属 |
 | 构建对象 | 按应用、构建与尝试标识归属；用于重试、对账及清理 |
 | 网络 | 运行命名空间允许同命名空间及 Traefik 的入站流量，实际执行依赖 CNI |
-| 域名与证书 | 控制面按照登记路由核验入口。使用自定义 HTTPS 时，安装方在运行命名空间预置 TLS Secret 并绑定到域名声明 |
+| 域名与证书 | 控制面按照登记路由核验入口。使用显式自定义 HTTPS 时，安装方在运行命名空间预置 TLS Secret 并绑定到域名声明；启用 `--ingress-cert-resolver`（如 `letsencrypt`）时，未显式绑定预置 Secret 的 HTTP 应用 Ingress 自动注入 Traefik ACME 注解以自动签发公网 HTTPS 证书 |
 
 无持久卷的单实例应用采用滚动更新，允许额外一个副本；挂载持久卷的应用采用先停后建，避免多个进程同时写入。在集群级 worker 模式下，应用 Pod 与构建 Pod 不再硬编码 `NodeName`（改用 `kubernetes.io/os=linux`、`kubernetes.io/arch=amd64` 的 `NodeSelector` 交由 `kube-scheduler` 在集群内所有就绪节点间自动调度，新加入的 `k3s agent` 立即可用），PVC 亦不预写 `volume.kubernetes.io/selected-node`，交由调度器与 `WaitForFirstConsumer` 自动完成卷绑定；显式 `--node-name` 单节点兼容模式保留固定 `NodeName` 与预写 `selected-node` 行为。配置文件通过 ConfigMap 或 Secret 只读挂载。发布完成至少需要目标副本就绪、镜像 digest 与期望值一致、旧副本退出；HTTP 应用还需匹配的 Service 端点及配置路径的入口验证。恢复旧版本以独立发布记录追踪，回滚校验冻结运行位置时仅比对位置业务身份字段，不因数据库时间戳精度或时区差异误判。
 

@@ -27,6 +27,8 @@ SETUP_SWAP="${YUMME_SETUP_SWAP:-false}"
 SWAP_SIZE_MB="${YUMME_SWAP_SIZE_MB:-2048}"
 TLS_CERT_FILE="${YUMME_TLS_CERT_FILE:-}"
 TLS_KEY_FILE="${YUMME_TLS_KEY_FILE:-}"
+ACME_EMAIL="${YUMME_ACME_EMAIL:-}"
+ACME_STAGING="${YUMME_ACME_STAGING:-false}"
 IMAGE_REGISTRY="${YUMME_IMAGE_REGISTRY:-}"
 REGISTRY_MIRROR="${YUMME_REGISTRY_MIRROR:-}"
 YUMME_VERSION="${YUMME_VERSION:-latest}"
@@ -57,7 +59,9 @@ usage() {
   --registry-node-port <port>   内置私有仓库 NodePort（默认 30500）
   --setup-swap                  2C4G 主机未配置 Swap 时自动创建 /swapfile（默认 2048 MiB）
   --swap-size-mb <mb>           自动创建的 Swap 大小（MiB，默认 2048）
-  --tls-cert-file <path>        可选控制台公网 TLS 证书 PEM 路径（留空则自动生成自签证书）
+  --acme-email <email>          启用 Traefik Let's Encrypt 自动 HTTPS（控制台与所有应用域名自动签发公网证书，需 80/443 公网可达且域名已解析）
+  --acme-staging                配合 --acme-email 使用 Let's Encrypt Staging 测试环境（防止反复测试触发限流）
+  --tls-cert-file <path>        可选控制台公网 TLS 证书 PEM 路径（与 --acme-email 互斥；均不传则生成自签证书）
   --tls-key-file <path>         可选控制台公网 TLS 私钥 PEM 路径
   --version <tag>               Yumme 容器镜像标签（默认 latest）
   --image-registry <prefix>     覆盖 Yumme 镜像前缀（如 registry.cn-hangzhou.aliyuncs.com/your-ns）
@@ -134,6 +138,8 @@ while [[ $# -gt 0 ]]; do
     --registry-node-port) REGISTRY_NODE_PORT="${2:-}"; shift 2 ;;
     --setup-swap) SETUP_SWAP=true; shift ;;
     --swap-size-mb) SWAP_SIZE_MB="${2:-}"; shift 2 ;;
+    --acme-email) ACME_EMAIL="${2:-}"; shift 2 ;;
+    --acme-staging) ACME_STAGING=true; shift ;;
     --tls-cert-file) TLS_CERT_FILE="${2:-}"; shift 2 ;;
     --tls-key-file) TLS_KEY_FILE="${2:-}"; shift 2 ;;
     --version) YUMME_VERSION="${2:-}"; shift 2 ;;
@@ -167,6 +173,12 @@ case "${PROFILE}" in
   auto|2c4g|standard) ;;
   *) emit_error 2 "无效的 --profile: ${PROFILE}" "仅支持 auto、2c4g 或 standard" ;;
 esac
+if [[ -n "${ACME_EMAIL}" && ( -n "${TLS_CERT_FILE}" || -n "${TLS_KEY_FILE}" ) ]]; then
+  emit_error 2 "--acme-email 与 --tls-cert-file/--tls-key-file 不能同时使用" "自动签发 HTTPS 请只传 --acme-email；使用已有证书请只传证书与私钥路径"
+fi
+if [[ -n "${ACME_EMAIL}" && "${ACME_EMAIL}" != *@*.* ]]; then
+  emit_error 2 "无效的 --acme-email: ${ACME_EMAIL}" "请提供合法邮箱地址用于 Let's Encrypt 证书注册与到期提醒"
+fi
 if [[ -n "${TLS_CERT_FILE}" || -n "${TLS_KEY_FILE}" ]]; then
   if [[ -z "${TLS_CERT_FILE}" || -z "${TLS_KEY_FILE}" ]]; then
     emit_error 2 "--tls-cert-file 与 --tls-key-file 必须同时提供" ""
@@ -174,6 +186,16 @@ if [[ -n "${TLS_CERT_FILE}" || -n "${TLS_KEY_FILE}" ]]; then
   if [[ ! -f "${TLS_CERT_FILE}" || ! -f "${TLS_KEY_FILE}" ]]; then
     emit_error 2 "指定的 TLS 证书或私钥文件不存在" ""
   fi
+fi
+if [[ -n "${ACME_EMAIL}" ]]; then
+  TLS_MODE="acme"
+  INGRESS_CERT_RESOLVER="letsencrypt"
+elif [[ -n "${TLS_CERT_FILE}" ]]; then
+  TLS_MODE="custom"
+  INGRESS_CERT_RESOLVER=""
+else
+  TLS_MODE="self-signed"
+  INGRESS_CERT_RESOLVER=""
 fi
 if [[ ! -d "${ALL_IN_ONE_DIR}/manifests" ]]; then
   emit_error 2 "未找到部署清单目录: ${ALL_IN_ONE_DIR}/manifests" "请在 Yumme 仓库目录执行或设置 YUMME_ALL_IN_ONE_DIR"
@@ -347,9 +369,9 @@ if [[ "${DRY_RUN}" == "true" ]]; then
       done
       warn_json+="]"
     fi
-    printf '{"ok":true,"dry_run":true,"stage":"preflight","os":"%s","arch":"%s","cpu_cores":%d,"memory_mib":%d,"swap_mib":%d,"disk_avail_gib":%d,"node_ip":"%s","region":"%s","profile":"%s","internal_registry":%s,"console_url":"https://%s","app_domain":"%s","images":{"server":"%s","worker":"%s","postgres":"%s","redis":"%s","rustfs":"%s","buildkit":"%s","registry":"%s"},"warnings":%s}\n' \
+    printf '{"ok":true,"dry_run":true,"stage":"preflight","os":"%s","arch":"%s","cpu_cores":%d,"memory_mib":%d,"swap_mib":%d,"disk_avail_gib":%d,"node_ip":"%s","region":"%s","profile":"%s","tls_mode":"%s","internal_registry":%s,"console_url":"https://%s","app_domain":"%s","images":{"server":"%s","worker":"%s","postgres":"%s","redis":"%s","rustfs":"%s","buildkit":"%s","registry":"%s"},"warnings":%s}\n' \
       "${OS_NAME}" "${ARCH}" "${CPU_CORES}" "${MEM_MIB}" "${SWAP_MIB}" "${DISK_AVAIL_GIB}" \
-      "$(json_escape "${DETECTED_IP}")" "${RESOLVED_REGION}" "${RESOLVED_PROFILE}" "${ENABLE_INTERNAL_REGISTRY}" \
+      "$(json_escape "${DETECTED_IP}")" "${RESOLVED_REGION}" "${RESOLVED_PROFILE}" "${TLS_MODE}" "${ENABLE_INTERNAL_REGISTRY}" \
       "$(json_escape "${CONSOLE_DOMAIN}")" "$(json_escape "${APP_DOMAIN}")" \
       "$(json_escape "${IMAGE_YUMME_SERVER}")" "$(json_escape "${IMAGE_YUMME_WORKER}")" \
       "$(json_escape "${IMAGE_POSTGRES}")" "$(json_escape "${IMAGE_REDIS}")" \
@@ -432,7 +454,7 @@ issue_cert "worker-server" "yumme-server" "DNS:yumme-server,DNS:yumme-server.yum
 if [[ "${ENABLE_INTERNAL_REGISTRY}" == "true" ]]; then
   issue_cert "registry" "yumme-registry" "DNS:yumme-registry,DNS:yumme-registry.yumme-system.svc,DNS:yumme-registry.yumme-system.svc.cluster.local,IP:${DETECTED_IP},IP:127.0.0.1"
 fi
-if [[ -z "${TLS_CERT_FILE}" ]]; then
+if [[ "${TLS_MODE}" == "self-signed" ]]; then
   issue_cert "console" "${CONSOLE_DOMAIN}" "DNS:${CONSOLE_DOMAIN},DNS:*.${APP_DOMAIN}"
   TLS_CERT_FILE="${YUMME_ETC}/certs/console.crt"
   TLS_KEY_FILE="${YUMME_ETC}/certs/console.key"
@@ -507,6 +529,34 @@ REGISTRY_ENDPOINT="${DETECTED_IP}:${REGISTRY_NODE_PORT}"
   fi
 } > /etc/rancher/k3s/registries.yaml
 
+if [[ "${TLS_MODE}" == "acme" ]]; then
+  log "正在写入 k3s Traefik ACME（Let's Encrypt）自动 HTTPS 配置..."
+  mkdir -p /var/lib/rancher/k3s/server/manifests
+  {
+    cat <<EOF
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: traefik
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    persistence:
+      enabled: true
+      size: 64Mi
+      path: /data
+    additionalArguments:
+      - "--certificatesresolvers.letsencrypt.acme.email=${ACME_EMAIL}"
+      - "--certificatesresolvers.letsencrypt.acme.storage=/data/acme.json"
+      - "--certificatesresolvers.letsencrypt.acme.httpchallenge=true"
+      - "--certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=web"
+EOF
+    if [[ "${ACME_STAGING}" == "true" ]]; then
+      echo '      - "--certificatesresolvers.letsencrypt.acme.caserver=https://acme-staging-v02.api.letsencrypt.org/directory"'
+    fi
+  } > /var/lib/rancher/k3s/server/manifests/yumme-traefik-config.yaml
+fi
+
 if ! command -v k3s >/dev/null 2>&1; then
   log "正在安装 k3s（region=${RESOLVED_REGION}，关闭 servicelb 与 metrics-server 以适配 2C4G）..."
   K3S_ARGS="--disable=servicelb --disable=metrics-server --write-kubeconfig-mode=0600 --tls-san=${DETECTED_IP} --tls-san=${CONSOLE_DOMAIN}"
@@ -546,7 +596,7 @@ render_template() {
   export SERVER_DB_MAX_OPEN_CONNS SERVER_GOMEMLIMIT SERVER_CPU_REQUEST SERVER_CPU_LIMIT SERVER_MEM_REQUEST SERVER_MEM_LIMIT
   export WORKER_GOMEMLIMIT WORKER_CPU_REQUEST WORKER_CPU_LIMIT WORKER_MEM_REQUEST WORKER_MEM_LIMIT WORKER_WORKSPACE_LIMIT
   export IMAGE_POSTGRES IMAGE_REDIS IMAGE_RUSTFS IMAGE_REGISTRY IMAGE_BUILDKIT IMAGE_YUMME_SERVER IMAGE_YUMME_WORKER
-  export CONSOLE_DOMAIN RAILPACK_FRONTEND_IMAGE
+  export CONSOLE_DOMAIN RAILPACK_FRONTEND_IMAGE INGRESS_CERT_RESOLVER
   python3 - "$src" "$dst" <<'PY' 2>/dev/null || perl -pe 's/\$\{([A-Za-z0-9_]+)\}/exists $ENV{$1} ? $ENV{$1} : $&/ge' "$src" > "$dst"
 import os, re, sys
 src, dst = sys.argv[1], sys.argv[2]
@@ -585,9 +635,11 @@ k3s kubectl -n yumme-system create secret generic yumme-worker-tls \
   --from-file=worker.crt="${YUMME_ETC}/certs/worker-server.crt" \
   --from-file=worker.key="${YUMME_ETC}/certs/worker-server.key" \
   --dry-run=client -o yaml | k3s kubectl apply -f - >&2
-k3s kubectl -n yumme-system create secret tls yumme-console-tls \
-  --cert="${TLS_CERT_FILE}" --key="${TLS_KEY_FILE}" \
-  --dry-run=client -o yaml | k3s kubectl apply -f - >&2
+if [[ "${TLS_MODE}" != "acme" ]]; then
+  k3s kubectl -n yumme-system create secret tls yumme-console-tls \
+    --cert="${TLS_CERT_FILE}" --key="${TLS_KEY_FILE}" \
+    --dry-run=client -o yaml | k3s kubectl apply -f - >&2
+fi
 k3s kubectl -n yumme-system create secret generic yumme-infra-secrets \
   --from-literal=POSTGRES_PASSWORD="${POSTGRES_PASSWORD}" \
   --from-literal=REDIS_PASSWORD="${REDIS_PASSWORD}" \
@@ -705,15 +757,63 @@ fi
 CURRENT_STAGE="deploy-controlplane"
 render_template "${ALL_IN_ONE_DIR}/manifests/60-yumme-server.yaml" "${YUMME_ETC}/rendered/60-yumme-server.yaml"
 k3s kubectl apply -f "${YUMME_ETC}/rendered/60-yumme-server.yaml" >&2
+if [[ "${TLS_MODE}" == "acme" ]]; then
+  render_template "${ALL_IN_ONE_DIR}/manifests/61-console-ingress-acme.yaml" "${YUMME_ETC}/rendered/61-console-ingress.yaml"
+else
+  render_template "${ALL_IN_ONE_DIR}/manifests/61-console-ingress-static.yaml" "${YUMME_ETC}/rendered/61-console-ingress.yaml"
+fi
+k3s kubectl apply -f "${YUMME_ETC}/rendered/61-console-ingress.yaml" >&2
 k3s kubectl -n yumme-system wait --for=condition=complete job/yumme-server-bootstrap --timeout=180s >&2 || emit_error 30 "数据库迁移或管理员初始化失败" "执行 kubectl -n yumme-system logs job/yumme-server-bootstrap 排查"
 k3s kubectl -n yumme-system rollout status deployment/yumme-server --timeout=180s >&2 || emit_error 30 "yumme-server 启动超时" "执行 kubectl -n yumme-system logs deployment/yumme-server 排查"
 
-# 引导集群级 worker 资格文件并部署集群级 worker（一个集群仅一个 worker）
-CURRENT_STAGE="deploy-worker"
+# 全自动闭环引导：创建集群执行节点、登记资格、签发注册码、登记并校验内置仓库、保存平台策略与默认工作空间配额
+CURRENT_STAGE="bootstrap-cluster"
 CLUSTER_UID="$(k3s kubectl get namespace kube-system -o jsonpath='{.metadata.uid}')"
+QUAL_ID="all-in-one-${CLUSTER_UID}"
+BOOTSTRAP_ARGS=(
+  /usr/local/bin/yumme-server admin bootstrap-cluster
+  --admin-username "${ADMIN_USERNAME}"
+  --cluster-uid "${CLUSTER_UID}"
+  --worker-id cluster-default
+  --node-name "默认集群"
+  --qualification-id "${QUAL_ID}"
+  --worker-ca-cert /etc/yumme/tls/worker-ca.crt
+  --worker-ca-key /etc/yumme/tls/worker-ca.key
+  --app-domain "${APP_DOMAIN}"
+  --workspace-slug main
+  --workspace-name "默认工作空间"
+  --build-concurrency "${WORKER_DEFAULT_BUILD_CONCURRENCY}"
+)
+if [[ "${ENABLE_INTERNAL_REGISTRY}" == "true" ]]; then
+  BOOTSTRAP_ARGS+=(
+    --registry-name "内置私有仓库"
+    --registry-url "https://${REGISTRY_ENDPOINT}"
+    --registry-prefix yumme
+    --registry-username "${REGISTRY_USER}"
+    --verify-registry=true
+  )
+fi
+log "正在自动完成集群节点、资格、仓库、平台策略与默认工作空间闭环初始化..."
+BOOTSTRAP_JSON="$(k3s kubectl -n yumme-system exec deployment/yumme-server -- \
+  env REGISTRY_PASSWORD="${REGISTRY_PASSWORD}" "${BOOTSTRAP_ARGS[@]}")" || \
+  emit_error 30 "集群全自动引导失败" "执行 kubectl -n yumme-system logs deployment/yumme-server 排查"
+
+REG_TOKEN="$(printf '%s' "${BOOTSTRAP_JSON}" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("registrationToken",""))' 2>/dev/null || true)"
+REGISTRY_VERIFIED="$(printf '%s' "${BOOTSTRAP_JSON}" | python3 -c 'import json,sys; print("true" if json.load(sys.stdin).get("registryVerified") else "false")' 2>/dev/null || echo false)"
+POLICY_REVISION="$(printf '%s' "${BOOTSTRAP_JSON}" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("policyRevision",0))' 2>/dev/null || echo 0)"
+DEFAULT_WS_SLUG="$(printf '%s' "${BOOTSTRAP_JSON}" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("workspaceSlug",""))' 2>/dev/null || true)"
+
+if [[ -n "${REG_TOKEN}" ]]; then
+  k3s kubectl -n yumme-system create secret generic yumme-worker-bootstrap \
+    --from-literal=register-token="${REG_TOKEN}" \
+    --dry-run=client -o yaml | k3s kubectl apply -f - >&2
+fi
+
+# 部署集群级无状态 worker（一个集群仅一个 worker，0 PVC）
+CURRENT_STAGE="deploy-worker"
 cat > "${YUMME_ETC}/rendered/qualification.json" <<EOF
 {
-  "qualification_id": "all-in-one-${CLUSTER_UID}",
+  "qualification_id": "${QUAL_ID}",
   "build": true,
   "runtime": true,
   "ingress": true,
@@ -728,6 +828,19 @@ k3s kubectl -n yumme-system create configmap yumme-worker-qualification \
 
 render_template "${ALL_IN_ONE_DIR}/manifests/70-yumme-worker.yaml" "${YUMME_ETC}/rendered/70-yumme-worker.yaml"
 k3s kubectl apply -f "${YUMME_ETC}/rendered/70-yumme-worker.yaml" >&2
+k3s kubectl -n yumme-system rollout status deployment/yumme-worker --timeout=180s >&2 || \
+  emit_error 30 "yumme-worker 启动超时" "执行 kubectl -n yumme-system logs deployment/yumme-worker 排查"
+
+# 等待 worker 自动完成首次登记并将 mTLS 证书写入 Secret 后，清理临时一次性注册码 Secret
+if [[ -n "${REG_TOKEN}" ]]; then
+  for _ in $(seq 1 30); do
+    if k3s kubectl -n yumme-system get secret yumme-worker-identity >/dev/null 2>&1; then
+      k3s kubectl -n yumme-system delete secret yumme-worker-bootstrap --ignore-not-found >/dev/null 2>&1 || true
+      break
+    fi
+    sleep 2
+  done
+fi
 
 # 生成可供后续节点直接执行的 join 命令（AI Agent 友好）
 K3S_NODE_TOKEN=""
@@ -744,29 +857,28 @@ JOIN_CMD+=" --non-interactive --json"
 CURRENT_STAGE="done"
 EXIT_REPORTED=true
 if [[ "${JSON_OUTPUT}" == "true" ]]; then
-  printf '{"ok":true,"stage":"done","region":"%s","profile":"%s","cluster_uid":"%s","node_ip":"%s","console_url":"https://%s","app_domain":"%s","admin_username":"%s","credentials_file":"%s","internal_registry":{"enabled":%s,"endpoint":"%s","username":"%s"},"qualification_id":"all-in-one-%s","join_command":"%s"}\n' \
-    "${RESOLVED_REGION}" "${RESOLVED_PROFILE}" "$(json_escape "${CLUSTER_UID}")" "$(json_escape "${DETECTED_IP}")" \
+  printf '{"ok":true,"stage":"done","region":"%s","profile":"%s","tls_mode":"%s","cluster_uid":"%s","node_ip":"%s","console_url":"https://%s","app_domain":"%s","admin_username":"%s","credentials_file":"%s","default_workspace":"%s","policy_revision":%s,"internal_registry":{"enabled":%s,"endpoint":"%s","username":"%s","verified":%s},"qualification_id":"%s","join_command":"%s"}\n' \
+    "${RESOLVED_REGION}" "${RESOLVED_PROFILE}" "${TLS_MODE}" "$(json_escape "${CLUSTER_UID}")" "$(json_escape "${DETECTED_IP}")" \
     "$(json_escape "${CONSOLE_DOMAIN}")" "$(json_escape "${APP_DOMAIN}")" \
     "$(json_escape "${ADMIN_USERNAME}")" "$(json_escape "${CRED_FILE}")" \
-    "${ENABLE_INTERNAL_REGISTRY}" "$(json_escape "${REGISTRY_ENDPOINT}")" "$(json_escape "${REGISTRY_USER}")" \
-    "$(json_escape "${CLUSTER_UID}")" "$(json_escape "${JOIN_CMD}")"
+    "$(json_escape "${DEFAULT_WS_SLUG}")" "${POLICY_REVISION:-0}" \
+    "${ENABLE_INTERNAL_REGISTRY}" "$(json_escape "${REGISTRY_ENDPOINT}")" "$(json_escape "${REGISTRY_USER}")" "${REGISTRY_VERIFIED}" \
+    "$(json_escape "${QUAL_ID}")" "$(json_escape "${JOIN_CMD}")"
 else
   cat >&2 <<EOF
 
 ============================================================
-Yumme 单机 All-in-One 部署完成！
-  控制台地址:     https://${CONSOLE_DOMAIN}
+Yumme 单机 All-in-One 全自动部署完成（开箱即用）！
+  控制台地址:     https://${CONSOLE_DOMAIN}（HTTPS 模式: ${TLS_MODE}）
   应用根域名:     *.${APP_DOMAIN}
-  管理员账号:     ${ADMIN_USERNAME}（初始密码与密钥保存在 ${CRED_FILE}，权限 0600）
+  管理员账号:     ${ADMIN_USERNAME}（初始密码查看: sudo grep '^ADMIN_' ${CRED_FILE}）
+  默认工作空间:   ${DEFAULT_WS_SLUG:-已跳过}（已自动分配集群额度，可直接创建应用部署）
   生效配置:       region=${RESOLVED_REGION}, profile=${RESOLVED_PROFILE}
-  集群身份 UID:   ${CLUSTER_UID}（集群级单 worker 模式）
-  内置私有仓库:   enabled=${ENABLE_INTERNAL_REGISTRY} (${REGISTRY_ENDPOINT})
+  集群身份 UID:   ${CLUSTER_UID}（集群级单 worker，0 PVC 无状态，已自动登记并核验资格）
+  内置私有仓库:   enabled=${ENABLE_INTERNAL_REGISTRY} (${REGISTRY_ENDPOINT}, verified=${REGISTRY_VERIFIED})
 
-下一步：
-  1. 登录控制台「全局管理 → 执行节点」创建集群节点并签发注册码写入 Secret yumme-worker-bootstrap（若尚未绑定），
-     再登记资格 ID all-in-one-${CLUSTER_UID}（cluster_node_uid=${CLUSTER_UID}）。
-  2. 后续扩展新节点（无需再装 yumme-worker），在新机器上直接执行：
-     ${JOIN_CMD}
+后续扩展新节点（无需再装 yumme-worker），在新机器上直接执行：
+  ${JOIN_CMD}
 ============================================================
 EOF
 fi

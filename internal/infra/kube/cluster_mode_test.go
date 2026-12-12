@@ -235,3 +235,56 @@ container_memory_working_set_bytes{namespace="prod-beta",pod="pod-b",container="
 		t.Fatalf("应同时采到两个不同节点上的 2 个受管 Pod 指标，实际: %+v", samples)
 	}
 }
+
+func TestIngressCertResolverAutoACMEAndExplicitSecretPrecedence(t *testing.T) {
+	a, client := clusterFixture(t)
+	a.config.IngressCertResolver = "letsencrypt"
+	r, err := a.Runtime(guardFunc(func(context.Context, RuntimeChange) error { return nil }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := change(a)
+	m := materialized(c, true)
+
+	// 未显式绑定预置 Secret 时，应自动注入 Traefik ACME 注解。
+	if _, err := r.Apply(ctx, c, m, Route{Hosts: []string{"demo-abcdef.apps.example.com"}}); err != nil {
+		t.Fatalf("自动 ACME Apply 失败: %v", err)
+	}
+	ing, err := client.NetworkingV1().Ingresses("runtime").Get(ctx, AppName(c.Release.ApplicationID), metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ing.Annotations["traefik.ingress.kubernetes.io/router.tls"] != "true" ||
+		ing.Annotations["traefik.ingress.kubernetes.io/router.tls.certresolver"] != "letsencrypt" ||
+		ing.Annotations["traefik.ingress.kubernetes.io/router.entrypoints"] != "web,websecure" {
+		t.Fatalf("未注入预期的 Traefik ACME 注解: %+v", ing.Annotations)
+	}
+	if len(ing.Spec.TLS) != 0 {
+		t.Fatalf("自动 ACME 模式不应填写静态 Spec.TLS: %+v", ing.Spec.TLS)
+	}
+
+	// 显式绑定预置 TLS Secret 时，应优先使用 Spec.TLS 而不注入 certresolver。
+	c.ExpectedGeneration = 2
+	c.OperationID = "operation-2"
+	if _, err := r.Apply(ctx, c, m, Route{Hosts: []string{"demo-abcdef.apps.example.com"}, HTTPS: true, TLSSecretName: "custom-tls"}); err != nil {
+		t.Fatalf("显式 TLS Secret Apply 失败: %v", err)
+	}
+	ing, err = client.NetworkingV1().Ingresses("runtime").Get(ctx, AppName(c.Release.ApplicationID), metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ing.Annotations["traefik.ingress.kubernetes.io/router.tls.certresolver"] != "" {
+		t.Fatalf("显式 TLS Secret 不应残留 certresolver 注解: %+v", ing.Annotations)
+	}
+	if len(ing.Spec.TLS) != 1 || ing.Spec.TLS[0].SecretName != "custom-tls" {
+		t.Fatalf("显式 TLS Secret 未生效: %+v", ing.Spec.TLS)
+	}
+
+	// 非法 resolver 名称必须被拒绝。
+	if _, err := New(client, Config{
+		Node: a.config.Node, ClusterMode: true, BuildNamespace: "build", RuntimeNamespace: "runtime",
+		IngressCertResolver: "bad resolver!",
+	}); err == nil {
+		t.Fatal("非法 IngressCertResolver 必须被拒绝")
+	}
+}
