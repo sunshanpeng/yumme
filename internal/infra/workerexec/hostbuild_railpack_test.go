@@ -53,7 +53,7 @@ func TestPodBuildRailpackWithoutFrontendFailsClosed(t *testing.T) {
 		t.Fatal(err)
 	}
 	events := emitter.buildEvents()
-	if len(events) != 1 || events[0].Kind != "FAILED" || events[0].ErrorCode != "RAILPACK_UNAVAILABLE" || !events[0].LogsComplete || events[0].JobUid == "" {
+	if len(events) != 1 || events[0].Kind != "FAILED" || events[0].ErrorCode != "RAILPACK_UNAVAILABLE" || events[0].JobUid == "" {
 		t.Fatalf("应只上报明确的失败事件: %+v", events)
 	}
 	logs := emitter.buildLogs()
@@ -103,7 +103,7 @@ func TestPodBuildRailpackCreatesJob(t *testing.T) {
 func newKubeFixtureWithRailpack(t *testing.T) (*kube.Adapter, *fake.Clientset, kube.InstalledCapabilities) {
 	t.Helper()
 	_, client := newKubeFixture(t)
-	capabilities := kube.InstalledCapabilities{Build: true, Runtime: true, Ingress: true, Metrics: true, QualificationID: "test-only-not-real-qualification", RunnerImage: testRunnerImage, BuildKitImage: testRunnerImage, RailpackFrontendImage: testRailpackFrontend}
+	capabilities := kube.InstalledCapabilities{Build: true, Runtime: true, Ingress: true, Metrics: true, RunnerImage: testRunnerImage, BuildKitImage: testRunnerImage, RailpackFrontendImage: testRailpackFrontend}
 	adapter, err := kube.New(client, kube.Config{Node: kube.NodeTarget{Name: testNodeName, UID: types.UID(testNodeUID)}, BuildNamespace: testBuildNamespace, RuntimeNamespace: testRuntimeNamespace, BuildDeadline: time.Minute, StorageClass: "local-path", IngressClass: "traefik", Installed: capabilities})
 	if err != nil {
 		t.Fatal(err)

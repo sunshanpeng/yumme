@@ -3,6 +3,8 @@ package transport
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
+	"strings"
 	"testing"
 
 	"connectrpc.com/connect"
@@ -12,6 +14,7 @@ import (
 	"github.com/sunshanpeng/yumme/internal/domains/oauth"
 	"github.com/sunshanpeng/yumme/internal/infra/store/model"
 	"github.com/sunshanpeng/yumme/internal/infra/testkit"
+	"github.com/sunshanpeng/yumme/internal/lib/security"
 	"go.uber.org/zap"
 )
 
@@ -46,7 +49,7 @@ func TestOAuthAdminHandlers(t *testing.T) {
 		t.Fatal(err)
 	}
 	client := registered.Msg.GetClient()
-	if client == nil || client.ClientId != "web-app" || client.Name != "Web 应用" || client.Source != "pre-registered" || !client.Active || client.CreatedAt == "" || len(client.RedirectUris) != 1 || client.RedirectUris[0] != "https://web.example/callback" || len(client.Scopes) != 1 {
+	if client == nil || client.ClientId != "web-app" || client.Name != "Web 应用" || client.Source != "MANUAL" || !client.Active || client.CreatedAt == "" || len(client.RedirectUris) != 1 || client.RedirectUris[0] != "https://web.example/callback" || len(client.Scopes) != 1 {
 		t.Fatalf("登记响应=%#v", client)
 	}
 	// 重复 client_id：Aborted；回调非法（http 非回环）：InvalidArgument。
@@ -96,5 +99,106 @@ func TestOAuthAdminHandlers(t *testing.T) {
 	}
 	if _, err := h.ListOAuthClients(context.Background(), connect.NewRequest(&platformv1.ListOAuthClientsRequest{})); connect.CodeOf(err) != connect.CodeUnauthenticated {
 		t.Fatalf("匿名列表=%v", err)
+	}
+}
+
+// Direct handler checks for the runtime-editable OIDC provider RPCs: admin
+// CRUD with write-only client secrets, presence semantics on update (unset
+// keeps the stored secret), hot list for admins and the unauthenticated
+// login-page projection with display fields only.
+func TestOAuthAdminOIDCProviderHandlers(t *testing.T) {
+	db := testkit.OpenDatabase(t)
+	rootUser := &model.User{Username: "root", PasswordHash: "hash", InstanceAdmin: true}
+	regularUser := &model.User{Username: "member", PasswordHash: "hash"}
+	for _, value := range []*model.User{rootUser, regularUser} {
+		if err := db.Create(value).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	access, err := authorization.NewAccess(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, err := identity.NewService(db, access)
+	if err != nil {
+		t.Fatal(err)
+	}
+	box, err := security.NewSecretBox(base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{23}, 32)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	service, err := oauth.NewService(db, access, ids, oauth.Config{PublicBaseURL: "https://yumme.example", HMACSecret: bytes.Repeat([]byte{9}, 32), Box: box})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &OAuthAdminHandler{Service: service, Log: zap.NewNop()}
+	root := authorization.WithPrincipal(context.Background(), authorization.Principal{UserID: rootUser.ID, AuthVersion: 1})
+
+	created, err := h.CreateOIDCProvider(root, connect.NewRequest(&platformv1.CreateOIDCProviderRequest{Name: "corp", DisplayName: "Corp SSO", Issuer: "https://sso.example", ClientId: "yumme", ClientSecret: "top-secret", Scopes: []string{"openid", "email"}, Enabled: true, AutoProvision: true}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider := created.Msg.GetProvider()
+	if provider == nil || provider.Id == "" || provider.Name != "corp" || provider.DisplayName != "Corp SSO" || provider.Issuer != "https://sso.example" || provider.ClientId != "yumme" || !provider.Enabled || !provider.AutoProvision || len(provider.Scopes) != 2 {
+		t.Fatalf("创建响应=%#v", provider)
+	}
+	// The secret is write-only: it never appears in any view.
+	if strings.Contains(created.Msg.String(), "top-secret") {
+		t.Fatalf("创建响应泄漏密钥")
+	}
+
+	listed, err := h.ListOIDCProviders(root, connect.NewRequest(&platformv1.ListOIDCProvidersRequest{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed.Msg.GetProviders()) != 1 || listed.Msg.GetProviders()[0].GetName() != "corp" {
+		t.Fatalf("列表=%#v", listed.Msg.GetProviders())
+	}
+
+	// The public projection needs no session and only carries display fields.
+	public, err := h.ListPublicOIDCProviders(context.Background(), connect.NewRequest(&platformv1.ListPublicOIDCProvidersRequest{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(public.Msg.GetProviders()) != 1 || public.Msg.GetProviders()[0].GetName() != "corp" || public.Msg.GetProviders()[0].GetDisplayName() != "Corp SSO" {
+		t.Fatalf("公开列表=%#v", public.Msg.GetProviders())
+	}
+
+	// Presence semantics: keeping client_secret unset preserves the stored
+	// secret, while setting any value (including empty) replaces it.
+	updated, err := h.UpdateOIDCProvider(root, connect.NewRequest(&platformv1.UpdateOIDCProviderRequest{Id: provider.Id, DisplayName: "Corp SSO v2", Enabled: false}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.Msg.GetProvider().GetDisplayName() != "Corp SSO v2" || updated.Msg.GetProvider().GetEnabled() {
+		t.Fatalf("更新响应=%#v", updated.Msg.GetProvider())
+	}
+	// A disabled provider disappears from the public login-page list.
+	publicAfter, err := h.ListPublicOIDCProviders(context.Background(), connect.NewRequest(&platformv1.ListPublicOIDCProvidersRequest{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(publicAfter.Msg.GetProviders()) != 0 {
+		t.Fatalf("停用后公开列表=%#v", publicAfter.Msg.GetProviders())
+	}
+	// Non-admin writes are denied; anonymous CRUD is unauthenticated.
+	member := authorization.WithPrincipal(context.Background(), authorization.Principal{UserID: regularUser.ID, AuthVersion: 1})
+	if _, err := h.CreateOIDCProvider(member, connect.NewRequest(&platformv1.CreateOIDCProviderRequest{Name: "x", DisplayName: "x", Issuer: "https://x.example", ClientId: "x", ClientSecret: "x"})); connect.CodeOf(err) != connect.CodePermissionDenied {
+		t.Fatalf("普通用户创建=%v", err)
+	}
+	if _, err := h.ListOIDCProviders(context.Background(), connect.NewRequest(&platformv1.ListOIDCProvidersRequest{})); connect.CodeOf(err) != connect.CodeUnauthenticated {
+		t.Fatalf("匿名列表=%v", err)
+	}
+	if _, err := h.DeleteOIDCProvider(root, connect.NewRequest(&platformv1.DeleteOIDCProviderRequest{Id: provider.Id})); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.DeleteOIDCProvider(root, connect.NewRequest(&platformv1.DeleteOIDCProviderRequest{Id: provider.Id})); connect.CodeOf(err) != connect.CodeNotFound {
+		t.Fatalf("重复删除=%v", err)
+	}
+	// BindExternalIdentity falls back to the first enabled provider when the
+	// request omits provider_name; with none enabled it fails precondition.
+	bindReq := connect.NewRequest(&platformv1.BindExternalIdentityRequest{UserId: rootUser.ID, Subject: "subject-a"})
+	if _, err := h.BindExternalIdentity(root, bindReq); connect.CodeOf(err) != connect.CodeFailedPrecondition {
+		t.Fatalf("无可用提供方绑定=%v", err)
 	}
 }

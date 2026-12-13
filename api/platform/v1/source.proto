@@ -8,8 +8,10 @@ service SourceService {
   rpc ListSourceSnapshots(ListSourceSnapshotsRequest) returns (ListSourceSnapshotsResponse);
 }
 message SourceUpload {
+  // id doubles as the source snapshot id: completing the upload promotes it
+  // in place instead of minting a separate snapshot id.
   string id = 1; string workspace_id = 2; string application_id = 3; string state = 4;
-  int64 expected_size = 5; string expected_sha256 = 6; string dockerfile = 7; string expires_at = 8; string snapshot_id = 9;
+  int64 expected_size = 5; string expected_sha256 = 6; string dockerfile = 7; string expires_at = 8;
 }
 message SourceEntry { string path = 1; int64 size = 2; uint32 mode = 3; bool directory = 4; }
 message SourceSnapshot {

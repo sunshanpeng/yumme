@@ -3,6 +3,7 @@ package identity
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -41,7 +42,7 @@ func setup(t *testing.T) fixture {
 		&model.Workspace{ID: "201", Name: "测试空间", Slug: "space", Status: model.ResourceActive, Revision: 1},
 		&model.WorkspaceMember{WorkspaceID: "201", UserID: admin.ID, Role: model.WorkspaceAdmin},
 		&model.WorkspaceMember{WorkspaceID: "201", UserID: "103", Role: model.WorkspaceMemberRole},
-		&model.Application{ID: "301", WorkspaceID: "201", Name: "gateway", Status: model.ResourceActive, Revision: 1},
+		&model.Application{ID: "301", WorkspaceID: "201", Name: "gateway", AddressSuffix: "idn301", Status: model.ResourceActive, Revision: 1},
 		&model.ApplicationMember{WorkspaceID: "201", ApplicationID: "301", UserID: "103", Role: model.ApplicationViewer},
 	} {
 		if err := db.Create(value).Error; err != nil {
@@ -149,12 +150,45 @@ func TestUserDisableAndPasswordChangeInvalidateCredentials(t *testing.T) {
 	}
 }
 
-func TestInvitationIsSingleUseAndDoesNotTakeOverExistingAccount(t *testing.T) {
+// TestCreateUserProvisionsUnactivatedAccountWithOneTimeActivation 验证全局
+// 管理员建号流程：新账号无密码（password_hash IS NULL）且登录被拒；一次性
+// 激活令牌（ym_act_）并发消费只有一个成功、消费后令牌行被删除；激活前登录
+// 走常数时间拒绝路径，激活后可用新密码登录；创建与激活各留一条审计。
+func TestCreateUserProvisionsUnactivatedAccountWithOneTimeActivation(t *testing.T) {
 	f := setup(t)
 	ctx := context.Background()
-	created, err := f.service.CreateInvitation(ctx, f.admin, "201", "new-person", model.WorkspaceMemberRole)
+	if _, err := f.service.CreateUser(ctx, f.viewer, "no-permission", false); !errors.Is(err, authorization.ErrDenied) {
+		t.Fatalf("非全局管理员建用户未被拒绝: %v", err)
+	}
+	if _, err := f.service.CreateUser(ctx, f.admin, "INVALID NAME", false); !errors.Is(err, authorization.ErrInvalid) {
+		t.Fatalf("非法用户名未被拒绝: %v", err)
+	}
+	created, err := f.service.CreateUser(ctx, f.admin, "New-Person", false)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if created.User.Username != "new-person" || created.User.Status != model.UserActive || created.User.InstanceAdmin {
+		t.Fatalf("创建结果=%#v", created.User)
+	}
+	if !strings.HasPrefix(created.ActivationToken, "ym_act_") {
+		t.Fatalf("激活令牌前缀=%q", created.ActivationToken)
+	}
+	var row model.User
+	if err := f.db.First(&row, "id = ?", created.User.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if row.PasswordHash != "" {
+		t.Fatalf("新账号必须无密码: %q", row.PasswordHash)
+	}
+	if _, _, err := f.service.Authenticate(ctx, "new-person", "any-password"); !errors.Is(err, ErrCredentials) {
+		t.Fatalf("未激活账号可登录: %v", err)
+	}
+	// Guard against passwordless accounts ever matching a timing dummy hash.
+	if _, _, err := f.service.Authenticate(ctx, "new-person", "timing-only-invalid-password"); !errors.Is(err, ErrCredentials) {
+		t.Fatalf("unactivated account matched dummy password: %v", err)
+	}
+	if _, _, err := f.service.Authenticate(ctx, "new-person", ""); !errors.Is(err, ErrCredentials) {
+		t.Fatalf("unactivated account accepted empty password: %v", err)
 	}
 	var wg sync.WaitGroup
 	results := make(chan error, 2)
@@ -162,7 +196,7 @@ func TestInvitationIsSingleUseAndDoesNotTakeOverExistingAccount(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, err := f.service.AcceptInvitation(ctx, created.Plaintext, "new-person-secure-password")
+			_, err := f.service.CompletePasswordSetup(ctx, created.ActivationToken, "a-brand-new-password")
 			results <- err
 		}()
 	}
@@ -175,25 +209,107 @@ func TestInvitationIsSingleUseAndDoesNotTakeOverExistingAccount(t *testing.T) {
 		}
 	}
 	if winners != 1 {
-		t.Fatalf("邀请消费成功%d次", winners)
+		t.Fatalf("激活令牌消费成功%d次", winners)
 	}
-	var count int64
-	if err := f.db.Model(&model.User{}).Where("username = ?", "new-person").Count(&count).Error; err != nil || count != 1 {
-		t.Fatalf("用户数量%d %v", count, err)
+	var tokens int64
+	if err := f.db.Model(&model.OneTimeToken{}).Where("target_id = ?", created.User.ID).Count(&tokens).Error; err != nil || tokens != 0 {
+		t.Fatalf("消费后未删除令牌行: %d %v", tokens, err)
 	}
-	other := model.Workspace{ID: "202", Name: "其他空间", Slug: "other"}
-	if err := f.db.Create(&other).Error; err != nil {
+	if _, err := f.service.CompletePasswordSetup(ctx, created.ActivationToken, "replayed-password"); !errors.Is(err, authorization.ErrNotFound) {
+		t.Fatalf("激活令牌重放未被拒绝: %v", err)
+	}
+	if _, _, err := f.service.Authenticate(ctx, "new-person", "any-password"); !errors.Is(err, ErrCredentials) {
+		t.Fatalf("任意密码仍可登录: %v", err)
+	}
+	if _, _, err := f.service.Authenticate(ctx, "new-person", "a-brand-new-password"); err != nil {
 		t.Fatal(err)
 	}
-	invite, err := f.service.CreateInvitation(ctx, f.admin, other.ID, "root-admin", model.WorkspaceAdmin)
+	var createAudits, activateAudits int64
+	if err := f.db.Model(&model.AuditEvent{}).Where("action = ? AND object_id = ? AND metadata->>'username' = 'new-person'", "instance.user.create", created.User.ID).Count(&createAudits).Error; err != nil || createAudits != 1 {
+		t.Fatalf("创建审计=%d %v", createAudits, err)
+	}
+	if err := f.db.Model(&model.AuditEvent{}).Where("action = ? AND object_id = ?", "account.activate", created.User.ID).Count(&activateAudits).Error; err != nil || activateAudits != 1 {
+		t.Fatalf("激活审计=%d %v", activateAudits, err)
+	}
+	// 同名账号唯一：重复创建返回冲突。
+	if _, err := f.service.CreateUser(ctx, f.admin, "new-person", false); !errors.Is(err, authorization.ErrConflict) {
+		t.Fatalf("重复用户名: %v", err)
+	}
+}
+
+// TestPasswordResetUsesUnifiedOneTimeTokens 验证重设令牌迁移到 one_time_tokens：
+// 重发令牌撤销旧令牌（旧令牌不可消费），统一入口可消费 PASSWORD_RESET 与
+// USER_ACTIVATE 两种令牌。
+func TestPasswordResetUsesUnifiedOneTimeTokens(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	first, err := f.service.CreatePasswordReset(ctx, f.admin, f.viewer.UserID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.service.AcceptInvitation(ctx, invite.Plaintext, "wrong-password"); !errors.Is(err, ErrCredentials) {
-		t.Fatalf("邀请可接管已有账号: %v", err)
+	if !strings.HasPrefix(first, "ym_reset_") {
+		t.Fatalf("重设令牌前缀=%q", first)
 	}
-	if _, err := f.service.AcceptInvitation(ctx, invite.Plaintext, "a-secure-initial-password"); err != nil {
+	second, err := f.service.CreatePasswordReset(ctx, f.admin, f.viewer.UserID)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if err := f.service.CompletePasswordReset(ctx, first, "first-secure-password"); !errors.Is(err, authorization.ErrNotFound) {
+		t.Fatalf("旧重设令牌未失效: %v", err)
+	}
+	if _, err := f.service.CompletePasswordSetup(ctx, second, "second-secure-password"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.service.Authenticate(ctx, "viewer", "second-secure-password"); err != nil {
+		t.Fatal(err)
+	}
+	// 停用账号不能消费令牌完成重设。
+	created, err := f.service.CreateUser(ctx, f.admin, "disabled-target", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.service.SetUserStatus(ctx, f.admin, created.User.ID, model.UserDisabled); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.service.CompletePasswordSetup(ctx, created.ActivationToken, "never-usable-password"); !errors.Is(err, authorization.ErrNotFound) {
+		t.Fatalf("停用账号消费激活令牌: %v", err)
+	}
+}
+
+// TestPruneExpiredTokens 验证后台清理删除过期、已消费、已撤销的一次性令牌，
+// 保留仍然可用的令牌。
+func TestPruneExpiredTokens(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	created, err := f.service.CreateUser(ctx, f.admin, "prune-target", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	consumedAt := now.Add(-time.Hour)
+	revokedAt := now.Add(-2 * time.Hour)
+	hash := strings.Repeat("ab", 32)
+	seeded := []model.OneTimeToken{
+		{Purpose: model.TokenPurposePasswordReset, TargetID: f.viewer.UserID, TokenHash: hash, ExpiresAt: now.Add(-time.Minute), CreatedAt: now.Add(-2 * time.Hour), UpdatedAt: now.Add(-2 * time.Hour)},
+		{Purpose: model.TokenPurposePasswordReset, TargetID: f.viewer.UserID, TokenHash: strings.Repeat("cd", 32), ExpiresAt: now.Add(time.Hour), ConsumedAt: &consumedAt, CreatedAt: now.Add(-2 * time.Hour), UpdatedAt: now.Add(-2 * time.Hour)},
+		{Purpose: model.TokenPurposeUserActivate, TargetID: created.User.ID, TokenHash: strings.Repeat("ef", 32), ExpiresAt: now.Add(time.Hour), RevokedAt: &revokedAt, CreatedAt: now.Add(-2 * time.Hour), UpdatedAt: now.Add(-2 * time.Hour)},
+	}
+	for i := range seeded {
+		if err := f.db.Create(&seeded[i]).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	removed, err := f.service.PruneExpiredTokens(ctx, now)
+	if err != nil || removed != 3 {
+		t.Fatalf("清理数量=%d %v", removed, err)
+	}
+	var remaining int64
+	if err := f.db.Model(&model.OneTimeToken{}).Where("target_id IN ?", []string{f.viewer.UserID, created.User.ID}).Count(&remaining).Error; err != nil {
+		t.Fatal(err)
+	}
+	// 只剩 CreateUser 发出的、仍可用的激活令牌。
+	if remaining != 1 {
+		t.Fatalf("存活令牌数=%d", remaining)
 	}
 }
 

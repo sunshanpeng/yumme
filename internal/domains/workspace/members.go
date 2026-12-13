@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/sunshanpeng/yumme/internal/domains/audit"
 	"github.com/sunshanpeng/yumme/internal/domains/authorization"
@@ -59,6 +60,54 @@ func (s *Service) ListMembers(ctx context.Context, p authorization.Principal, wo
 				member.Applications = member.Applications[:100]
 			}
 		}
+		return nil
+	})
+	return result, err
+}
+
+// AddMember 直接把既有活跃用户加入工作空间：账号只由全局管理员创建，空间
+// 管理员按用户名（或用户 ID）引用既有账号，不再走邀请流程；用户不存在/停用
+// 与已是成员分别返回未找到与冲突。空间锁与角色变更、移除成员串行，加成员只
+// 会增加管理员数量，不触碰最后管理员保护。
+func (s *Service) AddMember(ctx context.Context, p authorization.Principal, workspaceID, username, role string) (MemberView, error) {
+	if role != model.WorkspaceAdmin && role != model.WorkspaceMemberRole {
+		return MemberView{}, authorization.ErrInvalid
+	}
+	var result MemberView
+	err := s.Access.Do(ctx, p, true, func(tx *gorm.DB, current authorization.Principal) error {
+		if err := s.Access.RequireWorkspaceAdmin(tx, current, workspaceID); err != nil {
+			return err
+		}
+		if err := lockWorkspace(tx, workspaceID); err != nil {
+			return err
+		}
+		locator := strings.ToLower(strings.TrimSpace(username))
+		var user model.User
+		err := tx.First(&user, "username = ? AND status = ?", locator, model.UserActive).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) && store.ValidID(locator) {
+			// 用户名未命中且形如资源 ID 时再按用户 ID 匹配，方便调用方二选一。
+			err = tx.First(&user, "id = ? AND status = ?", locator, model.UserActive).Error
+		}
+		if err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return authorization.ErrNotFound
+			}
+			return err
+		}
+		var count int64
+		if err := tx.Model(&model.WorkspaceMember{}).Where("workspace_id = ? AND user_id = ?", workspaceID, user.ID).Count(&count).Error; err != nil {
+			return err
+		}
+		if count != 0 {
+			return fmt.Errorf("%w: 已是工作空间成员", authorization.ErrConflict)
+		}
+		if err := tx.Create(&model.WorkspaceMember{WorkspaceID: workspaceID, UserID: user.ID, Role: role}).Error; err != nil {
+			return err
+		}
+		if err := audit.RecordWithMetadata(tx, current.UserID, "workspace.member.add", "user", user.ID, &workspaceID, nil, map[string]any{"role": role}); err != nil {
+			return err
+		}
+		result = MemberView{UserID: user.ID, Username: user.Username, UserStatus: user.Status, Role: role, Applications: []ApplicationGrant{}, InheritsAllApplications: role == model.WorkspaceAdmin}
 		return nil
 	})
 	return result, err
@@ -122,7 +171,7 @@ func (s *Service) ChangeMemberRole(ctx context.Context, p authorization.Principa
 		if err := tx.Model(&model.WorkspaceMember{}).Where("workspace_id = ? AND user_id = ?", workspaceID, userID).Update("role", role).Error; err != nil {
 			return err
 		}
-		return audit.Record(tx, current.UserID, "workspace.member.role", "user", userID, &workspaceID, nil)
+		return audit.RecordWithMetadata(tx, current.UserID, "workspace.member.role", "user", userID, &workspaceID, nil, map[string]any{"from_role": member.Role, "to_role": role})
 	})
 }
 

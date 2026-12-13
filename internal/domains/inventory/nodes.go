@@ -22,11 +22,9 @@ func (s *Service) CreateNode(ctx context.Context, p authorization.Principal, inp
 		if err := s.access.RequireInstance(current); err != nil {
 			return err
 		}
-		settings, err := instance(tx)
-		if err != nil {
-			return err
-		}
-		value := nodeRecord{InstanceID: settings.ID, Name: input.Name, WorkerID: input.WorkerID, Status: "ACTIVE", Capacity: input.Capacity, Revision: 1, ReadinessReason: "等待真实节点资格检查"}
+		// Nodes trust the mTLS-authenticated worker's self-reported capability
+		// readiness; a fresh node starts with every readiness fact cleared.
+		value := nodeRecord{Name: input.Name, WorkerID: input.WorkerID, Status: "ACTIVE", Capacity: input.Capacity, Revision: 1, ReadinessReason: "等待worker上报节点能力"}
 		if err := tx.Create(&value).Error; err != nil {
 			return conflicting(err)
 		}
@@ -58,8 +56,10 @@ func (s *Service) UpdateNode(ctx context.Context, p authorization.Principal, id 
 		if value.Status == "DISABLED" {
 			return invalid("已停用节点必须通过重新登记流程启用，不能复用旧证书")
 		}
-		// 停用/重新登记归 enrollment 管理，不能经普通配置入口复活旧证书。
-		// 任何管理变更均撤销旧资格，随后必须由真实节点报告重新验证。
+		// Disabling and re-enrollment belong to enrollment; a plain
+		// configuration change must not revive old certificates. Every
+		// management change clears the self-reported readiness facts, and the
+		// real node must report again afterwards.
 		updated := tx.Model(&nodeRecord{}).Where("id = ? AND revision = ? AND status <> 'DISABLED'", id, input.ExpectedRevision).Updates(map[string]any{"name": name, "capacity": input.Capacity, "status": input.Status, "revision": gorm.Expr("revision + 1"), "build_ready": false, "runtime_ready": false, "ingress_ready": false, "metrics_ready": false, "readiness_reason": "配置已变更，等待重新检查"})
 		if updated.Error != nil {
 			return updated.Error

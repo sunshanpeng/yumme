@@ -92,8 +92,6 @@ func TestRunBootstrapClusterIdempotent(t *testing.T) {
 		VerifyRegistry:   false,
 		WorkspaceSlug:    "main",
 		WorkspaceName:    "默认工作空间",
-		BuildConcurrency: 1,
-		MaxApplications:  20,
 	}
 
 	first, err := runBootstrapClusterWithDB(ctx, db, in)

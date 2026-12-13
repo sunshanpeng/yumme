@@ -14,9 +14,12 @@ import (
 	"github.com/ory/fosite"
 	"github.com/ory/fosite/compose"
 	"github.com/ory/fosite/handler/oauth2"
+	goredis "github.com/redis/go-redis/v9"
 	"github.com/sunshanpeng/yumme/internal/domains/authorization"
 	"github.com/sunshanpeng/yumme/internal/domains/identity"
+	"github.com/sunshanpeng/yumme/internal/infra/store"
 	"github.com/sunshanpeng/yumme/internal/infra/store/model"
+	"github.com/sunshanpeng/yumme/internal/lib/security"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -24,14 +27,34 @@ import (
 const CLIClientID = "yumme-cli"
 const OfflineAccess = "offline_access"
 
-var ErrClient = errors.New("OAuth 客户端元数据无效")
+// oauthClientSources must satisfy the oauth_clients source CHECK
+// (MANUAL / CIMD): first-party and admin-registered clients both map to
+// MANUAL, only CIMD-discovered clients use CIMD.
+const (
+	clientSourceManual = "MANUAL"
+	clientSourceCIMD   = "CIMD"
+)
+
+var ErrClient = errors.New("OAuth client metadata is invalid")
 
 type Config struct {
 	PublicBaseURL         string
 	HMACSecret            []byte
 	AllowInsecureLoopback bool
-	OIDCProviders         []OIDCProviderConfig
+	// Redis keeps ephemeral OAuth consent requests and OIDC login states out
+	// of local disk so the control plane stays stateless. nil (unit tests)
+	// falls back to an in-process TTL map with identical semantics.
+	Redis *goredis.Client
+	// Box encrypts oidc_providers.client_secret at rest (ENC(v1.…) with the
+	// provider name as resource identity) and provisions encrypted JIT
+	// account emails. Required when OIDCProviders bootstrap seeds are given.
+	Box *security.SecretBox
+	// OIDCProviders optionally seeds the oidc_providers table at startup
+	// (existing rows are never overwritten). Runtime edits go through
+	// CreateOIDCProvider / UpdateOIDCProvider and take effect without restart.
+	OIDCProviders []OIDCProviderConfig
 }
+
 type Service struct {
 	db            *gorm.DB
 	access        *authorization.Access
@@ -41,7 +64,10 @@ type Service struct {
 	strategy      oauth2.CoreStrategy
 	base          string
 	allowLoopback bool
-	oidcProviders map[string]*oidcProvider
+	box           *security.SecretBox
+	keys          *store.WorkspaceKeyring
+	ephemeral     *ephemeralStore
+	oidcCache     *oidcDiscoveryCache
 }
 
 func NewService(db *gorm.DB, access *authorization.Access, identityService *identity.Service, config Config) (*Service, error) {
@@ -52,28 +78,36 @@ func NewService(db *gorm.DB, access *authorization.Access, identityService *iden
 	if parsed.Scheme != "https" && !(config.AllowInsecureLoopback && parsed.Scheme == "http" && isLoopback(parsed.Hostname())) {
 		return nil, authorization.ErrInvalid
 	}
+	if len(config.OIDCProviders) > 0 && config.Box == nil {
+		return nil, errors.New("OIDC bootstrap providers require the field encryption box")
+	}
 	base := strings.TrimRight(config.PublicBaseURL, "/")
-	store := &storage{db: db}
+	service := &Service{db: db, access: access, identity: identityService, base: base, allowLoopback: config.AllowInsecureLoopback, box: config.Box, ephemeral: newEphemeralStore(config.Redis), oidcCache: newOIDCDiscoveryCache()}
+	if config.Box != nil {
+		// The instance accounts data key encrypts optional JIT-provisioned
+		// emails; the server already ensures it exists, this keeps standalone
+		// constructions (tests) self-sufficient. Idempotent.
+		service.keys = store.NewWorkspaceKeyring(db, config.Box)
+		if err := service.keys.EnsureInstanceKey(context.Background(), model.InstanceKeyAccounts); err != nil {
+			return nil, err
+		}
+	}
+	service.store = &storage{db: db, ephemeral: service.ephemeral}
 	configuration := &fosite.Config{GlobalSecret: bytes.Clone(config.HMACSecret), AccessTokenLifespan: 15 * time.Minute, AuthorizeCodeLifespan: 5 * time.Minute, RefreshTokenLifespan: 30 * 24 * time.Hour, EnforcePKCE: true, EnforcePKCEForPublicClients: true, RefreshTokenScopes: []string{OfflineAccess}, MinParameterEntropy: 16, ScopeStrategy: fosite.ExactScopeStrategy, AudienceMatchingStrategy: fosite.ExactAudienceMatchingStrategy, SanitationWhiteList: []string{"code_challenge", "code_challenge_method", "redirect_uri", "resource"}, RedirectSecureChecker: func(_ context.Context, u *url.URL) bool {
 		return u.Scheme == "https" || u.Scheme == "http" && isLoopback(u.Hostname())
 	}}
 	strategy := compose.NewOAuth2HMACStrategy(configuration)
-	provider := compose.Compose(configuration, store, strategy, compose.OAuth2AuthorizeExplicitFactory, compose.OAuth2RefreshTokenGrantFactory, compose.OAuth2TokenIntrospectionFactory, compose.OAuth2TokenRevocationFactory, compose.OAuth2PKCEFactory)
-	service := &Service{db: db, access: access, identity: identityService, store: store, provider: provider, strategy: strategy, base: base, allowLoopback: config.AllowInsecureLoopback}
-	// 第一方 CLI 是 public client，不嵌入 client secret；loopback 端口由 Fosite 按 RFC8252 匹配。
-	client := clientRecord{ClientID: CLIClientID, Name: "Yumme CLI", Source: "first-party", RedirectURIs: []string{"http://127.0.0.1/callback", "http://[::1]/callback"}, Scopes: []string{authorization.OAuthAccessScope, OfflineAccess}, Resources: []string{base + "/api"}, Active: true}
+	provider := compose.Compose(configuration, service.store, strategy, compose.OAuth2AuthorizeExplicitFactory, compose.OAuth2RefreshTokenGrantFactory, compose.OAuth2TokenIntrospectionFactory, compose.OAuth2TokenRevocationFactory, compose.OAuth2PKCEFactory)
+	service.provider = provider
+	service.strategy = strategy
+	// The first-party CLI is a public client with no embedded client secret;
+	// Fosite matches the loopback port per RFC8252.
+	client := clientRecord{ClientID: CLIClientID, Name: "Yumme CLI", Source: clientSourceManual, RedirectURIs: []string{"http://127.0.0.1/callback", "http://[::1]/callback"}, Scopes: []string{authorization.OAuthAccessScope, OfflineAccess}, Resources: []string{base + "/api"}, Active: true}
 	if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&client).Error; err != nil {
 		return nil, err
 	}
-	service.oidcProviders = make(map[string]*oidcProvider)
-	for _, providerConfig := range config.OIDCProviders {
-		if err := service.validateOIDCConfig(providerConfig); err != nil {
-			return nil, err
-		}
-		if _, exists := service.oidcProviders[providerConfig.Name]; exists {
-			return nil, authorization.ErrInvalid
-		}
-		service.oidcProviders[providerConfig.Name] = &oidcProvider{config: providerConfig}
+	if err := service.seedOIDCProviders(context.Background(), config.OIDCProviders); err != nil {
+		return nil, err
 	}
 	return service, nil
 }
@@ -82,7 +116,7 @@ func (s *Service) validateResource(resource string) error {
 	if resource == s.base+"/api" || resource == s.base+"/mcp" {
 		return nil
 	}
-	return fosite.ErrInvalidRequest.WithHint("resource 必须是本实例 API 或远程 MCP 规范地址")
+	return fosite.ErrInvalidRequest.WithHint("resource must be the canonical API or remote MCP address of this instance")
 }
 func (s *Service) checkGrant(tx *gorm.DB, grant grantRecord) error {
 	if grant.RevokedAt != nil || !grant.ExpiresAt.After(time.Now()) {
@@ -113,7 +147,9 @@ func (s *Service) checkGrant(tx *gorm.DB, grant grantRecord) error {
 	return nil
 }
 
-// VerifyPrincipal 由父级显式注册到 Access.SetOAuthVerifier。返回范围来自数据库而非 supplied。
+// VerifyPrincipal is registered explicitly by the parent via
+// Access.SetOAuthVerifier. Scopes always come from the database, never from
+// the supplied principal.
 func (s *Service) VerifyPrincipal(tx *gorm.DB, supplied authorization.Principal) (authorization.Principal, error) {
 	grantID := parseResourceID(supplied.OAuthGrantID)
 	if supplied.AuthKind != "oauth" || grantID == 0 || supplied.OAuthTokenSignature == "" {

@@ -12,7 +12,6 @@ import {
   LayoutDashboard,
   LayoutGrid,
   List,
-  MailPlus,
   Pencil,
   Plus,
   Rocket,
@@ -626,7 +625,8 @@ export function WorkspaceHome() {
   const { cursor, onPage } = useCursor();
   const query = useRPC(WorkspaceService.method.listWorkspaces, { limit: 24, cursor });
   const session = useRPC(IdentityService.method.getSession, {});
-  const canCreate = session.data?.workspaceSelfCreate === true || session.data?.user?.instanceAdmin === true;
+  // 新基线不再有 workspaceSelfCreate 开关：工作空间创建入口仅对全局管理员开放。
+  const canCreate = session.data?.user?.instanceAdmin === true;
   const [createOpen, setCreateOpen] = useState(false);
   const [search, setSearch] = useState("");
 
@@ -720,7 +720,7 @@ export function WorkspaceHome() {
           <Empty
             icon={<FolderKanban className="size-5" />}
             title="还没有可访问的工作空间"
-            description={canCreate ? "创建你的第一个工作空间，开始组织和部署应用。" : "请联系管理员获取工作空间邀请。"}
+            description={canCreate ? "创建你的第一个工作空间，开始组织和部署应用。" : "请联系全局管理员开通工作空间。"}
           >
             {canCreate && (
               <Button size="sm" onClick={() => setCreateOpen(true)}>
@@ -1564,7 +1564,7 @@ export function ApplicationAccess() {
               <QueryState query={candidates}>
                 {selectableMembers.length === 0 ? (
                   <Notice>
-                    本空间目前没有可单独授权的普通成员（空间管理员已自动继承所有应用权限）。请先在空间管理中邀请成员。
+                    本空间目前没有可单独授权的普通成员（空间管理员已自动继承所有应用权限）。请先在空间管理中添加成员。
                   </Notice>
                 ) : (
                   <DataForm
@@ -1734,7 +1734,7 @@ export function ApplicationAccess() {
   );
 }
 
-export function WorkspaceManagement({ tab }: { tab: "settings" | "members" | "invitations" | "audit" }) {
+export function WorkspaceManagement({ tab }: { tab: "settings" | "members" | "audit" }) {
   const workspace = useWorkspace();
   const allowed = can(workspace, "workspace:write");
   if (!allowed) {
@@ -1766,7 +1766,6 @@ export function WorkspaceManagement({ tab }: { tab: "settings" | "members" | "in
           items: [
             { to: "/w/$workspaceSlug/manage/settings", params, label: "空间设置", icon: Settings2, active: tab === "settings" },
             { to: "/w/$workspaceSlug/manage/members", params, label: "成员与授权", icon: Users, active: tab === "members" },
-            { to: "/w/$workspaceSlug/manage/invitations", params, label: "邀请成员", icon: MailPlus, active: tab === "invitations" },
             { to: "/w/$workspaceSlug/manage/audit", params, label: "空间审计", icon: FileClock, active: tab === "audit" },
           ],
         },
@@ -1776,8 +1775,6 @@ export function WorkspaceManagement({ tab }: { tab: "settings" | "members" | "in
         <WorkspaceSettings />
       ) : tab === "members" ? (
         <WorkspaceMembers />
-      ) : tab === "invitations" ? (
-        <WorkspaceInvitations />
       ) : (
         <WorkspaceAudit workspaceId={workspace.id} />
       )}
@@ -1873,12 +1870,16 @@ function WorkspaceMembers() {
             应用级授权的主要入口在各应用的「设置 → 成员与权限」；移出空间将同时收回本空间全部应用访问。
           </p>
         </div>
-        <Button size="sm" asChild>
-          <Link to="/w/$workspaceSlug/manage/invitations" params={{ workspaceSlug: workspace.slug }}>
-            <MailPlus />
-            邀请成员
-          </Link>
-        </Button>
+        <AddWorkspaceMemberDialog
+          workspaceId={workspace.id}
+          onAdded={refresh}
+          trigger={
+            <Button size="sm">
+              <UserPlus />
+              添加成员
+            </Button>
+          }
+        />
       </div>
 
       <QueryState query={query} fallback={<TableSkeleton rows={4} cols={4} />}>
@@ -1998,14 +1999,18 @@ function WorkspaceMembers() {
           <Empty
             icon={<Users className="size-5" />}
             title="暂无显式空间成员"
-            description="全局管理员仍具备所有空间的业务权限；点击右上角可邀请团队成员加入。"
+            description="全局管理员仍具备所有空间的业务权限；点击右上角可直接添加团队成员加入。"
           >
-            <Button size="sm" asChild>
-              <Link to="/w/$workspaceSlug/manage/invitations" params={{ workspaceSlug: workspace.slug }}>
-                <MailPlus />
-                邀请成员
-              </Link>
-            </Button>
+            <AddWorkspaceMemberDialog
+              workspaceId={workspace.id}
+              onAdded={refresh}
+              trigger={
+                <Button size="sm">
+                  <UserPlus />
+                  添加成员
+                </Button>
+              }
+            />
           </Empty>
         )}
       </QueryState>
@@ -2013,123 +2018,56 @@ function WorkspaceMembers() {
   );
 }
 
-function WorkspaceInvitations() {
-  const workspace = useWorkspace();
-  const client = useQueryClient();
+// 直接按用户名添加已有用户为空间成员；用户须已存在（先由全局管理员创建）。
+function AddWorkspaceMemberDialog({
+  workspaceId,
+  trigger,
+  onAdded,
+}: {
+  workspaceId: string;
+  trigger: ReactNode;
+  onAdded: () => Promise<void> | void;
+}) {
   const [open, setOpen] = useState(false);
-  const [secret, setSecret] = useState("");
-  const query = useRPC(IdentityService.method.listInvitations, { workspaceId: workspace.id });
-  const refresh = () => invalidateMethods(client, ["ListInvitations"]);
-
   return (
-    <div className="stack">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h2 className="text-lg font-semibold">邀请成员</h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            一次性邀请链接 24 小时有效；已有账户的受邀人须使用原账户密码确认接受。
-          </p>
-        </div>
-        <Dialog open={open} onOpenChange={setOpen}>
-          <DialogTrigger asChild>
-            <Button size="sm">
-              <MailPlus />
-              创建邀请链接
-            </Button>
-          </DialogTrigger>
-          <DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] overflow-y-auto">
-            <DialogHeader>
-              <DialogTitle>创建工作空间邀请</DialogTitle>
-              <DialogDescription>邀请链接只展示一次，请通过可信渠道发送给团队成员。</DialogDescription>
-            </DialogHeader>
-            <DataForm
-              submitLabel="生成邀请链接"
-              toastSuccess="邀请链接已生成"
-              fields={[
-                { name: "username", label: "受邀用户名", required: true, schema: required },
-                {
-                  name: "role",
-                  label: "空间角色",
-                  value: "member",
-                  required: true,
-                  options: [
-                    { value: "member", label: "普通成员" },
-                    { value: "admin", label: "空间管理员" },
-                  ],
-                  schema: required,
-                },
-              ]}
-              onSubmit={async (value) => {
-                const response = await platform.identity.createInvitation({
-                  workspaceId: workspace.id,
-                  username: value.username,
-                  role: value.role,
-                });
-                if (!response.token) throw new Error("控制面未返回邀请令牌");
-                setSecret(`${window.location.origin}/accept-invite#token=${encodeURIComponent(response.token)}`);
-                setOpen(false);
-                await refresh();
-              }}
-            />
-          </DialogContent>
-        </Dialog>
-      </div>
-
-      {secret && <SecretOnce value={secret} title="邀请链接已创建" onDismiss={() => setSecret("")} />}
-
-      <QueryState query={query} fallback={<TableSkeleton rows={3} cols={4} />}>
-        {query.data?.invitations.length ? (
-          <DataTable
-            label="工作空间邀请"
-            rows={query.data.invitations}
-            columns={[
-              { id: "name", title: "受邀账户", cell: (invitation) => <span className="font-medium">{invitation.username}</span> },
-              { id: "role", title: "空间角色", cell: (invitation) => <Badge variant="outline">{roleLabel(invitation.role)}</Badge> },
-              { id: "time", title: "到期时间", cell: (invitation) => <RelativeTime value={invitation.expiresAt} className="text-xs text-muted-foreground" /> },
-              {
-                id: "action",
-                title: "状态与操作",
-                cell: (invitation) =>
-                  invitation.consumedAt ? (
-                    <StatusBadge label="已接受" tone="success" />
-                  ) : invitation.revokedAt ? (
-                    <StatusBadge label="已撤销" tone="neutral" />
-                  ) : new Date(invitation.expiresAt).getTime() <= Date.now() ? (
-                    <StatusBadge label="已过期" tone="neutral" />
-                  ) : (
-                    <div className="flex items-center gap-2">
-                      <StatusBadge label="待接受" tone="info" />
-                      <ConfirmAction
-                        label="撤销邀请"
-                        destructive
-                        successToast={`已撤销发给 ${invitation.username} 的邀请`}
-                        description={`撤销发送给 ${invitation.username} 的邀请链接，之后将无法使用此链接加入。`}
-                        onConfirm={async () => {
-                          await platform.identity.revokeInvitation({
-                            workspaceId: workspace.id,
-                            invitationId: invitation.id,
-                          });
-                          await refresh();
-                        }}
-                      />
-                    </div>
-                  ),
-              },
-            ]}
-          />
-        ) : (
-          <Empty
-            icon={<MailPlus className="size-5" />}
-            title="还没有邀请记录"
-            description="创建一次性邀请链接并通过安全渠道发送给团队成员。"
-          >
-            <Button size="sm" onClick={() => setOpen(true)}>
-              <MailPlus />
-              创建邀请链接
-            </Button>
-          </Empty>
-        )}
-      </QueryState>
-    </div>
+    <Dialog open={open} onOpenChange={setOpen}>
+      {trigger && <DialogTrigger asChild>{trigger}</DialogTrigger>}
+      <DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>添加成员</DialogTitle>
+          <DialogDescription>
+            将实例中已有的用户直接加入本工作空间；新用户请先由全局管理员在「用户与安全」中创建并发送激活链接。
+          </DialogDescription>
+        </DialogHeader>
+        <DataForm
+          key={String(open)}
+          submitLabel="添加成员"
+          toastSuccess="成员已添加"
+          fields={[
+            { name: "username", label: "用户名", required: true, schema: required.max(64) },
+            {
+              name: "role",
+              label: "空间角色",
+              value: "member",
+              required: true,
+              options: [
+                { value: "member", label: "普通成员" },
+                { value: "admin", label: "空间管理员" },
+              ],
+              schema: required,
+            },
+          ]}
+          onSubmit={async (value) => {
+            await platform.workspaces.addWorkspaceMember({
+              workspaceId,
+              username: value.username.trim(),
+              role: value.role,
+            });
+            setOpen(false);
+            await onAdded();
+          }}
+        />
+      </DialogContent>
+    </Dialog>
   );
 }

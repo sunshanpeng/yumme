@@ -4,19 +4,20 @@ import (
 	"time"
 
 	"github.com/sunshanpeng/yumme/internal/domains/build"
-	"github.com/sunshanpeng/yumme/internal/domains/inventory"
 )
 
-// releaseRecord maps application_releases. ArtifactID/RegistryID/CredentialVersion
-// are nullable since v0.2.0: direct image releases carry ImageRef instead and
-// keep the build-artifact columns NULL; build-artifact releases keep ImageRef empty.
+// releaseRecord maps application_releases. BuildID/RegistryID are nullable:
+// direct image releases carry ImageRef instead and keep the build columns
+// NULL; build releases keep ImageRef empty (application_releases_image_origin_
+// check). The acting user is recorded in created_by, replacing the removed
+// actor_id column; the removed credential_version column is replaced by
+// dispatch-time credential materialization against the registry row.
 type releaseRecord struct {
 	ID                            string `gorm:"column:id;primaryKey;autoIncrement"`
 	WorkspaceID, ApplicationID    string
-	ArtifactID                    *string
+	BuildID                       *string `gorm:"column:build_id"`
 	RuntimeConfigRevision         int64
 	RegistryID                    *string
-	CredentialVersion             *int64
 	Repository, Digest, Platform  string
 	ImageRef                      string    `gorm:"column:image_ref"`
 	PlacementSnapshot             Placement `gorm:"serializer:json;type:jsonb"`
@@ -24,159 +25,110 @@ type releaseRecord struct {
 	PreviousServingID, RollbackOf *string
 	Source                        string
 	AutoRecoveryEnabled           bool
-	ActorID                       string
+	CreatedBy                     string `gorm:"column:created_by;default:null"`
 	CreatedAt                     time.Time
 }
 
 func (releaseRecord) TableName() string { return "application_releases" }
 
+// operationRecord maps deployment_operations. Runtime event delivery
+// deduplicates on event_seq + last_event_hash; request idempotency keys moved
+// to the shared idempotency_keys table accessed through the store helpers,
+// and the acting user lives in created_by.
 type operationRecord struct {
-	ID                                              string `gorm:"column:id;primaryKey;autoIncrement"`
-	WorkspaceID, ApplicationID, ReleaseID           string
-	Generation                                      int64
-	Action, State                                   string
-	Active                                          bool
-	ActorID, IdempotencyKey, Fingerprint, ErrorCode string
-	RecoveryOf                                      *string
-	EventSeq                                        int64
-	DeploymentUID, PodUID                           string
-	KubernetesReady                                 bool
-	LastObservedAt                                  *time.Time
-	NextDispatchAt                                  time.Time
-	NextObservationAt                               time.Time
-	DispatchCount                                   int
-	CreatedAt                                       time.Time
-	FinishedAt                                      *time.Time
+	ID                                    string `gorm:"column:id;primaryKey;autoIncrement"`
+	WorkspaceID, ApplicationID, ReleaseID string
+	Generation                            int64
+	Action, State                         string
+	Active                                bool
+	ErrorCode                             string
+	RecoveryOf                            *string
+	EventSeq                              int64
+	LastEventHash                         string `gorm:"column:last_event_hash"`
+	DeploymentUID, PodUID                 string
+	KubernetesReady                       bool
+	LastObservedAt                        *time.Time
+	NextDispatchAt                        time.Time
+	NextObservationAt                     time.Time
+	DispatchCount                         int
+	CreatedAt                             time.Time
+	CreatedBy                             string `gorm:"column:created_by;default:null"`
+	FinishedAt                            *time.Time
 }
 
 func (operationRecord) TableName() string { return "deployment_operations" }
 
+// stateRecord maps application_runtime_states: the hot runtime state row plus
+// the six placement columns frozen on first deployment (all NULL/empty before
+// it, exactly one of the two shapes allowed by
+// application_runtime_states_placement_check).
 type stateRecord struct {
-	ID                                                    string `gorm:"column:id;primaryKey;autoIncrement"`
-	ApplicationID                                         string `gorm:"column:application_id"`
-	WorkspaceID                                           string
+	ID            string `gorm:"column:id;primaryKey;autoIncrement"`
+	WorkspaceID   string `gorm:"column:workspace_id"`
+	ApplicationID string `gorm:"column:application_id"`
+	// Placement fields frozen upon first deployment; NULL/empty before it.
+	NodeID                                                *string `gorm:"column:node_id"`
+	WorkerID                                              string  `gorm:"column:worker_id"`
+	ClusterNodeUID                                        string  `gorm:"column:cluster_node_uid"`
+	PolicyRevision                                        *int64  `gorm:"column:policy_revision"`
+	RuntimeType                                           string  `gorm:"column:runtime_type"`
+	DefaultDomain                                         string  `gorm:"column:default_domain"`
 	Generation                                            int64
 	DesiredState                                          string
 	DesiredReleaseID, ServingReleaseID, ActiveOperationID *string
 	ServingGeneration, ObservedGeneration                 int64
 	ObservedState, DeploymentUID, PodUID                  string
 	LastObservedAt                                        *time.Time
-	UpdatedAt                                             time.Time
 	CreatedAt                                             time.Time `gorm:"column:created_at"`
 	CreatedBy                                             *string   `gorm:"column:created_by"`
-	UpdatedBy                                             *string   `gorm:"column:updated_by"`
+	UpdatedAt                                             time.Time
+	UpdatedBy                                             *string `gorm:"column:updated_by"`
 }
 
 func (stateRecord) TableName() string { return "application_runtime_states" }
 
+// placementFrozen reports whether the frozen placement columns are populated
+// on the runtime state row. application_runtime_states_placement_check
+// guarantees the columns are either all empty or all populated; the node
+// pointer is the discriminator on the Go side.
+func placementFrozen(state stateRecord) bool {
+	return state.NodeID != nil
+}
+
+// domainRecord maps application_domain_claims: the global domain reservation
+// with TLS binding and the latest in-place ingress probe evidence. Probe
+// evidence columns stay NULL/empty until the first probe lands and are
+// overwritten in place by every newer probe.
 type domainRecord struct {
 	ID            string `gorm:"column:id;primaryKey;autoIncrement"`
 	Domain        string `gorm:"column:domain"`
-	WorkspaceID   string
-	ApplicationID string
+	WorkspaceID   string `gorm:"column:workspace_id"`
+	ApplicationID string `gorm:"column:application_id"`
 	IsDefault     bool
-	// TLSSecretName 是全局管理员预置的入口证书 Secret，空串表示未绑定；
-	// 每次发布领取读取当前值汇聚，不写入发布快照。
-	TLSSecretName string
-	CreatedAt     time.Time
+	// TLSSecretName is the instance-level ingress certificate secret preset by
+	// the platform administrator; empty means unbound. Every release claim reads
+	// the current value at acceptance time and never freezes it into the release.
+	TLSSecretName string `gorm:"column:tls_secret_name"`
+	// Latest probe evidence for this claim; zero/NULL before the first probe.
+	LastProbeOperationID *string    `gorm:"column:last_probe_operation_id"`
+	LastProbeGeneration  *int64     `gorm:"column:last_probe_generation"`
+	LastProbePodUID      string     `gorm:"column:last_probe_pod_uid"`
+	LastProbePath        string     `gorm:"column:last_probe_path"`
+	LastProbeTLSVerified *bool      `gorm:"column:last_probe_tls_verified"`
+	LastProbeHealthy     *bool      `gorm:"column:last_probe_healthy"`
+	LastProbedAt         *time.Time `gorm:"column:last_probed_at"`
+	CreatedAt            time.Time
 }
 
 func (domainRecord) TableName() string { return "application_domain_claims" }
 
-type observationRecord struct {
-	ID                                               string `gorm:"column:id;primaryKey;autoIncrement"`
-	WorkspaceID, ApplicationID, OperationID          string
-	Seq                                              int64
-	NodeID, WorkerID, CertificateSerial, PayloadHash string
-	Payload                                          Observation `gorm:"serializer:json;type:jsonb"`
-	CollectedAt, CreatedAt                           time.Time
-}
-
-func (observationRecord) TableName() string { return "runtime_observations" }
-
-type probeRecord struct {
-	ID                                      string `gorm:"column:id;primaryKey;autoIncrement"`
-	WorkspaceID, ApplicationID, OperationID string
-	Generation                              int64
-	Domain, Path, PodUID                    string
-	TLSVerified, Healthy                    bool
-	ObservedAt                              time.Time
-}
-
-func (probeRecord) TableName() string { return "deployment_probe_evidence" }
-
-// runtimeLogChunkRecord 是应用运行日志块的持久化记录；内容上限由数据库 CHECK 约束兜底。
-type runtimeLogChunkRecord struct {
-	ReleaseID                                     *string `gorm:"column:release_id"`
-	ID                                            string  `gorm:"column:id;primaryKey;autoIncrement"`
-	WorkspaceID, ApplicationID, PodUID, Container string
-	RestartCount                                  int32
-	Seq                                           int64
-	PayloadHash                                   string
-	Content                                       []byte
-	Truncated                                     bool
-	CreatedAt                                     time.Time `gorm:"->"` // 落库时间由数据库时钟默认值写入，不从宿主机注入
-}
-
-func (runtimeLogChunkRecord) TableName() string { return "runtime_log_chunks" }
-
-// runtimeMetricSampleRecord 是 CPU/内存采样的持久化记录；collected_at 来自 worker 上报。
-type runtimeMetricSampleRecord struct {
-	ID                                                   string `gorm:"column:id;primaryKey;autoIncrement"`
-	WorkspaceID, ApplicationID, ReleaseID, PodUID        string
-	Generation                                           int64
-	CPUNanoCores, CPUWindowMillis, MemoryWorkingSetBytes int64
-	PayloadHash                                          string
-	CollectedAt                                          time.Time
-	CreatedAt                                            time.Time `gorm:"->"` // 同上，数据库时钟默认值
-}
-
-func (runtimeMetricSampleRecord) TableName() string { return "runtime_metric_samples" }
-
-type settingsRecord struct {
-	ID             string
-	PolicyRevision int64
-}
-
-func (settingsRecord) TableName() string { return "instance_settings" }
-
-type policyRecord struct {
-	ID                        string `gorm:"column:id;primaryKey;autoIncrement"`
-	InstanceID                string
-	Revision                  int64
-	RuntimeNodeID, BaseDomain string
-	ResourceLimits            inventory.Resources `gorm:"serializer:json;type:jsonb"`
-	AutoRecoveryEnabled       bool
-	CreatedAt                 time.Time `gorm:"column:created_at"`
-	UpdatedAt                 time.Time `gorm:"column:updated_at"`
-	CreatedBy                 string    `gorm:"column:created_by;default:null"`
-	UpdatedBy                 string    `gorm:"column:updated_by;default:null"`
-}
-
-func (policyRecord) TableName() string { return "instance_execution_policies" }
-
 type nodeRecord struct {
-	ID, InstanceID, WorkerID, Status, ClusterNodeUID, OS, Arch string
-	RuntimeReady, IngressReady, MetricsReady                   bool
-	LastSeen                                                   *time.Time
+	ID, WorkerID, Status, ClusterNodeUID, OS, Arch string
+	RuntimeReady, IngressReady, MetricsReady       bool
+	LastSeen                                       *time.Time
 }
 
 func (nodeRecord) TableName() string { return "execution_nodes" }
-
-type allocationRecord struct {
-	ID          string    `gorm:"column:id;primaryKey;autoIncrement"`
-	WorkspaceID string    `gorm:"column:workspace_id"`
-	InstanceID  string    `gorm:"column:instance_id"`
-	CPUMillis   int64     `gorm:"column:cpu_millis"`
-	MemoryMiB   int64     `gorm:"column:memory_mib"`
-	Revision    int64     `gorm:"column:revision"`
-	CreatedAt   time.Time `gorm:"column:created_at"`
-	UpdatedAt   time.Time `gorm:"column:updated_at"`
-	CreatedBy   string    `gorm:"column:created_by;default:null"`
-	UpdatedBy   string    `gorm:"column:updated_by;default:null"`
-}
-
-func (allocationRecord) TableName() string { return "workspace_allocations" }
 
 type certificateRecord struct {
 	ID                                          string `gorm:"column:id;primaryKey;autoIncrement"`
@@ -204,32 +156,18 @@ func text(value *string) string {
 	return *value
 }
 
-// optionalInt64 stores zero values as NULL: a direct image release without a
-// managed registry has no credential version, matching the nullable columns.
-func optionalInt64(value int64) *int64 {
-	if value == 0 {
-		return nil
-	}
-	return &value
-}
-func number(value *int64) int64 {
-	if value == nil {
-		return 0
-	}
-	return *value
-}
-
-// verifiedArtifactSnapshot 把构建域产物事实映射为发布域的产物快照（可比结构，
-// 用于受理时冻结值与当前值的一致性比对）。
+// verifiedArtifactSnapshot maps the build domain's verified artifact facts
+// into the comparable release snapshot frozen at acceptance time.
 func verifiedArtifactSnapshot(v build.VerifiedArtifact) ArtifactSnapshot {
-	return ArtifactSnapshot{ID: v.ID, WorkspaceID: v.WorkspaceID, ApplicationID: v.ApplicationID, RegistryID: v.RegistryID, CredentialVersion: v.CredentialVersion, Repository: v.Repository, Digest: v.Digest, Platform: v.Platform}
+	return ArtifactSnapshot{ID: v.ID, WorkspaceID: v.WorkspaceID, ApplicationID: v.ApplicationID, RegistryID: v.RegistryID, Repository: v.Repository, Digest: v.Digest, Platform: v.Platform}
 }
 func releaseView(v releaseRecord) ReleaseView {
-	// 持久快照和内部 Dispatch 保留 worker/集群身份，公共 DTO 只暴露业务可见节点摘要。
+	// The persisted snapshot and the internal Dispatch keep worker/cluster
+	// identity; the public DTO only exposes the business-visible node summary.
 	placement := v.PlacementSnapshot
 	placement.WorkerID, placement.ClusterNodeUID = "", ""
-	return ReleaseView{ID: v.ID, WorkspaceID: v.WorkspaceID, ApplicationID: v.ApplicationID, Artifact: ArtifactSnapshot{ID: text(v.ArtifactID), WorkspaceID: v.WorkspaceID, ApplicationID: v.ApplicationID, RegistryID: text(v.RegistryID), CredentialVersion: number(v.CredentialVersion), Repository: v.Repository, Digest: v.Digest, Platform: v.Platform, ImageRef: v.ImageRef}, RuntimeConfigRevision: v.RuntimeConfigRevision, Placement: placement, Domains: v.Domains, PreviousServingID: text(v.PreviousServingID), RollbackOf: text(v.RollbackOf), Source: v.Source, ActorID: v.ActorID, CreatedAt: v.CreatedAt}
+	return ReleaseView{ID: v.ID, WorkspaceID: v.WorkspaceID, ApplicationID: v.ApplicationID, Artifact: ArtifactSnapshot{ID: text(v.BuildID), WorkspaceID: v.WorkspaceID, ApplicationID: v.ApplicationID, RegistryID: text(v.RegistryID), Repository: v.Repository, Digest: v.Digest, Platform: v.Platform, ImageRef: v.ImageRef}, RuntimeConfigRevision: v.RuntimeConfigRevision, Placement: placement, Domains: v.Domains, PreviousServingID: text(v.PreviousServingID), RollbackOf: text(v.RollbackOf), Source: v.Source, ActorID: v.CreatedBy, CreatedAt: v.CreatedAt}
 }
 func operationView(v operationRecord) Operation {
-	return Operation{ID: v.ID, WorkspaceID: v.WorkspaceID, ApplicationID: v.ApplicationID, ReleaseID: v.ReleaseID, Generation: v.Generation, Action: v.Action, State: v.State, Active: v.Active, ActorID: v.ActorID, ErrorCode: v.ErrorCode, RecoveryOf: text(v.RecoveryOf), CreatedAt: v.CreatedAt, FinishedAt: v.FinishedAt}
+	return Operation{ID: v.ID, WorkspaceID: v.WorkspaceID, ApplicationID: v.ApplicationID, ReleaseID: v.ReleaseID, Generation: v.Generation, Action: v.Action, State: v.State, Active: v.Active, ActorID: v.CreatedBy, ErrorCode: v.ErrorCode, RecoveryOf: text(v.RecoveryOf), CreatedAt: v.CreatedAt, FinishedAt: v.FinishedAt}
 }

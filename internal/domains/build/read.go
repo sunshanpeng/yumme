@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/sunshanpeng/yumme/internal/domains/audit"
 	"github.com/sunshanpeng/yumme/internal/domains/authorization"
 	"github.com/sunshanpeng/yumme/internal/infra/store"
+	"github.com/sunshanpeng/yumme/internal/infra/victoria"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -115,22 +117,24 @@ func (s *Service) ReadLogs(ctx context.Context, p authorization.Principal, ws, a
 		if err := tx.First(&b, "workspace_id = ? AND application_id = ? AND id = ?", ws, app, id).Error; err != nil {
 			return missing(err)
 		}
-		var records []logRecord
-		if err := tx.Where("build_id = ? AND seq > ?", b.ID, after).Order("seq ASC").Limit(limit).Find(&records).Error; err != nil {
+		// Build log chunks live in VictoriaLogs, keyed by attempt; the build
+		// row only proves authorization and supplies the workspace/application
+		// scope for the query.
+		entries, err := s.logs.QueryBuildLogs(ctx, victoria.BuildLogQuery{WorkspaceID: ws, ApplicationID: app, BuildID: b.ID, AfterSeq: after, Limit: limit})
+		if err != nil {
 			return err
 		}
-		for _, v := range records {
-			// BuildLogChunk.content 为 protobuf string 字段，要求合法 UTF-8；
-			// 对任意非 UTF-8 构建输出或截断边界做替代收敛，防止序列化返回 500。
-			out.Items = append(out.Items, LogChunk{Seq: v.Seq, Content: strings.ToValidUTF8(string(v.Content), "\uFFFD"), Truncated: v.Truncated, CreatedAt: v.CreatedAt})
+		// Protocol order is seq order: the facade sorts by (timestamp, seq),
+		// so re-sort here to keep chunk pages deterministic even when a retry
+		// redelivers an old seq out of band.
+		sort.Slice(entries, func(i, j int) bool { return entries[i].Seq < entries[j].Seq })
+		for _, v := range entries {
+			out.Items = append(out.Items, LogChunk{Seq: v.Seq, Content: strings.ToValidUTF8(v.Content, "\uFFFD"), Truncated: v.Truncated, CreatedAt: v.Timestamp})
 			out.NextSeq = v.Seq
 		}
-		out.Truncated = b.LogsTruncated
-		var remaining int64
-		if err := tx.Model(&logRecord{}).Where("build_id = ? AND seq > ?", b.ID, out.NextSeq).Count(&remaining).Error; err != nil {
-			return err
-		}
-		out.Complete = b.LogsComplete && remaining == 0
+		// A terminal build can no longer produce chunks, so the returned page
+		// is complete; running builds always leave the stream open.
+		out.Complete = terminal(b.State) && len(entries) < limit
 		return nil
 	})
 	return out, err

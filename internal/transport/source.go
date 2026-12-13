@@ -25,7 +25,9 @@ func NewSourceHandler(service *source.Service, log *zap.Logger, opts ...connect.
 	return platformv1connect.NewSourceServiceHandler(&SourceHandler{service, log}, append(opts, connect.WithCodec(StrictJSONCodec{}), connect.WithReadMaxBytes(128<<10), connect.WithInterceptors(ValidationInterceptor()))...)
 }
 func sourceUploadMessage(v source.Upload) *platformv1.SourceUpload {
-	return &platformv1.SourceUpload{Id: v.ID, WorkspaceId: v.WorkspaceID, ApplicationId: v.ApplicationID, State: v.State, ExpectedSize: v.ExpectedSize, ExpectedSha256: v.ExpectedSHA256, Dockerfile: v.Dockerfile, ExpiresAt: timestamp(v.ExpiresAt), SnapshotId: v.SnapshotID}
+	// The upload id doubles as the snapshot id: CompleteUpload promotes the
+	// upload in place, so no separate snapshot id exists.
+	return &platformv1.SourceUpload{Id: v.ID, WorkspaceId: v.WorkspaceID, ApplicationId: v.ApplicationID, State: v.State, ExpectedSize: v.ExpectedSize, ExpectedSha256: v.ExpectedSHA256, Dockerfile: v.Dockerfile, ExpiresAt: timestamp(v.ExpiresAt)}
 }
 func sourceSnapshotMessage(v source.Snapshot) *platformv1.SourceSnapshot {
 	result := &platformv1.SourceSnapshot{Id: v.ID, WorkspaceId: v.WorkspaceID, ApplicationId: v.ApplicationID, State: v.State, Sha256: v.SHA256, CompressedBytes: v.CompressedBytes, ExpandedBytes: v.ExpandedBytes, FileBytes: v.FileBytes, EntryCount: v.EntryCount, Dockerfile: v.Dockerfile, CreatedAt: timestamp(v.CreatedAt), ExpiresAt: timestamp(v.ExpiresAt)}
@@ -66,7 +68,7 @@ func (h *SourceHandler) CompleteSourceUpload(ctx context.Context, req *connect.R
 	if err != nil {
 		return nil, SourceError(h.Log, err)
 	}
-	v, err := h.Service.Complete(ctx, p, req.Msg.WorkspaceId, req.Msg.ApplicationId, req.Msg.UploadId)
+	v, err := h.Service.CompleteUpload(ctx, p, req.Msg.WorkspaceId, req.Msg.ApplicationId, req.Msg.UploadId)
 	if err != nil {
 		return nil, SourceError(h.Log, err)
 	}
@@ -121,7 +123,7 @@ func TransferHandler(service *source.Service, log *zap.Logger) http.Handler {
 		}
 		defer r.Body.Close()
 		r.Body = http.MaxBytesReader(w, r.Body, sourcearchive.DefaultLimits().MaxCompressedBytes)
-		_, err = service.Upload(r.Context(), p, r.PathValue("workspace"), r.PathValue("application"), r.PathValue("upload"), r.Body)
+		_, err = service.PutUpload(r.Context(), p, r.PathValue("workspace"), r.PathValue("application"), r.PathValue("upload"), r.Body)
 		if err != nil {
 			writeTransferError(w, log, err)
 			return

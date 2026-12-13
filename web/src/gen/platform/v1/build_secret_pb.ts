@@ -10,7 +10,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file platform/v1/build_secret.proto.
  */
 export const file_platform_v1_build_secret: GenFile = /*@__PURE__*/
-  fileDesc("Ch5wbGF0Zm9ybS92MS9idWlsZF9zZWNyZXQucHJvdG8SC3BsYXRmb3JtLnYxIp0BCgtCdWlsZFNlY3JldBIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEg8KB3B1cnBvc2UYAyABKAkSDgoGc3RhdHVzGAQgASgJEhcKD2N1cnJlbnRfdmVyc2lvbhgFIAEoAxISCgpjb25maWd1cmVkGAYgASgIEhIKCmNyZWF0ZWRfYXQYByABKAkSEgoKdXBkYXRlZF9hdBgIIAEoCSJmChdMaXN0QnVpbGRTZWNyZXRzUmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkSFgoOYXBwbGljYXRpb25faWQYAiABKAkSDQoFbGltaXQYAyABKAUSDgoGY3Vyc29yGAQgASgJIloKGExpc3RCdWlsZFNlY3JldHNSZXNwb25zZRIpCgdzZWNyZXRzGAEgAygLMhgucGxhdGZvcm0udjEuQnVpbGRTZWNyZXQSEwoLbmV4dF9jdXJzb3IYAiABKAkidgoYQ3JlYXRlQnVpbGRTZWNyZXRSZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCRIWCg5hcHBsaWNhdGlvbl9pZBgCIAEoCRIMCgRuYW1lGAMgASgJEg8KB3B1cnBvc2UYBCABKAkSDQoFdmFsdWUYBSABKAkiRQoZQ3JlYXRlQnVpbGRTZWNyZXRSZXNwb25zZRIoCgZzZWNyZXQYASABKAsyGC5wbGF0Zm9ybS52MS5CdWlsZFNlY3JldCKFAQoZUmVwbGFjZUJ1aWxkU2VjcmV0UmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkSFgoOYXBwbGljYXRpb25faWQYAiABKAkSEQoJc2VjcmV0X2lkGAMgASgJEhgKEGV4cGVjdGVkX3ZlcnNpb24YBCABKAMSDQoFdmFsdWUYBSABKAkiRgoaUmVwbGFjZUJ1aWxkU2VjcmV0UmVzcG9uc2USKAoGc2VjcmV0GAEgASgLMhgucGxhdGZvcm0udjEuQnVpbGRTZWNyZXQieQocRGVhY3RpdmF0ZUJ1aWxkU2VjcmV0UmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkSFgoOYXBwbGljYXRpb25faWQYAiABKAkSEQoJc2VjcmV0X2lkGAMgASgJEhgKEGV4cGVjdGVkX3ZlcnNpb24YBCABKAMiHwodRGVhY3RpdmF0ZUJ1aWxkU2VjcmV0UmVzcG9uc2UysAMKEkJ1aWxkU2VjcmV0U2VydmljZRJfChBMaXN0QnVpbGRTZWNyZXRzEiQucGxhdGZvcm0udjEuTGlzdEJ1aWxkU2VjcmV0c1JlcXVlc3QaJS5wbGF0Zm9ybS52MS5MaXN0QnVpbGRTZWNyZXRzUmVzcG9uc2USYgoRQ3JlYXRlQnVpbGRTZWNyZXQSJS5wbGF0Zm9ybS52MS5DcmVhdGVCdWlsZFNlY3JldFJlcXVlc3QaJi5wbGF0Zm9ybS52MS5DcmVhdGVCdWlsZFNlY3JldFJlc3BvbnNlEmUKElJlcGxhY2VCdWlsZFNlY3JldBImLnBsYXRmb3JtLnYxLlJlcGxhY2VCdWlsZFNlY3JldFJlcXVlc3QaJy5wbGF0Zm9ybS52MS5SZXBsYWNlQnVpbGRTZWNyZXRSZXNwb25zZRJuChVEZWFjdGl2YXRlQnVpbGRTZWNyZXQSKS5wbGF0Zm9ybS52MS5EZWFjdGl2YXRlQnVpbGRTZWNyZXRSZXF1ZXN0GioucGxhdGZvcm0udjEuRGVhY3RpdmF0ZUJ1aWxkU2VjcmV0UmVzcG9uc2VCPFo6Z2l0aHViLmNvbS9zdW5zaGFucGVuZy95dW1tZS9nZW4vZ28vcGxhdGZvcm0vdjE7cGxhdGZvcm12MWIGcHJvdG8z");
+  fileDesc("Ch5wbGF0Zm9ybS92MS9idWlsZF9zZWNyZXQucHJvdG8SC3BsYXRmb3JtLnYxIoQBCgtCdWlsZFNlY3JldBIKCgJpZBgBIAEoCRIMCgRuYW1lGAIgASgJEg8KB3B1cnBvc2UYAyABKAkSDgoGc3RhdHVzGAQgASgJEhIKCmNvbmZpZ3VyZWQYBSABKAgSEgoKY3JlYXRlZF9hdBgGIAEoCRISCgp1cGRhdGVkX2F0GAcgASgJImYKF0xpc3RCdWlsZFNlY3JldHNSZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCRIWCg5hcHBsaWNhdGlvbl9pZBgCIAEoCRINCgVsaW1pdBgDIAEoBRIOCgZjdXJzb3IYBCABKAkiWgoYTGlzdEJ1aWxkU2VjcmV0c1Jlc3BvbnNlEikKB3NlY3JldHMYASADKAsyGC5wbGF0Zm9ybS52MS5CdWlsZFNlY3JldBITCgtuZXh0X2N1cnNvchgCIAEoCSJ2ChhDcmVhdGVCdWlsZFNlY3JldFJlcXVlc3QSFAoMd29ya3NwYWNlX2lkGAEgASgJEhYKDmFwcGxpY2F0aW9uX2lkGAIgASgJEgwKBG5hbWUYAyABKAkSDwoHcHVycG9zZRgEIAEoCRINCgV2YWx1ZRgFIAEoCSJFChlDcmVhdGVCdWlsZFNlY3JldFJlc3BvbnNlEigKBnNlY3JldBgBIAEoCzIYLnBsYXRmb3JtLnYxLkJ1aWxkU2VjcmV0ImsKGVJlcGxhY2VCdWlsZFNlY3JldFJlcXVlc3QSFAoMd29ya3NwYWNlX2lkGAEgASgJEhYKDmFwcGxpY2F0aW9uX2lkGAIgASgJEhEKCXNlY3JldF9pZBgDIAEoCRINCgV2YWx1ZRgEIAEoCSJGChpSZXBsYWNlQnVpbGRTZWNyZXRSZXNwb25zZRIoCgZzZWNyZXQYASABKAsyGC5wbGF0Zm9ybS52MS5CdWlsZFNlY3JldCJfChxEZWFjdGl2YXRlQnVpbGRTZWNyZXRSZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCRIWCg5hcHBsaWNhdGlvbl9pZBgCIAEoCRIRCglzZWNyZXRfaWQYAyABKAkiHwodRGVhY3RpdmF0ZUJ1aWxkU2VjcmV0UmVzcG9uc2UysAMKEkJ1aWxkU2VjcmV0U2VydmljZRJfChBMaXN0QnVpbGRTZWNyZXRzEiQucGxhdGZvcm0udjEuTGlzdEJ1aWxkU2VjcmV0c1JlcXVlc3QaJS5wbGF0Zm9ybS52MS5MaXN0QnVpbGRTZWNyZXRzUmVzcG9uc2USYgoRQ3JlYXRlQnVpbGRTZWNyZXQSJS5wbGF0Zm9ybS52MS5DcmVhdGVCdWlsZFNlY3JldFJlcXVlc3QaJi5wbGF0Zm9ybS52MS5DcmVhdGVCdWlsZFNlY3JldFJlc3BvbnNlEmUKElJlcGxhY2VCdWlsZFNlY3JldBImLnBsYXRmb3JtLnYxLlJlcGxhY2VCdWlsZFNlY3JldFJlcXVlc3QaJy5wbGF0Zm9ybS52MS5SZXBsYWNlQnVpbGRTZWNyZXRSZXNwb25zZRJuChVEZWFjdGl2YXRlQnVpbGRTZWNyZXQSKS5wbGF0Zm9ybS52MS5EZWFjdGl2YXRlQnVpbGRTZWNyZXRSZXF1ZXN0GioucGxhdGZvcm0udjEuRGVhY3RpdmF0ZUJ1aWxkU2VjcmV0UmVzcG9uc2VCPFo6Z2l0aHViLmNvbS9zdW5zaGFucGVuZy95dW1tZS9nZW4vZ28vcGxhdGZvcm0vdjE7cGxhdGZvcm12MWIGcHJvdG8z");
 
 /**
  * @generated from message platform.v1.BuildSecret
@@ -37,22 +37,17 @@ export type BuildSecret = Message<"platform.v1.BuildSecret"> & {
   status: string;
 
   /**
-   * @generated from field: int64 current_version = 5;
-   */
-  currentVersion: bigint;
-
-  /**
-   * @generated from field: bool configured = 6;
+   * @generated from field: bool configured = 5;
    */
   configured: boolean;
 
   /**
-   * @generated from field: string created_at = 7;
+   * @generated from field: string created_at = 6;
    */
   createdAt: string;
 
   /**
-   * @generated from field: string updated_at = 8;
+   * @generated from field: string updated_at = 7;
    */
   updatedAt: string;
 };
@@ -192,12 +187,7 @@ export type ReplaceBuildSecretRequest = Message<"platform.v1.ReplaceBuildSecretR
   secretId: string;
 
   /**
-   * @generated from field: int64 expected_version = 4;
-   */
-  expectedVersion: bigint;
-
-  /**
-   * @generated from field: string value = 5;
+   * @generated from field: string value = 4;
    */
   value: string;
 };
@@ -244,11 +234,6 @@ export type DeactivateBuildSecretRequest = Message<"platform.v1.DeactivateBuildS
    * @generated from field: string secret_id = 3;
    */
   secretId: string;
-
-  /**
-   * @generated from field: int64 expected_version = 4;
-   */
-  expectedVersion: bigint;
 };
 
 /**

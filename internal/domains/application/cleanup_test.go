@@ -8,6 +8,7 @@ import (
 	"github.com/sunshanpeng/yumme/internal/domains/application"
 	"github.com/sunshanpeng/yumme/internal/domains/authorization"
 	"github.com/sunshanpeng/yumme/internal/domains/workspace"
+	"github.com/sunshanpeng/yumme/internal/infra/store/model"
 	"gorm.io/gorm"
 )
 
@@ -22,10 +23,7 @@ func TestApplicationCleanupRequiresSeparateVolumeConfirmationAndCurrentLease(t *
 	ctx := context.Background()
 	const space = spaceAID
 	const nodeID = "101"
-	if err := db.Exec("INSERT INTO instance_settings (singleton) VALUES (TRUE) ON CONFLICT DO NOTHING").Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Exec("INSERT INTO execution_nodes(id, instance_id, name, worker_id, cluster_node_uid) SELECT ?, id, 'node', 'worker-a', 'uid-a' FROM instance_settings WHERE singleton = TRUE", nodeID).Error; err != nil {
+	if err := db.Exec("INSERT INTO execution_nodes(id, name, worker_id, cluster_node_uid) VALUES (?, 'node', 'worker-a', 'uid-a')", nodeID).Error; err != nil {
 		t.Fatal(err)
 	}
 	svc.Builds = buildNode(nodeID)
@@ -103,6 +101,16 @@ func TestApplicationCleanupRequiresSeparateVolumeConfirmationAndCurrentLease(t *
 	}
 	if err := svc.CompleteCleanup(ctx, worker, volume.Lease, application.CleanupResult{Done: true}); err != nil {
 		t.Fatal(err)
+	}
+	// 终态完成后：应用标记 DELETED，application_cleanup_jobs 行在同一事务删除，
+	// 历史只保留在审计事件里。
+	var deleted model.Application
+	if err := db.First(&deleted, "id = ?", app.ID).Error; err != nil || deleted.Status != model.ApplicationDeleted {
+		t.Fatalf("清理完成后应用应为 DELETED: %s %v", deleted.Status, err)
+	}
+	var leftover int64
+	if err := db.Table("application_cleanup_jobs").Where("application_id = ?", app.ID).Count(&leftover).Error; err != nil || leftover != 0 {
+		t.Fatalf("完成后的清理任务行必须被删除: %d %v", leftover, err)
 	}
 	other, err := svc.Create(ctx, root, space, application.CreateInput{Name: app.Name, IdempotencyKey: "replacement"})
 	if err != nil || other.ID == app.ID {

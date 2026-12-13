@@ -4,7 +4,7 @@
 
 ## 控制面接线契约
 
-- `New(client, Config)` 固定节点名/UID、分离的 build/runtime namespace 与安装资格。`InstalledCapabilities` 的 `QualificationID` 必须指向安装者实际验收记录，build/runtime/ingress/metrics 分开控制；API 可达不会自动开启能力。runner 镜像必须是非 latest 的 `image@sha256`。
+- `New(client, Config)` 固定节点名/UID、分离的 build/runtime namespace 与安装能力开关。`InstalledCapabilities` 只承载节点本机安装配置（镜像与安全放宽开关），build/runtime/ingress/metrics 就绪布尔由 worker 自探有效配置后经 mTLS 网关自报，控制面不再持有独立资格审批记录；API 可达不会自动开启能力。runner 镜像必须是非 latest 的 `image@sha256`。
 - `BuildTask` 冻结 attempt、`JobName`、必填且相同的 `StableJobName`、空间/应用、节点 UID、平台、源码 grant、输出引用、构建参数/密钥版本。父级自己的确定命名算法是事实来源；本包 `JobName` helper 仅提供可选纯函数，不能替换控制面已持久名称。
 - `JobUID/Acknowledged` 必须从持久 attempt 恢复，不能重启时丢弃。`Run` 先 get、核对标签/UID/快照/安全 spec，只有 NotFound 且从未确认执行过才 create；AlreadyExists 同名核对，不换名、不补跑已丢失 Job。创建未知交给下一轮同名 get。
 - 源码 URI 必须 HTTPS 且无 userinfo/query/fragment；授权值、registry dockerconfig、BuildKit secret 只进入有界 immutable 临时 Secret。prepare 只挂载下载授权，build 只挂载 registry 和 build secrets；源码授权不进入构建容器。固定 runner 必须安全校验归档并使用 BuildKit secret mount，绝不用 ARG/ENV 传秘密。

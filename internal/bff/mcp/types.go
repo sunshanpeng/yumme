@@ -46,9 +46,9 @@ type Identity interface {
 	SetUserStatus(context.Context, authorization.Principal, string, string) error
 	SetUserInstanceAdmin(context.Context, authorization.Principal, string, bool) error
 	CreatePasswordReset(context.Context, authorization.Principal, string) (string, error)
-	CreateInvitation(context.Context, authorization.Principal, string, string, string) (identity.NewInvitation, error)
-	ListInvitations(context.Context, authorization.Principal, string) ([]identity.InvitationView, error)
-	RevokeInvitation(context.Context, authorization.Principal, string, string) error
+	// CreateUser provisions a passwordless account and returns the one-time
+	// activation token; instance administrators only.
+	CreateUser(context.Context, authorization.Principal, string, bool) (identity.CreatedUser, error)
 }
 
 type Workspaces interface {
@@ -58,6 +58,9 @@ type Workspaces interface {
 	Update(context.Context, authorization.Principal, string, workspace.UpdateInput) (workspace.View, error)
 	Archive(context.Context, authorization.Principal, string, int64) error
 	ListMembers(context.Context, authorization.Principal, string, int, string) (workspace.MemberPage, error)
+	// AddMember directly attaches an existing ACTIVE user (by username or
+	// user ID) to the workspace with the given role.
+	AddMember(context.Context, authorization.Principal, string, string, string) (workspace.MemberView, error)
 	ChangeMemberRole(context.Context, authorization.Principal, string, string, string) error
 	RemoveMember(context.Context, authorization.Principal, string, string) error
 }
@@ -80,7 +83,9 @@ type BuildSecrets interface {
 	List(context.Context, authorization.Principal, string, string, int, string) (buildsecret.Page, error)
 	Create(context.Context, authorization.Principal, string, string, buildsecret.CreateInput) (buildsecret.View, error)
 	Replace(context.Context, authorization.Principal, string, string, string, buildsecret.ReplaceInput) (buildsecret.View, error)
-	Deactivate(context.Context, authorization.Principal, string, string, string, int64) error
+	// Deactivate flips the single current-value row to INACTIVE; no version
+	// argument exists in the 30-table baseline.
+	Deactivate(context.Context, authorization.Principal, string, string, string) error
 }
 
 type RuntimeConfigs interface {
@@ -93,8 +98,8 @@ type RuntimeConfigs interface {
 
 type Sources interface {
 	CreateUpload(context.Context, authorization.Principal, string, string, source.CreateInput) (source.Upload, error)
-	Upload(context.Context, authorization.Principal, string, string, string, io.Reader) (source.Upload, error)
-	Complete(context.Context, authorization.Principal, string, string, string) (source.Snapshot, error)
+	PutUpload(context.Context, authorization.Principal, string, string, string, io.Reader) (source.Upload, error)
+	CompleteUpload(context.Context, authorization.Principal, string, string, string) (source.Snapshot, error)
 	GetSnapshot(context.Context, authorization.Principal, string, string, string) (source.Snapshot, error)
 }
 
@@ -142,15 +147,10 @@ type Inventory interface {
 	// CurrentBaseDomain exposes the platform default domain so template
 	// deploys can derive public HTTP addresses without direct policy reads.
 	CurrentBaseDomain(context.Context) (string, error)
-	GetInstanceSettings(context.Context, authorization.Principal) (bool, error)
-	SetWorkspaceSelfCreate(context.Context, authorization.Principal, bool) (bool, error)
 	ListNodes(context.Context, authorization.Principal, int, string) (inventory.NodePage, error)
 	GetNode(context.Context, authorization.Principal, string) (inventory.NodeView, error)
 	CreateNode(context.Context, authorization.Principal, inventory.NodeInput) (inventory.NodeView, error)
 	UpdateNode(context.Context, authorization.Principal, string, inventory.UpdateNodeInput) (inventory.NodeView, error)
-	ListQualifications(context.Context, authorization.Principal, int, string) (inventory.QualificationPage, error)
-	RegisterQualification(context.Context, authorization.Principal, inventory.QualificationInput) (inventory.QualificationView, error)
-	RevokeQualification(context.Context, authorization.Principal, string) (inventory.QualificationView, error)
 	ListRegistries(context.Context, authorization.Principal, int, string) (inventory.RegistryPage, error)
 	GetRegistry(context.Context, authorization.Principal, string) (inventory.RegistryView, error)
 	CreateRegistry(context.Context, authorization.Principal, inventory.RegistryInput) (inventory.RegistryView, error)
@@ -158,8 +158,14 @@ type Inventory interface {
 	VerifyRegistry(context.Context, authorization.Principal, string, int64, string) (inventory.RegistryView, inventory.RegistryProbeView, bool, error)
 	GetPolicy(context.Context, authorization.Principal, int64) (inventory.PolicyView, error)
 	SavePolicy(context.Context, authorization.Principal, inventory.PolicyInput) (inventory.PolicyView, error)
-	GetAllocation(context.Context, authorization.Principal, string) (inventory.AllocationView, error)
-	SetAllocation(context.Context, authorization.Principal, string, inventory.AllocationInput) (inventory.AllocationView, error)
+	// GetSetting reads one grouped instance setting (general, security,
+	// retention, object_store, notifications, execution_policy); instance
+	// administrators only.
+	GetSetting(context.Context, authorization.Principal, string) (inventory.SettingView, error)
+	// UpdateSetting replaces one updatable group's value and secret map with
+	// an optimistic revision lock; execution_policy is read-only here because
+	// SavePolicy is its single writer.
+	UpdateSetting(context.Context, authorization.Principal, string, map[string]any, map[string]string, bool, int64) (inventory.SettingView, error)
 	GetDomainTLSSecret(context.Context, authorization.Principal, string) (inventory.DomainTLSView, error)
 	SetDomainTLSSecret(context.Context, authorization.Principal, string, string) (inventory.DomainTLSView, error)
 }
@@ -181,6 +187,15 @@ type OAuthAdmin interface {
 	SetClientActiveView(context.Context, authorization.Principal, string, bool) (oauth.ClientView, error)
 }
 
+// OIDCProviders manages runtime-editable OIDC identity providers backed by
+// the oidc_providers table; edits hot-reload without a server restart.
+type OIDCProviders interface {
+	List(context.Context, authorization.Principal) ([]oauth.OIDCProviderView, error)
+	Create(context.Context, authorization.Principal, oauth.OIDCProviderInput) (oauth.OIDCProviderView, error)
+	Update(context.Context, authorization.Principal, string, oauth.OIDCProviderUpdateInput) (oauth.OIDCProviderView, error)
+	Delete(context.Context, authorization.Principal, string) error
+}
+
 // Services 为已装配的业务服务；业务服务必须在每次操作内重查实时权限。
 // 未配置的服务不会暴露为可成功调用的假能力。
 type Services struct {
@@ -197,4 +212,5 @@ type Services struct {
 	Enrollment     Enrollment
 	Audit          Audit
 	OAuthAdmin     OAuthAdmin
+	OIDCProviders  OIDCProviders
 }

@@ -77,7 +77,8 @@ type Options struct {
 	Generation kube.GenerationGuard
 	// BuildPollInterval 构建证据轮询间隔（默认2秒）。
 	BuildPollInterval time.Duration
-	// Installed 安装资格能力快照（worker 启动时从资格文件解析）。
+	// Installed 安装能力快照（镜像与执行路径开关来自安装文件/CLI；就绪布尔
+	// 由 ProbeCapabilities 自探得出，用于 WorkerQualification 自报）。
 	Installed kube.InstalledCapabilities
 	// BuildKitAddr 宿主构建模式下的节点级 rootless BuildKit 守护 socket 地址；
 	// Installed.HostBuild 为真时必填，缺失即失败关闭。
@@ -222,7 +223,7 @@ func (e *Executor) railpackUnavailable(command *platformv1.WorkerBuildCommand, j
 	if err := emitter.BuildLog(&platformv1.WorkerBuildLog{AttemptId: command.AttemptId, Content: []byte(message)}); err != nil {
 		return err
 	}
-	return emitter.BuildEvent(&platformv1.WorkerBuildEvent{AttemptId: command.AttemptId, Kind: "FAILED", JobUid: jobUID, ErrorCode: "RAILPACK_UNAVAILABLE", LogsComplete: true})
+	return emitter.BuildEvent(&platformv1.WorkerBuildEvent{AttemptId: command.AttemptId, Kind: "FAILED", JobUid: jobUID, ErrorCode: "RAILPACK_UNAVAILABLE"})
 }
 
 // secretWireVersion 是构建密钥的固定版本标记：wire 协议未携带每个密钥的版本号，
@@ -339,9 +340,9 @@ func (e *Executor) runBuild(ctx context.Context, command *platformv1.WorkerBuild
 	return e.trackBuild(ctx, command, task, emitter, evidence)
 }
 
-// trackBuild 轮询构建证据直到终态；日志跟随是尽力而为的旁路，日志失败或
-// 无法排空只影响 LogsComplete，不得阻断状态事件。ctx 取消立即退出且不发终态，
-// journal 保留已持久化事件，由 RECONCILE 重投恢复。
+// trackBuild 轮询构建证据直到终态；日志跟随是尽力而为的旁路，无法排空不得阻断
+// 状态事件。ctx 取消立即退出且不发终态，journal 保留已持久化事件，由 RECONCILE
+// 重投恢复。
 func (e *Executor) trackBuild(ctx context.Context, command *platformv1.WorkerBuildCommand, task kube.BuildTask, emitter Emitter, evidence kube.BuildEvidence) error {
 	logCtx, stopLogs := context.WithCancel(ctx)
 	defer stopLogs()
@@ -371,30 +372,30 @@ func (e *Executor) trackBuild(ctx context.Context, command *platformv1.WorkerBui
 			evidence = next
 		}
 	}
-	// 给日志流最多1秒排空窗口；只有确认自然排空才声明 LogsComplete。
-	logsComplete := false
+	// Give the log stream a short drain window so tail chunks enter the
+	// journal before the terminal event; a timeout never blocks the terminal
+	// report, and the control plane judges log completeness per chunk.
 	timer := time.NewTimer(logDrainGrace)
 	defer timer.Stop()
 	select {
-	case drained := <-logsDone:
-		logsComplete = drained
+	case <-logsDone:
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-timer.C:
 		stopLogs()
 	}
-	return e.emitBuildTerminal(command, evidence, logsComplete, emitter)
+	return e.emitBuildTerminal(command, evidence, emitter)
 }
 
 // logDrainGrace 是终态确认前等待构建日志流自然排空的窗口；Pod 终止后日志
-// 排空通常立即完成，超时只影响 LogsComplete 标志，不改变状态证据。
+// 排空通常立即完成，超时只让尾部日志晚一点入账，不改变状态证据。
 const logDrainGrace = time.Second
 
 // emitBuildTerminal 把 kube 证据映射为终态构建事件：SUCCEEDED 必须携带
 // termination metadata 的 Digest；Job 完成但缺少可信 metadata 时按适配器
 // 约束拒绝视为成功，如实上报 FAILED。
-func (e *Executor) emitBuildTerminal(command *platformv1.WorkerBuildCommand, evidence kube.BuildEvidence, logsComplete bool, emitter Emitter) error {
-	event := &platformv1.WorkerBuildEvent{AttemptId: command.AttemptId, JobUid: string(evidence.JobUID), LogsComplete: logsComplete}
+func (e *Executor) emitBuildTerminal(command *platformv1.WorkerBuildCommand, evidence kube.BuildEvidence, emitter Emitter) error {
+	event := &platformv1.WorkerBuildEvent{AttemptId: command.AttemptId, JobUid: string(evidence.JobUID)}
 	switch {
 	case evidence.Complete && evidence.Digest != "":
 		event.Kind = "SUCCEEDED"
@@ -419,7 +420,7 @@ func (e *Executor) cancelBuild(ctx context.Context, command *platformv1.WorkerBu
 			return err
 		}
 		if stop.Stopped {
-			return emitter.BuildEvent(&platformv1.WorkerBuildEvent{AttemptId: command.AttemptId, Kind: "STOPPED", JobUid: command.JobUid, LogsComplete: true})
+			return emitter.BuildEvent(&platformv1.WorkerBuildEvent{AttemptId: command.AttemptId, Kind: "STOPPED", JobUid: command.JobUid})
 		}
 		if err := sleepContext(ctx, e.options.BuildPollInterval); err != nil {
 			return err
@@ -441,7 +442,7 @@ func (e *Executor) reconcileBuild(ctx context.Context, command *platformv1.Worke
 	if !evidence.Complete && !evidence.Failed {
 		return emitter.BuildEvent(&platformv1.WorkerBuildEvent{AttemptId: command.AttemptId, Kind: "RUNNING", JobUid: string(evidence.JobUID)})
 	}
-	return e.emitBuildTerminal(command, evidence, false, emitter)
+	return e.emitBuildTerminal(command, evidence, emitter)
 }
 
 // followBuildLogs 按受管标签发现本 attempt 的构建 Pod 并跟随 build 容器日志，

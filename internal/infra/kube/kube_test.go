@@ -40,7 +40,7 @@ func fixture(t *testing.T) (*Adapter, *fake.Clientset, BuildTask) {
 		}
 		return false, nil, nil
 	})
-	a, err := New(client, Config{Node: NodeTarget{"worker", "node-uid"}, BuildNamespace: "build", RuntimeNamespace: "runtime", BuildDeadline: time.Minute, StorageClass: "local-path", IngressClass: "traefik", Installed: InstalledCapabilities{Build: true, Runtime: true, Ingress: true, Metrics: true, QualificationID: "test-only-not-real-qualification", RunnerImage: image, BuildKitImage: image}})
+	a, err := New(client, Config{Node: NodeTarget{"worker", "node-uid"}, BuildNamespace: "build", RuntimeNamespace: "runtime", BuildDeadline: time.Minute, StorageClass: "local-path", IngressClass: "traefik", Installed: InstalledCapabilities{Build: true, Runtime: true, Ingress: true, Metrics: true, RunnerImage: image, BuildKitImage: image}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -385,14 +385,13 @@ func TestRuntimePVCAndIdempotentRestartStop(t *testing.T) {
 // 停止依然只能作用于同一 release 和镜像，且必须等实际副本归零才报告停止。
 func TestStopDoesNotRequireRegistryCredentials(t *testing.T) {
 	r, client, c, m := runtimeFixture(t)
-	c.Release.RegistryCredentialVersion = 3
 	c.Release.RegistryDockerConfig = []byte(`{"auths":{"registry.example":{"auth":"cHJpdmF0ZQ=="}}}`)
 	if _, err := r.Apply(ctx, c, m, Route{}); err != nil {
 		t.Fatal(err)
 	}
 	stop := c
 	stop.ExpectedGeneration, stop.OperationID = 2, "stop-2"
-	stop.Release.RegistryCredentialVersion, stop.Release.RegistryDockerConfig = 0, nil
+	stop.Release.RegistryDockerConfig = nil
 	other := stop
 	other.Release.Image = "registry.example/app@sha256:" + strings.Repeat("b", 64)
 	if err := r.Stop(ctx, other); !errors.Is(err, ErrOwnership) {

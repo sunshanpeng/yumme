@@ -154,13 +154,24 @@ func TestWorkerRegistrationAndGatewayOnProductServer(t *testing.T) {
 	if err != nil || welcome.GetWelcome() == nil {
 		t.Fatalf("mTLS 握手: %+v %v", welcome, err)
 	}
-	q := &platformv1.WorkerQualification{QualificationId: "not-verified", Nonce: welcome.GetWelcome().QualificationNonce, ClusterNodeUid: "self-declared", Os: "linux", Arch: "amd64", Build: true, Runtime: true}
+	// 错误 nonce 的自报必须拒绝且不落库：nonce 是网关在 Welcome 下发的挑战值，
+	// 30 表基线没有资格审批记录，信任基只到 mTLS 证书加挑战应答为止。
+	q := &platformv1.WorkerQualification{Nonce: "wrong-nonce", ClusterNodeUid: "self-declared", Os: "linux", Arch: "amd64", Build: true, Runtime: true}
 	if err := stream.Send(&platformv1.WorkerEnvelope{Payload: &platformv1.WorkerEnvelope_Qualification{Qualification: q}}); err != nil {
 		t.Fatal(err)
 	}
-	result, err := stream.Receive()
-	if err != nil || result.GetRejection() == nil {
-		t.Fatalf("自报资格未拒绝=%+v %v", result, err)
+	rejection, err := stream.Receive()
+	if err != nil || rejection.GetRejection() == nil {
+		t.Fatalf("错误 nonce 自报未拒绝=%+v %v", rejection, err)
+	}
+	// 正确 nonce 的自报按原样入库并回执 VERIFIED。
+	q = &platformv1.WorkerQualification{Nonce: welcome.GetWelcome().QualificationNonce, ClusterNodeUid: "self-declared-uid", Os: "linux", Arch: "amd64", Build: true, Runtime: true}
+	if err := stream.Send(&platformv1.WorkerEnvelope{Payload: &platformv1.WorkerEnvelope_Qualification{Qualification: q}}); err != nil {
+		t.Fatal(err)
+	}
+	ack, err := stream.Receive()
+	if err != nil || ack.GetAck() == nil || ack.GetAck().State != "VERIFIED" {
+		t.Fatalf("正确 nonce 自报未验证=%+v %v", ack, err)
 	}
 	var state struct {
 		BuildReady, RuntimeReady bool
@@ -169,8 +180,8 @@ func TestWorkerRegistrationAndGatewayOnProductServer(t *testing.T) {
 	if err := db.Table("execution_nodes").Where("id = ?", node.ID).Take(&state).Error; err != nil {
 		t.Fatal(err)
 	}
-	if state.BuildReady || state.RuntimeReady || state.ClusterNodeUID != "" {
-		t.Fatalf("错误信任自报资格: %+v", state)
+	if !state.BuildReady || !state.RuntimeReady || state.ClusterNodeUID != "self-declared-uid" {
+		t.Fatalf("自报资格未按原样入库: %+v", state)
 	}
 	if err := product.Enrollment.RevokeCertificate(context.Background(), principal, issued.Serial); err != nil {
 		t.Fatal(err)

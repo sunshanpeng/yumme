@@ -12,6 +12,7 @@ import (
 
 	"github.com/sunshanpeng/yumme/internal/domains/authorization"
 	"github.com/sunshanpeng/yumme/internal/domains/source"
+	"github.com/sunshanpeng/yumme/internal/lib/security"
 )
 
 type fakeGrantOpener struct {
@@ -19,32 +20,37 @@ type fakeGrantOpener struct {
 	data string
 }
 
-func (f fakeGrantOpener) OpenBuildGrant(context.Context, string, string) (io.ReadCloser, source.BuildGrant, error) {
+func (f fakeGrantOpener) OpenBuildGrant(context.Context, *security.SecretBox, string) (io.ReadCloser, source.BuildGrant, error) {
 	if f.err != nil {
 		return nil, source.BuildGrant{}, f.err
 	}
 	return io.NopCloser(strings.NewReader(f.data)), source.BuildGrant{Size: int64(len(f.data)), SHA256: "digest"}, nil
 }
 
-// grantResponse 记录响应，并支持处理器设置的写截止时间（httptest.ResponseRecorder 不支持，
-// 处理器会把它当作传输服务不可用）。
+// grantResponse records the response and accepts the write deadline the
+// handler sets (httptest.ResponseRecorder does not support it; the handler
+// would treat that as a transfer service outage).
 type grantResponse struct {
 	*httptest.ResponseRecorder
 }
 
 func (grantResponse) SetWriteDeadline(time.Time) error { return nil }
 
-func requestBuildGrant(t *testing.T, opener buildGrantOpener) grantResponse {
+func requestBuildGrant(t *testing.T, opener buildGrantOpener, path, authorization string) grantResponse {
 	t.Helper()
-	request := httptest.NewRequest(http.MethodGet, "/transfer/build-grants/grant-id", nil)
-	request.Header.Set("Authorization", "Bearer token")
+	request := httptest.NewRequest(http.MethodGet, path, nil)
+	if authorization != "" {
+		request.Header.Set("Authorization", authorization)
+	}
 	recorder := grantResponse{httptest.NewRecorder()}
-	BuildGrantHandler(opener).ServeHTTP(recorder, request)
+	NewBuildGrantHandler(opener, nil).ServeHTTP(recorder, request)
 	return recorder
 }
 
-// 源码存放在网络存储里：存储故障必须与授权失败区分开，构建才能得到可操作的失败原因，
-// 而不是被“授权无效”误导；授权类失败仍然统一返回 401，不泄露具体原因。
+// Source archives live on network storage: storage failures must stay
+// distinct from authorization failures so builds get an actionable cause
+// instead of misleading "invalid grant" triage; authorization failures keep
+// returning 401 without leaking reasons.
 func TestBuildGrantHandlerSeparatesStorageFailureFromAuthorizationFailure(t *testing.T) {
 	for _, test := range []struct {
 		name   string
@@ -57,7 +63,7 @@ func TestBuildGrantHandlerSeparatesStorageFailureFromAuthorizationFailure(t *tes
 		{"客户端已取消", context.Canceled, http.StatusUnauthorized},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			recorder := requestBuildGrant(t, fakeGrantOpener{err: test.err})
+			recorder := requestBuildGrant(t, fakeGrantOpener{err: test.err}, BuildSourceGrantDownloadPath, "Bearer token")
 			if recorder.Code != test.status {
 				t.Fatalf("状态码=%d，期待 %d", recorder.Code, test.status)
 			}
@@ -66,8 +72,49 @@ func TestBuildGrantHandlerSeparatesStorageFailureFromAuthorizationFailure(t *tes
 			}
 		})
 	}
-	ok := requestBuildGrant(t, fakeGrantOpener{data: "archive-bytes"})
+	ok := requestBuildGrant(t, fakeGrantOpener{data: "archive-bytes"}, BuildSourceGrantDownloadPath, "Bearer token")
 	if ok.Code != http.StatusOK || ok.Body.String() != "archive-bytes" || ok.Header().Get("X-Source-SHA256") != "digest" {
 		t.Fatalf("正常下载=%d %q", ok.Code, ok.Body.String())
+	}
+}
+
+// The stateless grant download only accepts exactly one Bearer header on the
+// shared URL contract path; query strings, Range and missing tokens fail
+// closed with 401.
+func TestBuildGrantHandlerRejectsMalformedRequests(t *testing.T) {
+	t.Run("范围请求", func(t *testing.T) {
+		request := httptest.NewRequest(http.MethodGet, BuildSourceGrantDownloadPath, nil)
+		request.Header.Set("Authorization", "Bearer token")
+		request.Header.Set("Range", "bytes=0-99")
+		recorder := grantResponse{httptest.NewRecorder()}
+		NewBuildGrantHandler(fakeGrantOpener{data: "archive-bytes"}, nil).ServeHTTP(recorder, request)
+		if recorder.Code != http.StatusUnauthorized {
+			t.Fatalf("状态码=%d，期待 401", recorder.Code)
+		}
+	})
+	for _, test := range []struct {
+		name          string
+		path          string
+		authorization string
+	}{
+		{"缺少令牌", BuildSourceGrantDownloadPath, ""},
+		{"携带查询串", BuildSourceGrantDownloadPath + "?x=1", "Bearer token"},
+		{"非Bearer凭证", BuildSourceGrantDownloadPath, "Basic token"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			recorder := requestBuildGrant(t, fakeGrantOpener{}, test.path, test.authorization)
+			if recorder.Code != http.StatusUnauthorized && recorder.Code != http.StatusBadRequest {
+				t.Fatalf("状态码=%d，期待 401", recorder.Code)
+			}
+		})
+	}
+	nonGet := httptest.NewRequest(http.MethodPost, BuildSourceGrantDownloadPath, nil)
+	recorder := grantResponse{httptest.NewRecorder()}
+	NewBuildGrantHandler(fakeGrantOpener{}, nil).ServeHTTP(recorder, nonGet)
+	if recorder.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("非GET=%d，期待 405", recorder.Code)
+	}
+	if BuildSourceGrantDownloadPath != "/transfer/source-grants/download" {
+		t.Fatalf("共享URL契约变更需同步w10b/w10e: %q", BuildSourceGrantDownloadPath)
 	}
 }

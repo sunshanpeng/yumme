@@ -11,7 +11,7 @@
 | **多台分离（控制数据与执行解耦）** | 将 PG/Redis/RustFS/仓库外迁至独立机或云托管，执行集群保持 1 个集群级 worker + N 台 `k3s agent` | 控制面无状态可随时迁移重建；构建负载可通过给 `yumme-buildkit` 设置 `nodeSelector` 隔离至高配节点 |
 
 - **免 `git clone` 单行远程安装与扩容**：`scripts/install.sh` 支持直接经 `curl -fsSL <脚本URL> | sudo bash -s -- ...` 管道运行（本机缺少 `deploy/all-in-one/` 时自动按版本拉取 Release 压缩包 `yumme-deploy-<tag>.tar.gz` 并校对 `SHA256SUMS.txt`，无发布包或 `latest`/`main` 时自动回退多源拉取轻量清单文件，结束后自动清理临时目录；亦支持 `--bundle-url` / `--repo` / `YUMME_ALL_IN_ONE_DIR` 覆盖）；安装完成后输出的 `join_command` 同样为免 `git clone` 的 `curl | sudo bash` 单行命令。
-- **自动 HTTPS（Traefik ACME）与零手工闭环初始化**：`scripts/install.sh` 传入 `--acme-email <email>`（可配合 `--acme-staging` 测试）时自动生成 k3s Traefik `HelmChartConfig` 开启 Let's Encrypt HTTP-01（持久化 `/data/acme.json`），为控制台与全部应用域名（经 worker `--ingress-cert-resolver=letsencrypt`）自动签发公网 HTTPS 证书；脚本同时调用 `yumme-server admin bootstrap-cluster` 幂等完成集群执行节点、集群资格、worker 一次性注册码与首次 mTLS 登记、内置私有仓库校验、默认平台策略及默认工作空间 `main` 额度分配，安装完毕开箱即用。
+- **自动 HTTPS（Traefik ACME）与零手工闭环初始化**：`scripts/install.sh` 传入 `--acme-email <email>`（可配合 `--acme-staging` 测试）时自动生成 k3s Traefik `HelmChartConfig` 开启 Let's Encrypt HTTP-01（持久化 `/data/acme.json`），为控制台与全部应用域名（经 worker `--ingress-cert-resolver=letsencrypt`）自动签发公网 HTTPS 证书；脚本同时调用 `yumme-server admin bootstrap-cluster` 幂等完成集群执行节点登记、worker 一次性注册码与首次 mTLS 登记、内置私有仓库校验及默认平台策略，安装完毕开箱即用。
 - **国内外网络分流**：`scripts/install.sh` 与 `scripts/join.sh` 支持 `--region cn|global|auto`。国内（`cn`）自动切换 `INSTALL_K3S_MIRROR=cn`、写入 `/etc/rancher/k3s/registries.yaml` 镜像加速并为 BuildKit 同步加速源，同时支持 `--image-registry` 与 `--registry-mirror` 覆盖；国外（`global`）直连官方源。
 - **数据存储路径 `--data-dir`（可选，环境变量 `YUMME_DATA_DIR`，默认 `/var/lib/rancher/k3s`）**：两个脚本均支持。未传或传默认值时，k3s 运行态与镜像位于 `/var/lib/rancher/k3s`、全部持久卷（PG、RustFS、Traefik ACME 证书及应用 PVC）位于 `/var/lib/rancher/k3s/storage`；传入自定义路径（如 `/data/yumme`）时，k3s 运行态与容器镜像落到 `<path>/k3s`、全部持久卷落到 `<path>/storage`，既防止镜像与业务数据撑满小系统盘，又避免卸载 k3s 误删业务存储目录。`install.sh` 在交互终端（含 `curl | sudo bash` 经 `/dev/tty`）首次安装未传该参数时主动询问并说明用途、非必填与默认值、数据盘建议；`join.sh` 同样接受可选 `--data-dir` 将扩容节点的容器镜像与运行数据落盘到指定数据盘；路径确定后的迁移需走备份恢复流程。
 - **对 AI Agent 友好**：两个脚本均支持 `--non-interactive`（全参数/环境变量无交互）、`--dry-run`（仅环境与网络预检，不改动系统）和 `--json`（stdout 严格输出单行 JSON，日志全部走 stderr，含明确退出码与可复制的 `join_command`）。交互终端下脚本会在预检后主动询问 `--data-dir`（数据盘存储路径）与 `--acme-email`（开启 Let's Encrypt 自动 HTTPS）（`--non-interactive` 绝不等待 stdin，未指定 `--data-dir` 时在 `--dry-run --json` 的 `warnings` 中提示默认路径 `/var/lib/rancher/k3s`，未提供邮箱与证书时提示自签边界，`data_dir`/`k3s_data_dir`/`storage_path` 字段反馈最终路径）；AI Agent 替用户执行前应先确认 `--data-dir` 与 `--acme-email` 两项可选配置，见 [AI Agent 执行安装前确认清单](../deploy/all-in-one/README.md#ai-agent-执行安装前确认清单)。详尽命令与 2C4G 内存预算见 [All-in-One 部署指南](../deploy/all-in-one/README.md)。
@@ -32,7 +32,7 @@ OAuth、worker TLS、可观测性），键名与命令行 flag 一致，完整�
 读取优先级：显式命令行参数 > 配置文件 > 环境变量 > 内置默认值；未指定 `--config` 时依次查找
 `./config.yaml` 与 `/etc/yumme/config.yaml`。含密钥的文件权限设为 0600；改配置文件需重启进程生效。
 
-1. 准备 PostgreSQL、Redis（仅承担会话与在线 TTL）与 S3 兼容对象存储（保存源码归档，见下文「对象存储」）。
+1. 准备 PostgreSQL、Redis（会话、频控与 OAuth/OIDC 短时效状态）与 S3 兼容对象存储（保存源码归档，见下文「对象存储」）；可选部署 VictoriaLogs / VictoriaMetrics 承载日志与指标（参数见下表）。
 2. `yumme-server migrate --database-url "postgres://user:pass@host:5432/db?sslmode=disable"`。
 3. 初始化首位全局管理员（无匿名初始化接口）：
    `yumme-server admin init --database-url … --username <管理员> --password-stdin`
@@ -55,6 +55,9 @@ OAuth、worker TLS、可观测性），键名与命令行 flag 一致，完整�
 | `--worker-ca-cert` / `--worker-ca-key` | worker 登记签发 CA；留空禁用登记与 worker 网关 |
 | `--worker-cert` / `--worker-key` / `--worker-addr` | worker mTLS 监听的服务端证书与地址（默认 127.0.0.1:8443） |
 | `--allow-local-http` | 仅开发：允许回环 HTTP（控制台与对象存储端点都适用）；生产必须 HTTPS |
+| `--victoria-logs-url` | VictoriaLogs HTTP 根地址；构建/运行日志与 worker 事件写入外部存储，保留边界由其保留策略管理。留空时使用进程内内存存储（重启即失） |
+| `--victoria-metrics-url` | VictoriaMetrics HTTP 根地址；运行时指标写入外部存储。留空时使用进程内内存存储（重启即失） |
+| `--victoria-token` | VictoriaLogs/VictoriaMetrics 可选共享 Bearer 令牌（推荐用环境变量 `VICTORIA_TOKEN`） |
 | `--disable-system-status` | 可选关闭「全局管理 → 系统状态」预设只读观测与组件日志入口（适用于控制面与客户集群分离的托管控制面形态；开源自部署默认开启） |
 
 产品冒烟：`make smoke`（临时库自动清理，验证迁移→管理员→启动→登录→建空间→OAuth 元数据）。
@@ -90,7 +93,7 @@ OAuth、worker TLS、可观测性），键名与命令行 flag 一致，完整�
 
 ### 身份接入
 
-- 网页默认使用本地账号密码。启用团队登录时，配置 `oauth-key`、`oidc-issuer`、`oidc-client-id` 和 `oidc-client-secret`，并在身份提供方注册准确的回调地址 `https://<控制台域名>/auth/oidc/callback`。全局管理员在「全局管理 → 用户」为已有用户绑定身份提供方返回的 `sub`。绑定以 issuer 和 `sub` 为键，邮箱变化不影响绑定；账号创建与空间成员资格仍由 Yumme 管理。
+- 网页默认使用本地账号密码。OIDC 身份源在运行期由全局管理员在「全局管理」增删改（多身份源，免重启即时生效）：在身份提供方注册回调地址 `https://<控制台域名>/auth/oidc/callback`，按身份源开启首次登录自动建号（JIT）或为已有账号绑定返回的 `sub`。启动参数 `oidc-issuer` / `oidc-client-id` / `oidc-client-secret`（依赖 `oauth-key`）仅作为首组身份源的引导种子，完整的多 IdP 配置以数据库 `oidc_providers` 为准。绑定以 issuer 和 `sub` 为键，邮箱变化不影响绑定；账号创建与空间成员资格仍由 Yumme 管理。
 - CLI 可在个人「访问令牌」页创建个人访问令牌（PAT，只需名称与有效期，权限与当前账户角色实时一致），随后用 `yumme auth token --server <控制台地址> --token-stdin` 保存。启用 `oauth-key` 后也可执行 `yumme auth login --server <控制台地址>`，通过浏览器确认授权。个人「Agent 连接」可复制统一 MCP 地址并查询、撤销已有连接。
 - 在本地项目目录执行 `yumme use <空间名>/<应用名>`。确认运行配置后，`yumme deploy --dry-run` 预览文件与目标，`yumme deploy` 上传、构建、部署并等待结果。`--build-only` 停在构建阶段，`--no-wait` 返回构建 ID。两者可组合，异步且只构建。未加 `--build-only` 的异步发布由控制面在构建成功后受理，配置或运行版本在此期间发生变化时会拒绝覆盖。用 `--timeout` 调整本地等待时限。
 - 已关联的目录可用 `yumme status` 查看运行状态、`yumme logs --follow` 追踪运行日志、`yumme logs --release <发布 ID>` 筛选来源发布、`yumme logs --build <构建 ID>` 查询构建日志，`yumme metrics` 查询 CPU 与内存采样。远程 MCP 同样提供 `runtime_status`、`runtime_logs`（支持 `releaseId`/`podUid`/`container`/`since`/`until`）和 `runtime_metrics`（支持 `since`/`until`）。
@@ -102,10 +105,10 @@ OAuth、worker TLS、可观测性），键名与命令行 flag 一致，完整�
 1. 控制面启用 worker CA（见上）。
 2. 全局管理员创建执行节点并签发一次性注册码（全局管理或 `InventoryService.CreateNode` + `EnrollmentService.CreateNodeRegistration`）。
 3. worker 机上：`yumme-worker register --server https://控制面:8443 --token <一次性码> --state-dir /var/lib/yumme-worker --server-ca-file <控制面CA>`。状态目录 0700（私钥/证书/CA/身份），注册码一次性、不可重放。
-4. 安装资格：全局管理员先在控制面登记节点验收记录（`RegisterNodeQualification`，含 cluster_node_uid/OS/arch/能力位与验收证据）；worker 以 `--qualification-file` 提供同一记录，控制面逐项核对一致才置能力就绪。任何不一致或缺失即失败关闭——不自报即信。
+4. 能力就绪：worker 经 mTLS 认证后自探测集群节点身份（如 `kube-system` 命名空间 UID）、OS、架构与构建/运行/入口/指标能力，直接上报到执行节点记录并附原因说明；控制面直接信任上报内容并据此展示与调度，无线下资格审批环节。
 5. `yumme-worker run` 支持两种运行形态：
    - **集群级模式（推荐默认，不传 `--node-name`）**：一个 k3s 集群只需运行 1 个 `yumme-worker`（可容器化跑在 `yumme-system`）。容器内留空 `--kube-apiserver`/`--kube-ca-file`/`--kube-token-file` 时自动读取标准 In-Cluster ServiceAccount 凭据（仍经 HTTPS/CA 校验，绝不读 kubeconfig），以 `kube-system` 命名空间 UID 为集群身份，交由 `kube-scheduler` 在全集群节点间调度并自动按 `nodes:list` 抓取全部就绪节点的 Kubelet `/metrics/resource`；支持 `--register-token-file` 自动引导首次登记。
-   - **单节点兼容模式（显式传入 `--node-name`）**：需显式传入 `--state-dir`、`--kube-apiserver`、`--kube-ca-file`、`--kube-token-file`、`--node-name`、`--build-namespace` 和 `--runtime-namespace`。可选 `--storage-class`、`--ingress-class`、`--runner-image`、`--buildkit-image`（非 `host_build` 时镜像必须固定 digest）。缺少 `--qualification-file` 时全部能力关闭。`--journal-dir` 用于持久化事件，默认是状态目录下的 `journal`。
+   - **单节点兼容模式（显式传入 `--node-name`）**：需显式传入 `--state-dir`、`--kube-apiserver`、`--kube-ca-file`、`--kube-token-file`、`--node-name`、`--build-namespace` 和 `--runtime-namespace`。可选 `--storage-class`、`--ingress-class`、`--runner-image`、`--buildkit-image`（非 `host_build` 时镜像必须固定 digest）。`--journal-dir` 用于持久化事件，默认是状态目录下的 `journal`。
 6. 证书轮换：7 天轮换窗（`/worker/rotate` 自动）；轮换与撤销不影响在途构建下载（节点粒度信任），节点全部证书撤销才阻断。
 
 「全局管理 → 执行节点」的集群机器清单读取默认运行节点 worker 的最新心跳。worker 服务账号需要 Kubernetes `nodes:list`，示例权限见 [RBAC 配置](../deploy/kubernetes/rbac.example.yaml)。单次最多 256 台，超过上限时标明截断。worker 离线、上报过期或权限不足时，页面显示原因；调度封锁一列反映节点的 `spec.unschedulable`。
@@ -118,7 +121,7 @@ v0.2.0 起的 worker 能力边界：容器化 worker 镜像（[worker Dockerfile
 
 - 公网入口必须由可信反向代理以 HTTPS 终止，并把全部路径（包括 `/auth/`、`/api/`、`/transfer/`、`/oauth/`、`/mcp/`、`/.well-known/`、`/webhooks/git/`、`/ws/`）转发到 `--public-addr` 且保留原始 Host 头（传输与会话校验 Host 必须等于 `--public-base-url` host，防 DNS 重绑定）；`/transfer/` 的大文件上传需放宽反代的 body 上限（源码上限见运行配置）。管理监听 `--admin-addr`（/healthz、/metrics）不进反向代理，Prometheus 抓取走管理网络或带访问控制的内部通道。
 - **Webhook 与 WebSocket 透传（v0.2.0）**：Git Webhook（`/webhooks/git/:token`）与容器终端 WebSocket（`/ws/workspaces/:workspaceId/apps/:appId/terminal`）也走公网入口。反向代理必须支持 `Upgrade: websocket` / `Connection: Upgrade` 透传：Traefik 开箱即用；Nginx 需在对应 location 设置 `proxy_http_version 1.1`、`proxy_set_header Upgrade $http_upgrade`、`proxy_set_header Connection "upgrade"` 并放宽读写超时。终端的同源校验要求实际访问域名与 `--public-base-url` 一致，反代不得改写 Host。
-- 反向代理须设置 `X-Forwarded-For`，并用 `--trusted-proxy-cidrs`（配置文件键同名）把代理地址声明为可信：命中时登录与匿名端点频控按转发链右起第一个不可信地址计数。代理必须把对端地址追加到已有转发链（nginx 的 `$proxy_add_x_forwarded_for`；HAProxy `option forwardfor` 追加的独立头行会被合并成一条链处理），不能原样透传客户端自带的头。网段只列代理自身的地址，不要写客户端所在的网段，前缀长度 0 会被拒绝；还要用网络策略或安全组限制只有代理能访问 `--public-addr`，否则同网段的其他主机可以自带转发头。未配置时按直连对端地址计数：代理后全部请求共享同一计数器，登录成败、邀请接受、密码重置共用一个计数，`/oauth/authorize` 单独计数，各自在 15 分钟内第 21 次起被拒。代理未携带转发头或链路畸形时回退对端地址计数。解析结果只用于频控，不参与身份与授权判断。2026-12-05 已在 `tencent-sh` 真实 Traefik 与 Nginx（`$proxy_add_x_forwarded_for`）反代链路上实机验收来源解析、伪造头折叠、`/oauth/authorize` 独立计数及缺失网段时的连带拒绝；HAProxy 与云负载均衡链路仍待实机验证。
+- 反向代理须设置 `X-Forwarded-For`，并用 `--trusted-proxy-cidrs`（配置文件键同名）把代理地址声明为可信：命中时登录与匿名端点频控按转发链右起第一个不可信地址计数。代理必须把对端地址追加到已有转发链（nginx 的 `$proxy_add_x_forwarded_for`；HAProxy `option forwardfor` 追加的独立头行会被合并成一条链处理），不能原样透传客户端自带的头。网段只列代理自身的地址，不要写客户端所在的网段，前缀长度 0 会被拒绝；还要用网络策略或安全组限制只有代理能访问 `--public-addr`，否则同网段的其他主机可以自带转发头。未配置时按直连对端地址计数：代理后全部请求共享同一计数器，登录成败、账号激活、密码重置共用一个计数，`/oauth/authorize` 单独计数，各自在 15 分钟内第 21 次起被拒。代理未携带转发头或链路畸形时回退对端地址计数。解析结果只用于频控，不参与身份与授权判断。2026-12-05 已在 `tencent-sh` 真实 Traefik 与 Nginx（`$proxy_add_x_forwarded_for`）反代链路上实机验收来源解析、伪造头折叠、`/oauth/authorize` 独立计数及缺失网段时的连带拒绝；HAProxy 与云负载均衡链路仍待实机验证。
 - 应用 HTTPS：支持两种模式——① 在安装时传入 `--acme-email` 启用 Traefik Let's Encrypt ACME（worker 透传 `--ingress-cert-resolver=letsencrypt`），未绑定静态 Secret 的应用域名自动签发公网证书；② 管理员预置 TLS Secret 并通过 `SetDomainTLSSecret` 绑定到域名声明（优先级高于自动 ACME），发布领取时全部域名绑定同一非空 Secret 才下发静态 `spec.tls`，否则失败关闭。
 - 本地开发可用 `--allow-local-http`。
 
@@ -127,14 +130,12 @@ v0.2.0 起的 worker 能力边界：容器化 worker 镜像（[worker Dockerfile
 - 登录与匿名端点频控：20 次/15 分钟/账号与来源 IP（Redis `yumme:login:*`；`yumme:endpoint:*` 限 `/oauth/authorize`）。来源地址按可信代理配置解析（见 §4），未配置时按直连对端计数。自动化测试连续全量运行前需清理这两个前缀键或等待窗口。
 - OAuth 客户端收敛：CIMD 未验证发布者客户端追加资源前校验为实例规范资源（`/api` 或 `/mcp`），单客户端资源数组上限 100；从未建立授权的激活客户端保留 24 小时，由控制面后台清理循环随过期授权请求一并删除。被停用或有授权记录（含已撤销）的客户端保留——停用是管理员意志，删除会被 CIMD 再登记复活。
 - 源码保留：快照与上传各自有到期时间；控制面后台循环每 10 分钟清理过期上传与无引用快照；被构建引用的快照仅删除对象、保留墓碑行；在途构建引用的对象绝不删除。收包临时对象（`source/part/` 前缀）超过 1 小时仍在，视为进程崩溃遗留并回收。数据库是源码清单的事实源：对象丢失后，对应快照读取返回「源码存储不可用，请重新上传」。
-- 运行日志每应用最多 4 MiB、2,000 块，指标采样保留 24 小时，均在写入时收敛。升级前缺少来源发布标识的日志仍可按应用读取；按发布筛选需要升级后的控制面与 worker。
-- 构建日志：单构建 ≤20MiB（协议/journal 分块 16KiB）。
+- 运行日志与构建日志存储在 VictoriaLogs，指标采样存储在 VictoriaMetrics；保留边界由两者在客户集群侧的保留策略管理，控制面经 worker mTLS 隧道代理查询。未配置 `--victoria-logs-url` / `--victoria-metrics-url` 时使用进程内内存存储（重启即失），生产实例应配置外部观测后端。
 - 空间管理员可在「应用 → 已归档应用」发起删除。平台等待正在执行的构建结束，再由 worker 清理集群资源。若仍有持久卷，需输入应用名单独确认。删除 PVC 前按存储回收策略核对备份和底层数据影响。清理需要更新后的 worker 和对应 RBAC，worker 离线或版本未更新时任务等待。完成后释放名称，原应用 ID 与审计、历史数据的关联继续保留。
 
 ## 6. 升级与备份
 
-- 切换到当前数据库基线时，按下文 [空库重建](#空库重建) 流程更新。控制面和 worker 使用同一 Git 版本。
-- `v0.2.0-rc.3` 支持既有 `v0.1.0` / `v0.2.0-rc` 实例原地升级：控制面与 worker 升级到同一版本后，Goose 按版本号顺序执行前向迁移 `2` → `3`（[03_v0_2_0_unified_apps.sql](../migrations/03_v0_2_0_unified_apps.sql)）。版本 `3` 仅删除版本 `2` 引入、从未随正式版本发布的 `managed_databases` 表，并为 `applications` 补充 `deploy_mode` / `template_id`、放宽 `runtime_type` 至 `HTTP` / `TCP` / `WORKER`；不清理、不重建任何既有应用、发布、日志与卷数据，升级后三个既有应用应连续保持 `RUNNING` 超过 120 秒。
+- 切换到当前数据库基线时，按下文 [空库重建](#空库重建) 流程更新。开发期数据库结构变化直接合入空库基线 [01_init.sql](../migrations/01_init.sql)（版本 `1`），升级到含基线变更的版本需重建到全新实例；基线冻结后的增量迁移另行按发版版本提供。控制面和 worker 使用同一 Git 版本。
 - worker 为无状态进程：Pod 或宿主重启后事件序号与控制面不一致时，控制面在序号冲突回执中携带期望序号（`WorkerRejection.expected_next_seq`），worker journal 自动播种并重同步 `deployment` / `runtime-log` 通道（详见 [技术文档](technical.md#5-运行观测与平台可观测性)）；升级后 worker 重启不再产生 `SEQUENCE_CONFLICT` 日志噪音。
 - 备份必须成套：PostgreSQL + master-key。缺任何一个，源码授权/仓库凭据恢复即不完整。对象存储里的源码归档只是上传到构建完成、快照到期之间的缓冲，用户本地仍有源码；建议随数据库同一恢复点备份该桶，但不备份也不阻碍恢复，丢失的快照需要重新上传，已发布的应用不受影响。
 - 会话存于 Redis，可整库丢失重建（用户重新登录）；OAuth 授权族随 oauth-key 丢失失效。
@@ -142,8 +143,8 @@ v0.2.0 起的 worker 能力边界：容器化 worker 镜像（[worker Dockerfile
 备份恢复应覆盖三个位置：
 
 | 位置 | 数据与恢复顺序 |
-|---|---|
-| 控制面 | 暂停写入后成套备份 PostgreSQL 与启动配置，建议同时备份对象存储的源码桶。先恢复数据库和源码桶，再恢复密钥并启动同版本控制面。保留 master-key 以解密历史配置、构建密钥、仓库凭据及各空间的数据密钥。构建日志和运行日志随数据库备份。 |
+| --- | --- |
+| 控制面 | 暂停写入后成套备份 PostgreSQL 与启动配置，建议同时备份对象存储的源码桶。先恢复数据库和源码桶，再恢复密钥并启动同版本控制面。保留 master-key 以解密历史配置、构建密钥、仓库凭据及各空间的数据密钥。构建日志、运行日志与指标存于 VictoriaLogs / VictoriaMetrics，随其自身存储的备份与保留策略管理（内存形态下随重建丢失）。 |
 | worker | 保留 CA 私钥和证书、服务端 TLS 证书，以及 worker 的状态目录和 journal。恢复到同一受管集群时核对节点身份和证书状态。 |
 | 应用运行集群 | 单独备份 k3s 状态、入口证书、镜像仓库的必要历史镜像和应用卷数据。需要应用一致性的卷应先暂停写入，按对应 StorageClass 或存储提供方流程恢复。 |
 
@@ -204,7 +205,7 @@ v0.2.0 起的 worker 能力边界：容器化 worker 镜像（[worker Dockerfile
 
 ### 7.4 剩余待验收与限制
 
-- 已在真实环境验证：PostgreSQL/Redis 集成测试全绿；真实控制面浏览器 6 组 Playwright e2e（登录/OAuth 全协议/上传/邀请权限/管理页/部署观测）；worker mTLS 登记与证书校验真实链路；`make smoke`；Linux/AMD64 实机上的 Dockerfile 与 Railpack 构建推拉、RustFS 对象存储、Traefik/Nginx 反代频控、公网 HTTPS 与自定义域名预置 TLS、运行日志、Kubelet 监控、回滚预检、停启保卷、确认删卷与名称释放、最小 RBAC、CNI 跨空间隔离、三位置灾备恢复，以及严格证书链下的 `yumme` CLI 与远程 `/mcp`。示例应用见 [部署示例](../examples/README.md)。
+- 已在真实环境验证：PostgreSQL/Redis 集成测试全绿；真实控制面浏览器 6 组 Playwright e2e（登录/OAuth 全协议/上传/成员权限/管理页/部署观测）；worker mTLS 登记与证书校验真实链路；`make smoke`；Linux/AMD64 实机上的 Dockerfile 与 Railpack 构建推拉、RustFS 对象存储、Traefik/Nginx 反代频控、公网 HTTPS 与自定义域名预置 TLS、运行日志、Kubelet 监控、回滚预检、停启保卷、确认删卷与名称释放、最小 RBAC、CNI 跨空间隔离、三位置灾备恢复，以及严格证书链下的 `yumme` CLI 与远程 `/mcp`。示例应用见 [部署示例](../examples/README.md)。
 - v0.2.0 新特性（统一应用三种创建模式与内置模板目录 9 个模板、`TCP` 运行类型与附加端口、镜像直接部署、Git 仓库拉取与 Webhook 自动部署、容器 Web 终端）已通过本地单测与集成测试，待以 `v0.2.0-rc.3` 在 `tencent-sh` 实机全链路验收后计入本节记录；验收前反代需满足 §4 的 Webhook 与 WebSocket 透传要求。实机验收清单：① 统一「创建应用」弹窗三种模式各走通一例（源码 / 镜像 / 模板）；② 从模板目录实机部署至少一个 `TCP` 模板（如 PostgreSQL 或 Redis）与一个 `HTTP` 模板（如 Grafana 或 VictoriaMetrics），验证集群内网连通、严格 TLS 下公网 HTTPS 200、连接信息按需解密与 `application.connection.reveal` 审计；③ 既有应用升级后连续保持 `RUNNING` 超过 120 秒（运行观察心跳生效），`yumme-worker` 重启后无 `SEQUENCE_CONFLICT` 日志噪音（序号自愈生效）。
 - 发版前仍需验收：目标第三方远程 MCP 客户端（如 Cursor / Claude Code）的 OAuth 登录与实际应用操作、真实外部 OIDC 身份提供方登录、第二台机器 `scripts/join.sh` 跨节点调度及多节点指标抓取实机验证、HAProxy/云负载均衡反代链路、RustFS 生命周期规则到期后的实际清理与多节点/纠删码部署，以及控制台读屏和 WCAG AA。已有协议及浏览器自动化证据见 [技术验证清单](technical.md#8-测试与实机验收)。
 - Railpack Pod 模式目前通过日志查看规划阶段，任务失败对外仍使用通用构建失败码。

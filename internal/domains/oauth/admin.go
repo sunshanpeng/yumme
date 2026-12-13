@@ -12,8 +12,10 @@ import (
 	"gorm.io/gorm"
 )
 
-// ClientView 是实例管理接口可见的客户端视图。公共客户端本无 secret，
-// 这里也只投影 oauth_clients 的非凭证字段；source 区分预登记与 CIMD 自动登记。
+// ClientView is the client view visible to instance management endpoints.
+// Public clients carry no secret; only the non-credential oauth_clients fields
+// are projected. Source distinguishes MANUAL (first-party/admin registered)
+// from CIMD auto-discovered clients.
 type ClientView struct {
 	ID           string
 	Name         string

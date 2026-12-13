@@ -45,6 +45,21 @@ const (
 	// OAuthAdminServiceBindExternalIdentityProcedure is the fully-qualified name of the
 	// OAuthAdminService's BindExternalIdentity RPC.
 	OAuthAdminServiceBindExternalIdentityProcedure = "/platform.v1.OAuthAdminService/BindExternalIdentity"
+	// OAuthAdminServiceListOIDCProvidersProcedure is the fully-qualified name of the
+	// OAuthAdminService's ListOIDCProviders RPC.
+	OAuthAdminServiceListOIDCProvidersProcedure = "/platform.v1.OAuthAdminService/ListOIDCProviders"
+	// OAuthAdminServiceListPublicOIDCProvidersProcedure is the fully-qualified name of the
+	// OAuthAdminService's ListPublicOIDCProviders RPC.
+	OAuthAdminServiceListPublicOIDCProvidersProcedure = "/platform.v1.OAuthAdminService/ListPublicOIDCProviders"
+	// OAuthAdminServiceCreateOIDCProviderProcedure is the fully-qualified name of the
+	// OAuthAdminService's CreateOIDCProvider RPC.
+	OAuthAdminServiceCreateOIDCProviderProcedure = "/platform.v1.OAuthAdminService/CreateOIDCProvider"
+	// OAuthAdminServiceUpdateOIDCProviderProcedure is the fully-qualified name of the
+	// OAuthAdminService's UpdateOIDCProvider RPC.
+	OAuthAdminServiceUpdateOIDCProviderProcedure = "/platform.v1.OAuthAdminService/UpdateOIDCProvider"
+	// OAuthAdminServiceDeleteOIDCProviderProcedure is the fully-qualified name of the
+	// OAuthAdminService's DeleteOIDCProvider RPC.
+	OAuthAdminServiceDeleteOIDCProviderProcedure = "/platform.v1.OAuthAdminService/DeleteOIDCProvider"
 )
 
 // OAuthAdminServiceClient is a client for the platform.v1.OAuthAdminService service.
@@ -55,8 +70,17 @@ type OAuthAdminServiceClient interface {
 	ListOAuthClients(context.Context, *connect.Request[v1.ListOAuthClientsRequest]) (*connect.Response[v1.ListOAuthClientsResponse], error)
 	// 停用即撤销该客户端全部既有授权；重新启用不恢复已撤销授权。
 	SetOAuthClientActive(context.Context, *connect.Request[v1.SetOAuthClientActiveRequest]) (*connect.Response[v1.SetOAuthClientActiveResponse], error)
-	// 将已配置外部身份源的 subject 显式绑定到已有账户。
+	// Binds a subject from a configured external identity provider to an
+	// existing account; provider_name references an enabled OIDC provider.
 	BindExternalIdentity(context.Context, *connect.Request[v1.BindExternalIdentityRequest]) (*connect.Response[v1.BindExternalIdentityResponse], error)
+	// OIDC provider CRUD: instance-level platform management, global admins
+	// only; providers live in the database and hot-reload while running.
+	ListOIDCProviders(context.Context, *connect.Request[v1.ListOIDCProvidersRequest]) (*connect.Response[v1.ListOIDCProvidersResponse], error)
+	// Login-page provider summaries (no session required), names only.
+	ListPublicOIDCProviders(context.Context, *connect.Request[v1.ListPublicOIDCProvidersRequest]) (*connect.Response[v1.ListPublicOIDCProvidersResponse], error)
+	CreateOIDCProvider(context.Context, *connect.Request[v1.CreateOIDCProviderRequest]) (*connect.Response[v1.CreateOIDCProviderResponse], error)
+	UpdateOIDCProvider(context.Context, *connect.Request[v1.UpdateOIDCProviderRequest]) (*connect.Response[v1.UpdateOIDCProviderResponse], error)
+	DeleteOIDCProvider(context.Context, *connect.Request[v1.DeleteOIDCProviderRequest]) (*connect.Response[v1.DeleteOIDCProviderResponse], error)
 }
 
 // NewOAuthAdminServiceClient constructs a client for the platform.v1.OAuthAdminService service. By
@@ -94,15 +118,50 @@ func NewOAuthAdminServiceClient(httpClient connect.HTTPClient, baseURL string, o
 			connect.WithSchema(oAuthAdminServiceMethods.ByName("BindExternalIdentity")),
 			connect.WithClientOptions(opts...),
 		),
+		listOIDCProviders: connect.NewClient[v1.ListOIDCProvidersRequest, v1.ListOIDCProvidersResponse](
+			httpClient,
+			baseURL+OAuthAdminServiceListOIDCProvidersProcedure,
+			connect.WithSchema(oAuthAdminServiceMethods.ByName("ListOIDCProviders")),
+			connect.WithClientOptions(opts...),
+		),
+		listPublicOIDCProviders: connect.NewClient[v1.ListPublicOIDCProvidersRequest, v1.ListPublicOIDCProvidersResponse](
+			httpClient,
+			baseURL+OAuthAdminServiceListPublicOIDCProvidersProcedure,
+			connect.WithSchema(oAuthAdminServiceMethods.ByName("ListPublicOIDCProviders")),
+			connect.WithClientOptions(opts...),
+		),
+		createOIDCProvider: connect.NewClient[v1.CreateOIDCProviderRequest, v1.CreateOIDCProviderResponse](
+			httpClient,
+			baseURL+OAuthAdminServiceCreateOIDCProviderProcedure,
+			connect.WithSchema(oAuthAdminServiceMethods.ByName("CreateOIDCProvider")),
+			connect.WithClientOptions(opts...),
+		),
+		updateOIDCProvider: connect.NewClient[v1.UpdateOIDCProviderRequest, v1.UpdateOIDCProviderResponse](
+			httpClient,
+			baseURL+OAuthAdminServiceUpdateOIDCProviderProcedure,
+			connect.WithSchema(oAuthAdminServiceMethods.ByName("UpdateOIDCProvider")),
+			connect.WithClientOptions(opts...),
+		),
+		deleteOIDCProvider: connect.NewClient[v1.DeleteOIDCProviderRequest, v1.DeleteOIDCProviderResponse](
+			httpClient,
+			baseURL+OAuthAdminServiceDeleteOIDCProviderProcedure,
+			connect.WithSchema(oAuthAdminServiceMethods.ByName("DeleteOIDCProvider")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
 // oAuthAdminServiceClient implements OAuthAdminServiceClient.
 type oAuthAdminServiceClient struct {
-	registerOAuthClient  *connect.Client[v1.RegisterOAuthClientRequest, v1.RegisterOAuthClientResponse]
-	listOAuthClients     *connect.Client[v1.ListOAuthClientsRequest, v1.ListOAuthClientsResponse]
-	setOAuthClientActive *connect.Client[v1.SetOAuthClientActiveRequest, v1.SetOAuthClientActiveResponse]
-	bindExternalIdentity *connect.Client[v1.BindExternalIdentityRequest, v1.BindExternalIdentityResponse]
+	registerOAuthClient     *connect.Client[v1.RegisterOAuthClientRequest, v1.RegisterOAuthClientResponse]
+	listOAuthClients        *connect.Client[v1.ListOAuthClientsRequest, v1.ListOAuthClientsResponse]
+	setOAuthClientActive    *connect.Client[v1.SetOAuthClientActiveRequest, v1.SetOAuthClientActiveResponse]
+	bindExternalIdentity    *connect.Client[v1.BindExternalIdentityRequest, v1.BindExternalIdentityResponse]
+	listOIDCProviders       *connect.Client[v1.ListOIDCProvidersRequest, v1.ListOIDCProvidersResponse]
+	listPublicOIDCProviders *connect.Client[v1.ListPublicOIDCProvidersRequest, v1.ListPublicOIDCProvidersResponse]
+	createOIDCProvider      *connect.Client[v1.CreateOIDCProviderRequest, v1.CreateOIDCProviderResponse]
+	updateOIDCProvider      *connect.Client[v1.UpdateOIDCProviderRequest, v1.UpdateOIDCProviderResponse]
+	deleteOIDCProvider      *connect.Client[v1.DeleteOIDCProviderRequest, v1.DeleteOIDCProviderResponse]
 }
 
 // RegisterOAuthClient calls platform.v1.OAuthAdminService.RegisterOAuthClient.
@@ -125,6 +184,31 @@ func (c *oAuthAdminServiceClient) BindExternalIdentity(ctx context.Context, req 
 	return c.bindExternalIdentity.CallUnary(ctx, req)
 }
 
+// ListOIDCProviders calls platform.v1.OAuthAdminService.ListOIDCProviders.
+func (c *oAuthAdminServiceClient) ListOIDCProviders(ctx context.Context, req *connect.Request[v1.ListOIDCProvidersRequest]) (*connect.Response[v1.ListOIDCProvidersResponse], error) {
+	return c.listOIDCProviders.CallUnary(ctx, req)
+}
+
+// ListPublicOIDCProviders calls platform.v1.OAuthAdminService.ListPublicOIDCProviders.
+func (c *oAuthAdminServiceClient) ListPublicOIDCProviders(ctx context.Context, req *connect.Request[v1.ListPublicOIDCProvidersRequest]) (*connect.Response[v1.ListPublicOIDCProvidersResponse], error) {
+	return c.listPublicOIDCProviders.CallUnary(ctx, req)
+}
+
+// CreateOIDCProvider calls platform.v1.OAuthAdminService.CreateOIDCProvider.
+func (c *oAuthAdminServiceClient) CreateOIDCProvider(ctx context.Context, req *connect.Request[v1.CreateOIDCProviderRequest]) (*connect.Response[v1.CreateOIDCProviderResponse], error) {
+	return c.createOIDCProvider.CallUnary(ctx, req)
+}
+
+// UpdateOIDCProvider calls platform.v1.OAuthAdminService.UpdateOIDCProvider.
+func (c *oAuthAdminServiceClient) UpdateOIDCProvider(ctx context.Context, req *connect.Request[v1.UpdateOIDCProviderRequest]) (*connect.Response[v1.UpdateOIDCProviderResponse], error) {
+	return c.updateOIDCProvider.CallUnary(ctx, req)
+}
+
+// DeleteOIDCProvider calls platform.v1.OAuthAdminService.DeleteOIDCProvider.
+func (c *oAuthAdminServiceClient) DeleteOIDCProvider(ctx context.Context, req *connect.Request[v1.DeleteOIDCProviderRequest]) (*connect.Response[v1.DeleteOIDCProviderResponse], error) {
+	return c.deleteOIDCProvider.CallUnary(ctx, req)
+}
+
 // OAuthAdminServiceHandler is an implementation of the platform.v1.OAuthAdminService service.
 type OAuthAdminServiceHandler interface {
 	// 登记预注册公共客户端；client_id 重复返回冲突，不做静默覆盖。
@@ -133,8 +217,17 @@ type OAuthAdminServiceHandler interface {
 	ListOAuthClients(context.Context, *connect.Request[v1.ListOAuthClientsRequest]) (*connect.Response[v1.ListOAuthClientsResponse], error)
 	// 停用即撤销该客户端全部既有授权；重新启用不恢复已撤销授权。
 	SetOAuthClientActive(context.Context, *connect.Request[v1.SetOAuthClientActiveRequest]) (*connect.Response[v1.SetOAuthClientActiveResponse], error)
-	// 将已配置外部身份源的 subject 显式绑定到已有账户。
+	// Binds a subject from a configured external identity provider to an
+	// existing account; provider_name references an enabled OIDC provider.
 	BindExternalIdentity(context.Context, *connect.Request[v1.BindExternalIdentityRequest]) (*connect.Response[v1.BindExternalIdentityResponse], error)
+	// OIDC provider CRUD: instance-level platform management, global admins
+	// only; providers live in the database and hot-reload while running.
+	ListOIDCProviders(context.Context, *connect.Request[v1.ListOIDCProvidersRequest]) (*connect.Response[v1.ListOIDCProvidersResponse], error)
+	// Login-page provider summaries (no session required), names only.
+	ListPublicOIDCProviders(context.Context, *connect.Request[v1.ListPublicOIDCProvidersRequest]) (*connect.Response[v1.ListPublicOIDCProvidersResponse], error)
+	CreateOIDCProvider(context.Context, *connect.Request[v1.CreateOIDCProviderRequest]) (*connect.Response[v1.CreateOIDCProviderResponse], error)
+	UpdateOIDCProvider(context.Context, *connect.Request[v1.UpdateOIDCProviderRequest]) (*connect.Response[v1.UpdateOIDCProviderResponse], error)
+	DeleteOIDCProvider(context.Context, *connect.Request[v1.DeleteOIDCProviderRequest]) (*connect.Response[v1.DeleteOIDCProviderResponse], error)
 }
 
 // NewOAuthAdminServiceHandler builds an HTTP handler from the service implementation. It returns
@@ -168,6 +261,36 @@ func NewOAuthAdminServiceHandler(svc OAuthAdminServiceHandler, opts ...connect.H
 		connect.WithSchema(oAuthAdminServiceMethods.ByName("BindExternalIdentity")),
 		connect.WithHandlerOptions(opts...),
 	)
+	oAuthAdminServiceListOIDCProvidersHandler := connect.NewUnaryHandler(
+		OAuthAdminServiceListOIDCProvidersProcedure,
+		svc.ListOIDCProviders,
+		connect.WithSchema(oAuthAdminServiceMethods.ByName("ListOIDCProviders")),
+		connect.WithHandlerOptions(opts...),
+	)
+	oAuthAdminServiceListPublicOIDCProvidersHandler := connect.NewUnaryHandler(
+		OAuthAdminServiceListPublicOIDCProvidersProcedure,
+		svc.ListPublicOIDCProviders,
+		connect.WithSchema(oAuthAdminServiceMethods.ByName("ListPublicOIDCProviders")),
+		connect.WithHandlerOptions(opts...),
+	)
+	oAuthAdminServiceCreateOIDCProviderHandler := connect.NewUnaryHandler(
+		OAuthAdminServiceCreateOIDCProviderProcedure,
+		svc.CreateOIDCProvider,
+		connect.WithSchema(oAuthAdminServiceMethods.ByName("CreateOIDCProvider")),
+		connect.WithHandlerOptions(opts...),
+	)
+	oAuthAdminServiceUpdateOIDCProviderHandler := connect.NewUnaryHandler(
+		OAuthAdminServiceUpdateOIDCProviderProcedure,
+		svc.UpdateOIDCProvider,
+		connect.WithSchema(oAuthAdminServiceMethods.ByName("UpdateOIDCProvider")),
+		connect.WithHandlerOptions(opts...),
+	)
+	oAuthAdminServiceDeleteOIDCProviderHandler := connect.NewUnaryHandler(
+		OAuthAdminServiceDeleteOIDCProviderProcedure,
+		svc.DeleteOIDCProvider,
+		connect.WithSchema(oAuthAdminServiceMethods.ByName("DeleteOIDCProvider")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/platform.v1.OAuthAdminService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case OAuthAdminServiceRegisterOAuthClientProcedure:
@@ -178,6 +301,16 @@ func NewOAuthAdminServiceHandler(svc OAuthAdminServiceHandler, opts ...connect.H
 			oAuthAdminServiceSetOAuthClientActiveHandler.ServeHTTP(w, r)
 		case OAuthAdminServiceBindExternalIdentityProcedure:
 			oAuthAdminServiceBindExternalIdentityHandler.ServeHTTP(w, r)
+		case OAuthAdminServiceListOIDCProvidersProcedure:
+			oAuthAdminServiceListOIDCProvidersHandler.ServeHTTP(w, r)
+		case OAuthAdminServiceListPublicOIDCProvidersProcedure:
+			oAuthAdminServiceListPublicOIDCProvidersHandler.ServeHTTP(w, r)
+		case OAuthAdminServiceCreateOIDCProviderProcedure:
+			oAuthAdminServiceCreateOIDCProviderHandler.ServeHTTP(w, r)
+		case OAuthAdminServiceUpdateOIDCProviderProcedure:
+			oAuthAdminServiceUpdateOIDCProviderHandler.ServeHTTP(w, r)
+		case OAuthAdminServiceDeleteOIDCProviderProcedure:
+			oAuthAdminServiceDeleteOIDCProviderHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -201,4 +334,24 @@ func (UnimplementedOAuthAdminServiceHandler) SetOAuthClientActive(context.Contex
 
 func (UnimplementedOAuthAdminServiceHandler) BindExternalIdentity(context.Context, *connect.Request[v1.BindExternalIdentityRequest]) (*connect.Response[v1.BindExternalIdentityResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("platform.v1.OAuthAdminService.BindExternalIdentity is not implemented"))
+}
+
+func (UnimplementedOAuthAdminServiceHandler) ListOIDCProviders(context.Context, *connect.Request[v1.ListOIDCProvidersRequest]) (*connect.Response[v1.ListOIDCProvidersResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("platform.v1.OAuthAdminService.ListOIDCProviders is not implemented"))
+}
+
+func (UnimplementedOAuthAdminServiceHandler) ListPublicOIDCProviders(context.Context, *connect.Request[v1.ListPublicOIDCProvidersRequest]) (*connect.Response[v1.ListPublicOIDCProvidersResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("platform.v1.OAuthAdminService.ListPublicOIDCProviders is not implemented"))
+}
+
+func (UnimplementedOAuthAdminServiceHandler) CreateOIDCProvider(context.Context, *connect.Request[v1.CreateOIDCProviderRequest]) (*connect.Response[v1.CreateOIDCProviderResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("platform.v1.OAuthAdminService.CreateOIDCProvider is not implemented"))
+}
+
+func (UnimplementedOAuthAdminServiceHandler) UpdateOIDCProvider(context.Context, *connect.Request[v1.UpdateOIDCProviderRequest]) (*connect.Response[v1.UpdateOIDCProviderResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("platform.v1.OAuthAdminService.UpdateOIDCProvider is not implemented"))
+}
+
+func (UnimplementedOAuthAdminServiceHandler) DeleteOIDCProvider(context.Context, *connect.Request[v1.DeleteOIDCProviderRequest]) (*connect.Response[v1.DeleteOIDCProviderResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("platform.v1.OAuthAdminService.DeleteOIDCProvider is not implemented"))
 }

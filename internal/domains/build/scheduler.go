@@ -52,7 +52,9 @@ func requestStop(tx *gorm.DB, b *buildRecord, reason string) error {
 	if err := tx.Model(&attemptRecord{}).Where("build_id = ?", b.ID).Update("next_dispatch_at", gorm.Expr("NOW()")).Error; err != nil {
 		return err
 	}
-	if err := tx.Model(&artifactRecord{}).Where("build_id = ? AND state = 'VERIFYING'", b.ID).Update("state", "RESIDUAL").Error; err != nil {
+	// Artifact facts live on the build row: a verifying artifact of a stopped
+	// build becomes residual instead of blocking cancellation.
+	if err := tx.Model(&buildRecord{}).Where("id = ? AND artifact_state = 'VERIFYING'", b.ID).Update("artifact_state", "RESIDUAL").Error; err != nil {
 		return err
 	}
 	var a attemptRecord
@@ -152,10 +154,6 @@ func (s *Service) Claim(ctx context.Context, w WorkerIdentity) (Dispatch, error)
 					continue
 				}
 			}
-			var allocation allocationRecord
-			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("workspace_id = ? AND instance_id = ?", b.WorkspaceID, b.InstanceID).Take(&allocation).Error; err != nil {
-				return err
-			}
 			var node nodeRecord
 			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&node, "id = ?", b.NodeID).Error; err != nil {
 				return err
@@ -167,25 +165,11 @@ func (s *Service) Claim(ctx context.Context, w WorkerIdentity) (Dispatch, error)
 				}
 				continue
 			}
-			var allowed int64
-			if err := tx.Table("workspace_allocation_nodes").Where("workspace_id = ? AND node_id = ? AND instance_id = ?", b.WorkspaceID, b.NodeID, b.InstanceID).Count(&allowed).Error; err != nil {
-				return err
-			}
-			if allowed != 1 {
-				b.QueueReason = "ALLOCATION_CHANGED"
-				if err := saveBuild(tx, b); err != nil {
-					return err
-				}
-				continue
-			}
-			var nodeCount, spaceCount int64
+			var nodeCount int64
 			if err := tx.Model(&attemptRecord{}).Where("node_id = ? AND occupied", b.NodeID).Count(&nodeCount).Error; err != nil {
 				return err
 			}
-			if err := tx.Model(&attemptRecord{}).Where("workspace_id = ? AND occupied", b.WorkspaceID).Count(&spaceCount).Error; err != nil {
-				return err
-			}
-			if nodeCount >= int64(node.Capacity) || spaceCount >= int64(allocation.BuildConcurrency) {
+			if nodeCount >= int64(node.Capacity) {
 				b.QueueReason = "CAPACITY_BUSY"
 				if err := saveBuild(tx, b); err != nil {
 					return err
@@ -250,7 +234,7 @@ func dispatch(b buildRecord, a attemptRecord, spaceSlug string) Dispatch {
 	} else if a.JobUID == "" && b.State == Starting {
 		command = "RUN"
 	}
-	return Dispatch{BuildID: b.ID, AttemptID: a.ID, WorkspaceID: b.WorkspaceID, ApplicationID: b.ApplicationID, SpaceSlug: spaceSlug, NodeID: a.NodeID, WorkerID: a.WorkerID, JobName: a.JobName, JobUID: a.JobUID, Command: command, SourceType: b.SourceType, GitRepoURL: b.GitRepoURL, GitBranch: b.GitBranch, GitCommitSHA: b.GitCommitSHA, Config: b.ConfigSnapshot, RegistryID: b.RegistryID, CredentialVersion: b.CredentialVersion, Repository: b.Repository, Tag: b.Tag, Platform: b.Platform, Execution: b.ExecutionSnapshot, DeadlineAt: b.DeadlineAt, SourceSHA256: b.SourceSHA256, SourceSnapshotID: snapshotID(b)}
+	return Dispatch{BuildID: b.ID, AttemptID: a.ID, WorkspaceID: b.WorkspaceID, ApplicationID: b.ApplicationID, SpaceSlug: spaceSlug, NodeID: a.NodeID, WorkerID: a.WorkerID, JobName: a.JobName, JobUID: a.JobUID, Command: command, SourceType: b.SourceType, GitRepoURL: b.GitRepoURL, GitBranch: b.GitBranch, GitCommitSHA: b.GitCommitSHA, Config: b.ConfigSnapshot, RegistryID: b.RegistryID, Repository: b.Repository, Tag: b.Tag, Platform: b.Platform, Execution: b.ExecutionSnapshot, DeadlineAt: b.DeadlineAt, SourceSHA256: b.SourceSHA256, SourceSnapshotID: snapshotID(b)}
 }
 
 // snapshotID dereferences the nullable source_snapshot_id; GIT builds yield "".

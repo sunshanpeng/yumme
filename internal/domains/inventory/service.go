@@ -1,8 +1,8 @@
-// Package inventory 管理实例执行资源和受限分配，不新增常驻进程。
+// Package inventory manages instance execution resources and runtime-editable
+// instance settings; it never spawns resident processes.
 package inventory
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"net/url"
@@ -15,7 +15,6 @@ import (
 	"github.com/sunshanpeng/yumme/internal/lib/naming"
 	"github.com/sunshanpeng/yumme/internal/lib/security"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 type Service struct {
@@ -28,35 +27,6 @@ func NewService(db *gorm.DB, access *authorization.Access, box *security.SecretB
 	return &Service{db: db, access: access, box: box}
 }
 
-func instance(tx *gorm.DB) (instanceRecord, error) {
-	// 持久实例 ID 与每次启动的控制面连接身份无关；所有初始化者共享事务锁。
-	if err := lockInstance(tx); err != nil {
-		return instanceRecord{}, err
-	}
-	var value instanceRecord
-	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&value, "singleton = TRUE").Error
-	if err == nil {
-		return value, nil
-	}
-	if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return value, err
-	}
-	value = instanceRecord{Singleton: true}
-	err = tx.Create(&value).Error
-	return value, err
-}
-func (s *Service) InstanceID(ctx context.Context, p authorization.Principal) (string, error) {
-	var id string
-	err := s.access.Do(ctx, p, true, func(tx *gorm.DB, current authorization.Principal) error {
-		if err := s.access.RequireInstance(current); err != nil {
-			return err
-		}
-		value, err := instance(tx)
-		id = value.ID
-		return err
-	})
-	return id, err
-}
 func invalid(message string) error { return fmt.Errorf("%w: %s", authorization.ErrInvalid, message) }
 func missing(err error) error {
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -123,6 +93,15 @@ func validateRegistry(input RegistryInput) (RegistryInput, error) {
 	}
 	return input, nil
 }
-func credentialIdentity(instanceID, registryID string, version int64) string {
-	return fmt.Sprintf("%s/registry/%s/credential/%d", instanceID, registryID, version)
+
+// registryCredentialIdentity binds registry password ciphertext to the
+// registry resource identity so ciphertext cannot be swapped between rows.
+func registryCredentialIdentity(registryID string) string {
+	return "registry/" + registryID + "/password"
+}
+
+// settingSecretsIdentity binds instance setting secret ciphertext to the
+// setting group identity so ciphertext cannot be swapped between groups.
+func settingSecretsIdentity(groupKey string) string {
+	return "instance-setting/" + groupKey + "/secrets"
 }

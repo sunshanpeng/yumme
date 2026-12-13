@@ -138,16 +138,19 @@ func (s *Service) CreateGitBuild(ctx context.Context, p authorization.Principal,
 		if err := lockIdempotencyKey(tx, string(key)); err != nil {
 			return err
 		}
-		var previous buildRecord
-		err := tx.Where("workspace_id = ? AND actor_id = ? AND idempotency_key = ?", ws, current.UserID, in.IdempotencyKey).Take(&previous).Error
-		if err == nil {
-			if previous.Fingerprint != fingerprint {
+		resultID, replayed, err := store.LookupIdempotencyKey(tx, ws, current.UserID, idempotencyActionCreateGit, string(key), fingerprint)
+		if err != nil {
+			if errors.Is(err, store.ErrIdempotencyConflict) {
 				return authorization.ErrConflict
 			}
-			out, err = s.view(tx, previous)
 			return err
 		}
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
+		if replayed {
+			var previous buildRecord
+			if err := tx.First(&previous, "workspace_id = ? AND application_id = ? AND id = ?", ws, app, resultID).Error; err != nil {
+				return missing(err)
+			}
+			out, err = s.view(tx, previous)
 			return err
 		}
 		var application model.Application
@@ -178,7 +181,7 @@ func (s *Service) CreateGitBuild(ctx context.Context, p authorization.Principal,
 			}
 			runtimeRevision = &revision
 		}
-		settings, policy, registry, execution, err := s.prepareExecution(tx, ws, app, in.ExpectedPolicyRevision)
+		policyRevision, registry, execution, err := s.prepareExecution(tx, app, in.ExpectedPolicyRevision)
 		if err != nil {
 			return err
 		}
@@ -187,7 +190,7 @@ func (s *Service) CreateGitBuild(ctx context.Context, p authorization.Principal,
 			return err
 		}
 		now := time.Now().UTC()
-		record := buildRecord{ID: id, WorkspaceID: ws, ApplicationID: app, ActorID: current.UserID, ActorAuthVersion: current.AuthVersion, IdempotencyKey: in.IdempotencyKey, Fingerprint: fingerprint, SourceType: SourceTypeGit, SourceSnapshotID: nil, SourceSHA256: "", GitRepoURL: in.RepoURL, GitBranch: in.Branch, GitCommitSHA: in.CommitSHA, ConfigRevision: 0, ConfigSnapshot: config, InstanceID: settings.ID, PolicyRevision: policy.Revision, NodeID: policy.BuildNodeID, RegistryID: registry.ID, CredentialVersion: registry.CredentialVersion, Repository: execution.ImageRepository, Tag: id, Platform: Platform, ExecutionSnapshot: execution, AutoDeploy: in.AutoDeploy, RuntimeConfigRevision: runtimeRevision, State: Queued, DesiredState: "RUN", Version: 1, CreatedAt: now, UpdatedAt: now, DeadlineAt: now.Add(time.Hour)}
+		record := buildRecord{ID: id, WorkspaceID: ws, ApplicationID: app, ActorID: current.UserID, ActorAuthVersion: current.AuthVersion, SourceType: SourceTypeGit, SourceSnapshotID: nil, SourceSHA256: "", GitRepoURL: in.RepoURL, GitBranch: in.Branch, GitCommitSHA: in.CommitSHA, ConfigRevision: 0, ConfigSnapshot: config, PolicyRevision: policyRevision, NodeID: execution.NodeID, RegistryID: registry.ID, Repository: execution.ImageRepository, Tag: id, Platform: Platform, ExecutionSnapshot: execution, AutoDeploy: in.AutoDeploy, RuntimeConfigRevision: runtimeRevision, State: Queued, DesiredState: "RUN", Version: 1, CreatedAt: now, UpdatedAt: now, DeadlineAt: now.Add(time.Hour)}
 		if current.TokenID != "" {
 			token := current.TokenID
 			record.TokenID = &token
@@ -195,10 +198,8 @@ func (s *Service) CreateGitBuild(ctx context.Context, p authorization.Principal,
 		if err := tx.Create(&record).Error; err != nil {
 			return err
 		}
-		for _, ref := range record.ConfigSnapshot.SecretRefs {
-			if err := tx.Create(&secretReferenceRecord{WorkspaceID: ws, ApplicationID: app, BuildID: id, SecretID: ref.SecretID, Version: ref.Version, Name: ref.Name}).Error; err != nil {
-				return err
-			}
+		if err := store.RecordIdempotencyKey(tx, ws, current.UserID, idempotencyActionCreateGit, string(key), fingerprint, id, store.DefaultIdempotencyTTL); err != nil {
+			return err
 		}
 		if err := audit.Record(tx, current.UserID, "build.create_git", "build", id, &ws, &app); err != nil {
 			return err

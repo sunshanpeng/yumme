@@ -10,7 +10,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file platform/v1/oauth_admin.proto.
  */
 export const file_platform_v1_oauth_admin: GenFile = /*@__PURE__*/
-  fileDesc("Ch1wbGF0Zm9ybS92MS9vYXV0aF9hZG1pbi5wcm90bxILcGxhdGZvcm0udjEinAEKC09BdXRoQ2xpZW50EhEKCWNsaWVudF9pZBgBIAEoCRIMCgRuYW1lGAIgASgJEg4KBnNvdXJjZRgDIAEoCRIVCg1yZWRpcmVjdF91cmlzGAQgAygJEg4KBnNjb3BlcxgFIAMoCRIRCglyZXNvdXJjZXMYBiADKAkSDgoGYWN0aXZlGAcgASgIEhIKCmNyZWF0ZWRfYXQYCCABKAkidwoaUmVnaXN0ZXJPQXV0aENsaWVudFJlcXVlc3QSEQoJY2xpZW50X2lkGAEgASgJEgwKBG5hbWUYAiABKAkSFQoNcmVkaXJlY3RfdXJpcxgDIAMoCRIOCgZzY29wZXMYBCADKAkSEQoJcmVzb3VyY2VzGAUgAygJIkcKG1JlZ2lzdGVyT0F1dGhDbGllbnRSZXNwb25zZRIoCgZjbGllbnQYASABKAsyGC5wbGF0Zm9ybS52MS5PQXV0aENsaWVudCI4ChdMaXN0T0F1dGhDbGllbnRzUmVxdWVzdBINCgVsaW1pdBgBIAEoBRIOCgZjdXJzb3IYAiABKAkiWgoYTGlzdE9BdXRoQ2xpZW50c1Jlc3BvbnNlEikKB2NsaWVudHMYASADKAsyGC5wbGF0Zm9ybS52MS5PQXV0aENsaWVudBITCgtuZXh0X2N1cnNvchgCIAEoCSJAChtTZXRPQXV0aENsaWVudEFjdGl2ZVJlcXVlc3QSEQoJY2xpZW50X2lkGAEgASgJEg4KBmFjdGl2ZRgCIAEoCCJIChxTZXRPQXV0aENsaWVudEFjdGl2ZVJlc3BvbnNlEigKBmNsaWVudBgBIAEoCzIYLnBsYXRmb3JtLnYxLk9BdXRoQ2xpZW50Ij8KG0JpbmRFeHRlcm5hbElkZW50aXR5UmVxdWVzdBIPCgd1c2VyX2lkGAEgASgJEg8KB3N1YmplY3QYAiABKAkiHgocQmluZEV4dGVybmFsSWRlbnRpdHlSZXNwb25zZTK4AwoRT0F1dGhBZG1pblNlcnZpY2USaAoTUmVnaXN0ZXJPQXV0aENsaWVudBInLnBsYXRmb3JtLnYxLlJlZ2lzdGVyT0F1dGhDbGllbnRSZXF1ZXN0GigucGxhdGZvcm0udjEuUmVnaXN0ZXJPQXV0aENsaWVudFJlc3BvbnNlEl8KEExpc3RPQXV0aENsaWVudHMSJC5wbGF0Zm9ybS52MS5MaXN0T0F1dGhDbGllbnRzUmVxdWVzdBolLnBsYXRmb3JtLnYxLkxpc3RPQXV0aENsaWVudHNSZXNwb25zZRJrChRTZXRPQXV0aENsaWVudEFjdGl2ZRIoLnBsYXRmb3JtLnYxLlNldE9BdXRoQ2xpZW50QWN0aXZlUmVxdWVzdBopLnBsYXRmb3JtLnYxLlNldE9BdXRoQ2xpZW50QWN0aXZlUmVzcG9uc2USawoUQmluZEV4dGVybmFsSWRlbnRpdHkSKC5wbGF0Zm9ybS52MS5CaW5kRXh0ZXJuYWxJZGVudGl0eVJlcXVlc3QaKS5wbGF0Zm9ybS52MS5CaW5kRXh0ZXJuYWxJZGVudGl0eVJlc3BvbnNlQjxaOmdpdGh1Yi5jb20vc3Vuc2hhbnBlbmcveXVtbWUvZ2VuL2dvL3BsYXRmb3JtL3YxO3BsYXRmb3JtdjFiBnByb3RvMw");
+  fileDesc("Ch1wbGF0Zm9ybS92MS9vYXV0aF9hZG1pbi5wcm90bxILcGxhdGZvcm0udjEinAEKC09BdXRoQ2xpZW50EhEKCWNsaWVudF9pZBgBIAEoCRIMCgRuYW1lGAIgASgJEg4KBnNvdXJjZRgDIAEoCRIVCg1yZWRpcmVjdF91cmlzGAQgAygJEg4KBnNjb3BlcxgFIAMoCRIRCglyZXNvdXJjZXMYBiADKAkSDgoGYWN0aXZlGAcgASgIEhIKCmNyZWF0ZWRfYXQYCCABKAkidwoaUmVnaXN0ZXJPQXV0aENsaWVudFJlcXVlc3QSEQoJY2xpZW50X2lkGAEgASgJEgwKBG5hbWUYAiABKAkSFQoNcmVkaXJlY3RfdXJpcxgDIAMoCRIOCgZzY29wZXMYBCADKAkSEQoJcmVzb3VyY2VzGAUgAygJIkcKG1JlZ2lzdGVyT0F1dGhDbGllbnRSZXNwb25zZRIoCgZjbGllbnQYASABKAsyGC5wbGF0Zm9ybS52MS5PQXV0aENsaWVudCI4ChdMaXN0T0F1dGhDbGllbnRzUmVxdWVzdBINCgVsaW1pdBgBIAEoBRIOCgZjdXJzb3IYAiABKAkiWgoYTGlzdE9BdXRoQ2xpZW50c1Jlc3BvbnNlEikKB2NsaWVudHMYASADKAsyGC5wbGF0Zm9ybS52MS5PQXV0aENsaWVudBITCgtuZXh0X2N1cnNvchgCIAEoCSJAChtTZXRPQXV0aENsaWVudEFjdGl2ZVJlcXVlc3QSEQoJY2xpZW50X2lkGAEgASgJEg4KBmFjdGl2ZRgCIAEoCCJIChxTZXRPQXV0aENsaWVudEFjdGl2ZVJlc3BvbnNlEigKBmNsaWVudBgBIAEoCzIYLnBsYXRmb3JtLnYxLk9BdXRoQ2xpZW50It0BCgxPSURDUHJvdmlkZXISCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRIUCgxkaXNwbGF5X25hbWUYAyABKAkSDgoGaXNzdWVyGAQgASgJEhEKCWNsaWVudF9pZBgFIAEoCRIZChFzZWNyZXRfY29uZmlndXJlZBgGIAEoCBIOCgZzY29wZXMYByADKAkSDwoHZW5hYmxlZBgIIAEoCBIWCg5hdXRvX3Byb3Zpc2lvbhgJIAEoCBISCgpjcmVhdGVkX2F0GAogASgJEhIKCnVwZGF0ZWRfYXQYCyABKAkiOAoSUHVibGljT0lEQ1Byb3ZpZGVyEgwKBG5hbWUYASABKAkSFAoMZGlzcGxheV9uYW1lGAIgASgJIhoKGExpc3RPSURDUHJvdmlkZXJzUmVxdWVzdCJJChlMaXN0T0lEQ1Byb3ZpZGVyc1Jlc3BvbnNlEiwKCXByb3ZpZGVycxgBIAMoCzIZLnBsYXRmb3JtLnYxLk9JRENQcm92aWRlciIgCh5MaXN0UHVibGljT0lEQ1Byb3ZpZGVyc1JlcXVlc3QiVQofTGlzdFB1YmxpY09JRENQcm92aWRlcnNSZXNwb25zZRIyCglwcm92aWRlcnMYASADKAsyHy5wbGF0Zm9ybS52MS5QdWJsaWNPSURDUHJvdmlkZXIisgEKGUNyZWF0ZU9JRENQcm92aWRlclJlcXVlc3QSDAoEbmFtZRgBIAEoCRIUCgxkaXNwbGF5X25hbWUYAiABKAkSDgoGaXNzdWVyGAMgASgJEhEKCWNsaWVudF9pZBgEIAEoCRIVCg1jbGllbnRfc2VjcmV0GAUgASgJEg4KBnNjb3BlcxgGIAMoCRIPCgdlbmFibGVkGAcgASgIEhYKDmF1dG9fcHJvdmlzaW9uGAggASgIIkkKGkNyZWF0ZU9JRENQcm92aWRlclJlc3BvbnNlEisKCHByb3ZpZGVyGAEgASgLMhkucGxhdGZvcm0udjEuT0lEQ1Byb3ZpZGVyIscBChlVcGRhdGVPSURDUHJvdmlkZXJSZXF1ZXN0EgoKAmlkGAEgASgJEhQKDGRpc3BsYXlfbmFtZRgCIAEoCRIOCgZpc3N1ZXIYAyABKAkSEQoJY2xpZW50X2lkGAQgASgJEhoKDWNsaWVudF9zZWNyZXQYBSABKAlIAIgBARIOCgZzY29wZXMYBiADKAkSDwoHZW5hYmxlZBgHIAEoCBIWCg5hdXRvX3Byb3Zpc2lvbhgIIAEoCEIQCg5fY2xpZW50X3NlY3JldCJJChpVcGRhdGVPSURDUHJvdmlkZXJSZXNwb25zZRIrCghwcm92aWRlchgBIAEoCzIZLnBsYXRmb3JtLnYxLk9JRENQcm92aWRlciInChlEZWxldGVPSURDUHJvdmlkZXJSZXF1ZXN0EgoKAmlkGAEgASgJIhwKGkRlbGV0ZU9JRENQcm92aWRlclJlc3BvbnNlIlYKG0JpbmRFeHRlcm5hbElkZW50aXR5UmVxdWVzdBIPCgd1c2VyX2lkGAEgASgJEg8KB3N1YmplY3QYAiABKAkSFQoNcHJvdmlkZXJfbmFtZRgDIAEoCSIeChxCaW5kRXh0ZXJuYWxJZGVudGl0eVJlc3BvbnNlMscHChFPQXV0aEFkbWluU2VydmljZRJoChNSZWdpc3Rlck9BdXRoQ2xpZW50EicucGxhdGZvcm0udjEuUmVnaXN0ZXJPQXV0aENsaWVudFJlcXVlc3QaKC5wbGF0Zm9ybS52MS5SZWdpc3Rlck9BdXRoQ2xpZW50UmVzcG9uc2USXwoQTGlzdE9BdXRoQ2xpZW50cxIkLnBsYXRmb3JtLnYxLkxpc3RPQXV0aENsaWVudHNSZXF1ZXN0GiUucGxhdGZvcm0udjEuTGlzdE9BdXRoQ2xpZW50c1Jlc3BvbnNlEmsKFFNldE9BdXRoQ2xpZW50QWN0aXZlEigucGxhdGZvcm0udjEuU2V0T0F1dGhDbGllbnRBY3RpdmVSZXF1ZXN0GikucGxhdGZvcm0udjEuU2V0T0F1dGhDbGllbnRBY3RpdmVSZXNwb25zZRJrChRCaW5kRXh0ZXJuYWxJZGVudGl0eRIoLnBsYXRmb3JtLnYxLkJpbmRFeHRlcm5hbElkZW50aXR5UmVxdWVzdBopLnBsYXRmb3JtLnYxLkJpbmRFeHRlcm5hbElkZW50aXR5UmVzcG9uc2USYgoRTGlzdE9JRENQcm92aWRlcnMSJS5wbGF0Zm9ybS52MS5MaXN0T0lEQ1Byb3ZpZGVyc1JlcXVlc3QaJi5wbGF0Zm9ybS52MS5MaXN0T0lEQ1Byb3ZpZGVyc1Jlc3BvbnNlEnQKF0xpc3RQdWJsaWNPSURDUHJvdmlkZXJzEisucGxhdGZvcm0udjEuTGlzdFB1YmxpY09JRENQcm92aWRlcnNSZXF1ZXN0GiwucGxhdGZvcm0udjEuTGlzdFB1YmxpY09JRENQcm92aWRlcnNSZXNwb25zZRJlChJDcmVhdGVPSURDUHJvdmlkZXISJi5wbGF0Zm9ybS52MS5DcmVhdGVPSURDUHJvdmlkZXJSZXF1ZXN0GicucGxhdGZvcm0udjEuQ3JlYXRlT0lEQ1Byb3ZpZGVyUmVzcG9uc2USZQoSVXBkYXRlT0lEQ1Byb3ZpZGVyEiYucGxhdGZvcm0udjEuVXBkYXRlT0lEQ1Byb3ZpZGVyUmVxdWVzdBonLnBsYXRmb3JtLnYxLlVwZGF0ZU9JRENQcm92aWRlclJlc3BvbnNlEmUKEkRlbGV0ZU9JRENQcm92aWRlchImLnBsYXRmb3JtLnYxLkRlbGV0ZU9JRENQcm92aWRlclJlcXVlc3QaJy5wbGF0Zm9ybS52MS5EZWxldGVPSURDUHJvdmlkZXJSZXNwb25zZUI8WjpnaXRodWIuY29tL3N1bnNoYW5wZW5nL3l1bW1lL2dlbi9nby9wbGF0Zm9ybS92MTtwbGF0Zm9ybXYxYgZwcm90bzM");
 
 /**
  * @generated from message platform.v1.OAuthClient
@@ -202,6 +202,333 @@ export const SetOAuthClientActiveResponseSchema: GenMessage<SetOAuthClientActive
   messageDesc(file_platform_v1_oauth_admin, 6);
 
 /**
+ * OIDC provider view for admins: client_secret is write-only and never
+ * returned; secret_configured only reports whether a secret is stored.
+ *
+ * @generated from message platform.v1.OIDCProvider
+ */
+export type OIDCProvider = Message<"platform.v1.OIDCProvider"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string name = 2;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string display_name = 3;
+   */
+  displayName: string;
+
+  /**
+   * @generated from field: string issuer = 4;
+   */
+  issuer: string;
+
+  /**
+   * @generated from field: string client_id = 5;
+   */
+  clientId: string;
+
+  /**
+   * @generated from field: bool secret_configured = 6;
+   */
+  secretConfigured: boolean;
+
+  /**
+   * @generated from field: repeated string scopes = 7;
+   */
+  scopes: string[];
+
+  /**
+   * @generated from field: bool enabled = 8;
+   */
+  enabled: boolean;
+
+  /**
+   * @generated from field: bool auto_provision = 9;
+   */
+  autoProvision: boolean;
+
+  /**
+   * @generated from field: string created_at = 10;
+   */
+  createdAt: string;
+
+  /**
+   * @generated from field: string updated_at = 11;
+   */
+  updatedAt: string;
+};
+
+/**
+ * Describes the message platform.v1.OIDCProvider.
+ * Use `create(OIDCProviderSchema)` to create a new message.
+ */
+export const OIDCProviderSchema: GenMessage<OIDCProvider> = /*@__PURE__*/
+  messageDesc(file_platform_v1_oauth_admin, 7);
+
+/**
+ * Login-page provider summary visible without an authenticated session.
+ *
+ * @generated from message platform.v1.PublicOIDCProvider
+ */
+export type PublicOIDCProvider = Message<"platform.v1.PublicOIDCProvider"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string display_name = 2;
+   */
+  displayName: string;
+};
+
+/**
+ * Describes the message platform.v1.PublicOIDCProvider.
+ * Use `create(PublicOIDCProviderSchema)` to create a new message.
+ */
+export const PublicOIDCProviderSchema: GenMessage<PublicOIDCProvider> = /*@__PURE__*/
+  messageDesc(file_platform_v1_oauth_admin, 8);
+
+/**
+ * @generated from message platform.v1.ListOIDCProvidersRequest
+ */
+export type ListOIDCProvidersRequest = Message<"platform.v1.ListOIDCProvidersRequest"> & {
+};
+
+/**
+ * Describes the message platform.v1.ListOIDCProvidersRequest.
+ * Use `create(ListOIDCProvidersRequestSchema)` to create a new message.
+ */
+export const ListOIDCProvidersRequestSchema: GenMessage<ListOIDCProvidersRequest> = /*@__PURE__*/
+  messageDesc(file_platform_v1_oauth_admin, 9);
+
+/**
+ * @generated from message platform.v1.ListOIDCProvidersResponse
+ */
+export type ListOIDCProvidersResponse = Message<"platform.v1.ListOIDCProvidersResponse"> & {
+  /**
+   * @generated from field: repeated platform.v1.OIDCProvider providers = 1;
+   */
+  providers: OIDCProvider[];
+};
+
+/**
+ * Describes the message platform.v1.ListOIDCProvidersResponse.
+ * Use `create(ListOIDCProvidersResponseSchema)` to create a new message.
+ */
+export const ListOIDCProvidersResponseSchema: GenMessage<ListOIDCProvidersResponse> = /*@__PURE__*/
+  messageDesc(file_platform_v1_oauth_admin, 10);
+
+/**
+ * @generated from message platform.v1.ListPublicOIDCProvidersRequest
+ */
+export type ListPublicOIDCProvidersRequest = Message<"platform.v1.ListPublicOIDCProvidersRequest"> & {
+};
+
+/**
+ * Describes the message platform.v1.ListPublicOIDCProvidersRequest.
+ * Use `create(ListPublicOIDCProvidersRequestSchema)` to create a new message.
+ */
+export const ListPublicOIDCProvidersRequestSchema: GenMessage<ListPublicOIDCProvidersRequest> = /*@__PURE__*/
+  messageDesc(file_platform_v1_oauth_admin, 11);
+
+/**
+ * @generated from message platform.v1.ListPublicOIDCProvidersResponse
+ */
+export type ListPublicOIDCProvidersResponse = Message<"platform.v1.ListPublicOIDCProvidersResponse"> & {
+  /**
+   * @generated from field: repeated platform.v1.PublicOIDCProvider providers = 1;
+   */
+  providers: PublicOIDCProvider[];
+};
+
+/**
+ * Describes the message platform.v1.ListPublicOIDCProvidersResponse.
+ * Use `create(ListPublicOIDCProvidersResponseSchema)` to create a new message.
+ */
+export const ListPublicOIDCProvidersResponseSchema: GenMessage<ListPublicOIDCProvidersResponse> = /*@__PURE__*/
+  messageDesc(file_platform_v1_oauth_admin, 12);
+
+/**
+ * name is the unique stable identifier used in issuer URLs and bindings.
+ *
+ * @generated from message platform.v1.CreateOIDCProviderRequest
+ */
+export type CreateOIDCProviderRequest = Message<"platform.v1.CreateOIDCProviderRequest"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string display_name = 2;
+   */
+  displayName: string;
+
+  /**
+   * @generated from field: string issuer = 3;
+   */
+  issuer: string;
+
+  /**
+   * @generated from field: string client_id = 4;
+   */
+  clientId: string;
+
+  /**
+   * @generated from field: string client_secret = 5;
+   */
+  clientSecret: string;
+
+  /**
+   * @generated from field: repeated string scopes = 6;
+   */
+  scopes: string[];
+
+  /**
+   * @generated from field: bool enabled = 7;
+   */
+  enabled: boolean;
+
+  /**
+   * @generated from field: bool auto_provision = 8;
+   */
+  autoProvision: boolean;
+};
+
+/**
+ * Describes the message platform.v1.CreateOIDCProviderRequest.
+ * Use `create(CreateOIDCProviderRequestSchema)` to create a new message.
+ */
+export const CreateOIDCProviderRequestSchema: GenMessage<CreateOIDCProviderRequest> = /*@__PURE__*/
+  messageDesc(file_platform_v1_oauth_admin, 13);
+
+/**
+ * @generated from message platform.v1.CreateOIDCProviderResponse
+ */
+export type CreateOIDCProviderResponse = Message<"platform.v1.CreateOIDCProviderResponse"> & {
+  /**
+   * @generated from field: platform.v1.OIDCProvider provider = 1;
+   */
+  provider?: OIDCProvider | undefined;
+};
+
+/**
+ * Describes the message platform.v1.CreateOIDCProviderResponse.
+ * Use `create(CreateOIDCProviderResponseSchema)` to create a new message.
+ */
+export const CreateOIDCProviderResponseSchema: GenMessage<CreateOIDCProviderResponse> = /*@__PURE__*/
+  messageDesc(file_platform_v1_oauth_admin, 14);
+
+/**
+ * client_secret uses presence semantics: unset keeps the stored secret,
+ * setting any value (including empty) replaces it.
+ *
+ * @generated from message platform.v1.UpdateOIDCProviderRequest
+ */
+export type UpdateOIDCProviderRequest = Message<"platform.v1.UpdateOIDCProviderRequest"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string display_name = 2;
+   */
+  displayName: string;
+
+  /**
+   * @generated from field: string issuer = 3;
+   */
+  issuer: string;
+
+  /**
+   * @generated from field: string client_id = 4;
+   */
+  clientId: string;
+
+  /**
+   * @generated from field: optional string client_secret = 5;
+   */
+  clientSecret?: string | undefined;
+
+  /**
+   * @generated from field: repeated string scopes = 6;
+   */
+  scopes: string[];
+
+  /**
+   * @generated from field: bool enabled = 7;
+   */
+  enabled: boolean;
+
+  /**
+   * @generated from field: bool auto_provision = 8;
+   */
+  autoProvision: boolean;
+};
+
+/**
+ * Describes the message platform.v1.UpdateOIDCProviderRequest.
+ * Use `create(UpdateOIDCProviderRequestSchema)` to create a new message.
+ */
+export const UpdateOIDCProviderRequestSchema: GenMessage<UpdateOIDCProviderRequest> = /*@__PURE__*/
+  messageDesc(file_platform_v1_oauth_admin, 15);
+
+/**
+ * @generated from message platform.v1.UpdateOIDCProviderResponse
+ */
+export type UpdateOIDCProviderResponse = Message<"platform.v1.UpdateOIDCProviderResponse"> & {
+  /**
+   * @generated from field: platform.v1.OIDCProvider provider = 1;
+   */
+  provider?: OIDCProvider | undefined;
+};
+
+/**
+ * Describes the message platform.v1.UpdateOIDCProviderResponse.
+ * Use `create(UpdateOIDCProviderResponseSchema)` to create a new message.
+ */
+export const UpdateOIDCProviderResponseSchema: GenMessage<UpdateOIDCProviderResponse> = /*@__PURE__*/
+  messageDesc(file_platform_v1_oauth_admin, 16);
+
+/**
+ * @generated from message platform.v1.DeleteOIDCProviderRequest
+ */
+export type DeleteOIDCProviderRequest = Message<"platform.v1.DeleteOIDCProviderRequest"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+};
+
+/**
+ * Describes the message platform.v1.DeleteOIDCProviderRequest.
+ * Use `create(DeleteOIDCProviderRequestSchema)` to create a new message.
+ */
+export const DeleteOIDCProviderRequestSchema: GenMessage<DeleteOIDCProviderRequest> = /*@__PURE__*/
+  messageDesc(file_platform_v1_oauth_admin, 17);
+
+/**
+ * @generated from message platform.v1.DeleteOIDCProviderResponse
+ */
+export type DeleteOIDCProviderResponse = Message<"platform.v1.DeleteOIDCProviderResponse"> & {
+};
+
+/**
+ * Describes the message platform.v1.DeleteOIDCProviderResponse.
+ * Use `create(DeleteOIDCProviderResponseSchema)` to create a new message.
+ */
+export const DeleteOIDCProviderResponseSchema: GenMessage<DeleteOIDCProviderResponse> = /*@__PURE__*/
+  messageDesc(file_platform_v1_oauth_admin, 18);
+
+/**
  * @generated from message platform.v1.BindExternalIdentityRequest
  */
 export type BindExternalIdentityRequest = Message<"platform.v1.BindExternalIdentityRequest"> & {
@@ -214,6 +541,11 @@ export type BindExternalIdentityRequest = Message<"platform.v1.BindExternalIdent
    * @generated from field: string subject = 2;
    */
   subject: string;
+
+  /**
+   * @generated from field: string provider_name = 3;
+   */
+  providerName: string;
 };
 
 /**
@@ -221,7 +553,7 @@ export type BindExternalIdentityRequest = Message<"platform.v1.BindExternalIdent
  * Use `create(BindExternalIdentityRequestSchema)` to create a new message.
  */
 export const BindExternalIdentityRequestSchema: GenMessage<BindExternalIdentityRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_oauth_admin, 7);
+  messageDesc(file_platform_v1_oauth_admin, 19);
 
 /**
  * @generated from message platform.v1.BindExternalIdentityResponse
@@ -234,7 +566,7 @@ export type BindExternalIdentityResponse = Message<"platform.v1.BindExternalIden
  * Use `create(BindExternalIdentityResponseSchema)` to create a new message.
  */
 export const BindExternalIdentityResponseSchema: GenMessage<BindExternalIdentityResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_oauth_admin, 8);
+  messageDesc(file_platform_v1_oauth_admin, 20);
 
 /**
  * OAuth 客户端管理属实例级平台管理，仅全局管理员可操作；公共客户端本无 secret，
@@ -274,7 +606,8 @@ export const OAuthAdminService: GenService<{
     output: typeof SetOAuthClientActiveResponseSchema;
   },
   /**
-   * 将已配置外部身份源的 subject 显式绑定到已有账户。
+   * Binds a subject from a configured external identity provider to an
+   * existing account; provider_name references an enabled OIDC provider.
    *
    * @generated from rpc platform.v1.OAuthAdminService.BindExternalIdentity
    */
@@ -282,6 +615,51 @@ export const OAuthAdminService: GenService<{
     methodKind: "unary";
     input: typeof BindExternalIdentityRequestSchema;
     output: typeof BindExternalIdentityResponseSchema;
+  },
+  /**
+   * OIDC provider CRUD: instance-level platform management, global admins
+   * only; providers live in the database and hot-reload while running.
+   *
+   * @generated from rpc platform.v1.OAuthAdminService.ListOIDCProviders
+   */
+  listOIDCProviders: {
+    methodKind: "unary";
+    input: typeof ListOIDCProvidersRequestSchema;
+    output: typeof ListOIDCProvidersResponseSchema;
+  },
+  /**
+   * Login-page provider summaries (no session required), names only.
+   *
+   * @generated from rpc platform.v1.OAuthAdminService.ListPublicOIDCProviders
+   */
+  listPublicOIDCProviders: {
+    methodKind: "unary";
+    input: typeof ListPublicOIDCProvidersRequestSchema;
+    output: typeof ListPublicOIDCProvidersResponseSchema;
+  },
+  /**
+   * @generated from rpc platform.v1.OAuthAdminService.CreateOIDCProvider
+   */
+  createOIDCProvider: {
+    methodKind: "unary";
+    input: typeof CreateOIDCProviderRequestSchema;
+    output: typeof CreateOIDCProviderResponseSchema;
+  },
+  /**
+   * @generated from rpc platform.v1.OAuthAdminService.UpdateOIDCProvider
+   */
+  updateOIDCProvider: {
+    methodKind: "unary";
+    input: typeof UpdateOIDCProviderRequestSchema;
+    output: typeof UpdateOIDCProviderResponseSchema;
+  },
+  /**
+   * @generated from rpc platform.v1.OAuthAdminService.DeleteOIDCProvider
+   */
+  deleteOIDCProvider: {
+    methodKind: "unary";
+    input: typeof DeleteOIDCProviderRequestSchema;
+    output: typeof DeleteOIDCProviderResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_platform_v1_oauth_admin, 0);

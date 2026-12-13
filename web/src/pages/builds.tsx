@@ -1502,7 +1502,7 @@ function GitSourceEditor({
   );
 }
 
-type SecretRefItem = { key: string; secretId: string; version: string; name: string };
+type SecretRefItem = { key: string; secretId: string; name: string };
 
 function BuildConfigEditor({
   revision,
@@ -1510,7 +1510,7 @@ function BuildConfigEditor({
   availableSecrets,
 }: {
   revision: bigint;
-  config?: { dockerfile: string; context: string; target: string; args: Record<string, string>; secretRefs: { secretId: string; version: bigint; name: string }[] };
+  config?: { dockerfile: string; context: string; target: string; args: Record<string, string>; secretRefs: { secretId: string; name: string }[] };
   availableSecrets: BuildSecret[];
 }) {
   const app = useApplication();
@@ -1526,7 +1526,6 @@ function BuildConfigEditor({
     (config?.secretRefs ?? []).map((ref) => ({
       key: crypto.randomUUID(),
       secretId: ref.secretId,
-      version: ref.version.toString(),
       name: ref.name,
     })),
   );
@@ -1548,10 +1547,10 @@ function BuildConfigEditor({
         argMap[key] = item.value;
       }
       const parsedRefs = secretRefs.map((ref) => {
-        if (!ref.secretId.trim() || !/^\d+$/.test(ref.version.trim()) || !ref.name.trim()) {
-          throw new Error("请完整填写每条构建密钥引用的密钥、版本与挂载名称。");
+        if (!ref.secretId.trim() || !ref.name.trim()) {
+          throw new Error("请完整填写每条构建密钥引用的密钥与挂载名称。");
         }
-        return { secretId: ref.secretId.trim(), version: BigInt(ref.version.trim()), name: ref.name.trim() };
+        return { secretId: ref.secretId.trim(), name: ref.name.trim() };
       });
       setSaving(true);
       await platform.builds.saveBuildConfig({
@@ -1652,7 +1651,7 @@ function BuildConfigEditor({
             <div>
               <h3 className="text-sm font-semibold">构建密钥引用</h3>
               <p className="mt-0.5 text-xs text-muted-foreground">
-                直接引用本应用已创建的构建密钥版本，构建期安全注入且不填明文。
+                直接引用本应用已创建的构建密钥，构建期安全注入且不填明文。
               </p>
             </div>
             <Button
@@ -1667,7 +1666,6 @@ function BuildConfigEditor({
                   {
                     key: crypto.randomUUID(),
                     secretId: first?.id ?? "",
-                    version: first?.currentVersion.toString() ?? "1",
                     name: first?.name ?? "",
                   },
                 ]);
@@ -1687,7 +1685,7 @@ function BuildConfigEditor({
               {secretRefs.map((ref, index) => (
                 <div
                   key={ref.key}
-                  className="grid gap-2.5 rounded-lg border bg-surface-subtle/30 p-3 sm:grid-cols-[minmax(0,1.2fr)_90px_minmax(0,1fr)_auto] sm:items-center"
+                  className="grid gap-2.5 rounded-lg border bg-surface-subtle/30 p-3 sm:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_auto] sm:items-center"
                 >
                   {activeSecrets.length > 0 ? (
                     <Select
@@ -1698,12 +1696,7 @@ function BuildConfigEditor({
                         setSecretRefs(
                           secretRefs.map((item) =>
                             item.key === ref.key
-                              ? {
-                                  ...item,
-                                  secretId: nextSecretID,
-                                  version: found ? found.currentVersion.toString() : item.version,
-                                  name: item.name || found?.name || "",
-                                }
+                              ? { ...item, secretId: nextSecretID, name: item.name || found?.name || "" }
                               : item,
                           ),
                         );
@@ -1715,7 +1708,7 @@ function BuildConfigEditor({
                       <SelectContent>
                         {activeSecrets.map((s) => (
                           <SelectItem key={s.id} value={s.id}>
-                            {s.name}（最新 v{s.currentVersion.toString()}）
+                            {s.name}
                           </SelectItem>
                         ))}
                       </SelectContent>
@@ -1732,16 +1725,6 @@ function BuildConfigEditor({
                       }
                     />
                   )}
-                  <Input
-                    aria-label={`密钥版本 ${index + 1}`}
-                    value={ref.version}
-                    disabled={readOnly}
-                    placeholder="版本"
-                    className="font-mono text-xs"
-                    onChange={(e) =>
-                      setSecretRefs(secretRefs.map((item) => (item.key === ref.key ? { ...item, version: e.target.value } : item)))
-                    }
-                  />
                   <Input
                     aria-label={`挂载名 ${index + 1}`}
                     value={ref.name}
@@ -1807,7 +1790,7 @@ function BuildSecrets() {
         <div>
           <h3 className="text-lg font-semibold">本应用构建密钥</h3>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            按版本加密保存且永不回显明文；默认归属当前应用，供上方构建配置按版本引用。
+            加密保存且永不回显明文；默认归属当前应用，供上方构建配置引用。
           </p>
         </div>
         <Button variant="outline" size="sm" onClick={() => setEditing("new")}>
@@ -1819,12 +1802,12 @@ function BuildSecrets() {
       <Dialog open={!!editing} onOpenChange={(open) => !open && setEditing(undefined)}>
         <DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>{editing === "new" ? "创建构建密钥" : `替换密钥「${editing?.name}」为新版本`}</DialogTitle>
+            <DialogTitle>{editing === "new" ? "创建构建密钥" : `替换密钥「${editing?.name}」内容`}</DialogTitle>
             <DialogDescription>明文只用于此次提交并立即加密，保存成功后不会缓存或回显。</DialogDescription>
           </DialogHeader>
           {editing && (
             <DataForm
-              key={editing === "new" ? "new" : `${editing.id}:${editing.currentVersion}`}
+              key={editing === "new" ? "new" : editing.id}
               toastSuccess={editing === "new" ? "构建密钥已创建" : "构建密钥已更新为新版本"}
               fields={[
                 ...(editing === "new"
@@ -1853,7 +1836,7 @@ function BuildSecrets() {
                   }, "密钥需要 1～65536 字节 UTF-8 文本"),
                 },
               ]}
-              submitLabel={editing === "new" ? "创建密钥" : "替换为新版本"}
+              submitLabel={editing === "new" ? "创建密钥" : "替换密钥内容"}
               onSubmit={async (value) => {
                 if (editing === "new") {
                   await platform.buildSecrets.createBuildSecret({
@@ -1868,7 +1851,6 @@ function BuildSecrets() {
                     workspaceId: app.workspaceId,
                     applicationId: app.id,
                     secretId: editing.id,
-                    expectedVersion: editing.currentVersion,
                     value: value.value,
                   });
                 }
@@ -1899,16 +1881,9 @@ function BuildSecrets() {
                   ),
                 },
                 {
-                  id: "version",
-                  title: "版本与状态",
-                  cell: (secret) => (
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Badge variant="outline" className="font-mono">
-                        v{secret.currentVersion.toString()}
-                      </Badge>
-                      <StatusFromMeta meta={secretStatusMeta(secret.status)} />
-                    </div>
-                  ),
+                  id: "status",
+                  title: "状态",
+                  cell: (secret) => <StatusFromMeta meta={secretStatusMeta(secret.status)} />,
                 },
                 {
                   id: "actions",
@@ -1921,20 +1896,19 @@ function BuildSecrets() {
                         disabled={secret.status !== "ACTIVE"}
                         onClick={() => setEditing(secret)}
                       >
-                        替换版本
+                        替换内容
                       </Button>
                       <ConfirmAction
                         label="停用"
                         disabled={secret.status !== "ACTIVE"}
                         destructive
                         successToast={`已停用密钥「${secret.name}」`}
-                        description={`停用 ${secret.name} 后，新构建不可再引用。已经冻结的版本按后端规则处理，不自动取消构建。`}
+                        description={`停用 ${secret.name} 后，新构建不可再引用；既有构建记录保持原样，不自动取消已受理的构建。`}
                         onConfirm={async () => {
                           await platform.buildSecrets.deactivateBuildSecret({
                             workspaceId: app.workspaceId,
                             applicationId: app.id,
                             secretId: secret.id,
-                            expectedVersion: secret.currentVersion,
                           });
                           await invalidateMethods(client, ["ListBuildSecrets"]);
                         }}

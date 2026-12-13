@@ -21,7 +21,7 @@ func NewBuildSecretHandler(service *buildsecret.Service, log *zap.Logger, opts .
 	return platformv1connect.NewBuildSecretServiceHandler(&BuildSecretHandler{service, log}, append(opts, connect.WithCodec(StrictJSONCodec{}), connect.WithReadMaxBytes(128<<10), connect.WithInterceptors(ValidationInterceptor()))...)
 }
 func buildSecretMessage(v buildsecret.View) *platformv1.BuildSecret {
-	return &platformv1.BuildSecret{Id: v.ID, Name: v.Name, Purpose: v.Purpose, Status: v.Status, CurrentVersion: v.CurrentVersion, Configured: v.Configured, CreatedAt: timestamp(v.CreatedAt), UpdatedAt: timestamp(v.UpdatedAt)}
+	return &platformv1.BuildSecret{Id: v.ID, Name: v.Name, Purpose: v.Purpose, Status: v.Status, Configured: v.Configured, CreatedAt: timestamp(v.CreatedAt), UpdatedAt: timestamp(v.UpdatedAt)}
 }
 func (h *BuildSecretHandler) ListBuildSecrets(ctx context.Context, r *connect.Request[platformv1.ListBuildSecretsRequest]) (*connect.Response[platformv1.ListBuildSecretsResponse], error) {
 	p, err := authorization.FromContext(ctx)
@@ -54,7 +54,7 @@ func (h *BuildSecretHandler) ReplaceBuildSecret(ctx context.Context, r *connect.
 	if err != nil {
 		return nil, RPCError(h.Log, err)
 	}
-	v, err := h.Service.Replace(ctx, p, r.Msg.WorkspaceId, r.Msg.ApplicationId, r.Msg.SecretId, buildsecret.ReplaceInput{ExpectedVersion: r.Msg.ExpectedVersion, Value: r.Msg.Value})
+	v, err := h.Service.Replace(ctx, p, r.Msg.WorkspaceId, r.Msg.ApplicationId, r.Msg.SecretId, buildsecret.ReplaceInput{Value: r.Msg.Value})
 	if err != nil {
 		return nil, RPCError(h.Log, err)
 	}
@@ -65,7 +65,7 @@ func (h *BuildSecretHandler) DeactivateBuildSecret(ctx context.Context, r *conne
 	if err != nil {
 		return nil, RPCError(h.Log, err)
 	}
-	if err := h.Service.Deactivate(ctx, p, r.Msg.WorkspaceId, r.Msg.ApplicationId, r.Msg.SecretId, r.Msg.ExpectedVersion); err != nil {
+	if err := h.Service.Deactivate(ctx, p, r.Msg.WorkspaceId, r.Msg.ApplicationId, r.Msg.SecretId); err != nil {
 		return nil, RPCError(h.Log, err)
 	}
 	return connect.NewResponse(&platformv1.DeactivateBuildSecretResponse{}), nil

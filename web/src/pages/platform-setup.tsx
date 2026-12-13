@@ -20,7 +20,6 @@ const refreshMethods = [
   "GetNode",
   "GetRegistry",
   "ListWorkspaces",
-  "GetWorkspaceAllocation",
   "ListApplications",
   "GetRuntimeStatus",
   "GetRuntimeConfig",
@@ -100,7 +99,7 @@ export function PlatformSetup({
           <div className="min-w-0">
             <p className="text-sm font-semibold">新实例接入检查</p>
             <p className="text-xs text-muted-foreground">
-              核对执行集群、输出仓库、根域名入口、空间资源分配与应用实际运行状态。
+              核对执行集群、输出仓库、根域名入口与应用实际运行状态。
             </p>
           </div>
         </div>
@@ -145,14 +144,13 @@ function SetupChecks({
   const policyQuery = useRPC(InventoryService.method.getExecutionPolicy, {});
   const policy = policyQuery.data?.policy;
   const policyStatus = { isPending: policyQuery.isPending, error: notFound(policyQuery.error) ? null : policyQuery.error };
-  const buildNode = useRPC(InventoryService.method.getNode, { nodeId: policy?.buildNodeId ?? "" }, { enabled: !!policy?.buildNodeId });
-  const runtimeNode = useRPC(InventoryService.method.getNode, { nodeId: policy?.runtimeNodeId ?? "" }, { enabled: !!policy?.runtimeNodeId });
-  const registry = useRPC(InventoryService.method.getRegistry, { registryId: policy?.registryId ?? "" }, { enabled: !!policy?.registryId });
-  const allocation = useRPC(InventoryService.method.getWorkspaceAllocation, { workspaceId: selectedWorkspaceID }, { enabled: !!workspace });
-  const apps = useRPC(ApplicationService.method.listApplications, { workspaceId: selectedWorkspaceID, limit: 24 }, { enabled: !!workspace });
+  const buildNode = useRPC(InventoryService.method.getNode, { nodeId: policy?.buildNodeId ?? "" }, { enabled: policy?.buildNodeId !== undefined });
+  const runtimeNode = useRPC(InventoryService.method.getNode, { nodeId: policy?.runtimeNodeId ?? "" }, { enabled: policy?.runtimeNodeId !== undefined });
+  const registry = useRPC(InventoryService.method.getRegistry, { registryId: policy?.registryId ?? "" }, { enabled: policy?.registryId !== undefined });
+  const apps = useRPC(ApplicationService.method.listApplications, { workspaceId: selectedWorkspaceID, limit: 24 }, { enabled: workspace !== undefined });
   const [applicationID, setApplicationID] = useState("");
   const app = apps.data?.applications.find((item) => item.id === applicationID) ?? apps.data?.applications[0];
-  const runtime = useRPC(DeploymentService.method.getRuntimeStatus, { workspaceId: selectedWorkspaceID, applicationId: app?.id ?? "" }, { enabled: !!app });
+  const runtime = useRPC(DeploymentService.method.getRuntimeStatus, { workspaceId: selectedWorkspaceID, applicationId: app?.id ?? "" }, { enabled: app !== undefined });
   const status = runtime.data?.status;
   const servingRevision = status?.servingConfigRevision ?? 0n;
   const running =
@@ -195,17 +193,10 @@ function SetupChecks({
         : { state: "待处理", detail: `${policy.baseDomain} 已配置，等待 HTTP 应用的实际入口探测。` };
     },
   );
-  const workspaceCheck = checkQuery(
-    [workspaceQuery, ...(workspace ? [{ ...allocation, error: notFound(allocation.error) ? null : allocation.error }] : [])],
-    () => {
-      if (!workspace) return { state: "待处理", detail: "请先创建工作空间。" };
-      const allowed = allocation.data?.allocation?.allowedNodeIds;
-      if (!policy || !allowed?.includes(policy.buildNodeId) || !allowed.includes(policy.runtimeNodeId)) {
-        return { state: "待处理", detail: `「${workspace.name}」尚未分配当前策略所需的执行节点。` };
-      }
-      return { state: "通过", detail: `「${workspace.name}」已分配构建和运行节点。` };
-    },
-  );
+  const workspaceCheck = checkQuery([workspaceQuery], () => {
+    if (!workspace) return { state: "待处理", detail: "请先创建工作空间。" };
+    return { state: "通过", detail: `「${workspace.name}」已创建，可继续抽查其应用与运行状态。` };
+  });
   const appCheck = checkQuery([workspaceQuery, ...(workspace ? [apps] : []), ...(app ? [runtime] : [])], () => {
     if (!app) return { state: "待处理", detail: "请在选定工作空间创建应用。" };
     return running
@@ -293,9 +284,6 @@ function SetupChecks({
                   ))}
                 </SelectContent>
               </Select>
-              <Link className="text-link" to="/platform/allocations">
-                配置资源分配
-              </Link>
             </div>
           ) : (
             !workspaceQuery.isPending && (

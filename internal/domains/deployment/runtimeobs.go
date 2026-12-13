@@ -2,23 +2,20 @@ package deployment
 
 import (
 	"context"
-	"errors"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/sunshanpeng/yumme/internal/domains/authorization"
 	"github.com/sunshanpeng/yumme/internal/infra/store"
+	"github.com/sunshanpeng/yumme/internal/infra/victoria"
 	"github.com/sunshanpeng/yumme/internal/lib/workerprotocol"
 	"gorm.io/gorm"
 )
 
 const (
-	// runtimeLogQuotaBytes 每应用运行日志保留字节预算；写入时收敛删除最旧数据，不建后台清理服务。
-	runtimeLogQuotaBytes int64 = 4 << 20
-	// runtimeLogQuotaChunks 每应用运行日志块数上限；两个配额同时生效，超出的最旧行被删除。
-	runtimeLogQuotaChunks = 2000
-	// runtimeMetricRetention 基础监控采样保留窗口；超过窗口的历史采样在写入事务内删除。
+	// runtimeMetricRetention bounds sample freshness: samples older than the
+	// window are rejected at write time; historical retention and pruning are
+	// VictoriaMetrics' own downsampling/retention policies' concern.
 	runtimeMetricRetention = 24 * time.Hour
 	// runtimeMetricMaxFutureSkew 允许采样时间相对数据库时钟的超前偏差，吸收 worker 与数据库的时钟漂移。
 	runtimeMetricMaxFutureSkew = 30 * time.Second
@@ -26,21 +23,33 @@ const (
 	runtimeMetricQueryLimit = 10000
 )
 
-// runtimeLogCursor 把 (created_at, id) 键集游标编码为一个有界字符串。
-func runtimeLogCursor(value runtimeLogChunkRecord) string {
-	return strconv.FormatInt(value.CreatedAt.UnixNano(), 10) + "|" + value.ID
+// runtimeLogCursor encodes the last returned entry's ingestion timestamp as a
+// bounded decimal UnixNano string; the query-scope binding lives in the store
+// cursor envelope produced by store.NextCursor.
+func runtimeLogCursor(entry victoria.RuntimeLogEntry) string {
+	return strconv.FormatInt(entry.Timestamp.UnixNano(), 10)
 }
 
-func splitRuntimeLogCursor(value string) (time.Time, string, bool) {
-	index := strings.IndexByte(value, '|')
-	if index <= 0 || !store.ValidID(value[index+1:]) {
-		return time.Time{}, "", false
-	}
-	nanos, err := strconv.ParseInt(value[:index], 10, 64)
+// splitRuntimeLogCursor decodes a bounded decimal UnixNano cursor value.
+func splitRuntimeLogCursor(value string) (time.Time, error) {
+	nanos, err := strconv.ParseInt(value, 10, 64)
 	if err != nil {
-		return time.Time{}, "", false
+		return time.Time{}, store.ErrInvalidPage
 	}
-	return time.Unix(0, nanos).UTC(), value[index+1:], true
+	return time.Unix(0, nanos).UTC(), nil
+}
+
+// windowSince pushes the query window forward to the keyset cursor so the
+// store itself skips everything the previous page already returned; the
+// inclusive boundary entry is still dropped by the caller-side filter.
+func windowSince(filter time.Time, after time.Time) time.Time {
+	if after.IsZero() {
+		return filter
+	}
+	if filter.IsZero() || after.After(filter) {
+		return after
+	}
+	return filter
 }
 
 // alignRuntimeObservation 校验 worker 标签与当前期望代际、发布及冻结运行位置一致。
@@ -82,51 +91,19 @@ func alignRuntimeObservation(tx *gorm.DB, worker WorkerIdentity, ws, app, operat
 	return nil
 }
 
-// convergeRuntimeLogs 在写入事务内按 (created_at DESC, id DESC) 只保留最新的
-// runtimeLogQuotaChunks 块、且自新到旧累计字节不超过 runtimeLogQuotaBytes，其余旧行删除。
-func convergeRuntimeLogs(tx *gorm.DB, ws, app string) error {
-	// 【数据库专有】数据修改 CTE（WITH...DELETE）与 octet_length 为 PostgreSQL 专有；MySQL 8
-	// 窗口函数可用但需拆成先 SELECT 再 DELETE 两步。
-	return tx.Exec(`WITH ranked AS (
-    SELECT id,
-           ROW_NUMBER() OVER (ORDER BY created_at DESC, id DESC) AS rn,
-           SUM(octet_length(content)) OVER (ORDER BY created_at DESC, id DESC ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS total
-    FROM runtime_log_chunks
-    WHERE workspace_id = ? AND application_id = ?
-)
-DELETE FROM runtime_log_chunks WHERE id IN (SELECT id FROM ranked WHERE rn > ? OR total > ?)`, ws, app, runtimeLogQuotaChunks, runtimeLogQuotaBytes).Error
-}
-
-// convergeRuntimeMetrics 在写入事务内删除超过 runtimeMetricRetention 的历史采样。
-func convergeRuntimeMetrics(tx *gorm.DB, ws, app string) error {
-	// 【数据库专有】make_interval(secs => ?) 为 PostgreSQL 专有；MySQL 用 collected_at < DATE_SUB(NOW(), INTERVAL ? SECOND)。
-	return tx.Exec(`DELETE FROM runtime_metric_samples WHERE workspace_id = ? AND application_id = ? AND collected_at < NOW() - make_interval(secs => ?)`, ws, app, int64(runtimeMetricRetention/time.Second)).Error
-}
-
-// runtimeLogStream 是一个容器实例的日志流身份：seq 只在该流内要求连续。
-type runtimeLogStream struct {
-	ws, app, pod, container string
-	restart                 int32
-}
-
-func (s runtimeLogStream) key() string {
-	return "workspace_id = ? AND application_id = ? AND pod_uid = ? AND container = ? AND restart_count = ?"
-}
-
-func (s runtimeLogStream) args() []any {
-	return []any{s.ws, s.app, s.pod, s.container, s.restart}
-}
-
-// ApplyRuntimeLog persists one container runtime log chunk. Seq must be
-// contiguous within the (pod, container, restart) stream: same key and hash is
-// an idempotent ack, while same-seq content conflicts and gaps/replays return
+// ApplyRuntimeLog persists one container runtime log chunk into the
+// VictoriaLogs runtime_log stream via the injected victoria.LogStore.
+// Authorization (worker identity, expected generation, frozen placement) and
+// the runtime state row stay in one database transaction; the log write
+// itself goes to the observability store. Seq must be contiguous within the
+// (pod, container, restart) stream: same key and content is an idempotent
+// ack, while same-seq content conflicts and gaps/replays return
 // SequenceConflictError (wrapping ErrSequence) carrying the next expected seq
-// so stateless workers can resync; insert and quota convergence share one transaction.
+// so stateless workers can resync.
 func (s *Service) ApplyRuntimeLog(ctx context.Context, worker WorkerIdentity, input RuntimeLogInput) (Ack, error) {
 	if input.WorkspaceID == "" || input.ApplicationID == "" || input.Generation < 1 || input.Seq < 1 || input.RestartCount < 0 || input.PodUID == "" || len(input.PodUID) > 64 || input.Container == "" || len(input.Container) > 128 || len(input.OperationID) > 128 || len(input.ReleaseID) > 128 || len(input.PodReleaseID) > 128 || len(input.Content) > workerprotocol.RuntimeLogMaxChunkBytes {
 		return Ack{}, authorization.ErrInvalid
 	}
-	hash := fingerprint([]any{input.Content, input.Truncated})
 	var ack Ack
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := authenticateWorker(tx, worker); err != nil {
@@ -138,67 +115,87 @@ func (s *Service) ApplyRuntimeLog(ctx context.Context, worker WorkerIdentity, in
 		if err := alignRuntimeObservation(tx, worker, input.WorkspaceID, input.ApplicationID, input.OperationID, input.ReleaseID, input.Generation); err != nil {
 			return err
 		}
-		stream := runtimeLogStream{input.WorkspaceID, input.ApplicationID, input.PodUID, input.Container, input.RestartCount}
-		var old runtimeLogChunkRecord
-		// 本仓库工具链不接受“两个固定实参后跟切片展开”，统一改为 Where(...).Take。
-		err := tx.Where(stream.key()+" AND seq = ?", append(stream.args(), input.Seq)...).Take(&old).Error
-		if err == nil {
-			if old.PayloadHash != hash || (old.ReleaseID != nil && input.PodReleaseID != "" && *old.ReleaseID != input.PodReleaseID) {
-				// Content conflict on an already-stored seq: report the next seq
-				// the stream currently expects so stateless workers can resync
-				// after a restart.
-				var latest runtimeLogChunkRecord
-				if lastErr := tx.Select("seq").Where(stream.key(), stream.args()...).Order("seq DESC").Take(&latest).Error; lastErr != nil && !errors.Is(lastErr, gorm.ErrRecordNotFound) {
-					return lastErr
-				}
-				return &SequenceConflictError{ExpectedNextSeq: latest.Seq + 1}
+		// Chunk attribution: a rolling worker journal reports PodReleaseID to
+		// override the default attribution; when it differs from the operation
+		// release the referenced release must really exist, so a forged label
+		// cannot hang logs on an arbitrary release.
+		if input.PodReleaseID != "" && input.PodReleaseID != input.ReleaseID {
+			if _, err := readRelease(tx, input.WorkspaceID, input.ApplicationID, input.PodReleaseID); err != nil {
+				return err
 			}
-			ack = Ack{Seq: input.Seq, Duplicate: true}
-			return nil
 		}
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
-			return err
-		}
-		var latest runtimeLogChunkRecord
-		err = tx.Select("seq", "release_id").Where(stream.key(), stream.args()...).Order("seq DESC").Take(&latest).Error
-		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-			return err
-		}
-		if input.Seq != latest.Seq+1 {
-			// Gap or replay: tell the worker exactly which seq comes next.
-			return &SequenceConflictError{ExpectedNextSeq: latest.Seq + 1}
-		}
-		sourceRelease := latest.ReleaseID
-		if input.PodReleaseID != "" {
-			if sourceRelease != nil && *sourceRelease != input.PodReleaseID {
-				return ErrSequence
-			}
-			if input.PodReleaseID != input.ReleaseID && sourceRelease == nil {
-				if _, err := readRelease(tx, input.WorkspaceID, input.ApplicationID, input.PodReleaseID); err != nil {
-					return err
-				}
-			}
-			sourceRelease = &input.PodReleaseID
-		}
-		// created_at 由数据库时钟默认值写入，不使用宿主机 time.Now()。
-		chunk := runtimeLogChunkRecord{ReleaseID: sourceRelease, WorkspaceID: input.WorkspaceID, ApplicationID: input.ApplicationID, PodUID: input.PodUID, Container: input.Container, RestartCount: input.RestartCount, Seq: input.Seq, PayloadHash: hash, Content: append([]byte(nil), input.Content...), Truncated: input.Truncated}
-		if err = tx.Create(&chunk).Error; err != nil {
-			return err
-		}
-		ack = Ack{Seq: input.Seq}
-		return convergeRuntimeLogs(tx, input.WorkspaceID, input.ApplicationID)
+		return s.appendRuntimeLog(ctx, input, &ack)
 	})
 	return ack, err
 }
 
-// ApplyRuntimeMetric 持久化一次 CPU/内存采样。幂等键是 (pod_uid, collected_at)：
-// 同键同 hash 幂等 ack（ack.Seq 携带采集毫秒时间，供 worker journal 对账），
-// 同键不同 hash 冲突；新鲜度窗口用数据库时钟校验，保留窗口收敛与插入同事务。
+// appendRuntimeLog enforces stream contiguity against the victoria store and
+// appends the chunk. The stream identity is (pod, container, restart count);
+// the highest stored seq decides whether the chunk is a duplicate, a conflict
+// or the expected next one. The ingestion timestamp is the control-plane
+// clock: workers never self-report times.
+func (s *Service) appendRuntimeLog(ctx context.Context, input RuntimeLogInput, ack *Ack) error {
+	entries, err := s.logs.QueryRuntimeLogs(ctx, victoria.RuntimeLogQuery{WorkspaceID: input.WorkspaceID, ApplicationID: input.ApplicationID, PodUID: input.PodUID, Container: input.Container, Limit: victoria.MaxQueryLimit})
+	if err != nil {
+		return err
+	}
+	var atSeq *victoria.RuntimeLogEntry
+	var latest *victoria.RuntimeLogEntry
+	for i := range entries {
+		e := &entries[i]
+		if e.RestartCount != input.RestartCount {
+			continue
+		}
+		if e.Seq == input.Seq {
+			atSeq = e
+		}
+		if latest == nil || e.Seq > latest.Seq {
+			latest = e
+		}
+	}
+	latestSeqValue := int64(0)
+	if latest != nil {
+		latestSeqValue = latest.Seq
+	}
+	if atSeq != nil {
+		// Same-seq replay: identical content is an idempotent ack, drifted
+		// content reports the next seq so the worker can resync its journal.
+		if atSeq.Content != string(input.Content) || atSeq.Truncated != input.Truncated || (input.PodReleaseID != "" && atSeq.ReleaseID != input.PodReleaseID) {
+			return &SequenceConflictError{ExpectedNextSeq: latestSeqValue + 1}
+		}
+		*ack = Ack{Seq: input.Seq, Duplicate: true}
+		return nil
+	}
+	if input.Seq != latestSeqValue+1 {
+		// Gap or replay of an already-trimmed seq: tell the worker exactly
+		// which seq the stream currently expects.
+		return &SequenceConflictError{ExpectedNextSeq: latestSeqValue + 1}
+	}
+	// Stream-level release pinning: a stream never mixes release attribution;
+	// a chunk that would move an existing stream to another release conflicts.
+	releaseID := input.ReleaseID
+	if input.PodReleaseID != "" {
+		if latest != nil && latest.ReleaseID != input.PodReleaseID {
+			return ErrSequence
+		}
+		releaseID = input.PodReleaseID
+	}
+	entry := victoria.RuntimeLogEntry{WorkspaceID: input.WorkspaceID, ApplicationID: input.ApplicationID, ReleaseID: releaseID, PodUID: input.PodUID, Container: input.Container, RestartCount: input.RestartCount, Seq: input.Seq, Content: string(input.Content), Truncated: input.Truncated, Timestamp: time.Now().UTC()}
+	*ack = Ack{Seq: input.Seq}
+	return s.logs.WriteRuntimeLog(ctx, entry)
+}
+
+// ApplyRuntimeMetric stores one CPU/memory sample in the VictoriaMetrics
+// store via the injected victoria.MetricStore. The idempotency key is
+// (pod_uid, collected_at millisecond instant): same key with identical sample
+// facts is an idempotent ack (ack.Seq carries the collection millisecond time
+// for worker journal reconciliation), same key with different facts
+// conflicts. Freshness is validated against the database clock; retention
+// beyond the freshness window is the metric store's own concern.
 func (s *Service) ApplyRuntimeMetric(ctx context.Context, worker WorkerIdentity, input RuntimeMetricInput) (Ack, error) {
 	if input.WorkspaceID == "" || input.ApplicationID == "" || input.Generation < 1 || input.ReleaseID == "" || len(input.ReleaseID) > 128 || input.PodUID == "" || len(input.PodUID) > 128 || input.CPUNanoCores < 0 || input.CPUWindowMillis <= 0 || input.MemoryWorkingSetBytes < 0 || input.CollectedAt.IsZero() {
 		return Ack{}, authorization.ErrInvalid
 	}
-	hash := fingerprint([]any{input.CPUNanoCores, input.CPUWindowMillis, input.MemoryWorkingSetBytes})
 	var ack Ack
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := authenticateWorker(tx, worker); err != nil {
@@ -225,31 +222,40 @@ func (s *Service) ApplyRuntimeMetric(ctx context.Context, worker WorkerIdentity,
 		if err := alignRuntimeObservation(tx, worker, input.WorkspaceID, input.ApplicationID, "", input.ReleaseID, input.Generation); err != nil {
 			return err
 		}
-		var old runtimeMetricSampleRecord
-		err := tx.First(&old, "pod_uid = ? AND collected_at = ?", input.PodUID, input.CollectedAt).Error
-		if err == nil {
-			if old.WorkspaceID != input.WorkspaceID || old.ApplicationID != input.ApplicationID || old.PayloadHash != hash {
+		// Query a ±1ms window (the metric store persists millisecond
+		// precision) and match on the exact millisecond key.
+		previous, err := s.metrics.QueryRuntimeMetrics(ctx, victoria.RuntimeMetricQuery{WorkspaceID: input.WorkspaceID, ApplicationID: input.ApplicationID, PodUID: input.PodUID, Since: input.CollectedAt.Add(-time.Millisecond), Until: input.CollectedAt.Add(time.Millisecond), Limit: victoria.MaxQueryLimit})
+		if err != nil {
+			return err
+		}
+		for _, old := range previous {
+			if old.PodUID != input.PodUID || old.CollectedAt.UnixMilli() != input.CollectedAt.UnixMilli() {
+				continue
+			}
+			if old.ReleaseID != input.ReleaseID || old.Generation != input.Generation || old.CPUNanoCores != input.CPUNanoCores || old.CPUWindowMillis != input.CPUWindowMillis || old.MemoryWorkingSetBytes != input.MemoryWorkingSetBytes {
 				return ErrSequence
 			}
+			// ack.Seq 携带采集毫秒时间，与 worker journal 的采样序号对账。
 			ack = Ack{Seq: input.CollectedAt.UnixMilli(), Duplicate: true}
 			return nil
 		}
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
+		sample := victoria.RuntimeMetricSample{WorkspaceID: input.WorkspaceID, ApplicationID: input.ApplicationID, ReleaseID: input.ReleaseID, Generation: input.Generation, PodUID: input.PodUID, CPUNanoCores: input.CPUNanoCores, CPUWindowMillis: input.CPUWindowMillis, MemoryWorkingSetBytes: input.MemoryWorkingSetBytes, CollectedAt: input.CollectedAt}
+		if err := s.metrics.WriteRuntimeMetric(ctx, sample); err != nil {
 			return err
 		}
-		sample := runtimeMetricSampleRecord{WorkspaceID: input.WorkspaceID, ApplicationID: input.ApplicationID, ReleaseID: input.ReleaseID, Generation: input.Generation, PodUID: input.PodUID, CPUNanoCores: input.CPUNanoCores, CPUWindowMillis: input.CPUWindowMillis, MemoryWorkingSetBytes: input.MemoryWorkingSetBytes, PayloadHash: hash, CollectedAt: input.CollectedAt}
-		if err = tx.Create(&sample).Error; err != nil {
-			return err
-		}
-		// ack.Seq 携带采集毫秒时间，与 worker journal 的采样序号对账。
 		ack = Ack{Seq: input.CollectedAt.UnixMilli()}
-		return convergeRuntimeMetrics(tx, input.WorkspaceID, input.ApplicationID)
+		return nil
 	})
 	return ack, err
 }
 
-// ListRuntimeLogs 按 (created_at, id) 时间正序分页返回运行日志块，可按发布、Pod、容器与时间过滤。
-// 授权走 access.Do + logs:read；游标绑定查询作用域，跨应用或改参的游标无效。
+// ListRuntimeLogs returns runtime log chunks in ascending ingestion order,
+// filterable by release, pod, container, time window and case-sensitive
+// content substring. Authorization goes through access.Do + logs:read; the
+// cursor is bound to the query scope, and cursors across applications or with
+// tampered parameters are rejected. Pagination is a timestamp keyset: the
+// cursor carries the last returned entry's UnixNano ingestion time and the
+// continuation drops entries at or before it so page boundaries never repeat.
 func (s *Service) ListRuntimeLogs(ctx context.Context, p authorization.Principal, ws, app string, filter RuntimeLogQuery) (RuntimeLogPage, error) {
 	result := RuntimeLogPage{Items: []RuntimeLog{}}
 	if len(filter.PodUID) > 64 || len(filter.Container) > 128 || (filter.ReleaseID != "" && !store.ValidID(filter.ReleaseID)) || !filter.Since.IsZero() && !filter.Until.IsZero() && filter.Until.Before(filter.Since) {
@@ -266,77 +272,73 @@ func (s *Service) ListRuntimeLogs(ctx context.Context, p authorization.Principal
 	if err != nil {
 		return result, authorization.ErrInvalid
 	}
+	var afterTime time.Time
+	if after != "" {
+		if afterTime, err = splitRuntimeLogCursor(after); err != nil {
+			return result, authorization.ErrInvalid
+		}
+	}
 	err = s.access.Do(ctx, p, false, func(tx *gorm.DB, current authorization.Principal) error {
 		if _, _, err := s.access.Application(tx, current, ws, app, authorization.LogsRead); err != nil {
 			return err
 		}
-		query := tx.Where("workspace_id = ? AND application_id = ?", ws, app)
-		if filter.ReleaseID != "" {
-			query = query.Where("release_id = ?", filter.ReleaseID)
+		// The inclusive Since boundary at the cursor re-delivers one already-
+		// returned entry; fetch one extra slot so the page still holds
+		// limit+1 candidates after the caller-side boundary filter.
+		fetchLimit := limit + 1
+		if !afterTime.IsZero() {
+			fetchLimit = limit + 2
 		}
-		if filter.PodUID != "" {
-			query = query.Where("pod_uid = ?", filter.PodUID)
-		}
-		if filter.Container != "" {
-			query = query.Where("container = ?", filter.Container)
-		}
-		if !filter.Since.IsZero() {
-			query = query.Where("created_at >= ?", filter.Since)
-		}
-		if !filter.Until.IsZero() {
-			query = query.Where("created_at <= ?", filter.Until)
-		}
-		if after != "" {
-			stamp, id, ok := splitRuntimeLogCursor(after)
-			if !ok {
-				return authorization.ErrInvalid
-			}
-			query = query.Where("(created_at > ? OR (created_at = ? AND id > ?))", stamp, stamp, id)
-		}
-		var rows []runtimeLogChunkRecord
-		if err := query.Order("created_at ASC, id ASC").Limit(limit + 1).Find(&rows).Error; err != nil {
+		entries, err := s.logs.QueryRuntimeLogs(ctx, victoria.RuntimeLogQuery{WorkspaceID: ws, ApplicationID: app, ReleaseID: filter.ReleaseID, PodUID: filter.PodUID, Container: filter.Container, Search: filter.Search, Since: windowSince(filter.Since, afterTime), Until: filter.Until, Limit: fetchLimit})
+		if err != nil {
 			return err
 		}
-		if len(rows) > limit {
-			result.NextCursor = store.NextCursor(scope, runtimeLogCursor(rows[limit-1]))
-			rows = rows[:limit]
+		if !afterTime.IsZero() {
+			kept := entries[:0]
+			for _, e := range entries {
+				if e.Timestamp.After(afterTime) {
+					kept = append(kept, e)
+				}
+			}
+			entries = kept
+		}
+		if len(entries) > limit {
+			result.NextCursor = store.NextCursor(scope, runtimeLogCursor(entries[limit-1]))
+			entries = entries[:limit]
 		}
 		result.ResumeCursor = filter.Cursor
-		if len(rows) != 0 {
-			result.ResumeCursor = store.NextCursor(scope, runtimeLogCursor(rows[len(rows)-1]))
+		if len(entries) != 0 {
+			result.ResumeCursor = store.NextCursor(scope, runtimeLogCursor(entries[len(entries)-1]))
 		}
-		for _, row := range rows {
-			result.Items = append(result.Items, RuntimeLog{ID: row.ID, ReleaseID: text(row.ReleaseID), WorkspaceID: row.WorkspaceID, ApplicationID: row.ApplicationID, PodUID: row.PodUID, Container: row.Container, RestartCount: row.RestartCount, Seq: row.Seq, Content: row.Content, Truncated: row.Truncated, CreatedAt: row.CreatedAt})
+		for _, e := range entries {
+			result.Items = append(result.Items, RuntimeLog{WorkspaceID: e.WorkspaceID, ApplicationID: e.ApplicationID, ReleaseID: e.ReleaseID, PodUID: e.PodUID, Container: e.Container, RestartCount: e.RestartCount, Seq: e.Seq, Content: []byte(e.Content), Truncated: e.Truncated, Timestamp: e.Timestamp})
 		}
 		return nil
 	})
 	return result, err
 }
 
-// ListRuntimeMetrics 返回保留窗口内按采集时间升序的采样点；since/until 为零值时表示不设界。
+// ListRuntimeMetrics returns samples in ascending collection order within
+// the given window; zero since/until means unbounded. When the window exceeds
+// the query cap only the most recent slice is kept, matching the monitoring
+// chart semantics of favouring the latest samples.
 func (s *Service) ListRuntimeMetrics(ctx context.Context, p authorization.Principal, ws, app string, since, until time.Time) ([]RuntimeMetricSample, error) {
 	if !since.IsZero() && !until.IsZero() && until.Before(since) {
 		return nil, authorization.ErrInvalid
 	}
-	var rows []runtimeMetricSampleRecord
+	var rows []victoria.RuntimeMetricSample
 	err := s.access.Do(ctx, p, false, func(tx *gorm.DB, current authorization.Principal) error {
 		if _, _, err := s.access.Application(tx, current, ws, app, authorization.RuntimeRead); err != nil {
 			return err
 		}
-		query := tx.Where("workspace_id = ? AND application_id = ?", ws, app)
-		if !since.IsZero() {
-			query = query.Where("collected_at >= ?", since)
-		}
-		if !until.IsZero() {
-			query = query.Where("collected_at <= ?", until)
-		}
-		// 只取最新一段再反转为升序：窗口截断时优先保留最新采样，符合监控图表语义。
-		if err := query.Order("collected_at DESC, id DESC").Limit(runtimeMetricQueryLimit).Find(&rows).Error; err != nil {
+		fetched, err := s.metrics.QueryRuntimeMetrics(ctx, victoria.RuntimeMetricQuery{WorkspaceID: ws, ApplicationID: app, Since: since, Until: until, Limit: victoria.MaxQueryLimit})
+		if err != nil {
 			return err
 		}
-		for i, j := 0, len(rows)-1; i < j; i, j = i+1, j-1 {
-			rows[i], rows[j] = rows[j], rows[i]
+		if len(fetched) > runtimeMetricQueryLimit {
+			fetched = fetched[len(fetched)-runtimeMetricQueryLimit:]
 		}
+		rows = fetched
 		return nil
 	})
 	if err != nil {
@@ -344,7 +346,7 @@ func (s *Service) ListRuntimeMetrics(ctx context.Context, p authorization.Princi
 	}
 	result := make([]RuntimeMetricSample, 0, len(rows))
 	for _, row := range rows {
-		result = append(result, RuntimeMetricSample{ID: row.ID, WorkspaceID: row.WorkspaceID, ApplicationID: row.ApplicationID, ReleaseID: row.ReleaseID, Generation: row.Generation, PodUID: row.PodUID, CPUNanoCores: row.CPUNanoCores, CPUWindowMillis: row.CPUWindowMillis, MemoryWorkingSetBytes: row.MemoryWorkingSetBytes, CollectedAt: row.CollectedAt})
+		result = append(result, RuntimeMetricSample{WorkspaceID: row.WorkspaceID, ApplicationID: row.ApplicationID, ReleaseID: row.ReleaseID, Generation: row.Generation, PodUID: row.PodUID, CPUNanoCores: row.CPUNanoCores, CPUWindowMillis: row.CPUWindowMillis, MemoryWorkingSetBytes: row.MemoryWorkingSetBytes, CollectedAt: row.CollectedAt})
 	}
 	return result, nil
 }

@@ -42,7 +42,7 @@ func (g *Gateway) receive(ctx context.Context, s *session, message *platformv1.W
 		if value == nil {
 			return workerprotocol.ErrProtocol
 		}
-		ack, err := g.config.Builds.ApplyEvent(ctx, buildIdentity(s.identity), build.Event{AttemptID: value.AttemptId, Seq: value.Seq, Kind: value.Kind, JobUID: value.JobUid, Stage: value.Stage, Digest: value.Digest, ErrorCode: value.ErrorCode, LogsComplete: value.LogsComplete})
+		ack, err := g.config.Builds.ApplyEvent(ctx, buildIdentity(s.identity), build.Event{AttemptID: value.AttemptId, Seq: value.Seq, Kind: value.Kind, JobUID: value.JobUid, Stage: value.Stage, Digest: value.Digest, ErrorCode: value.ErrorCode})
 		if err != nil {
 			return g.reject(s, "build-event", value.AttemptId, value.Seq, err)
 		}
@@ -55,7 +55,7 @@ func (g *Gateway) receive(ctx context.Context, s *session, message *platformv1.W
 		if value == nil || len(value.Content) > build.MaxLogChunk {
 			return workerprotocol.ErrProtocol
 		}
-		ack, err := g.config.Builds.AppendLogs(ctx, buildIdentity(s.identity), build.LogInput{AttemptID: value.AttemptId, Seq: value.Seq, Content: value.Content})
+		ack, err := g.config.Builds.ApplyLog(ctx, buildIdentity(s.identity), build.LogInput{AttemptID: value.AttemptId, Seq: value.Seq, Content: value.Content})
 		if err != nil {
 			return g.reject(s, "build-log", value.AttemptId, value.Seq, err)
 		}
@@ -205,12 +205,9 @@ func (g *Gateway) sendDeployment(ctx context.Context, s *session, value deployme
 		return err
 	}
 	message := deploymentCommand(value)
-	// RECONCILE 只重建观察循环与采集器，不触碰集群资源与镜像拉取，与 STOP 同样
-	// 不需要仓库凭据；绝不因恢复路径多做一次凭据物化。
-	if value.Action == deployment.Reconcile && value.Artifact.CredentialVersion > 0 {
-		// 仅透传非敏感凭据版本号，使 worker 观察时的 Release 快照指纹与运行中 Deployment 注解一致。
-		message.Registry = &platformv1.WorkerRegistryCredential{Version: value.Artifact.CredentialVersion}
-	} else if value.Action != deployment.Stop && value.Action != deployment.Reconcile {
+	// RECONCILE 只重建观察循环与采集器，STOP 只缩容；两者都不触碰集群资源与
+	// 镜像拉取，不携带任何仓库凭据，凭据版本号已随 30 表基线移除。
+	if value.Action != deployment.Stop && value.Action != deployment.Reconcile {
 		if g.config.DeploymentMaterial == nil {
 			return workerprotocol.ErrQualification
 		}

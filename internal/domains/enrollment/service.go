@@ -12,6 +12,7 @@ import (
 
 	"github.com/sunshanpeng/yumme/internal/domains/audit"
 	"github.com/sunshanpeng/yumme/internal/domains/authorization"
+	"github.com/sunshanpeng/yumme/internal/infra/store/model"
 	"github.com/sunshanpeng/yumme/internal/lib/security"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -39,7 +40,9 @@ func NewService(db *gorm.DB, access *authorization.Access, config Config) (*Serv
 	return &Service{db: db, access: access, ca: ca, signer: signer, caPEM: caPEM, allowLoopback: config.AllowInsecureLoopback, onRevoke: config.OnRevoke, now: func() time.Time { return time.Now().UTC() }}, nil
 }
 
-// ClientCAPool 为独立 worker 监听器提供只包含本实例签发 CA 的新池，不暴露签名私钥。
+// ClientCAPool provides an independent pool containing only this instance's
+// issuing CA for the standalone worker listener; it never exposes the
+// signing key.
 func (s *Service) ClientCAPool() *x509.CertPool {
 	pool := x509.NewCertPool()
 	pool.AddCert(s.ca)
@@ -66,14 +69,15 @@ func (s *Service) CreateRegistration(ctx context.Context, principal authorizatio
 			return authorization.ErrConflict
 		}
 		now := s.now()
-		if err := tx.Model(&registrationRecord{}).Where("node_id = ? AND consumed_at IS NULL AND revoked_at IS NULL", nodeID).Update("revoked_at", now).Error; err != nil {
+		// Replacing a token revokes every outstanding one for the node first.
+		if err := tx.Model(&model.OneTimeToken{}).Where("purpose = ? AND target_id = ? AND consumed_at IS NULL AND revoked_at IS NULL", model.TokenPurposeWorkerRegister, nodeID).Update("revoked_at", now).Error; err != nil {
 			return err
 		}
 		token, err := security.NewToken("wrk_")
 		if err != nil {
 			return err
 		}
-		value := registrationRecord{NodeID: nodeID, TokenHash: security.Digest(token), CreatedBy: current.UserID, CreatedAt: now, ExpiresAt: now.Add(RegistrationLifetime)}
+		value := model.OneTimeToken{Purpose: model.TokenPurposeWorkerRegister, TargetID: nodeID, TokenHash: security.Digest(token), ExpiresAt: now.Add(RegistrationLifetime), CreatedBy: current.UserID}
 		if err := tx.Create(&value).Error; err != nil {
 			return err
 		}
@@ -98,12 +102,13 @@ func (s *Service) Register(ctx context.Context, input RegisterInput) (result Iss
 		return result, err
 	}
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// 先查定位信息再锁 node，所有登记/轮换/撤销使用 node→credential 的同一锁序。
-		var token registrationRecord
-		if err := tx.First(&token, "token_hash = ?", security.Digest(input.Token)).Error; err != nil {
+		// Locate first, then lock the node: registration/rotation/revocation
+		// share the node→credential lock order.
+		var token model.OneTimeToken
+		if err := tx.First(&token, "purpose = ? AND token_hash = ?", model.TokenPurposeWorkerRegister, security.Digest(input.Token)).Error; err != nil {
 			return registrationError(err)
 		}
-		node, err := lockedNode(tx, token.NodeID)
+		node, err := lockedNode(tx, token.TargetID)
 		if err != nil {
 			return err
 		}
@@ -131,7 +136,7 @@ func (s *Service) Register(ctx context.Context, input RegisterInput) (result Iss
 		if err := tx.Model(&token).Update("consumed_at", now).Error; err != nil {
 			return err
 		}
-		if err := s.recordCredentialEvent(tx, value, "REGISTER"); err != nil {
+		if err := s.recordCertificateAudit(tx, value, "worker.certificate.register"); err != nil {
 			return err
 		}
 		result = issued
@@ -140,8 +145,10 @@ func (s *Service) Register(ctx context.Context, input RegisterInput) (result Iss
 	return result, err
 }
 
-// VerifyPeer 只接受已经过 TLS 链校验/ClientAuth/持有证明的证书，不信任 Hello worker_id。
-// 额外比较完整证书摘要，避免只凭可猜的序列号/CN 接受伪造或其他 CA 的叶证书。
+// VerifyPeer only accepts certificates that already passed TLS chain
+// validation/ClientAuth/possession proof on the connection; it never trusts a
+// worker_id from the handshake. The full certificate digest is compared too,
+// so a guessable serial/CN cannot smuggle forged or foreign leafs through.
 func (s *Service) VerifyPeer(ctx context.Context, certificate *x509.Certificate) (Identity, error) {
 	value, err := s.verify(s.db.WithContext(ctx), certificate)
 	if err != nil {
@@ -190,8 +197,12 @@ func lockedNode(tx *gorm.DB, id string) (nodeRecord, error) {
 	}
 	return node, err
 }
-func (s *Service) recordCredentialEvent(tx *gorm.DB, certificate certificateRecord, action string) error {
-	return tx.Create(&credentialEvent{NodeID: certificate.NodeID, WorkerID: certificate.WorkerID, Serial: certificate.Serial, Action: action, TraceID: audit.TraceID(tx.Statement.Context), CreatedAt: s.now()}).Error
+
+// recordCertificateAudit writes the worker credential fact (register/rotate)
+// into audit_events with the actor left NULL (autonomous worker action); the
+// dedicated worker_credential_events table is gone.
+func (s *Service) recordCertificateAudit(tx *gorm.DB, certificate certificateRecord, action string) error {
+	return audit.RecordWithMetadata(tx, "", action, "execution_node", certificate.NodeID, nil, nil, map[string]any{"worker_id": certificate.WorkerID, "serial": certificate.Serial})
 }
 
 func registrationError(err error) error {

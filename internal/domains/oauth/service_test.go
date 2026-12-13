@@ -11,16 +11,19 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/ory/fosite"
+	goredis "github.com/redis/go-redis/v9"
 	"github.com/sunshanpeng/yumme/internal/domains/authorization"
 	"github.com/sunshanpeng/yumme/internal/domains/identity"
 	"github.com/sunshanpeng/yumme/internal/infra/store/model"
 	"github.com/sunshanpeng/yumme/internal/infra/testkit"
+	"github.com/sunshanpeng/yumme/internal/lib/security"
 	"gorm.io/gorm"
 )
 
@@ -65,13 +68,36 @@ type environment struct {
 	p, viewer, root authorization.Principal
 }
 
+// newTestRedis returns a Redis client when TEST_REDIS_ADDR is set so the
+// whole flow suite exercises the real ephemeral store; without it the suite
+// falls back to the in-memory TTL store.
+func newTestRedis(t *testing.T) *goredis.Client {
+	t.Helper()
+	address := os.Getenv("TEST_REDIS_ADDR")
+	if address == "" {
+		return nil
+	}
+	client := goredis.NewClient(&goredis.Options{Addr: address})
+	t.Cleanup(func() { _ = client.Close() })
+	return client
+}
+
+func newTestBox(t *testing.T) *security.SecretBox {
+	t.Helper()
+	box, err := security.NewSecretBox(base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{9}, 32)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return box
+}
+
 func setup(t *testing.T) *environment {
 	t.Helper()
 	db := testkit.OpenDatabase(t)
 	for _, value := range []any{
 		&model.User{ID: developerID, Username: "dev", PasswordHash: "hash"}, &model.User{ID: viewerID, Username: "viewer", PasswordHash: "hash"}, &model.User{ID: adminID, Username: "root", PasswordHash: "hash", InstanceAdmin: true},
 		&model.Workspace{ID: workspaceID, Name: "空间", Slug: "space"}, &model.WorkspaceMember{WorkspaceID: workspaceID, UserID: developerID, Role: "member"}, &model.WorkspaceMember{WorkspaceID: workspaceID, UserID: viewerID, Role: "member"},
-		&model.Application{ID: appID, WorkspaceID: workspaceID, Name: "app"}, &model.Application{ID: otherAppID, WorkspaceID: workspaceID, Name: "other"}, &model.ApplicationMember{WorkspaceID: workspaceID, ApplicationID: appID, UserID: developerID, Role: "developer"}, &model.ApplicationMember{WorkspaceID: workspaceID, ApplicationID: appID, UserID: viewerID, Role: "viewer"},
+		&model.Application{ID: appID, WorkspaceID: workspaceID, Name: "app", AddressSuffix: "aaa001"}, &model.Application{ID: otherAppID, WorkspaceID: workspaceID, Name: "other", AddressSuffix: "bbb002"}, &model.ApplicationMember{WorkspaceID: workspaceID, ApplicationID: appID, UserID: developerID, Role: "developer"}, &model.ApplicationMember{WorkspaceID: workspaceID, ApplicationID: appID, UserID: viewerID, Role: "viewer"},
 	} {
 		if err := db.Create(value).Error; err != nil {
 			t.Fatal(err)
@@ -85,7 +111,7 @@ func setup(t *testing.T) *environment {
 	if err != nil {
 		t.Fatal(err)
 	}
-	service, err := NewService(db, access, ids, Config{PublicBaseURL: baseURL, HMACSecret: bytes.Repeat([]byte{7}, 32)})
+	service, err := NewService(db, access, ids, Config{PublicBaseURL: baseURL, HMACSecret: bytes.Repeat([]byte{7}, 32), Redis: newTestRedis(t), Box: newTestBox(t)})
 	if err != nil {
 		t.Fatal(err)
 	}

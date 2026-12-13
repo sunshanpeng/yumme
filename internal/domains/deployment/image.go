@@ -54,30 +54,32 @@ func validateImageRef(raw string) (normalized, repo, digest string, err error) {
 // directImageRegistryRecord is the subset of the registries row the deployment
 // domain consumes when freezing pull credentials for a direct image release.
 type directImageRegistryRecord struct {
-	ID                string `gorm:"column:id"`
-	Status            string `gorm:"column:status"`
-	URL               string `gorm:"column:url"`
-	CredentialVersion int64  `gorm:"column:credential_version"`
+	ID       string `gorm:"column:id"`
+	Status   string `gorm:"column:status"`
+	URL      string `gorm:"column:url"`
+	Revision int64  `gorm:"column:revision"`
 }
 
 // resolveDirectImageRegistry loads the referenced registry row and verifies it
 // can serve as pull credentials for the image repository: the registry must be
-// ACTIVE with a frozen credential version, and its HTTPS URL host must prefix
+// ACTIVE with a usable credential revision, and its HTTPS URL host must prefix
 // the repository (the same target rule the worker credential materializer
-// enforces at dispatch, so accepted releases never fail materialization).
+// enforces at dispatch, so accepted releases never fail materialization). The
+// revision is read at acceptance time only; pull credentials are materialized
+// from the current registry row at dispatch time (no frozen version column).
 func resolveDirectImageRegistry(tx *gorm.DB, registryID, repo string) (directImageRegistryRecord, error) {
 	var registry directImageRegistryRecord
 	if registryID == "" {
 		return registry, invalid("镜像引用缺少仓库凭据标识")
 	}
-	err := tx.Table("registries").Select("id, status, url, credential_version").Where("id = ?", registryID).Take(&registry).Error
+	err := tx.Table("registries").Select("id, status, url, revision").Where("id = ?", registryID).Take(&registry).Error
 	if err != nil {
 		return directImageRegistryRecord{}, missing(err)
 	}
 	if registry.Status != "ACTIVE" {
 		return registry, invalid("仓库凭据已被停用")
 	}
-	if registry.CredentialVersion < 1 {
+	if registry.Revision < 1 {
 		return registry, invalid("仓库凭据版本不可用")
 	}
 	host := strings.TrimPrefix(registry.URL, "https://")

@@ -173,7 +173,7 @@ func newKubeFixture(t *testing.T) (*kube.Adapter, *fake.Clientset) {
 		}
 		return false, nil, nil
 	})
-	adapter, err := kube.New(client, kube.Config{Node: kube.NodeTarget{Name: testNodeName, UID: types.UID(testNodeUID)}, BuildNamespace: testBuildNamespace, RuntimeNamespace: testRuntimeNamespace, BuildDeadline: time.Minute, StorageClass: "local-path", IngressClass: "traefik", Installed: kube.InstalledCapabilities{Build: true, Runtime: true, Ingress: true, Metrics: true, QualificationID: "test-only-not-real-qualification", RunnerImage: testRunnerImage, BuildKitImage: testRunnerImage}})
+	adapter, err := kube.New(client, kube.Config{Node: kube.NodeTarget{Name: testNodeName, UID: types.UID(testNodeUID)}, BuildNamespace: testBuildNamespace, RuntimeNamespace: testRuntimeNamespace, BuildDeadline: time.Minute, StorageClass: "local-path", IngressClass: "traefik", Installed: kube.InstalledCapabilities{Build: true, Runtime: true, Ingress: true, Metrics: true, RunnerImage: testRunnerImage, BuildKitImage: testRunnerImage}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -301,7 +301,7 @@ func TestBuildRunCreatesJobWithSequencedEvents(t *testing.T) {
 	if len(events) != 2 || events[1].Kind != "SUCCEEDED" || events[1].Digest != testArtifactDigest {
 		t.Fatalf("终态事件应为SUCCEEDED且digest只来自termination metadata: %+v", events)
 	}
-	if events[1].JobUid != "uid-"+jobName || events[1].Seq != 2 || !events[1].LogsComplete {
+	if events[1].JobUid != "uid-"+jobName || events[1].Seq != 2 {
 		t.Fatalf("终态事件字段不完整: %+v", events[1])
 	}
 	logs := emitter.buildLogs()

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -13,53 +12,21 @@ import (
 	"gorm.io/gorm"
 )
 
-func TestInstanceKeyEnsureIsSharedAcrossKeyrings(t *testing.T) {
+// TestInstanceKeyDerivationIsDeterministicAndShared 验证 HKDF 实例数据密钥的
+// 共享契约：实例级密钥由主密钥按用途直接派生，不落库；共享同一主密钥的密钥环
+// （模拟多个控制面实例）无需数据库协调就得到同一把密钥，EnsureInstanceKey 只是
+// 预热缓存，不产生任何写入。
+func TestInstanceKeyDerivationIsDeterministicAndShared(t *testing.T) {
 	db := openIsolatedStore(t)
 	box, first := newTestKeyring(t, db)
 	second := NewWorkspaceKeyring(db, box)
 	ctx := context.Background()
 
-	if _, err := first.InstanceCipher(ctx, model.InstanceKeyAccounts); !errors.Is(err, ErrInstanceKeyMissing) {
-		t.Fatalf("尚未创建时必须报密钥缺失: %v", err)
-	}
-	var count int64
-	if err := db.Model(&model.InstanceDataKey{}).Count(&count).Error; err != nil || count != 0 {
-		t.Fatalf("读取不能创建密钥: 行数=%d 错误=%v", count, err)
-	}
-
-	// 两个密钥环模拟两个同时启动的控制面实例：并发确保只会留下一行，两边最终用同一把密钥。
-	var wg sync.WaitGroup
-	errs := make(chan error, 8)
-	for i := 0; i < cap(errs); i++ {
-		keyring := first
-		if i%2 == 1 {
-			keyring = second
-		}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			errs <- keyring.EnsureInstanceKey(ctx, model.InstanceKeyAccounts)
-		}()
-	}
-	wg.Wait()
-	close(errs)
-	for err := range errs {
-		if err != nil {
+	ciphertexts := map[string]bool{}
+	for _, keyring := range []*WorkspaceKeyring{first, second} {
+		if err := keyring.EnsureInstanceKey(ctx, model.InstanceKeyAccounts); err != nil {
 			t.Fatal(err)
 		}
-	}
-	if err := db.Model(&model.InstanceDataKey{}).Count(&count).Error; err != nil || count != 1 {
-		t.Fatalf("并发确保后必须只有一行: 行数=%d 错误=%v", count, err)
-	}
-	// 重复确保是空操作，不会换密钥。
-	if err := first.EnsureInstanceKey(ctx, model.InstanceKeyAccounts); err != nil {
-		t.Fatal(err)
-	}
-
-	// 第三个没有缓存的密钥环按库里的密文重新加载，必须得到同一把密钥。
-	third := NewWorkspaceKeyring(db, box)
-	ciphertexts := map[string]bool{}
-	for _, keyring := range []*WorkspaceKeyring{first, second, third} {
 		cipher, err := keyring.InstanceCipher(ctx, model.InstanceKeyAccounts)
 		if err != nil {
 			t.Fatal(err)
@@ -71,77 +38,92 @@ func TestInstanceKeyEnsureIsSharedAcrossKeyrings(t *testing.T) {
 		ciphertexts[encrypted] = true
 	}
 	if len(ciphertexts) != 1 {
-		t.Fatal("所有密钥环必须使用库里同一把实例数据密钥")
+		t.Fatal("共享同一主密钥的密钥环必须派生出同一把实例数据密钥")
 	}
 
-	// 不同用途互相独立，各有各的密钥。
-	if err := first.EnsureInstanceKey(ctx, "reports"); err != nil {
+	// 密钥环路径必须与直接调用 security.DeriveInstanceDataKey 完全一致。
+	dataKey, err := box.DeriveInstanceDataKey(model.InstanceKeyAccounts)
+	if err != nil {
 		t.Fatal(err)
 	}
-	accounts, _ := first.InstanceCipher(ctx, model.InstanceKeyAccounts)
-	reports, _ := first.InstanceCipher(ctx, "reports")
-	left, _ := accounts.EncryptField([]byte("same"), "email")
-	right, _ := reports.EncryptField([]byte("same"), "email")
-	if left == right {
-		t.Fatal("不同用途必须使用不同的数据密钥")
+	direct, err := security.NewWorkspaceCipher(dataKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared, err := first.InstanceCipher(ctx, model.InstanceKeyAccounts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	left, _ := direct.EncryptField([]byte("same"), "email")
+	right, _ := shared.EncryptField([]byte("same"), "email")
+	if left != right {
+		t.Fatal("密钥环必须使用主密钥 HKDF 派生的那把实例数据密钥")
+	}
+
+	// 派生不依赖数据库：没有 db 句柄的密钥环同样能取到实例密钥。
+	nilDB, err := NewWorkspaceKeyring(nil, box).InstanceCipher(ctx, model.InstanceKeyAccounts)
+	if err != nil {
+		t.Fatalf("实例密钥派生不应依赖数据库: %v", err)
+	}
+	nilLeft, _ := nilDB.EncryptField([]byte("same"), "email")
+	if nilLeft != left {
+		t.Fatal("有无数据库句柄必须派生同一把密钥")
+	}
+
+	// EnsureInstanceKey 预热缓存，重复调用不换密钥。
+	if err := first.EnsureInstanceKey(ctx, model.InstanceKeyAccounts); err != nil {
+		t.Fatal(err)
+	}
+	again, err := first.InstanceCipher(ctx, model.InstanceKeyAccounts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repeated, _ := again.EncryptField([]byte("same"), "email")
+	if repeated != left {
+		t.Fatal("重复预热不得更换密钥")
 	}
 }
 
-func TestInstanceCipherRejectsBrokenKeysAndNeverRegenerates(t *testing.T) {
+// TestInstanceKeysAreIndependentAcrossPurposesAndMasterKeys 验证不同用途、不同
+// 主密钥派生互相独立；缺主密钥或空用途必须报错。
+func TestInstanceKeysAreIndependentAcrossPurposesAndMasterKeys(t *testing.T) {
 	db := openIsolatedStore(t)
-	box, keys := newTestKeyring(t, db)
+	_, keys := newTestKeyring(t, db)
 	ctx := context.Background()
 
-	// 按别的用途封装的密钥写进 accounts 行：解封必须失败，也不能被当成缺失而重新生成覆盖。
-	dataKey, err := security.GenerateInstanceDataKey()
-	if err != nil {
-		t.Fatal(err)
+	if _, err := keys.InstanceCipher(ctx, ""); err == nil {
+		t.Fatal("用途为空必须报错")
 	}
-	wrapped, err := box.WrapInstanceDataKey("other", dataKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Create(&model.InstanceDataKey{Purpose: model.InstanceKeyAccounts, EncryptedDataKey: wrapped}).Error; err != nil {
-		t.Fatal(err)
-	}
-	if _, err := keys.InstanceCipher(ctx, model.InstanceKeyAccounts); err == nil || errors.Is(err, ErrInstanceKeyMissing) {
-		t.Fatalf("损坏的密钥必须报解封失败，而不是缺失: %v", err)
-	}
-	if err := keys.EnsureInstanceKey(ctx, model.InstanceKeyAccounts); err == nil {
-		t.Fatal("确保实例密钥遇到损坏的行必须报错，不能重新生成")
-	}
-	var stored string
-	if err := db.Model(&model.InstanceDataKey{}).Where("purpose = ?", model.InstanceKeyAccounts).Select("encrypted_data_key").Take(&stored).Error; err != nil || stored != wrapped {
-		t.Fatal("损坏的行不能被改写")
+	if _, err := NewWorkspaceKeyring(db, nil).InstanceCipher(ctx, model.InstanceKeyAccounts); err == nil {
+		t.Fatal("缺少主密钥加密器必须报错")
 	}
 
-	// 换一把主密钥：同样必须失败。
+	accounts, err := keys.InstanceCipher(ctx, model.InstanceKeyAccounts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reports, err := keys.InstanceCipher(ctx, "reports")
+	if err != nil {
+		t.Fatal(err)
+	}
+	accountLeft, _ := accounts.EncryptField([]byte("same"), "email")
+	reportRight, _ := reports.EncryptField([]byte("same"), "email")
+	if accountLeft == reportRight {
+		t.Fatal("不同用途必须派生不同的数据密钥")
+	}
+
+	// 换一把主密钥：同一用途派生出不同的密钥，密文无法互认。
 	otherBox, err := security.NewSecretBox("AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := NewWorkspaceKeyring(db, otherBox).InstanceCipher(ctx, model.InstanceKeyAccounts); err == nil {
-		t.Fatal("主密钥不一致必须解封失败")
-	}
-	if _, err := NewWorkspaceKeyring(nil, box).InstanceCipher(ctx, model.InstanceKeyAccounts); err == nil {
-		t.Fatal("密钥环没有数据库必须报错")
-	}
-	if _, err := keys.InstanceCipher(ctx, ""); err == nil {
-		t.Fatal("用途为空必须报错")
-	}
-}
-
-// 迁移基线在开发期会原地修改，早于 instance_data_keys 引入的库不会补建该表：
-// 启动时要明确告诉使用者按空库重建，而不是只抛出一句 relation does not exist。
-func TestInstanceKeyReportsSchemaOlderThanBaseline(t *testing.T) {
-	db := openIsolatedStore(t)
-	_, keys := newTestKeyring(t, db)
-	if err := db.Exec("DROP TABLE instance_data_keys").Error; err != nil {
+	otherAccounts, err := NewWorkspaceKeyring(db, otherBox).InstanceCipher(ctx, model.InstanceKeyAccounts)
+	if err != nil {
 		t.Fatal(err)
 	}
-	err := keys.EnsureInstanceKey(context.Background(), model.InstanceKeyAccounts)
-	if err == nil || !strings.Contains(err.Error(), "空库重建") {
-		t.Fatalf("缺少表时必须提示空库重建: %v", err)
+	otherLeft, _ := otherAccounts.EncryptField([]byte("same"), "email")
+	if otherLeft == accountLeft {
+		t.Fatal("不同主密钥必须派生不同的实例数据密钥")
 	}
 }
 
@@ -206,8 +188,8 @@ func TestUserContactIsEncryptedNullableAndSearchable(t *testing.T) {
 	// 同一规范化原值得到同一密文，所以邮箱的唯一约束能判重；错误里不能带出明文。
 	err := setContact(db, box, keys, "2", []string{"Email"}, aliceEmail, "")
 	var pgError *pgconn.PgError
-	if err == nil || !errors.As(err, &pgError) || pgError.ConstraintName != "users_email_key" || strings.Contains(err.Error(), aliceEmail) {
-		t.Fatalf("同一邮箱写到第二个账号必须被 users_email_key 拒绝: %v", err)
+	if err == nil || !errors.As(err, &pgError) || pgError.ConstraintName != "uk_users_email" || strings.Contains(err.Error(), aliceEmail) {
+		t.Fatalf("同一邮箱写到第二个账号必须被 uk_users_email 拒绝: %v", err)
 	}
 	if err := setContact(db, box, keys, "2", []string{"Email", "Phone"}, bobEmail, phone); err != nil {
 		t.Fatalf("手机号不要求唯一: %v", err)
@@ -268,21 +250,17 @@ func TestUserContactWriteFailsClosed(t *testing.T) {
 	if err == nil || !errors.As(err, &pgError) || pgError.Code != "23514" || strings.Contains(err.Error(), "other@example.invalid") {
 		t.Fatalf("缺少加密上下文的写入必须被 CHECK 拒绝且不带明文: %v", err)
 	}
-	// 实例数据密钥不存在时同样失败关闭。
-	emptyDB := openIsolatedStore(t)
-	emptyBox, emptyKeys := newTestKeyring(t, emptyDB)
-	if err := emptyDB.Create(&model.User{ID: "1", Username: "alice", PasswordHash: "unused", Status: model.UserActive, AuthVersion: 1}).Error; err != nil {
+	// 主密钥不一致的密钥环读同一行：解密必须失败关闭，不能返回乱码或静默清空。
+	otherBox, err := security.NewSecretBox("AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=")
+	if err != nil {
 		t.Fatal(err)
 	}
-	err = setContact(emptyDB, emptyBox, emptyKeys, "1", []string{"Email"}, plaintext, "")
-	if err == nil || !errors.As(err, &pgError) || pgError.Code != "23514" || strings.Contains(err.Error(), plaintext) {
-		t.Fatalf("缺少实例数据密钥的写入必须被 CHECK 拒绝且不带明文: %v", err)
-	}
-	if after, _ := rawContact(t, emptyDB, "1"); after != nil {
-		t.Fatal("被拒绝的写入不能留下任何值")
+	var broken model.UserContact
+	if err := WithFieldEncryption(db, otherBox, NewWorkspaceKeyring(db, otherBox)).Take(&broken, "id = ?", "1").Error; err == nil {
+		t.Fatalf("用错误主密钥读取必须失败关闭: %+v", broken)
 	}
 	if after, _ := rawContact(t, db, "1"); after == nil || before == nil || *after != *before {
-		t.Fatal("被拒绝的写入不能改动已有密文")
+		t.Fatal("读取失败不能改动已有密文")
 	}
 	// 绕过结构体标签的写法同样被拦截。
 	err = db.Model(&model.UserContact{}).Where("id = ?", "1").Update("Email", plaintext).Error

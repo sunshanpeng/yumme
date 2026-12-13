@@ -13,12 +13,14 @@ import (
 	"github.com/sunshanpeng/yumme/internal/infra/store/model"
 )
 
-// ResolveBuild 仅预览已通过资格门禁的冻结摘要，不领取任务或调用外部网络。
+// ResolveBuild previews the frozen execution digest for a build; it claims no
+// task and touches no external network.
 func (s *Service) ResolveBuild(ctx context.Context, p authorization.Principal, workspaceID, applicationID string, expectedPolicyRevision int64) (ExecutionSummary, error) {
 	return s.resolve(ctx, p, workspaceID, applicationID, expectedPolicyRevision, false)
 }
 
-// ResolveRuntime 不创建 Placement；部署受理必须在自身事务首次固定运行位置。
+// ResolveRuntime only previews the digest; deployment acceptance must freeze
+// the actual run placement inside its own transaction.
 func (s *Service) ResolveRuntime(ctx context.Context, p authorization.Principal, workspaceID, applicationID string, expectedPolicyRevision int64) (ExecutionSummary, error) {
 	return s.resolve(ctx, p, workspaceID, applicationID, expectedPolicyRevision, true)
 }
@@ -35,81 +37,56 @@ func (s *Service) resolve(ctx context.Context, p authorization.Principal, worksp
 		if _, _, err := s.access.Application(tx, current, workspaceID, applicationID, action); err != nil {
 			return err
 		}
-		// 默认地址需要应用名与不可变地址后缀（2026-10-26 设计）。
+		// The default address needs the application name and its immutable
+		// address suffix.
 		var appRow model.Application
 		if err := tx.First(&appRow, "workspace_id = ? AND id = ?", workspaceID, applicationID).Error; err != nil {
 			return err
 		}
-		var settings instanceRecord
-		if err := tx.First(&settings, "singleton = TRUE").Error; err != nil {
-			// 实例行由首次实例管理操作懒创建；全新实例在此应表达为"尚未配置执行
-			// 策略"，而不是通用资源不存在让用户误以为无权限。
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return notReady(&result, "实例尚未配置执行策略")
-			}
+		spec, revision, err := LoadExecutionPolicy(tx)
+		if errors.Is(err, authorization.ErrNotFound) {
+			// The policy row is lazily created by the first instance admin
+			// operation; a fresh instance must surface as "not configured"
+			// instead of a generic not-found that reads like a permission bug.
+			return notReady(&result, "实例尚未配置执行策略")
+		}
+		if err != nil {
 			return err
 		}
 		if expected == 0 {
-			expected = settings.PolicyRevision
+			expected = revision
 		}
-		result.PolicyRevision = settings.PolicyRevision
+		result.PolicyRevision = revision
 		result.Platform = Platform
 		if expected < 1 {
 			return notReady(&result, "实例尚未配置执行策略")
 		}
-		if settings.PolicyRevision != expected {
+		if revision != expected {
 			return authorization.ErrConflict
 		}
-		var policy policyRecord
-		if err := tx.First(&policy, "instance_id = ? AND revision = ?", settings.ID, expected).Error; err != nil {
-			return missing(err)
-		}
-		var allocation allocationRecord
-		if err := tx.First(&allocation, "workspace_id = ? AND instance_id = ?", workspaceID, settings.ID).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return fmt.Errorf("%w: 工作空间尚未分配执行额度", ErrNotReady)
-			}
-			return err
-		}
-		nodeID := policy.BuildNodeID
+		nodeID := spec.BuildNodeID
 		if runtime {
-			nodeID = policy.RuntimeNodeID
-		}
-		var link allocationNodeRecord
-		if err := tx.First(&link, "workspace_id = ? AND instance_id = ? AND node_id = ?", workspaceID, settings.ID, nodeID).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return fmt.Errorf("%w: 策略目标不在工作空间分配范围", ErrNotReady)
-			}
-			return err
+			nodeID = spec.RuntimeNodeID
 		}
 		var node nodeRecord
-		if err := tx.First(&node, "id = ? AND instance_id = ?", nodeID, settings.ID).Error; err != nil {
+		if err := tx.First(&node, "id = ?", nodeID).Error; err != nil {
 			return missing(err)
 		}
 		var registry registryRecord
-		if err := tx.First(&registry, "id = ? AND instance_id = ?", policy.RegistryID, settings.ID).Error; err != nil {
+		if err := tx.First(&registry, "id = ?", spec.RegistryID).Error; err != nil {
 			return missing(err)
 		}
-		prefix := strings.Trim(strings.Join([]string{registry.RepositoryPrefix, policy.RepositoryPrefix}, "/"), "/")
+		prefix := strings.Trim(strings.Join([]string{registry.RepositoryPrefix, spec.RepositoryPrefix}, "/"), "/")
 		repository := strings.TrimPrefix(registry.URL, "https://") + "/"
 		if prefix != "" {
 			repository += prefix + "/"
 		}
 		repository += applicationID
-		result = ExecutionSummary{PolicyRevision: policy.Revision, Platform: Platform, NodeID: node.ID, NodeName: node.Name, ImageRepository: repository, ResourceDefault: policy.ResourceDefault, ResourceLimits: policy.ResourceLimits, AutoRecoveryEnabled: policy.AutoRecoveryEnabled}
-		if policy.BaseDomain != "" {
-			// 默认地址规范：<应用名>-<6位后缀>.<应用根域名>（后缀创建时生成且不变）；
-			// 存量应用迁移回填的后缀同样满足规范。
-			result.DefaultDomain = appRow.Name + "-" + appRow.AddressSuffix + "." + policy.BaseDomain
-		}
-		if policy.ResourceDefault.CPUMillis > allocation.CPUMillis || policy.ResourceDefault.MemoryMiB > allocation.MemoryMiB {
-			return notReady(&result, "实例默认资源超过工作空间分配额度")
-		}
-		if result.ResourceLimits.CPUMillis > allocation.CPUMillis {
-			result.ResourceLimits.CPUMillis = allocation.CPUMillis
-		}
-		if result.ResourceLimits.MemoryMiB > allocation.MemoryMiB {
-			result.ResourceLimits.MemoryMiB = allocation.MemoryMiB
+		result = ExecutionSummary{PolicyRevision: revision, Platform: Platform, NodeID: node.ID, NodeName: node.Name, ImageRepository: repository, ResourceDefault: spec.ResourceDefault, ResourceLimits: spec.ResourceLimits, AutoRecoveryEnabled: spec.AutoRecoveryEnabled}
+		if spec.BaseDomain != "" {
+			// Default address format: <app name>-<6 char suffix>.<base domain>;
+			// the suffix is generated at creation time and never changes.
+			result.DefaultDomain = appRow.Name + "-" + appRow.AddressSuffix + "." + spec.BaseDomain
 		}
 		if node.Status != "ACTIVE" {
 			return notReady(&result, "目标节点已停用或正在排空")
@@ -122,10 +99,10 @@ func (s *Service) resolve(ctx context.Context, p authorization.Principal, worksp
 		}
 		if runtime {
 			if !node.RuntimeReady || !node.IngressReady || !node.MetricsReady {
-				return notReady(&result, "节点运行、入口或监控资格未通过")
+				return notReady(&result, "节点运行、入口或监控能力未就绪")
 			}
 		} else if !node.BuildReady {
-			return notReady(&result, "节点构建资格未通过")
+			return notReady(&result, "节点构建能力未就绪")
 		}
 		if registry.Status != "ACTIVE" || registry.VerifiedAt == nil || registry.VerifiedRevision == nil || *registry.VerifiedRevision != registry.Revision {
 			return notReady(&result, "输出仓库尚未验证当前配置的推送与读取权限")
@@ -140,24 +117,15 @@ func notReady(result *ExecutionSummary, reason string) error {
 	return fmt.Errorf("%w: %s", ErrNotReady, reason)
 }
 
-// CurrentBaseDomain 只读返回当前生效平台策略中的应用根域名；实例尚未配置策略时返回空串且不报错。
+// CurrentBaseDomain returns the application base domain of the live platform
+// policy; an unconfigured instance returns an empty string without error.
 func (s *Service) CurrentBaseDomain(ctx context.Context) (string, error) {
-	var settings instanceRecord
-	if err := s.db.WithContext(ctx).Select("id", "policy_revision").First(&settings, "singleton = TRUE").Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return "", nil
-		}
-		return "", err
-	}
-	if settings.PolicyRevision < 1 {
+	spec, _, err := LoadExecutionPolicy(s.db.WithContext(ctx))
+	if errors.Is(err, authorization.ErrNotFound) {
 		return "", nil
 	}
-	var policy policyRecord
-	if err := s.db.WithContext(ctx).Select("base_domain").First(&policy, "instance_id = ? AND revision = ?", settings.ID, settings.PolicyRevision).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return "", nil
-		}
+	if err != nil {
 		return "", err
 	}
-	return policy.BaseDomain, nil
+	return spec.BaseDomain, nil
 }

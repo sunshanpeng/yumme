@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/sunshanpeng/yumme/internal/domains/authorization"
+	"github.com/sunshanpeng/yumme/internal/infra/victoria"
 	"github.com/sunshanpeng/yumme/internal/lib/workerprotocol"
 )
 
@@ -39,40 +40,61 @@ func dbNow(t *testing.T, e environment) time.Time {
 	return now
 }
 
-func countAppRows(t *testing.T, e environment, table, app string) int64 {
+// memoryLogStore asserts the service currently uses the in-process victoria
+// store: tests inject the facts they need explicitly and never prove a real
+// VictoriaLogs/VictoriaMetrics network deployment.
+func memoryLogStore(t *testing.T, e environment) *victoria.MemoryStore {
 	t.Helper()
-	var count int64
-	if err := e.db.Table(table).Where("workspace_id = ? AND application_id = ?", "201", app).Count(&count).Error; err != nil {
-		t.Fatal(err)
+	store, ok := e.service.logs.(*victoria.MemoryStore)
+	if !ok {
+		t.Fatal("expected the in-process victoria memory log store")
 	}
-	return count
+	return store
 }
 
-func logChunkExists(t *testing.T, e environment, pod string, seq int) bool {
+func memoryMetricStore(t *testing.T, e environment) *victoria.MemoryStore {
 	t.Helper()
-	var count int64
-	if err := e.db.Model(&runtimeLogChunkRecord{}).Where("pod_uid = ? AND seq = ?", pod, seq).Count(&count).Error; err != nil {
-		t.Fatal(err)
+	store, ok := e.service.metrics.(*victoria.MemoryStore)
+	if !ok {
+		t.Fatal("expected the in-process victoria memory metric store")
 	}
-	return count == 1
+	return store
 }
 
-// seedRuntimeLogs 用数据库时钟错开 created_at，保证列表分页顺序确定。
+// storedRuntimeLogCount counts the application's runtime log chunks currently
+// held in the victoria store.
+func storedRuntimeLogCount(t *testing.T, e environment, app string) int {
+	t.Helper()
+	entries, err := e.service.logs.QueryRuntimeLogs(context.Background(), victoria.RuntimeLogQuery{WorkspaceID: "201", ApplicationID: app, Limit: victoria.MaxQueryLimit})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(entries)
+}
+
+// seedRuntimeLogs writes directly into the victoria store with explicitly
+// spaced timestamps so the list pagination order is deterministic.
 func seedRuntimeLogs(t *testing.T, e environment, app, pod string, count, size, ageBaseSeconds int) {
 	t.Helper()
-	mustExec(t, e.db, `INSERT INTO runtime_log_chunks (workspace_id, application_id, pod_uid, container, restart_count, seq, payload_hash, content, truncated, created_at)
-SELECT '201', ?, ?, ?, 0, g, ?, repeat('x', ?)::bytea, FALSE, NOW() - make_interval(secs => ? - g)
-FROM generate_series(1, ?) g`, app, pod, "app", strings.Repeat("a", 64), size, ageBaseSeconds, count)
-}
-
-func seedRuntimeMetric(t *testing.T, e environment, app, release, pod string, ageSeconds int) string {
-	t.Helper()
-	var id string
-	if err := e.db.Raw(`INSERT INTO runtime_metric_samples (workspace_id, application_id, release_id, generation, pod_uid, cpu_nano_cores, cpu_window_millis, memory_working_set_bytes, payload_hash, collected_at)
-VALUES ('201', ?, ?, 1, ?, 1, 1000, 1, ?, NOW() - make_interval(secs => ?)) RETURNING id`, app, release, pod, strings.Repeat("b", 64), ageSeconds).Row().Scan(&id); err != nil {
+	base := time.Now().UTC().Add(-time.Duration(ageBaseSeconds) * time.Second)
+	entries := make([]victoria.RuntimeLogEntry, 0, count)
+	for g := 1; g <= count; g++ {
+		entries = append(entries, victoria.RuntimeLogEntry{WorkspaceID: "201", ApplicationID: app, PodUID: pod, Container: "app", RestartCount: 0, Seq: int64(g), Content: strings.Repeat("x", size), Timestamp: base.Add(time.Duration(g) * time.Second)})
+	}
+	if err := memoryLogStore(t, e).WriteRuntimeLog(context.Background(), entries...); err != nil {
 		t.Fatal(err)
 	}
-	return id
+}
+
+// seedRuntimeMetric writes one sample at the requested collection time
+// directly into the victoria store and returns the instant.
+func seedRuntimeMetric(t *testing.T, e environment, app, release, pod string, ageSeconds int) time.Time {
+	t.Helper()
+	collected := time.Now().UTC().Add(-time.Duration(ageSeconds) * time.Second)
+	if err := memoryMetricStore(t, e).WriteRuntimeMetric(context.Background(), victoria.RuntimeMetricSample{WorkspaceID: "201", ApplicationID: app, ReleaseID: release, Generation: 1, PodUID: pod, CPUNanoCores: 1, CPUWindowMillis: 1000, MemoryWorkingSetBytes: 1, CollectedAt: collected}); err != nil {
+		t.Fatal(err)
+	}
+	return collected
 }
 
 func TestApplyRuntimeLogIdempotencySequenceAndAccess(t *testing.T) {
@@ -107,7 +129,7 @@ func TestApplyRuntimeLogIdempotencySequenceAndAccess(t *testing.T) {
 	if _, err := e.service.ApplyRuntimeLog(ctx, e.worker, runtimeLogInput(r, "301", "pod-2", 1, "other-pod")); err != nil {
 		t.Fatal(err)
 	}
-	if count := countAppRows(t, e, "runtime_log_chunks", "301"); count != 3 {
+	if count := storedRuntimeLogCount(t, e, "301"); count != 3 {
 		t.Fatalf("块数=%d", count)
 	}
 	// 大小上限与代际标签校验。
@@ -164,42 +186,7 @@ func TestRuntimeLogsKeepSourceReleaseDuringRollout(t *testing.T) {
 	}
 }
 
-func TestApplyRuntimeLogQuotaConvergenceRemovesOldest(t *testing.T) {
-	e := setup(t)
-	ctx := context.Background()
-	// 块数配额：2000 块之外最旧的被删除。
-	rCount := create(t, e, "quota-count")
-	seedRuntimeLogs(t, e, "301", "pod-seed", runtimeLogQuotaChunks, 100, 100000)
-	if _, err := e.service.ApplyRuntimeLog(ctx, e.worker, runtimeLogInput(rCount, "301", "pod-new", 1, "newest")); err != nil {
-		t.Fatal(err)
-	}
-	if count := countAppRows(t, e, "runtime_log_chunks", "301"); count != int64(runtimeLogQuotaChunks) {
-		t.Fatalf("块数配额未收敛=%d", count)
-	}
-	if logChunkExists(t, e, "pod-seed", 1) {
-		t.Fatal("最旧的块未被删除")
-	}
-	if !logChunkExists(t, e, "pod-seed", 2) || !logChunkExists(t, e, "pod-seed", 2000) {
-		t.Fatal("不应删除配额内的块")
-	}
-	// 字节配额：4MiB/16KiB+1 = 257 块超出预算，收敛到 256 块（含最新写入的一块）。
-	rBytes := createOn(t, e, "302", "quota-bytes")
-	seedRuntimeLogs(t, e, "302", "pod-big", int(runtimeLogQuotaBytes/workerprotocol.RuntimeLogMaxChunkBytes)+1, workerprotocol.RuntimeLogMaxChunkBytes, 100000)
-	if _, err := e.service.ApplyRuntimeLog(ctx, e.worker, runtimeLogInput(rBytes, "302", "pod-new", 1, "newest")); err != nil {
-		t.Fatal(err)
-	}
-	if count := countAppRows(t, e, "runtime_log_chunks", "302"); count != int64(runtimeLogQuotaBytes/workerprotocol.RuntimeLogMaxChunkBytes) {
-		t.Fatalf("字节配额未收敛=%d", count)
-	}
-	if logChunkExists(t, e, "pod-big", 1) || logChunkExists(t, e, "pod-big", 2) {
-		t.Fatal("字节配额应删除最旧的块")
-	}
-	if !logChunkExists(t, e, "pod-big", 3) {
-		t.Fatal("配额内的块被误删")
-	}
-}
-
-func TestApplyRuntimeMetricIdempotencyFreshnessAndRetention(t *testing.T) {
+func TestApplyRuntimeMetricIdempotencyAndFreshness(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
 	r := create(t, e, "runtime-metric")
@@ -237,20 +224,20 @@ func TestApplyRuntimeMetricIdempotencyFreshnessAndRetention(t *testing.T) {
 	if _, err := e.service.ApplyRuntimeMetric(ctx, e.worker, staleLabel); !errors.Is(err, ErrStaleObservation) {
 		t.Fatalf("旧代际采样应拒绝: %v", err)
 	}
-	// 保留窗口收敛：超过 24h 的历史采样在写入事务内删除。
-	seedRuntimeMetric(t, e, "301", r.Release.ID, "pod-old", int(runtimeMetricRetention/time.Second)+3600)
+	// Historical retention is VictoriaMetrics' own policy: every sample inside
+	// the queried window is kept.
 	keep := input
 	keep.PodUID = "pod-keep"
 	keep.CollectedAt = now.Add(-2 * time.Second)
 	if _, err := e.service.ApplyRuntimeMetric(ctx, e.worker, keep); err != nil {
 		t.Fatal(err)
 	}
-	if countRows(t, e, &runtimeMetricSampleRecord{}, "pod_uid = ?", "pod-old") != 0 {
-		t.Fatal("超过保留窗口的采样未被删除")
+	samples, err := e.service.metrics.QueryRuntimeMetrics(ctx, victoria.RuntimeMetricQuery{WorkspaceID: "201", ApplicationID: "301", Limit: victoria.MaxQueryLimit})
+	if err != nil {
+		t.Fatal(err)
 	}
-	var kept int64
-	if err := e.db.Table("runtime_metric_samples").Where("pod_uid = ?", keep.PodUID).Count(&kept).Error; err != nil || kept != 1 {
-		t.Fatalf("窗口内采样被误删: %d %v", kept, err)
+	if len(samples) != 2 {
+		t.Fatalf("窗口内采样应全部保留: %d", len(samples))
 	}
 }
 
@@ -271,7 +258,7 @@ func TestListRuntimeLogsPaginationFilterAndAccess(t *testing.T) {
 	if err != nil || len(third.Items) != 1 || third.Items[0].Seq != 5 || third.NextCursor != "" || third.ResumeCursor == "" {
 		t.Fatalf("尾页错误: %+v %v", third, err)
 	}
-	bounded, err := e.service.ListRuntimeLogs(ctx, e.root, "201", "301", RuntimeLogQuery{Since: second.Items[0].CreatedAt, Until: third.Items[0].CreatedAt, Limit: 1})
+	bounded, err := e.service.ListRuntimeLogs(ctx, e.root, "201", "301", RuntimeLogQuery{Since: second.Items[0].Timestamp, Until: third.Items[0].Timestamp, Limit: 1})
 	if err != nil || len(bounded.Items) != 1 || bounded.Items[0].Seq != 3 || bounded.NextCursor == "" {
 		t.Fatalf("时间范围不准确: %+v %v", bounded, err)
 	}
@@ -285,6 +272,10 @@ func TestListRuntimeLogsPaginationFilterAndAccess(t *testing.T) {
 	filtered, err := e.service.ListRuntimeLogs(ctx, e.root, "201", "301", RuntimeLogQuery{Limit: 10, PodUID: "pod-list", Container: "app"})
 	if err != nil || len(filtered.Items) != 5 {
 		t.Fatalf("pod/container 过滤错误: %+v %v", filtered, err)
+	}
+	searched, err := e.service.ListRuntimeLogs(ctx, e.root, "201", "301", RuntimeLogQuery{Limit: 10, Search: strings.Repeat("x", 64)})
+	if err != nil || len(searched.Items) != 5 {
+		t.Fatalf("内容子串过滤错误: %+v %v", searched, err)
 	}
 	empty, err := e.service.ListRuntimeLogs(ctx, e.root, "201", "301", RuntimeLogQuery{Limit: 10, PodUID: "pod-none"})
 	if err != nil || len(empty.Items) != 0 {
@@ -314,14 +305,14 @@ func TestListRuntimeMetricsWindowAndAccess(t *testing.T) {
 	m3 := seedRuntimeMetric(t, e, "302", r.Release.ID, "pod-m", 70000)
 	ctx := context.Background()
 	all, err := e.service.ListRuntimeMetrics(ctx, e.root, "201", "302", time.Time{}, time.Time{})
-	if err != nil || len(all) != 3 || all[0].ID != m1 || all[2].ID != m3 {
+	if err != nil || len(all) != 3 || !all[0].CollectedAt.Equal(m1) || !all[2].CollectedAt.Equal(m3) {
 		t.Fatalf("全量窗口应按采集时间升序: %+v %v", all, err)
 	}
 	// 窗口 [81k..69k 秒前] 应恰好包含 m_2 (80k) 与 m_3 (70k)，排除 m_1 (90k)。
 	dbNowValue := dbNow(t, e)
 	since, until := dbNowValue.Add(-81000*time.Second), dbNowValue.Add(-69000*time.Second)
 	window, err := e.service.ListRuntimeMetrics(ctx, e.root, "201", "302", since, until)
-	if err != nil || len(window) != 2 || window[0].ID != m2 || window[1].ID != m3 {
+	if err != nil || len(window) != 2 || !window[0].CollectedAt.Equal(m2) || !window[1].CollectedAt.Equal(m3) {
 		t.Fatalf("since/until 窗口错误: %+v %v", window, err)
 	}
 	viewer := authorization.Principal{UserID: "103", AuthVersion: 1}

@@ -38,13 +38,14 @@ func (s *Service) StoppedForArchive(tx *gorm.DB, ws, app string) (bool, error) {
 }
 
 // CleanupPlacement 返回固定的运行位置，包含失败发布留下资源的情形。
+// 位置列自 30 表基线起冻结在 application_runtime_states 行上。
 func (s *Service) CleanupPlacement(tx *gorm.DB, ws, app string) (string, string, error) {
-	var placement Placement
-	err := tx.Select("node_id, cluster_node_uid").Where("workspace_id = ? AND application_id = ?", ws, app).Take(&placement).Error
+	var state stateRecord
+	err := tx.Select("node_id, cluster_node_uid").Where("workspace_id = ? AND application_id = ?", ws, app).Take(&state).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return "", "", nil
 	}
-	return placement.NodeID, placement.ClusterNodeUID, err
+	return text(state.NodeID), state.ClusterNodeUID, err
 }
 func (s *Service) Start(ctx context.Context, p authorization.Principal, ws, app string, in ChangeInput) (Result, error) {
 	return s.change(ctx, p, ws, app, in, Start)
@@ -60,7 +61,7 @@ func (s *Service) change(ctx context.Context, p authorization.Principal, ws, app
 	if action == Restart {
 		auth = authorization.DeploymentWrite
 	}
-	hash := fingerprint([]any{action, in})
+	hash := deploymentFingerprint(action, in, "")
 	var result Result
 	var selected releaseRecord
 	var duplicate bool
@@ -69,7 +70,7 @@ func (s *Service) change(ctx context.Context, p authorization.Principal, ws, app
 			return err
 		}
 		var err error
-		result, duplicate, err = existing(tx, ws, app, current.UserID, in.IdempotencyKey, hash)
+		result, duplicate, err = existing(tx, ws, app, current.UserID, action, in.IdempotencyKey, hash)
 		if err != nil || duplicate {
 			return err
 		}
@@ -78,11 +79,11 @@ func (s *Service) change(ctx context.Context, p authorization.Principal, ws, app
 			return err
 		}
 		if err = s.checkExpected(tx, ws, app, state, in.Expected); err != nil {
-			result, duplicate, err = resolveIdempotentConflict(tx, ws, app, current.UserID, in.IdempotencyKey, hash, err)
+			result, duplicate, err = resolveIdempotentConflict(tx, ws, app, current.UserID, action, in.IdempotencyKey, hash, err)
 			return err
 		}
 		if action != Stop && state.ActiveOperationID != nil {
-			result, duplicate, err = resolveIdempotentConflict(tx, ws, app, current.UserID, in.IdempotencyKey, hash, authorization.ErrConflict)
+			result, duplicate, err = resolveIdempotentConflict(tx, ws, app, current.UserID, action, in.IdempotencyKey, hash, authorization.ErrConflict)
 			return err
 		}
 		id := text(state.ServingReleaseID)
@@ -102,8 +103,8 @@ func (s *Service) change(ctx context.Context, p authorization.Principal, ws, app
 		if action != Stop {
 			// 直接镜像发布没有构建产物事实可查，凭据/引用已在受理时冻结；
 			// Restart/Start 不做控制面到镜像仓库的网络核实。
-			if text(selected.ArtifactID) != "" {
-				if _, err = s.builds.VerifiedArtifact(tx, ws, app, text(selected.ArtifactID)); err != nil {
+			if text(selected.BuildID) != "" {
+				if _, err = s.builds.VerifiedArtifact(tx, ws, app, text(selected.BuildID)); err != nil {
 					return err
 				}
 			}
@@ -119,7 +120,7 @@ func (s *Service) change(ctx context.Context, p authorization.Principal, ws, app
 	}
 	verified := selected.ID
 	// 直接镜像发布跳过仓库核实：引用与凭据已在受理时冻结，控制面不做网络验证。
-	if action != Stop && text(selected.ArtifactID) != "" {
+	if action != Stop && text(selected.BuildID) != "" {
 		if s.verifier == nil {
 			return Result{}, ErrVerification
 		}

@@ -14,8 +14,10 @@ import (
 	"gorm.io/gorm"
 )
 
-// cimdClientRetention 是从未建立授权的 CIMD 未验证发布者客户端保留期：同意流程
-// 分钟级完成，超期仍无授权记录的行视为匿名授权尝试残留，由清理循环收敛。
+// cimdClientRetention is the retention period for CIMD unverified publisher
+// clients that never established an authorization: consent flows finish within
+// minutes, so rows still ungranted past this window are residue of anonymous
+// authorize attempts and get converged by the cleanup loop.
 const cimdClientRetention = 24 * time.Hour
 
 type Connection struct {
@@ -68,7 +70,7 @@ func (s *Service) RevokeConnection(ctx context.Context, p authorization.Principa
 		if err := tx.Model(&grant).Update("revoked_at", now).Error; err != nil {
 			return err
 		}
-		if err := tx.Model(&protocolRecord{}).Where("request_id = ?", grantID).Update("active", false).Error; err != nil {
+		if err := tx.Model(&protocolRecord{}).Where("grant_id = ?", grantID).Update("active", false).Error; err != nil {
 			return err
 		}
 		return audit.Record(tx, current.UserID, "account.oauth.revoke", "oauth_grant", id, nil, nil)
@@ -91,7 +93,7 @@ func (s *Service) SetClientActive(ctx context.Context, p authorization.Principal
 			if err := tx.Model(&grantRecord{}).Where("client_id = ? AND revoked_at IS NULL", client.ID).Update("revoked_at", now).Error; err != nil {
 				return err
 			}
-			if err := tx.Model(&protocolRecord{}).Where("request_id IN (SELECT id FROM oauth_grants WHERE client_id = ?)", client.ID).Update("active", false).Error; err != nil {
+			if err := tx.Model(&protocolRecord{}).Where("grant_id IN (SELECT id FROM oauth_grants WHERE client_id = ?)", client.ID).Update("active", false).Error; err != nil {
 				return err
 			}
 		}
@@ -111,39 +113,34 @@ func (s *Service) WWWAuthenticate() string {
 	return fmt.Sprintf(`Bearer resource_metadata="%s/.well-known/oauth-protected-resource/mcp"`, s.base)
 }
 
-// CleanupExpiredRequests 批量删除已过期的授权请求记录。授权端点允许匿名发起
-// （登录后回到同意流），记录若不清理会无界增长；授权消费按请求令牌加 FOR UPDATE
-// +ConsumedAt 保护，删除过期行不影响任何在途流。同时收敛从未建立授权的 CIMD
-// 未验证发布者客户端（见 cimdClientRetention）；有授权记录（含已撤销）的客户端
-// 保留，连接列表与授权族审计不受影响。供控制面后台清理循环调用。
+// CleanupExpiredRequests converges the remaining PG-side ephemeral residue of
+// the anonymous authorize path: CIMD unverified publisher clients that never
+// established an authorization (see cimdClientRetention) and expired or
+// consumed oauth_sessions rows (PruneExpiredSessions). Consent requests and
+// OIDC login states live in Redis with fixed TTLs and need no cleanup here.
+// Deletes of expired rows never affect in-flight flows; consumption is
+// protected by atomic single-use consume plus ConsumedAt-style expiry inside
+// the payloads. Called by the control plane background cleanup loop.
 func (s *Service) CleanupExpiredRequests(ctx context.Context, limit int) (int64, error) {
 	if limit < 1 || limit > 1000 {
 		return 0, authorization.ErrInvalid
 	}
-	var removed int64
-	for _, record := range []any{&consentRecord{}, &oidcLoginRecord{}} {
-		db := s.db.WithContext(ctx)
-		expired := db.Model(record).Select("id").Where("expires_at < NOW()").Order("expires_at, id").Limit(limit)
-		result := db.Where("id IN (?)", expired).Delete(record)
-		removed += result.RowsAffected
-		if result.Error != nil {
-			return removed, result.Error
-		}
-	}
 	db := s.db.WithContext(ctx)
-	// 到期比较按数据库时钟（store.NowPlusSeconds 双方言封装）；仅收敛仍处激活
-	// 状态的行（停用是管理员意志，删除会被 CIMD 再登记复活），且无任何
-	// oauth_grants 引用才删除，避免悬空授权。
+	// Expiry comparison uses the database clock (store.NowPlusSeconds dual
+	// dialect wrapper); only rows still active are converged (disabling is an
+	// admin decision, deletion would resurrect CIMD clients via re-registration),
+	// and only without any oauth_grants reference, avoiding dangling grants.
 	ungranted := db.Model(&clientRecord{}).Select("id").
-		Where("source = ?", "cimd-unverified-publisher").
+		Where("source = ?", clientSourceCIMD).
 		Where("active = TRUE").
 		Where("created_at < ?", store.NowPlusSeconds(db, -int(cimdClientRetention.Seconds()))).
 		Where("id NOT IN (?)", db.Model(&grantRecord{}).Select("client_id")).
 		Order("created_at, id").Limit(limit)
 	result := db.Where("id IN (?)", ungranted).Delete(&clientRecord{})
-	removed += result.RowsAffected
+	removed := result.RowsAffected
 	if result.Error != nil {
 		return removed, result.Error
 	}
-	return removed, nil
+	pruned, err := s.PruneExpiredSessions(ctx, time.Now().UTC())
+	return removed + pruned, err
 }

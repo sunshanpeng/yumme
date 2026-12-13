@@ -53,7 +53,7 @@ func clusterFixture(t *testing.T, extraNodes ...*corev1.Node) (*Adapter, *fake.C
 		IngressClass:     "traefik",
 		Installed: InstalledCapabilities{
 			Build: true, Runtime: true, Ingress: true, Metrics: true,
-			QualificationID: "cluster-qual", RunnerImage: image, BuildKitImage: image,
+			RunnerImage: image, BuildKitImage: image,
 		},
 	})
 	if err != nil {

@@ -10,18 +10,15 @@ service IdentityService {
   rpc Login(LoginRequest) returns (LoginResponse);
   rpc Logout(LogoutRequest) returns (LogoutResponse);
   rpc ChangePassword(ChangePasswordRequest) returns (ChangePasswordResponse);
-  rpc AcceptInvitation(AcceptInvitationRequest) returns (AcceptInvitationResponse);
   rpc CompletePasswordReset(CompletePasswordResetRequest) returns (CompletePasswordResetResponse);
   rpc ListAccessTokens(ListAccessTokensRequest) returns (ListAccessTokensResponse);
   rpc CreateAccessToken(CreateAccessTokenRequest) returns (CreateAccessTokenResponse);
   rpc RevokeAccessToken(RevokeAccessTokenRequest) returns (RevokeAccessTokenResponse);
   rpc ListUsers(ListUsersRequest) returns (ListUsersResponse);
+  rpc CreateUser(CreateUserRequest) returns (CreateUserResponse);
   rpc SetUserStatus(SetUserStatusRequest) returns (SetUserStatusResponse);
   rpc SetUserInstanceAdmin(SetUserInstanceAdminRequest) returns (SetUserInstanceAdminResponse);
   rpc CreatePasswordReset(CreatePasswordResetRequest) returns (CreatePasswordResetResponse);
-  rpc CreateInvitation(CreateInvitationRequest) returns (CreateInvitationResponse);
-  rpc ListInvitations(ListInvitationsRequest) returns (ListInvitationsResponse);
-  rpc RevokeInvitation(RevokeInvitationRequest) returns (RevokeInvitationResponse);
 }
 
 message User {
@@ -39,24 +36,12 @@ message AccessToken {
   string revoked_at = 5;
   string last_used_at = 6;
 }
-message Invitation {
-  string id = 1;
-  string workspace_id = 2;
-  string username = 3;
-  string role = 4;
-  string expires_at = 5;
-  string consumed_at = 6;
-  string revoked_at = 7;
-}
 message GetSessionRequest {}
 message GetSessionResponse {
   User user = 1;
   string csrf_token = 2;
-  // 全局管理员恒为真；非全局管理员取决于实例的"自由建空间"开关（SaaS 形态）。
-  // 前端据此决定是否展示创建工作空间入口；授权仍由 CreateWorkspace 服务端判定。
-  bool workspace_self_create = 3;
   // 控制面启动参数关闭「全局管理 → 系统状态」时为真（托管控制面形态）；自部署默认为假。
-  bool system_status_disabled = 4;
+  bool system_status_disabled = 3;
 }
 message LoginRequest { string username = 1; string password = 2; }
 message LoginResponse { User user = 1; }
@@ -64,8 +49,6 @@ message LogoutRequest {}
 message LogoutResponse {}
 message ChangePasswordRequest { string old_password = 1; string new_password = 2; }
 message ChangePasswordResponse {}
-message AcceptInvitationRequest { string token = 1; string password = 2; }
-message AcceptInvitationResponse { User user = 1; }
 message CompletePasswordResetRequest { string token = 1; string new_password = 2; }
 message CompletePasswordResetResponse {}
 message ListAccessTokensRequest {}
@@ -77,15 +60,14 @@ message RevokeAccessTokenRequest { string token_id = 1; }
 message RevokeAccessTokenResponse {}
 message ListUsersRequest {}
 message ListUsersResponse { repeated User users = 1; }
+message CreateUserRequest { string username = 1; bool instance_admin = 2; }
+// Creates a user without a password: the activation token is returned once in
+// this response and the user completes activation before expires_at by setting
+// an initial password; it is never returned again afterwards.
+message CreateUserResponse { User user = 1; string activation_token = 2; string expires_at = 3; }
 message SetUserStatusRequest { string user_id = 1; string status = 2; }
 message SetUserStatusResponse {}
 message SetUserInstanceAdminRequest { string user_id = 1; bool instance_admin = 2; }
 message SetUserInstanceAdminResponse {}
 message CreatePasswordResetRequest { string user_id = 1; }
 message CreatePasswordResetResponse { string token = 1; }
-message CreateInvitationRequest { string workspace_id = 1; string username = 2; string role = 3; }
-message CreateInvitationResponse { Invitation invitation = 1; string token = 2; }
-message ListInvitationsRequest { string workspace_id = 1; }
-message ListInvitationsResponse { repeated Invitation invitations = 1; }
-message RevokeInvitationRequest { string workspace_id = 1; string invitation_id = 2; }
-message RevokeInvitationResponse {}

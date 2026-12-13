@@ -10,8 +10,17 @@ service OAuthAdminService {
   rpc ListOAuthClients(ListOAuthClientsRequest) returns (ListOAuthClientsResponse);
   // 停用即撤销该客户端全部既有授权；重新启用不恢复已撤销授权。
   rpc SetOAuthClientActive(SetOAuthClientActiveRequest) returns (SetOAuthClientActiveResponse);
-  // 将已配置外部身份源的 subject 显式绑定到已有账户。
+  // Binds a subject from a configured external identity provider to an
+  // existing account; provider_name references an enabled OIDC provider.
   rpc BindExternalIdentity(BindExternalIdentityRequest) returns (BindExternalIdentityResponse);
+  // OIDC provider CRUD: instance-level platform management, global admins
+  // only; providers live in the database and hot-reload while running.
+  rpc ListOIDCProviders(ListOIDCProvidersRequest) returns (ListOIDCProvidersResponse);
+  // Login-page provider summaries (no session required), names only.
+  rpc ListPublicOIDCProviders(ListPublicOIDCProvidersRequest) returns (ListPublicOIDCProvidersResponse);
+  rpc CreateOIDCProvider(CreateOIDCProviderRequest) returns (CreateOIDCProviderResponse);
+  rpc UpdateOIDCProvider(UpdateOIDCProviderRequest) returns (UpdateOIDCProviderResponse);
+  rpc DeleteOIDCProvider(DeleteOIDCProviderRequest) returns (DeleteOIDCProviderResponse);
 }
 message OAuthClient {
   string client_id = 1; string name = 2; string source = 3;
@@ -24,5 +33,27 @@ message ListOAuthClientsRequest { int32 limit = 1; string cursor = 2; }
 message ListOAuthClientsResponse { repeated OAuthClient clients = 1; string next_cursor = 2; }
 message SetOAuthClientActiveRequest { string client_id = 1; bool active = 2; }
 message SetOAuthClientActiveResponse { OAuthClient client = 1; }
-message BindExternalIdentityRequest { string user_id = 1; string subject = 2; }
+// OIDC provider view for admins: client_secret is write-only and never
+// returned; secret_configured only reports whether a secret is stored.
+message OIDCProvider {
+  string id = 1; string name = 2; string display_name = 3; string issuer = 4;
+  string client_id = 5; bool secret_configured = 6; repeated string scopes = 7;
+  bool enabled = 8; bool auto_provision = 9; string created_at = 10; string updated_at = 11;
+}
+// Login-page provider summary visible without an authenticated session.
+message PublicOIDCProvider { string name = 1; string display_name = 2; }
+message ListOIDCProvidersRequest {}
+message ListOIDCProvidersResponse { repeated OIDCProvider providers = 1; }
+message ListPublicOIDCProvidersRequest {}
+message ListPublicOIDCProvidersResponse { repeated PublicOIDCProvider providers = 1; }
+// name is the unique stable identifier used in issuer URLs and bindings.
+message CreateOIDCProviderRequest { string name = 1; string display_name = 2; string issuer = 3; string client_id = 4; string client_secret = 5; repeated string scopes = 6; bool enabled = 7; bool auto_provision = 8; }
+message CreateOIDCProviderResponse { OIDCProvider provider = 1; }
+// client_secret uses presence semantics: unset keeps the stored secret,
+// setting any value (including empty) replaces it.
+message UpdateOIDCProviderRequest { string id = 1; string display_name = 2; string issuer = 3; string client_id = 4; optional string client_secret = 5; repeated string scopes = 6; bool enabled = 7; bool auto_provision = 8; }
+message UpdateOIDCProviderResponse { OIDCProvider provider = 1; }
+message DeleteOIDCProviderRequest { string id = 1; }
+message DeleteOIDCProviderResponse {}
+message BindExternalIdentityRequest { string user_id = 1; string subject = 2; string provider_name = 3; }
 message BindExternalIdentityResponse {}

@@ -12,6 +12,7 @@ import (
 
 	"github.com/sunshanpeng/yumme/internal/domains/audit"
 	"github.com/sunshanpeng/yumme/internal/domains/authorization"
+	"github.com/sunshanpeng/yumme/internal/infra/victoria"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -44,34 +45,74 @@ func validateEvent(e Event) error {
 	}
 	return nil
 }
+
 func releaseAttempt(a *attemptRecord, now time.Time) {
 	a.Occupied = false
 	a.StoppedAt = &now
 	a.ReconcilingAt = nil
 }
-func (s *Service) recordArtifact(tx *gorm.DB, b buildRecord, a attemptRecord, digest, state string) error {
+
+// recordArtifact updates the artifact facts stored directly on the build row.
+// The first accepted digest freezes the artifact identity; a different digest
+// for the same build is a conflict, and VERIFYING artifacts of stopped builds
+// become RESIDUAL instead of reverting to empty.
+func (s *Service) recordArtifact(tx *gorm.DB, b *buildRecord, digest, state string) error {
 	if digest == "" {
 		return nil
 	}
-	var old artifactRecord
-	err := tx.Where("build_id = ?", b.ID).Take(&old).Error
-	if err == nil {
-		if old.Digest != digest {
-			return authorization.ErrConflict
+	if b.ArtifactDigest != "" && b.ArtifactDigest != digest {
+		return authorization.ErrConflict
+	}
+	if b.ArtifactDigest == "" {
+		if err := tx.Model(&buildRecord{}).Where("id = ?", b.ID).Updates(map[string]any{"artifact_digest": digest, "artifact_state": state}).Error; err != nil {
+			return err
 		}
-		if state == "RESIDUAL" && old.State == "VERIFYING" {
-			return tx.Model(&old).Update("state", state).Error
-		}
+		b.ArtifactDigest = digest
+		b.ArtifactState = state
 		return nil
 	}
-	if !errors.Is(err, gorm.ErrRecordNotFound) {
+	if state == "RESIDUAL" && b.ArtifactState == "VERIFYING" {
+		if err := tx.Model(&buildRecord{}).Where("id = ?", b.ID).Update("artifact_state", state).Error; err != nil {
+			return err
+		}
+		b.ArtifactState = state
+	}
+	return nil
+}
+
+// emitEvent streams one build kernel event to the observability store. It
+// runs inside the caller's acceptance transaction so database facts and the
+// event stream commit atomically: a VictoriaLogs failure rolls back the event
+// sequence advance and the worker retries the whole delivery.
+func (s *Service) emitEvent(ctx context.Context, tx *gorm.DB, b buildRecord, a attemptRecord, e Event, now time.Time) error {
+	payloadRaw, err := json.Marshal(e)
+	if err != nil {
 		return err
 	}
-	return tx.Create(&artifactRecord{WorkspaceID: b.WorkspaceID, ApplicationID: b.ApplicationID, BuildID: b.ID, AttemptID: a.ID, RegistryID: b.RegistryID, CredentialVersion: b.CredentialVersion, Repository: b.Repository, Tag: b.Tag, Digest: digest, Platform: b.Platform, State: state}).Error
+	var payload map[string]any
+	if err := json.Unmarshal(payloadRaw, &payload); err != nil {
+		return err
+	}
+	return s.logs.WriteEvent(ctx, victoria.EventEntry{
+		Stream:        victoria.StreamBuildEvent,
+		WorkspaceID:   b.WorkspaceID,
+		ApplicationID: b.ApplicationID,
+		RefID:         a.ID,
+		Seq:           e.Seq,
+		Kind:          e.Kind,
+		Payload:       payload,
+		Timestamp:     now,
+	})
 }
 
 // ApplyEvent 的 SUCCEEDED/FAILED/STOPPED 表示 worker 已核实原 Job 及 Pod 停止。
 // 网络失联或仅 buildctl 退出不构成这些确认，应继续 RECONCILING。
+//
+// Delivery deduplication uses build_attempts.event_seq +
+// build_attempts.last_event_hash: e.Seq == a.EventSeq replays the recorded
+// event when the payload hash matches (Duplicate) and conflicts otherwise;
+// e.Seq < a.EventSeq is always a duplicate; only e.Seq == a.EventSeq+1
+// advances the state machine and the stream.
 func (s *Service) ApplyEvent(ctx context.Context, w WorkerIdentity, e Event) (Ack, error) {
 	var ack Ack
 	if err := validateEvent(e); err != nil {
@@ -84,17 +125,16 @@ func (s *Service) ApplyEvent(ctx context.Context, w WorkerIdentity, e Event) (Ac
 		if err != nil {
 			return err
 		}
-		var previous eventRecord
-		err = tx.Where("attempt_id = ? AND seq = ?", a.ID, e.Seq).Take(&previous).Error
-		if err == nil {
-			if previous.PayloadHash != payloadHash {
+		if e.Seq == a.EventSeq {
+			if a.LastEventHash != payloadHash {
 				return authorization.ErrConflict
 			}
 			ack = Ack{Seq: e.Seq, Duplicate: true, State: b.State}
 			return nil
 		}
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
-			return err
+		if e.Seq < a.EventSeq {
+			ack = Ack{Seq: e.Seq, Duplicate: true, State: b.State}
+			return nil
 		}
 		if e.Seq != a.EventSeq+1 {
 			return ErrSequence
@@ -108,13 +148,14 @@ func (s *Service) ApplyEvent(ctx context.Context, w WorkerIdentity, e Event) (Ac
 		// 已观察执行的 Job 后来消失只能 FAILED/STOPPED，绝不在此生成新 UID。
 		now := time.Now().UTC()
 		a.EventSeq = e.Seq
+		a.LastEventHash = payloadHash
 		a.LastEventAt = &now
 		if terminal(b.State) {
 			// LOST 的迟到停止证明可释放原节点占用，但不能把历史终态改写为成功。
 			if e.Kind == "STOPPED" || e.Kind == "FAILED" || e.Kind == "SUCCEEDED" {
 				releaseAttempt(&a, now)
 			}
-			if err := s.recordArtifact(tx, b, a, e.Digest, "RESIDUAL"); err != nil {
+			if err := s.recordArtifact(tx, &b, e.Digest, "RESIDUAL"); err != nil {
 				return err
 			}
 		} else {
@@ -142,9 +183,8 @@ func (s *Service) ApplyEvent(ctx context.Context, w WorkerIdentity, e Event) (Ac
 				a.ReconcilingAt = nil
 			case "SUCCEEDED":
 				releaseAttempt(&a, now)
-				b.LogsComplete = e.LogsComplete
 				if b.DesiredState == "CANCEL" {
-					if err := s.recordArtifact(tx, b, a, e.Digest, "RESIDUAL"); err != nil {
+					if err := s.recordArtifact(tx, &b, e.Digest, "RESIDUAL"); err != nil {
 						return err
 					}
 					state := Canceled
@@ -154,7 +194,7 @@ func (s *Service) ApplyEvent(ctx context.Context, w WorkerIdentity, e Event) (Ac
 					b.State = state
 					b.FinishedAt = &now
 				} else {
-					if err := s.recordArtifact(tx, b, a, e.Digest, "VERIFYING"); err != nil {
+					if err := s.recordArtifact(tx, &b, e.Digest, "VERIFYING"); err != nil {
 						return err
 					}
 					b.State = Running
@@ -162,8 +202,7 @@ func (s *Service) ApplyEvent(ctx context.Context, w WorkerIdentity, e Event) (Ac
 				}
 			case "FAILED", "STOPPED":
 				releaseAttempt(&a, now)
-				b.LogsComplete = e.LogsComplete
-				if err := s.recordArtifact(tx, b, a, e.Digest, "RESIDUAL"); err != nil {
+				if err := s.recordArtifact(tx, &b, e.Digest, "RESIDUAL"); err != nil {
 					return err
 				}
 				if b.DesiredState == "CANCEL" {
@@ -187,7 +226,7 @@ func (s *Service) ApplyEvent(ctx context.Context, w WorkerIdentity, e Event) (Ac
 		if err := tx.Save(&a).Error; err != nil {
 			return err
 		}
-		if err := tx.Create(&eventRecord{WorkspaceID: b.WorkspaceID, ApplicationID: b.ApplicationID, BuildID: b.ID, AttemptID: a.ID, Seq: e.Seq, PayloadHash: payloadHash, Payload: e}).Error; err != nil {
+		if err := s.emitEvent(ctx, tx, b, a, e, now); err != nil {
 			return err
 		}
 		if err := audit.Record(tx, b.ActorID, "build.event."+e.Kind, "build", b.ID, &b.WorkspaceID, &b.ApplicationID); err != nil {
@@ -198,49 +237,34 @@ func (s *Service) ApplyEvent(ctx context.Context, w WorkerIdentity, e Event) (Ac
 	})
 	return ack, err
 }
-func (s *Service) AppendLogs(ctx context.Context, w WorkerIdentity, input LogInput) (Ack, error) {
+
+// ApplyLog persists one build log chunk through the VictoriaLogs facade.
+// Delivery is idempotent by (attempt, seq): the observability store upserts
+// the chunk key, so retries of the same chunk stay harmless and conflicting
+// content resolves last-writer-wins inside the log store. The attempt row is
+// still locked to verify the worker identity and serialize per-attempt
+// ordering; no build/attempt column records log state anymore.
+func (s *Service) ApplyLog(ctx context.Context, w WorkerIdentity, input LogInput) (Ack, error) {
 	var ack Ack
 	if input.Seq < 1 || len(input.Content) > MaxLogChunk {
 		return ack, authorization.ErrInvalid
 	}
-	payloadHash := hash(input.Content)
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		b, a, err := lockAttempt(tx, w, input.AttemptID)
 		if err != nil {
 			return err
 		}
-		var previous logRecord
-		err = tx.Where("attempt_id = ? AND seq = ?", a.ID, input.Seq).Take(&previous).Error
-		if err == nil {
-			if previous.PayloadHash != payloadHash {
-				return authorization.ErrConflict
-			}
-			ack = Ack{Seq: input.Seq, Duplicate: true, State: b.State}
-			return nil
-		}
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
-			return err
-		}
-		if input.Seq != a.LogSeq+1 {
-			return ErrSequence
-		}
-		// 到上限后仍保存有界的序号/摘要和空块，以便重放去重，不阻塞状态事件。
-		content := input.Content
-		remaining := int64(MaxLogBytes) - b.LogsBytes
-		truncated := int64(len(content)) > remaining
-		if truncated {
-			content = content[:remaining]
-			b.LogsTruncated = true
-		}
-		b.LogsBytes += int64(len(content))
-		a.LogSeq = input.Seq
-		if err := tx.Create(&logRecord{WorkspaceID: b.WorkspaceID, ApplicationID: b.ApplicationID, BuildID: b.ID, AttemptID: a.ID, Seq: input.Seq, PayloadHash: payloadHash, Content: append([]byte{}, content...), Truncated: truncated}).Error; err != nil {
-			return err
-		}
-		if err := tx.Save(&a).Error; err != nil {
-			return err
-		}
-		if err := saveBuild(tx, &b); err != nil {
+		// BuildLogChunk.content 为 protobuf string 字段，要求合法 UTF-8；
+		// 对任意非 UTF-8 构建输出或截断边界做替代收敛，防止写出非法载荷。
+		if err := s.logs.WriteBuildLog(ctx, victoria.BuildLogEntry{
+			WorkspaceID:   b.WorkspaceID,
+			ApplicationID: b.ApplicationID,
+			BuildID:       b.ID,
+			AttemptID:     a.ID,
+			Seq:           input.Seq,
+			Content:       strings.ToValidUTF8(string(input.Content), "\uFFFD"),
+			Timestamp:     time.Now().UTC(),
+		}); err != nil {
 			return err
 		}
 		ack = Ack{Seq: input.Seq, State: b.State}
@@ -250,60 +274,47 @@ func (s *Service) AppendLogs(ctx context.Context, w WorkerIdentity, input LogInp
 }
 
 // VerifyArtifact 网络验证在事务外；提交时再次锁 build，保证取消先提交时不能成功。
+// Artifact facts live on the build row (artifact_state/artifact_verified_at).
 func (s *Service) VerifyArtifact(ctx context.Context, id string, v ArtifactVerifier) error {
 	if v == nil {
 		return authorization.ErrInvalid
 	}
-	var a artifactRecord
-	if err := s.db.WithContext(ctx).Where("build_id = ?", id).Take(&a).Error; err != nil {
+	var b buildRecord
+	if err := s.db.WithContext(ctx).First(&b, "id = ?", id).Error; err != nil {
 		return missing(err)
 	}
-	if a.State != "VERIFYING" {
+	if b.ArtifactState != "VERIFYING" {
 		return nil
 	}
-	req := VerificationRequest{BuildID: a.BuildID, ArtifactID: a.ID, RegistryID: a.RegistryID, CredentialVersion: a.CredentialVersion, Repository: a.Repository, Tag: a.Tag, Digest: a.Digest, Platform: a.Platform}
+	req := VerificationRequest{BuildID: b.ID, RegistryID: b.RegistryID, Repository: b.Repository, Tag: b.Tag, Digest: b.ArtifactDigest, Platform: b.Platform}
 	result, verifyErr := v.Verify(ctx, req)
 	if verifyErr != nil && !errors.Is(verifyErr, ErrVerification) {
 		return verifyErr
 	}
 	valid := verifyErr == nil && result.Repository == req.Repository && result.Digest == req.Digest && result.Platform == Platform
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var b buildRecord
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&b, "id = ?", id).Error; err != nil {
+		var current buildRecord
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&current, "id = ?", id).Error; err != nil {
 			return err
 		}
-		var current artifactRecord
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&current, "id = ?", a.ID).Error; err != nil {
-			return err
-		}
-		if current.State != "VERIFYING" {
+		if current.ArtifactState != "VERIFYING" {
 			return nil
 		}
-		if terminal(b.State) || b.DesiredState == "CANCEL" {
-			if err := tx.Model(&current).Update("state", "RESIDUAL").Error; err != nil {
+		if terminal(current.State) || current.DesiredState == "CANCEL" {
+			if err := tx.Model(&current).Update("artifact_state", "RESIDUAL").Error; err != nil {
 				return err
 			}
 			return nil
 		}
 		now := time.Now().UTC()
-		current.State = "INVALID"
+		updates := map[string]any{"artifact_state": "INVALID", "state": Failed, "error_code": "ARTIFACT_VERIFICATION_FAILED", "finished_at": &now}
 		if valid {
-			current.State = "VERIFIED"
-			current.VerifiedAt = &now
-			b.State = Succeeded
-			b.ErrorCode = ""
-		} else {
-			b.State = Failed
-			b.ErrorCode = "ARTIFACT_VERIFICATION_FAILED"
+			updates = map[string]any{"artifact_state": "VERIFIED", "artifact_verified_at": &now, "state": Succeeded, "error_code": "", "finished_at": &now}
 		}
-		b.FinishedAt = &now
-		if err := tx.Save(&current).Error; err != nil {
+		if err := tx.Model(&current).Updates(updates).Error; err != nil {
 			return err
 		}
-		if err := saveBuild(tx, &b); err != nil {
-			return err
-		}
-		return audit.Record(tx, b.ActorID, "build.artifact.verify", "build", b.ID, &b.WorkspaceID, &b.ApplicationID)
+		return audit.Record(tx, current.ActorID, "build.artifact.verify", "build", current.ID, &current.WorkspaceID, &current.ApplicationID)
 	})
 }
 
@@ -314,14 +325,14 @@ func (s *Service) VerifyPending(ctx context.Context, v ArtifactVerifier, limit i
 	if limit < 1 || limit > 100 {
 		return authorization.ErrInvalid
 	}
-	var records []artifactRecord
-	if err := s.db.WithContext(ctx).Where("state = 'VERIFYING'").Order("created_at, id").Limit(limit).Find(&records).Error; err != nil {
+	var records []buildRecord
+	if err := s.db.WithContext(ctx).Where("artifact_state = 'VERIFYING'").Order("created_at, id").Limit(limit).Find(&records).Error; err != nil {
 		return err
 	}
 	var failures []error
-	for _, a := range records {
-		if err := s.VerifyArtifact(ctx, a.BuildID, v); err != nil {
-			failures = append(failures, fmt.Errorf("build %s: %w", a.BuildID, err))
+	for _, b := range records {
+		if err := s.VerifyArtifact(ctx, b.ID, v); err != nil {
+			failures = append(failures, fmt.Errorf("build %s: %w", b.ID, err))
 		}
 	}
 	return errors.Join(failures...)

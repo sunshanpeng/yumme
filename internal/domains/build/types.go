@@ -24,7 +24,6 @@ const (
 	Platform    = "linux/amd64"
 	// 与 worker 执行内核 internal/infra/workerexec 的 maxLogChunk 保持一致（同一协议上限的两端）。
 	MaxLogChunk = 16 << 10
-	MaxLogBytes = 20 << 20
 )
 
 var (
@@ -42,7 +41,6 @@ type BuildResolver interface {
 type SecretRef struct {
 	SecretID string `json:"secretId"`
 	Name     string `json:"name"`
-	Version  int64  `json:"version"`
 }
 
 // 构建方式（2026-11-23 自动选择）：由受理时验证过的源码快照决定并随快照冻结。
@@ -53,7 +51,7 @@ const (
 	MethodRailpack = "RAILPACK"
 )
 
-// Build source types (migrations/02_v0_2_0_core_features.sql builds.source_type).
+// Build source types (migrations/01_init.sql builds.source_type).
 const (
 	// SourceTypeSnapshot marks builds from an uploaded, verified source snapshot.
 	SourceTypeSnapshot = "SNAPSHOT"
@@ -109,15 +107,16 @@ type Preview struct {
 	RuntimeConfigRevision *int64                     `json:"runtimeConfigRevision,omitempty"`
 }
 type Artifact struct {
-	ID                string     `json:"id"`
-	RegistryID        string     `json:"registryId"`
-	CredentialVersion int64      `json:"credentialVersion"`
-	Repository        string     `json:"repository"`
-	Tag               string     `json:"tag"`
-	Digest            string     `json:"digest"`
-	Platform          string     `json:"platform"`
-	State             string     `json:"state"`
-	VerifiedAt        *time.Time `json:"verifiedAt,omitempty"`
+	// ID equals the owning builds.id: artifact facts live directly on the
+	// build row in the 30-table baseline (no build_artifacts table).
+	ID         string     `json:"id"`
+	RegistryID string     `json:"registryId"`
+	Repository string     `json:"repository"`
+	Tag        string     `json:"tag"`
+	Digest     string     `json:"digest"`
+	Platform   string     `json:"platform"`
+	State      string     `json:"state"`
+	VerifiedAt *time.Time `json:"verifiedAt,omitempty"`
 }
 type View struct {
 	ID                     string     `json:"id"`
@@ -145,8 +144,6 @@ type View struct {
 	RuntimeConfigRevision  *int64     `json:"runtimeConfigRevision,omitempty"`
 	ExpectedServingRelease string     `json:"expectedServingRelease"`
 	RetryOf                *string    `json:"retryOf,omitempty"`
-	LogsComplete           bool       `json:"logsComplete"`
-	LogsTruncated          bool       `json:"logsTruncated"`
 	CreatedAt              time.Time  `json:"createdAt"`
 	FinishedAt             *time.Time `json:"finishedAt,omitempty"`
 	Artifact               *Artifact  `json:"artifact,omitempty"`
@@ -173,20 +170,18 @@ type Dispatch struct {
 	GitCommitSHA              string
 	Config                    Config
 	RegistryID                string
-	CredentialVersion         int64
 	Repository, Tag, Platform string
 	Execution                 inventory.ExecutionSummary
 	DeadlineAt                time.Time
 }
 type Event struct {
-	AttemptID    string `json:"attemptId"`
-	Seq          int64  `json:"seq"`
-	Kind         string `json:"kind"`
-	JobUID       string `json:"jobUid"`
-	Stage        string `json:"stage,omitempty"`
-	Digest       string `json:"digest,omitempty"`
-	ErrorCode    string `json:"errorCode,omitempty"`
-	LogsComplete bool   `json:"logsComplete"`
+	AttemptID string `json:"attemptId"`
+	Seq       int64  `json:"seq"`
+	Kind      string `json:"kind"`
+	JobUID    string `json:"jobUid"`
+	Stage     string `json:"stage,omitempty"`
+	Digest    string `json:"digest,omitempty"`
+	ErrorCode string `json:"errorCode,omitempty"`
 }
 type Ack struct {
 	Seq       int64
@@ -212,8 +207,7 @@ type Logs struct {
 }
 
 type VerificationRequest struct {
-	BuildID, ArtifactID, RegistryID   string
-	CredentialVersion                 int64
+	BuildID, RegistryID               string
 	Repository, Tag, Digest, Platform string
 }
 type VerificationResult struct{ Repository, Digest, Platform string }

@@ -141,7 +141,8 @@ export function CommandPalette({
           ? [{ id: "plat-sys", group: "全局管理", label: "全局管理 · 系统状态与组件日志", keywords: "yumme-system logs", icon: Shield, onSelect: () => go("/platform/system") }]
           : []),
         { id: "plat-policy", group: "全局管理", label: "全局管理 · 平台策略", icon: Shield, onSelect: () => go("/platform/policy") },
-        { id: "plat-alloc", group: "全局管理", label: "全局管理 · 资源分配", icon: Shield, onSelect: () => go("/platform/allocations") },
+        { id: "plat-oidc", group: "全局管理", label: "全局管理 · OIDC 身份源", icon: Shield, onSelect: () => go("/platform/oidc") },
+        { id: "plat-settings", group: "全局管理", label: "全局管理 · 运行时设置", icon: Shield, onSelect: () => go("/platform/settings") },
         { id: "plat-oauth", group: "全局管理", label: "全局管理 · OAuth 客户端", icon: Shield, onSelect: () => go("/platform/oauth-clients") },
         { id: "plat-audit", group: "全局管理", label: "全局管理 · 全局审计", icon: Shield, onSelect: () => go("/platform/audit") },
       );

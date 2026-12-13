@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sunshanpeng/yumme/internal/infra/kube"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -166,30 +167,33 @@ func TestNodeRESTConfigValidatesInputs(t *testing.T) {
 }
 
 func TestLoadInstalledCapabilitiesDefaultsAndOverrides(t *testing.T) {
+	// No installation file: switches stay closed; ProbeCapabilities derives readiness later.
 	capabilities, err := LoadInstalledCapabilities("", "", "", "")
-	if err != nil || capabilities.Build || capabilities.Runtime || capabilities.Ingress || capabilities.Metrics || capabilities.QualificationID != "" {
-		t.Fatalf("无资格文件必须全部关闭: %+v %v", capabilities, err)
+	if err != nil || capabilities.Build || capabilities.Runtime || capabilities.Ingress || capabilities.Metrics || capabilities.HostBuild || capabilities.RunnerImage != "" {
+		t.Fatalf("无安装文件必须全部关闭: %+v %v", capabilities, err)
 	}
 	directory := t.TempDir()
-	loose := filepath.Join(directory, "loose.json")
-	if err := os.WriteFile(loose, []byte(`{"build":true}`), 0600); err != nil {
+	// Capability booleans are no longer part of the installation file schema;
+	// readiness is self-probed from the effective configuration.
+	legacy := filepath.Join(directory, "legacy.json")
+	if err := os.WriteFile(legacy, []byte(`{"build":true,"qualification_id":"qual-1"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := LoadInstalledCapabilities(loose, "", "", ""); err == nil || !strings.Contains(err.Error(), "digest") {
-		t.Fatalf("开启build但镜像未钉住digest必须拒绝: %v", err)
+	if _, err := LoadInstalledCapabilities(legacy, "", "", ""); err == nil {
+		t.Fatal("离线能力布尔与资格ID必须被拒绝")
 	}
-	path := filepath.Join(directory, "qual.json")
-	content := `{"qualification_id":"qual-1","build":true,"runtime":true,"ingress":true,"metrics":true,"runner_image":"` + testRunnerImage + `","buildkit_image":"` + testRunnerImage + `"}`
+	path := filepath.Join(directory, "install.json")
+	content := `{"runner_image":"` + testRunnerImage + `","buildkit_image":"` + testRunnerImage + `"}`
 	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
 		t.Fatal(err)
 	}
 	capabilities, err = LoadInstalledCapabilities(path, "", "", "")
-	if err != nil || !capabilities.Build || !capabilities.Runtime || !capabilities.Ingress || !capabilities.Metrics || capabilities.QualificationID != "qual-1" {
-		t.Fatalf("资格文件解析不正确: %+v %v", capabilities, err)
+	if err != nil || capabilities.RunnerImage != testRunnerImage || capabilities.BuildKitImage != testRunnerImage || capabilities.Build || capabilities.HostBuild {
+		t.Fatalf("安装文件解析不正确: %+v %v", capabilities, err)
 	}
 	overridden, err := LoadInstalledCapabilities(path, "registry.example/r2@sha256:"+strings.Repeat("e", 64), "", "")
 	if err != nil || overridden.RunnerImage != "registry.example/r2@sha256:"+strings.Repeat("e", 64) {
-		t.Fatalf("CLI镜像参数应覆盖资格文件: %+v %v", overridden.RunnerImage, err)
+		t.Fatalf("CLI镜像参数应覆盖安装文件: %+v %v", overridden.RunnerImage, err)
 	}
 	unknown := filepath.Join(directory, "unknown.json")
 	if err := os.WriteFile(unknown, []byte(`{"bogus":true}`), 0600); err != nil {
@@ -197,6 +201,38 @@ func TestLoadInstalledCapabilitiesDefaultsAndOverrides(t *testing.T) {
 	}
 	if _, err := LoadInstalledCapabilities(unknown, "", "", ""); err == nil {
 		t.Fatal("未知字段必须被拒绝")
+	}
+}
+
+func TestProbeCapabilitiesDerivesReadinessFromEffectiveConfiguration(t *testing.T) {
+	image := "registry.example/r@sha256:" + strings.Repeat("a", 64)
+	// Pod build: readiness requires both images digest-pinned.
+	probed := ProbeCapabilities(CapabilityProbe{Installed: kube.InstalledCapabilities{RunnerImage: image}})
+	if probed.Build || !probed.Runtime || !probed.Ingress || probed.Metrics || probed.HostBuild {
+		t.Fatalf("缺少完整构建栈不得申报build: %+v", probed)
+	}
+	probed = ProbeCapabilities(CapabilityProbe{Installed: kube.InstalledCapabilities{RunnerImage: image, BuildKitImage: image}})
+	if !probed.Build || !probed.Runtime || !probed.Ingress || probed.Metrics {
+		t.Fatalf("pod 构建栈齐备即自报 build/runtime/ingress: %+v", probed)
+	}
+	// Host build: readiness additionally requires the daemon address and buildctl.
+	probed = ProbeCapabilities(CapabilityProbe{Installed: kube.InstalledCapabilities{HostBuild: true}})
+	if probed.Build {
+		t.Fatalf("宿主构建缺 buildctl/addr 不得申报 build: %+v", probed)
+	}
+	probed = ProbeCapabilities(CapabilityProbe{Installed: kube.InstalledCapabilities{HostBuild: true, RailpackFrontendImage: image}, BuildKitAddr: "unix:///run/buildkit/buildkitd.sock", HostBuildCtl: "/usr/local/bin/buildctl"})
+	if !probed.Build || !probed.HostBuild {
+		t.Fatalf("宿主构建栈齐备即自报 build: %+v", probed)
+	}
+	// Metrics only with a collector path; cluster mode scrapes every node.
+	if ProbeCapabilities(CapabilityProbe{Installed: kube.InstalledCapabilities{HostBuild: true}, BuildKitAddr: "tcp://x", HostBuildCtl: "buildctl"}).Metrics {
+		t.Fatal("无采集路径不得申报 metrics")
+	}
+	if !ProbeCapabilities(CapabilityProbe{ClusterMode: true}).Metrics {
+		t.Fatal("集群级模式自动抓取节点指标")
+	}
+	if !ProbeCapabilities(CapabilityProbe{MetricsEndpoint: "https://127.0.0.1:10250"}).Metrics {
+		t.Fatal("单节点显式 endpoint 即申报 metrics")
 	}
 }
 
@@ -250,16 +286,16 @@ func TestInspectClusterAndCapacityAndSymlinkSecretFile(t *testing.T) {
 	// Kubernetes Projected Volume / Secret 挂载文件为符号链接指向普通文件，readBoundedFile 应兼容。
 	dir := t.TempDir()
 	realFile := filepath.Join(dir, "real.json")
-	linkFile := filepath.Join(dir, "qual.json")
-	if err := os.WriteFile(realFile, []byte(`{"qualification_id":"cluster-1","build":true,"runtime":true,"ingress":true,"metrics":true,"host_build":true}`), 0600); err != nil {
+	linkFile := filepath.Join(dir, "install.json")
+	if err := os.WriteFile(realFile, []byte(`{"host_build":true,"runner_image":"registry.example/r@sha256:`+strings.Repeat("c", 64)+`"}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(realFile, linkFile); err != nil {
 		t.Fatal(err)
 	}
 	caps, err := LoadInstalledCapabilities(linkFile, "", "", "")
-	if err != nil || !caps.Build || !caps.HostBuild || caps.QualificationID != "cluster-1" {
-		t.Fatalf("host_build 集群级资格文件经符号链接加载应成功: %+v %v", caps, err)
+	if err != nil || !caps.HostBuild || caps.RunnerImage != "registry.example/r@sha256:"+strings.Repeat("c", 64) {
+		t.Fatalf("host_build 安装文件经符号链接加载应成功: %+v %v", caps, err)
 	}
 	// 指向目录的符号链接仍须被拒绝。
 	dirLink := filepath.Join(dir, "dir-link")

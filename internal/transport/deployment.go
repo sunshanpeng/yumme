@@ -37,9 +37,9 @@ func deploymentMessage(v deployment.Result) *platformv1.Deployment {
 	return &platformv1.Deployment{
 		Release: &platformv1.Release{
 			Id: r.ID, WorkspaceId: r.WorkspaceID, ApplicationId: r.ApplicationID,
-			Artifact:              &platformv1.ReleaseArtifact{Id: r.Artifact.ID, RegistryId: r.Artifact.RegistryID, CredentialVersion: r.Artifact.CredentialVersion, Repository: r.Artifact.Repository, Digest: r.Artifact.Digest, Platform: r.Artifact.Platform, ImageRef: r.Artifact.ImageRef},
+			Artifact:              &platformv1.ReleaseArtifact{Id: r.Artifact.ID, RegistryId: r.Artifact.RegistryID, Repository: r.Artifact.Repository, Digest: r.Artifact.Digest, Platform: r.Artifact.Platform, ImageRef: r.Artifact.ImageRef},
 			RuntimeConfigRevision: r.RuntimeConfigRevision,
-			Placement:             &platformv1.Placement{NodeId: r.Placement.NodeID, PolicyRevision: r.Placement.PolicyRevision, RuntimeType: r.Placement.RuntimeType, DefaultDomain: r.Placement.DefaultDomain, CreatedAt: timestamp(r.Placement.CreatedAt)},
+			Placement:             &platformv1.Placement{NodeId: r.Placement.NodeID, PolicyRevision: r.Placement.PolicyRevision, RuntimeType: r.Placement.RuntimeType, DefaultDomain: r.Placement.DefaultDomain},
 			Domains:               r.Domains, PreviousServingId: r.PreviousServingID, RollbackOf: r.RollbackOf, Source: r.Source, ActorId: r.ActorID, CreatedAt: timestamp(r.CreatedAt),
 		},
 		Operation: &platformv1.DeploymentOperation{Id: o.ID, WorkspaceId: o.WorkspaceID, ApplicationId: o.ApplicationID, ReleaseId: o.ReleaseID, Generation: o.Generation, Action: o.Action, State: o.State, Active: o.Active, ActorId: o.ActorID, ErrorCode: o.ErrorCode, RecoveryOf: o.RecoveryOf, CreatedAt: timestamp(o.CreatedAt), FinishedAt: optionalTimestamp(o.FinishedAt)},
@@ -206,7 +206,9 @@ func (h *DeploymentHandler) GetRuntimeLogs(ctx context.Context, r *connect.Reque
 	}
 	response := &platformv1.GetRuntimeLogsResponse{NextCursor: v.NextCursor, ResumeCursor: v.ResumeCursor}
 	for _, item := range v.Items {
-		response.Chunks = append(response.Chunks, &platformv1.RuntimeLogChunk{Id: item.ID, ReleaseId: item.ReleaseID, WorkspaceId: item.WorkspaceID, ApplicationId: item.ApplicationID, PodUid: item.PodUID, Container: item.Container, RestartCount: item.RestartCount, Seq: item.Seq, Content: item.Content, Truncated: item.Truncated, CreatedAt: timestamp(item.CreatedAt)})
+		// Runtime logs page by ingestion timestamp; the row carries no stable
+		// id, so the chunk id stays empty and CreatedAt reflects Timestamp.
+		response.Chunks = append(response.Chunks, &platformv1.RuntimeLogChunk{WorkspaceId: item.WorkspaceID, ApplicationId: item.ApplicationID, ReleaseId: item.ReleaseID, PodUid: item.PodUID, Container: item.Container, RestartCount: item.RestartCount, Seq: item.Seq, Content: item.Content, Truncated: item.Truncated, CreatedAt: timestamp(item.Timestamp)})
 	}
 	return connect.NewResponse(response), nil
 }
@@ -230,7 +232,8 @@ func (h *DeploymentHandler) GetRuntimeMetrics(ctx context.Context, r *connect.Re
 	}
 	response := &platformv1.GetRuntimeMetricsResponse{}
 	for _, item := range v {
-		response.Samples = append(response.Samples, &platformv1.RuntimeMetricSample{Id: item.ID, WorkspaceId: item.WorkspaceID, ApplicationId: item.ApplicationID, ReleaseId: item.ReleaseID, Generation: item.Generation, PodUid: item.PodUID, CpuNanoCores: item.CPUNanoCores, CpuWindowMillis: item.CPUWindowMillis, MemoryWorkingSetBytes: item.MemoryWorkingSetBytes, CollectedAt: timestamp(item.CollectedAt)})
+		// Metric samples are keyed by (pod, collected_at); no stable row id.
+		response.Samples = append(response.Samples, &platformv1.RuntimeMetricSample{WorkspaceId: item.WorkspaceID, ApplicationId: item.ApplicationID, ReleaseId: item.ReleaseID, Generation: item.Generation, PodUid: item.PodUID, CpuNanoCores: item.CPUNanoCores, CpuWindowMillis: item.CPUWindowMillis, MemoryWorkingSetBytes: item.MemoryWorkingSetBytes, CollectedAt: timestamp(item.CollectedAt)})
 	}
 	return connect.NewResponse(response), nil
 }

@@ -96,9 +96,12 @@ test("实例管理员经账户菜单进入全局管理并切换全部页签", as
       await expect(page.getByRole("heading", { name: "平台执行策略" })).toBeVisible();
       await expect(page.getByText(/统一控制构建节点、首次运行节点、输出仓库|实例尚未配置执行策略/)).toBeVisible();
     }],
-    ["资源分配", async () => {
-      await expect(page.getByRole("heading", { name: "工作空间资源分配" })).toBeVisible();
-      await expect(page.getByLabel("选择工作空间")).toBeVisible();
+    ["OIDC 身份源", () => expectTabShowsEmptyOrTable(page, "尚未配置 OIDC 身份源", "OIDC 身份源")],
+    ["运行时设置", async () => {
+      await expect(page.getByRole("heading", { name: "运行时设置" })).toBeVisible();
+      await expect(page.getByRole("region", { name: "常规设置" })).toBeVisible();
+      await expect(page.getByRole("region", { name: "安全设置" })).toBeVisible();
+      await expect(page.getByRole("region", { name: "保留策略" })).toBeVisible();
     }],
     ["OAuth 客户端", async () => {
       await expect(page.getByRole("table", { name: "OAuth 客户端" })).toBeVisible();
@@ -121,7 +124,7 @@ test("实例管理员经账户菜单进入全局管理并切换全部页签", as
   await page.setViewportSize({ width: 768, height: 900 });
   const mobileNav = page.getByRole("navigation", { name: "全局管理导航（移动导航）" });
   await expect(mobileNav).toBeVisible();
-  for (const label of ["工作空间", "用户与安全", "OAuth 客户端", "执行节点", "输出仓库", "平台策略", "资源分配", "全局审计"]) {
+  for (const label of ["工作空间", "用户与安全", "OIDC 身份源", "OAuth 客户端", "执行节点", "输出仓库", "平台策略", "运行时设置", "全局审计"]) {
     const link = mobileNav.getByRole("link", { name: label, exact: true });
     await expect(link).toBeVisible();
     const box = await link.boundingBox();

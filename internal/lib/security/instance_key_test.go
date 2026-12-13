@@ -16,6 +16,109 @@ func newInstanceTestBox(t *testing.T, seed byte) *SecretBox {
 	return box
 }
 
+// Derived instance data keys must be reproducible from the master key alone,
+// so a key can be re-derived on demand instead of being stored in the removed
+// instance_data_keys table.
+func TestDeriveInstanceDataKeyIsDeterministicAndIsolated(t *testing.T) {
+	box := newInstanceTestBox(t, 5)
+
+	first, err := box.DeriveInstanceDataKey("accounts")
+	if err != nil || len(first) != 32 {
+		t.Fatalf("derive instance data key: %v len %d", err, len(first))
+	}
+	// Identical inputs must produce identical keys.
+	second, err := box.DeriveInstanceDataKey("accounts")
+	if err != nil || !bytes.Equal(first, second) {
+		t.Fatalf("same purpose must derive identical key: %v", err)
+	}
+	// Different purposes must produce distinct keys.
+	otherPurpose, err := box.DeriveInstanceDataKey("billing")
+	if err != nil || bytes.Equal(first, otherPurpose) {
+		t.Fatal("different purposes must derive distinct keys")
+	}
+	// Different master keys must produce distinct keys.
+	otherBox := newInstanceTestBox(t, 6)
+	otherKey, err := otherBox.DeriveInstanceDataKey("accounts")
+	if err != nil || bytes.Equal(first, otherKey) {
+		t.Fatal("different master keys must derive distinct keys")
+	}
+}
+
+func TestDeriveInstanceDataKeyRejectsInvalidInput(t *testing.T) {
+	box := newInstanceTestBox(t, 5)
+	if _, err := box.DeriveInstanceDataKey(""); err == nil {
+		t.Fatal("empty purpose must be rejected")
+	}
+	var nilBox *SecretBox
+	if _, err := nilBox.DeriveInstanceDataKey("accounts"); err == nil {
+		t.Fatal("nil box must be rejected")
+	}
+}
+
+// The derived key must slot straight into NewWorkspaceCipher: field encryption
+// round-trips and equality indexes are reproducible across re-derivations, while
+// a key derived for another purpose must not decrypt or match anything.
+func TestDeriveInstanceDataKeyFeedsWorkspaceCipher(t *testing.T) {
+	box := newInstanceTestBox(t, 5)
+
+	dataKey, err := box.DeriveInstanceDataKey("accounts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cipher, err := NewWorkspaceCipher(dataKey)
+	if err != nil {
+		t.Fatalf("derived key must be usable as workspace cipher key: %v", err)
+	}
+	encrypted, err := cipher.EncryptField([]byte("person@example.invalid"), "email")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := cipher.DecryptField(encrypted, "email"); err != nil || string(got) != "person@example.invalid" {
+		t.Fatalf("field roundtrip failed: %v", err)
+	}
+
+	// Re-deriving the key yields a cipher with identical ciphertexts and indexes.
+	rederived, err := box.DeriveInstanceDataKey("accounts")
+	if err != nil || !bytes.Equal(dataKey, rederived) {
+		t.Fatal("re-derived key must equal the original")
+	}
+	rederivedCipher, err := NewWorkspaceCipher(rederived)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, err := rederivedCipher.EncryptField([]byte("person@example.invalid"), "email"); err != nil || again != encrypted {
+		t.Fatal("re-derived cipher must produce identical ciphertext")
+	}
+	if index, err := cipher.FieldIndex("email", "person@example.invalid"); err != nil {
+		t.Fatal(err)
+	} else if other, err := rederivedCipher.FieldIndex("email", "person@example.invalid"); err != nil || other != index {
+		t.Fatal("re-derived cipher must produce identical field index")
+	}
+
+	// A key derived for another purpose is a different key: it must fail.
+	otherKey, err := box.DeriveInstanceDataKey("billing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherCipher, err := NewWorkspaceCipher(otherKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := otherCipher.DecryptField(encrypted, "email"); err == nil {
+		t.Fatal("key derived for another purpose must not decrypt")
+	}
+
+	// The derived key stays compatible with the wrap/unwrap envelope path.
+	wrapped, err := box.WrapInstanceDataKey("accounts", dataKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unwrapped, err := box.UnwrapInstanceDataKey("accounts", wrapped)
+	if err != nil || !bytes.Equal(unwrapped, dataKey) {
+		t.Fatalf("wrap/unwrap of derived key failed: %v", err)
+	}
+}
+
 func TestInstanceDataKeyWrapRoundTrip(t *testing.T) {
 	box := newInstanceTestBox(t, 5)
 	dataKey, err := GenerateInstanceDataKey()

@@ -11,6 +11,9 @@ service WorkspaceService {
   rpc UpdateWorkspace(UpdateWorkspaceRequest) returns (UpdateWorkspaceResponse);
   rpc ArchiveWorkspace(ArchiveWorkspaceRequest) returns (ArchiveWorkspaceResponse);
   rpc ListWorkspaceMembers(ListWorkspaceMembersRequest) returns (ListWorkspaceMembersResponse);
+  // Adds an existing instance user to the workspace directly by username,
+  // replacing the removed invitation flow.
+  rpc AddWorkspaceMember(AddWorkspaceMemberRequest) returns (AddWorkspaceMemberResponse);
   rpc ChangeWorkspaceMemberRole(ChangeWorkspaceMemberRoleRequest) returns (ChangeWorkspaceMemberRoleResponse);
   rpc RemoveWorkspaceMember(RemoveWorkspaceMemberRequest) returns (RemoveWorkspaceMemberResponse);
 }
@@ -81,6 +84,8 @@ message ArchiveWorkspaceRequest { string workspace_id = 1; int64 expected_revisi
 message ArchiveWorkspaceResponse {}
 message ListWorkspaceMembersRequest { string workspace_id = 1; int32 limit = 2; string cursor = 3; }
 message ListWorkspaceMembersResponse { repeated WorkspaceMember members = 1; string next_cursor = 2; }
+message AddWorkspaceMemberRequest { string workspace_id = 1; string username = 2; string role = 3; }
+message AddWorkspaceMemberResponse { WorkspaceMember member = 1; }
 message ChangeWorkspaceMemberRoleRequest { string workspace_id = 1; string user_id = 2; string role = 3; }
 message ChangeWorkspaceMemberRoleResponse {}
 message RemoveWorkspaceMemberRequest { string workspace_id = 1; string user_id = 2; }

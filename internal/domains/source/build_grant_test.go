@@ -39,10 +39,6 @@ func TestBuildGrantBoundToAttemptAndRevocable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = inv.SetAllocation(ctx, e.admin, sourceSpaceID, inventory.AllocationInput{AllowedNodeIDs: []string{node.ID}, MaxApplications: 10, BuildConcurrency: 2, CPUMillis: 2000, MemoryMiB: 2048})
-	if err != nil {
-		t.Fatal(err)
-	}
 	for _, item := range []struct {
 		query string
 		args  []any
@@ -94,12 +90,16 @@ func TestBuildGrantBoundToAttemptAndRevocable(t *testing.T) {
 	}
 	var grant BuildGrant
 	for next := range grants {
-		if grant.ID == "" {
+		if grant.Token == "" {
 			grant = next
 		}
-		if next.ID != grant.ID || next.Token != grant.Token {
+		if next.Token != grant.Token {
 			t.Fatal("同一 attempt 重投产生不同令牌")
 		}
+	}
+	// 无库写入的授权没有行 ID，令牌本身携带全部事实。
+	if grant.ID != "" {
+		t.Fatal("stateless 授权不应携带行 ID")
 	}
 	if grant.SHA256 != snapshot.SHA256 || grant.Size != int64(len(e.data)) || grant.ExpiresAt.After(dispatch.DeadlineAt) {
 		t.Fatal("授权摘要、大小或截止时间错误")
@@ -108,30 +108,38 @@ func TestBuildGrantBoundToAttemptAndRevocable(t *testing.T) {
 	if err != nil || bytes.Contains(encoded, []byte(grant.Token)) {
 		t.Fatalf("授权 JSON 泄漏令牌: %v", err)
 	}
-	var stored buildGrantRecord
-	if err := e.db.Where("id = ?", grant.ID).Take(&stored).Error; err != nil {
-		t.Fatal(err)
+	// 令牌不落库：source_build_grants 表已删除，撤销语义由数据库事实承担。
+	var grantRows int64
+	if err := e.db.Table("source_build_grants").Count(&grantRows).Error; grantRows != 0 {
+		t.Fatalf("授权不得写入任何行: %d %v", grantRows, err)
 	}
-	if bytes.Contains(stored.EncryptedToken, []byte(grant.Token)) || stored.TokenHash == grant.Token {
-		t.Fatal("令牌明文落库")
-	}
-	read := func(id, token string) ([]byte, error) {
-		r, _, err := e.service.OpenBuildGrant(ctx, id, token)
+	read := func(token string) ([]byte, error) {
+		r, _, err := e.service.OpenBuildGrant(ctx, box, token)
 		if err != nil {
 			return nil, err
 		}
 		defer r.Close()
 		return io.ReadAll(r)
 	}
-	data, err := read(grant.ID, grant.Token)
+	data, err := read(grant.Token)
 	if err != nil || !bytes.Equal(data, e.data) {
 		t.Fatalf("读取快照: %v", err)
 	}
-	if _, err = read("999999", grant.Token); !errors.Is(err, authorization.ErrUnauthenticated) {
-		t.Fatalf("跨授权访问: %v", err)
-	}
-	if _, err = read(grant.ID, grant.Token[:len(grant.Token)-1]+"!"); !errors.Is(err, authorization.ErrUnauthenticated) {
+	// 伪造令牌（改尾字符破坏 MAC）必须拒绝。
+	if _, err = read(grant.Token[:len(grant.Token)-1]+"!"); !errors.Is(err, authorization.ErrUnauthenticated) {
 		t.Fatalf("伪造令牌: %v", err)
+	}
+	// 其他主密钥签发的合法令牌同样必须拒绝。
+	foreignBox, err := security.NewSecretBox(base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	foreignToken, err := foreignBox.SignBuildSourceGrant(security.BuildSourceGrantClaims{BuildID: dispatch.BuildID, AttemptID: dispatch.AttemptID, SnapshotID: snapshot.ID, NodeID: worker.NodeID, ExpiresAt: dispatch.DeadlineAt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = read(foreignToken); !errors.Is(err, authorization.ErrUnauthenticated) {
+		t.Fatalf("跨密钥令牌: %v", err)
 	}
 	wrong := worker
 	wrong.NodeID = "999999"
@@ -141,19 +149,20 @@ func TestBuildGrantBoundToAttemptAndRevocable(t *testing.T) {
 	}); !errors.Is(err, authorization.ErrDenied) {
 		t.Fatalf("跨节点发放: %v", err)
 	}
-	if err = e.db.Exec("UPDATE source_build_grants SET expires_at=NOW()-INTERVAL '1 second',created_at=NOW()-INTERVAL '2 seconds' WHERE id=?", grant.ID).Error; err != nil {
+	// deadline CHECK (deadline_at > created_at) 要求同时回溯 created_at。
+	if err = e.db.Exec("UPDATE builds SET created_at=NOW()-INTERVAL '2 seconds', deadline_at=NOW()-INTERVAL '1 second' WHERE id=?", created.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err = read(grant.ID, grant.Token); !errors.Is(err, authorization.ErrUnauthenticated) {
+	if _, err = read(grant.Token); !errors.Is(err, authorization.ErrUnauthenticated) {
 		t.Fatalf("过期令牌有效: %v", err)
 	}
-	if err = e.db.Exec("UPDATE source_build_grants SET expires_at=NOW()+INTERVAL '1 hour' WHERE id=?", grant.ID).Error; err != nil {
+	if err = e.db.Exec("UPDATE builds SET created_at=NOW(), deadline_at=NOW()+INTERVAL '1 hour' WHERE id=?", created.ID).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err = e.db.Exec("UPDATE worker_certificates SET revoked_at=NOW() WHERE serial='a1'").Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err = read(grant.ID, grant.Token); !errors.Is(err, authorization.ErrUnauthenticated) {
+	if _, err = read(grant.Token); !errors.Is(err, authorization.ErrUnauthenticated) {
 		t.Fatalf("证书撤销后仍可下载: %v", err)
 	}
 	if err = e.db.Exec("UPDATE worker_certificates SET revoked_at=NULL WHERE serial='a1'").Error; err != nil {
@@ -162,7 +171,7 @@ func TestBuildGrantBoundToAttemptAndRevocable(t *testing.T) {
 	if err = e.db.Exec("UPDATE builds SET desired_state='CANCEL' WHERE id=?", created.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err = read(grant.ID, grant.Token); !errors.Is(err, authorization.ErrUnauthenticated) {
+	if _, err = read(grant.Token); !errors.Is(err, authorization.ErrUnauthenticated) {
 		t.Fatalf("取消后仍可下载: %v", err)
 	}
 }
@@ -187,10 +196,6 @@ func TestBuildGrantSurvivesCertificateRotation(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = inv.SavePolicy(ctx, e.admin, inventory.PolicyInput{BuildNodeID: node.ID, RuntimeNodeID: node.ID, RegistryID: registry.ID, ResourceDefault: inventory.Resources{CPUMillis: 100, MemoryMiB: 128}, ResourceLimits: inventory.Resources{CPUMillis: 1000, MemoryMiB: 1024}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = inv.SetAllocation(ctx, e.admin, sourceSpaceID, inventory.AllocationInput{AllowedNodeIDs: []string{node.ID}, MaxApplications: 10, BuildConcurrency: 1, CPUMillis: 2000, MemoryMiB: 2048})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,8 +240,8 @@ func TestBuildGrantSurvivesCertificateRotation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	read := func(id, token string) error {
-		r, _, err := e.service.OpenBuildGrant(ctx, id, token)
+	read := func(token string) error {
+		r, _, err := e.service.OpenBuildGrant(ctx, box, token)
 		if err != nil {
 			return err
 		}
@@ -249,21 +254,20 @@ func TestBuildGrantSurvivesCertificateRotation(t *testing.T) {
 	insertCert("a2", strings.Repeat("3", 64), strings.Repeat("4", 64))
 	worker2 := worker1
 	worker2.CertificateSerial = "a2"
+	// 无状态授权：claims 不含证书序列号，同一 attempt 总是签出同一个令牌；
+	// 撤销语义完全由数据库事实（节点当前有效证书）承担。
 	reissued, err := grantInTx(worker2)
 	if err != nil {
-		t.Fatalf("轮换后未确认Job的attempt应换绑重新发放: %v", err)
+		t.Fatalf("轮换后新证书应可发放: %v", err)
 	}
-	if reissued.ID == original.ID || reissued.Token == original.Token {
-		t.Fatal("换绑应产生新授权与新令牌")
+	if reissued.Token != original.Token {
+		t.Fatal("同一 attempt 的 claims 相同，令牌必须确定不变")
 	}
-	if err = read(reissued.ID, reissued.Token); err != nil {
-		t.Fatalf("新令牌下载失败: %v", err)
+	if err = read(reissued.Token); err != nil {
+		t.Fatalf("节点存在 a2 有效证书时下载应放行: %v", err)
 	}
-	if err = read(original.ID, original.Token); !errors.Is(err, authorization.ErrUnauthenticated) {
-		t.Fatalf("旧令牌应随旧行删除失效: %v", err)
-	}
-	// 确认 JobUID 后再次轮换：不再换发（旧令牌已进入 Secret），但节点存在 a3
-	// 有效证书时，旧令牌下载按节点粒度放行，在途构建不因轮换中断。
+	// 确认 JobUID 后再次轮换：发放保持幂等（同一个令牌），下载按节点粒度放行，
+	// 在途构建不因轮换中断。
 	if err = e.db.Exec("UPDATE build_attempts SET job_uid='persisted-job-uid' WHERE id=?", dispatch.AttemptID).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -273,17 +277,21 @@ func TestBuildGrantSurvivesCertificateRotation(t *testing.T) {
 	insertCert("a3", strings.Repeat("5", 64), strings.Repeat("6", 64))
 	worker3 := worker1
 	worker3.CertificateSerial = "a3"
-	if _, err = grantInTx(worker3); !errors.Is(err, authorization.ErrDenied) {
-		t.Fatalf("已确认Job的attempt不得换发: %v", err)
+	reconfirmed, err := grantInTx(worker3)
+	if err != nil {
+		t.Fatalf("已确认Job的attempt重新发放应幂等: %v", err)
 	}
-	if err = read(reissued.ID, reissued.Token); err != nil {
+	if reconfirmed.Token != original.Token {
+		t.Fatal("JobUID 确认后发放必须返回同一令牌")
+	}
+	if err = read(reconfirmed.Token); err != nil {
 		t.Fatalf("节点存在有效证书时在途下载不应被轮换阻断: %v", err)
 	}
 	// 节点全部证书撤销后才阻断下载（节点粒度撤销语义）。
 	if err = e.db.Exec("UPDATE worker_certificates SET revoked_at=NOW() WHERE serial='a3'").Error; err != nil {
 		t.Fatal(err)
 	}
-	if err = read(reissued.ID, reissued.Token); !errors.Is(err, authorization.ErrUnauthenticated) {
+	if err = read(reconfirmed.Token); !errors.Is(err, authorization.ErrUnauthenticated) {
 		t.Fatalf("节点全部证书撤销后仍可下载: %v", err)
 	}
 }

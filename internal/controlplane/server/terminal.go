@@ -13,9 +13,10 @@ import (
 
 // terminalTargets resolves the browser terminal route onto the worker node
 // that currently hosts the application: it enforces authorization.RuntimeWrite
-// inside the access layer and reads the active placement, workspace slug and
-// application name. authorization errors are passed through unchanged so the
-// terminal handler maps them onto 401/403/404/503.
+// inside the access layer and reads the frozen placement from
+// application_runtime_states (node identity columns), plus the workspace slug
+// and application name. authorization errors are passed through unchanged so
+// the terminal handler maps them onto 401/403/404/503.
 type terminalTargets struct {
 	db     *gorm.DB
 	access *authorization.Access
@@ -32,11 +33,13 @@ func (t terminalTargets) ResolveTerminalTarget(ctx context.Context, principal au
 			Slug   string
 			Name   string
 		}
-		err := tx.Table("application_placements").
-			Select("application_placements.node_id AS node_id, workspaces.slug AS slug, applications.name AS name").
-			Joins("JOIN workspaces ON workspaces.id = application_placements.workspace_id").
-			Joins("JOIN applications ON applications.id = application_placements.application_id").
-			Where("application_placements.workspace_id = ? AND application_placements.application_id = ?", workspaceID, appID).
+		// application_runtime_states 每个应用一行：冻结的放置列（node_id 非空）即
+		// 当前宿主节点；尚未部署的应用没有放置，按 not_found 掩盖存在性。
+		err := tx.Table("application_runtime_states").
+			Select("application_runtime_states.node_id AS node_id, workspaces.slug AS slug, applications.name AS name").
+			Joins("JOIN workspaces ON workspaces.id = application_runtime_states.workspace_id").
+			Joins("JOIN applications ON applications.id = application_runtime_states.application_id").
+			Where("application_runtime_states.workspace_id = ? AND application_runtime_states.application_id = ? AND application_runtime_states.node_id IS NOT NULL", workspaceID, appID).
 			Take(&row).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && row.NodeID == "") {
 			return authorization.ErrNotFound

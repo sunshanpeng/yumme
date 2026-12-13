@@ -38,9 +38,9 @@ func setup(t *testing.T) environment {
 		&model.Workspace{ID: "202", Name: "其他", Slug: "other"},
 		&model.WorkspaceMember{WorkspaceID: "201", UserID: "102", Role: "admin"},
 		&model.WorkspaceMember{WorkspaceID: "201", UserID: "103", Role: "member"},
-		&model.Application{ID: "301", WorkspaceID: "201", Name: "one"},
-		&model.Application{ID: "302", WorkspaceID: "201", Name: "two"},
-		&model.Application{ID: "303", WorkspaceID: "202", Name: "three"},
+		&model.Application{ID: "301", WorkspaceID: "201", Name: "one", AddressSuffix: "app301"},
+		&model.Application{ID: "302", WorkspaceID: "201", Name: "two", AddressSuffix: "app302"},
+		&model.Application{ID: "303", WorkspaceID: "202", Name: "three", AddressSuffix: "app303"},
 		&model.ApplicationMember{WorkspaceID: "201", ApplicationID: "301", UserID: "103", Role: "viewer"},
 	} {
 		if err := db.Create(v).Error; err != nil {

@@ -20,7 +20,10 @@ import (
 	"gorm.io/gorm"
 )
 
-// BootstrapClusterInput 描述单机/集群全自动初始化的幂等参数。
+// BootstrapClusterInput describes the idempotent parameters of the single-host
+// / cluster all-in-one bootstrap. Qualifications, workspace allocations and
+// instance IDs are gone in the 30-table baseline: node readiness is self-probed
+// by the worker, and the execution policy is instance-global.
 type BootstrapClusterInput struct {
 	DatabaseURL      string
 	MasterKey        string
@@ -30,7 +33,6 @@ type BootstrapClusterInput struct {
 	ClusterUID       string
 	WorkerID         string
 	NodeName         string
-	QualificationID  string
 	AppDomain        string
 	RegistryName     string
 	RegistryURL      string
@@ -40,15 +42,12 @@ type BootstrapClusterInput struct {
 	VerifyRegistry   bool
 	WorkspaceSlug    string
 	WorkspaceName    string
-	BuildConcurrency int
-	MaxApplications  int
 }
 
-// BootstrapClusterResult 是 bootstrap-cluster 输出给安装脚本的结构化结果。
+// BootstrapClusterResult is the structured result printed for install scripts.
 type BootstrapClusterResult struct {
 	NodeID            string `json:"nodeId"`
 	WorkerID          string `json:"workerId"`
-	QualificationID   string `json:"qualificationId"`
 	RegistrationToken string `json:"registrationToken,omitempty"`
 	RegistryID        string `json:"registryId,omitempty"`
 	RegistryVerified  bool   `json:"registryVerified"`
@@ -57,8 +56,10 @@ type BootstrapClusterResult struct {
 	WorkspaceSlug     string `json:"workspaceSlug,omitempty"`
 }
 
-// RunBootstrapCluster 幂等完成集群级节点、资格、注册码、输出仓库、平台策略与默认工作空间配额引导。
-// 全部动作均以真实全局管理员身份调用正式领域服务执行，遵守加密与审计不变量。
+// RunBootstrapCluster idempotently bootstraps the cluster-level execution node,
+// registration token, output registry, platform policy and default workspace.
+// Every action runs through the real domain services with the real global
+// admin principal, preserving encryption and audit invariants.
 func RunBootstrapCluster(ctx context.Context, in BootstrapClusterInput) (BootstrapClusterResult, error) {
 	db, err := store.Open(ctx, in.DatabaseURL)
 	if err != nil {
@@ -69,9 +70,6 @@ func RunBootstrapCluster(ctx context.Context, in BootstrapClusterInput) (Bootstr
 }
 
 func runBootstrapClusterWithDB(ctx context.Context, db *gorm.DB, in BootstrapClusterInput) (BootstrapClusterResult, error) {
-	if strings.TrimSpace(in.ClusterUID) == "" {
-		return BootstrapClusterResult{}, errors.New("缺少必填参数 --cluster-uid")
-	}
 	if strings.TrimSpace(in.MasterKey) == "" {
 		return BootstrapClusterResult{}, errors.New("缺少主密钥 MASTER_KEY / --master-key")
 	}
@@ -87,20 +85,11 @@ func runBootstrapClusterWithDB(ctx context.Context, db *gorm.DB, in BootstrapClu
 	if in.NodeName == "" {
 		in.NodeName = "默认集群"
 	}
-	if in.QualificationID == "" {
-		in.QualificationID = "all-in-one-" + in.ClusterUID
-	}
 	if in.RegistryName == "" {
 		in.RegistryName = "内置私有仓库"
 	}
 	if in.RegistryPrefix == "" {
 		in.RegistryPrefix = "yumme"
-	}
-	if in.BuildConcurrency <= 0 {
-		in.BuildConcurrency = 1
-	}
-	if in.MaxApplications <= 0 {
-		in.MaxApplications = 20
 	}
 
 	box, err := security.NewSecretBox(in.MasterKey)
@@ -132,11 +121,12 @@ func runBootstrapClusterWithDB(ctx context.Context, db *gorm.DB, in BootstrapClu
 	wsSvc := workspace.NewService(db, access, keys)
 
 	result := BootstrapClusterResult{
-		WorkerID:        in.WorkerID,
-		QualificationID: in.QualificationID,
+		WorkerID: in.WorkerID,
 	}
 
-	// 1. 幂等确保集群执行节点存在。
+	// 1. Idempotently ensure the cluster execution node exists. Node readiness
+	//    facts (build/runtime/ingress/metrics) are self-probed by the worker
+	//    after it connects; bootstrap never fabricates them.
 	node, found, err := findNodeByWorkerID(ctx, invSvc, principal, in.WorkerID)
 	if err != nil {
 		return BootstrapClusterResult{}, err
@@ -153,33 +143,9 @@ func runBootstrapClusterWithDB(ctx context.Context, db *gorm.DB, in BootstrapClu
 	}
 	result.NodeID = node.ID
 
-	// 2. 幂等确保集群级资格记录存在。
-	qualExists, err := hasActiveQualification(ctx, invSvc, principal, node.ID, in.QualificationID)
-	if err != nil {
-		return BootstrapClusterResult{}, err
-	}
-	if !qualExists {
-		if _, err := invSvc.RegisterQualification(ctx, principal, inventory.QualificationInput{
-			NodeID:          node.ID,
-			WorkerID:        in.WorkerID,
-			ClusterNodeUID:  in.ClusterUID,
-			OS:              "linux",
-			Arch:            "amd64",
-			QualificationID: in.QualificationID,
-			Build:           true,
-			Runtime:         true,
-			Ingress:         true,
-			Metrics:         true,
-			Evidence: map[string]string{
-				"mode":        "cluster-all-in-one",
-				"cluster_uid": in.ClusterUID,
-			},
-		}); err != nil {
-			return BootstrapClusterResult{}, fmt.Errorf("登记集群资格失败: %w", err)
-		}
-	}
-
-	// 3. 尚未签发活跃证书时签发一次性注册码；已有活跃证书返回 ErrConflict 幂等跳过。
+	// 2. Issue a one-time registration token only while the node has no active
+	//    certificate; an existing active certificate fails with ErrConflict and
+	//    is skipped idempotently.
 	reg, err := enrollSvc.CreateRegistration(ctx, principal, node.ID)
 	if err == nil {
 		result.RegistrationToken = reg.Token
@@ -187,7 +153,7 @@ func runBootstrapClusterWithDB(ctx context.Context, db *gorm.DB, in BootstrapClu
 		return BootstrapClusterResult{}, fmt.Errorf("签发 worker 注册码失败: %w", err)
 	}
 
-	// 4. 若提供输出仓库地址，则幂等创建并按需真实校验。
+	// 3. Idempotently create and optionally verify the output registry.
 	if strings.TrimSpace(in.RegistryURL) != "" {
 		regView, regFound, err := findRegistryByURL(ctx, invSvc, principal, in.RegistryURL)
 		if err != nil {
@@ -219,7 +185,8 @@ func runBootstrapClusterWithDB(ctx context.Context, db *gorm.DB, in BootstrapClu
 		}
 	}
 
-	// 5. 幂等确保默认平台策略已保存。
+	// 4. Idempotently ensure the default platform policy is saved. The policy
+	//    is instance-global: one build node, one runtime node, one registry.
 	policy, err := invSvc.GetPolicy(ctx, principal, 0)
 	if err == nil {
 		result.PolicyRevision = policy.Revision
@@ -245,7 +212,8 @@ func runBootstrapClusterWithDB(ctx context.Context, db *gorm.DB, in BootstrapClu
 		return BootstrapClusterResult{}, fmt.Errorf("读取平台策略失败: %w", err)
 	}
 
-	// 6. 幂等创建默认工作空间并分配集群执行额度。
+	// 5. Idempotently create the default workspace. Members are added directly
+	//    through the workspace service; quotas and allocations no longer exist.
 	if slug := strings.TrimSpace(in.WorkspaceSlug); slug != "" {
 		wsName := strings.TrimSpace(in.WorkspaceName)
 		if wsName == "" {
@@ -264,21 +232,6 @@ func runBootstrapClusterWithDB(ctx context.Context, db *gorm.DB, in BootstrapClu
 		}
 		result.WorkspaceID = ws.ID
 		result.WorkspaceSlug = ws.Slug
-
-		if _, err := invSvc.GetAllocation(ctx, principal, ws.ID); errors.Is(err, authorization.ErrNotFound) {
-			if _, err := invSvc.SetAllocation(ctx, principal, ws.ID, inventory.AllocationInput{
-				AllowedNodeIDs:   []string{node.ID},
-				MaxApplications:  in.MaxApplications,
-				BuildConcurrency: in.BuildConcurrency,
-				CPUMillis:        4000,
-				MemoryMiB:        4096,
-				ExpectedRevision: 0,
-			}); err != nil {
-				return BootstrapClusterResult{}, fmt.Errorf("分配默认工作空间执行额度失败: %w", err)
-			}
-		} else if err != nil {
-			return BootstrapClusterResult{}, fmt.Errorf("读取工作空间分配失败: %w", err)
-		}
 	}
 
 	return result, nil
@@ -298,25 +251,6 @@ func findNodeByWorkerID(ctx context.Context, svc *inventory.Service, p authoriza
 		}
 		if page.NextCursor == "" {
 			return inventory.NodeView{}, false, nil
-		}
-		cursor = page.NextCursor
-	}
-}
-
-func hasActiveQualification(ctx context.Context, svc *inventory.Service, p authorization.Principal, nodeID, qualID string) (bool, error) {
-	cursor := ""
-	for {
-		page, err := svc.ListQualifications(ctx, p, 100, cursor)
-		if err != nil {
-			return false, err
-		}
-		for _, item := range page.Items {
-			if item.NodeID == nodeID && item.QualificationID == qualID && item.Status == "ACTIVE" {
-				return true, nil
-			}
-		}
-		if page.NextCursor == "" {
-			return false, nil
 		}
 		cursor = page.NextCursor
 	}
@@ -346,7 +280,7 @@ func newBootstrapClusterCommand(config *viper.Viper) *cobra.Command {
 	var in BootstrapClusterInput
 	cmd := &cobra.Command{
 		Use:   "bootstrap-cluster",
-		Short: "幂等引导集群级执行节点、资格、注册码、输出仓库、平台策略与默认工作空间配额",
+		Short: "幂等引导集群级执行节点、注册码、输出仓库、平台策略与默认工作空间",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			in.DatabaseURL = config.GetString("database-url")
@@ -382,10 +316,12 @@ func newBootstrapClusterCommand(config *viper.Viper) *cobra.Command {
 	cmd.Flags().StringVar(&in.WorkerCACert, "worker-ca-cert", "", "worker CA 证书路径（缺省读取配置文件或环境变量）")
 	cmd.Flags().StringVar(&in.WorkerCAKey, "worker-ca-key", "", "worker CA 私钥路径（缺省读取配置文件或环境变量）")
 	cmd.Flags().StringVar(&in.AdminUsername, "admin-username", "admin", "已初始化的全局管理员用户名")
-	cmd.Flags().StringVar(&in.ClusterUID, "cluster-uid", "", "目标 k3s 集群 kube-system 命名空间 UID（必填）")
+	// Kept as an accepted no-op for existing install scripts; the cluster node
+	// UID is now self-reported by the worker after its first mTLS connect and
+	// never recorded by bootstrap.
+	cmd.Flags().StringVar(&in.ClusterUID, "cluster-uid", "", "兼容保留：k3s 集群命名空间 UID，引导不再使用（worker 连接后自报）")
 	cmd.Flags().StringVar(&in.WorkerID, "worker-id", "cluster-default", "集群级 worker 标识")
 	cmd.Flags().StringVar(&in.NodeName, "node-name", "默认集群", "集群执行节点显示名称")
-	cmd.Flags().StringVar(&in.QualificationID, "qualification-id", "", "集群资格 ID（缺省为 all-in-one-<cluster-uid>）")
 	cmd.Flags().StringVar(&in.AppDomain, "app-domain", "", "默认应用根域名（用于自动保存初始平台策略）")
 	cmd.Flags().StringVar(&in.RegistryName, "registry-name", "内置私有仓库", "输出镜像仓库显示名称")
 	cmd.Flags().StringVar(&in.RegistryURL, "registry-url", "", "可选输出镜像仓库 HTTPS 地址")
@@ -395,8 +331,5 @@ func newBootstrapClusterCommand(config *viper.Viper) *cobra.Command {
 	cmd.Flags().BoolVar(&in.VerifyRegistry, "verify-registry", true, "是否真实网络探测并验证输出镜像仓库")
 	cmd.Flags().StringVar(&in.WorkspaceSlug, "workspace-slug", "main", "默认工作空间标识（留空跳过创建）")
 	cmd.Flags().StringVar(&in.WorkspaceName, "workspace-name", "默认工作空间", "默认工作空间显示名称")
-	cmd.Flags().IntVar(&in.BuildConcurrency, "build-concurrency", 1, "默认工作空间最大并发构建数（2C4G 建议为 1）")
-	cmd.Flags().IntVar(&in.MaxApplications, "max-applications", 20, "默认工作空间最大应用数")
-	_ = cmd.MarkFlagRequired("cluster-uid")
 	return cmd
 }

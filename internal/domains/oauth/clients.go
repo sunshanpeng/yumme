@@ -55,7 +55,7 @@ func (s *Service) RegisterClient(ctx context.Context, p authorization.Principal,
 		if err := s.access.RequireInstance(current); err != nil {
 			return err
 		}
-		client := clientRecord{ClientID: input.ID, Name: input.Name, Source: "pre-registered", RedirectURIs: input.RedirectURIs, Scopes: input.Scopes, Resources: input.Resources, Active: true}
+		client := clientRecord{ClientID: input.ID, Name: input.Name, Source: clientSourceManual, RedirectURIs: input.RedirectURIs, Scopes: input.Scopes, Resources: input.Resources, Active: true}
 		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&client).Error; err != nil {
 			return err
 		}
@@ -74,7 +74,7 @@ func (s *Service) ensureClient(ctx context.Context, id, resource string) error {
 			return ErrClient
 		}
 		if !slices.Contains(client.Resources, resource) {
-			if client.Source != "cimd-unverified-publisher" {
+			if client.Source != clientSourceCIMD {
 				return ErrClient
 			}
 			// CIMD 描述客户端身份与回调，不代表授权；只为本实例规范资源（/api 或 /mcp）登记候选，
@@ -99,7 +99,7 @@ func (s *Service) ensureClient(ctx context.Context, id, resource string) error {
 	if err := s.validateResource(resource); err != nil {
 		return ErrClient
 	}
-	record := clientRecord{ClientID: id, Name: input.Name, Source: "cimd-unverified-publisher", RedirectURIs: input.RedirectURIs, Scopes: input.Scopes, Resources: []string{resource}, Active: true}
+	record := clientRecord{ClientID: id, Name: input.Name, Source: clientSourceCIMD, RedirectURIs: input.RedirectURIs, Scopes: input.Scopes, Resources: []string{resource}, Active: true}
 	return s.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&record).Error
 }
 

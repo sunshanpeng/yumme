@@ -103,10 +103,7 @@ func setup(t *testing.T) *environment {
 			t.Fatal(err)
 		}
 	}
-	if err := db.Exec("INSERT INTO instance_settings(singleton,id) VALUES(TRUE, '201')").Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Exec("INSERT INTO execution_nodes(id, instance_id, name, worker_id) VALUES('301','201','节点甲','worker-a'),('302','201','节点乙','worker-b')").Error; err != nil {
+	if err := db.Exec("INSERT INTO execution_nodes(id, name, worker_id) VALUES('301','节点甲','worker-a'),('302','节点乙','worker-b')").Error; err != nil {
 		t.Fatal(err)
 	}
 	access, err := authorization.NewAccess(db)
@@ -246,9 +243,12 @@ func TestRegisterSingleUseAndAuthoritativeNodeIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var stored registrationRecord
+	var stored model.OneTimeToken
 	if err := e.db.First(&stored, "id = ?", token.ID).Error; err != nil {
 		t.Fatal(err)
+	}
+	if stored.Purpose != model.TokenPurposeWorkerRegister || stored.TargetID != "301" {
+		t.Fatalf("登记码未入统一一次性令牌表=%#v", stored)
 	}
 	if stored.TokenHash == token.Token || strings.Contains(stored.TokenHash, "wrk_") || len(stored.TokenHash) != 64 {
 		t.Fatal("注册码不是摘要存储")
@@ -279,6 +279,19 @@ func TestRegisterSingleUseAndAuthoritativeNodeIdentity(t *testing.T) {
 	}
 	if _, err := e.service.CreateRegistration(ctx, e.admin, "301"); !errors.Is(err, authorization.ErrConflict) {
 		t.Fatalf("已有证书重复登记: %v", err)
+	}
+	// Credential facts land in audit_events with public metadata; the
+	// dedicated worker_credential_events table is gone.
+	var registrations []model.AuditEvent
+	if err := e.db.Where("action = ?", "worker.certificate.register").Find(&registrations).Error; err != nil || len(registrations) != 1 {
+		t.Fatalf("worker登记审计=%d,%v", len(registrations), err)
+	}
+	if registrations[0].Metadata["worker_id"] != "worker-a" || registrations[0].Metadata["serial"] != issued.Identity.Serial {
+		t.Fatalf("worker登记审计元数据=%v", registrations[0].Metadata)
+	}
+	var consumed int64
+	if err := e.db.Model(&model.OneTimeToken{}).Where("id = ? AND consumed_at IS NOT NULL", token.ID).Count(&consumed).Error; err != nil || consumed != 1 {
+		t.Fatalf("登记码未消费=%d,%v", consumed, err)
 	}
 }
 
@@ -519,9 +532,28 @@ func TestConcurrentRotationAndPostCommitHook(t *testing.T) {
 	if good != 1 || denied != 1 || hookCalls != 1 {
 		t.Fatalf("轮换竞态: good=%d denied=%d hooks=%d", good, denied, hookCalls)
 	}
-	var count int64
-	if err := e.db.Model(&credentialEvent{}).Where("action = ?", "ROTATE").Count(&count).Error; err != nil || count != 1 {
-		t.Fatalf("worker轮换审计重复: %d %v", count, err)
+	var rotations []model.AuditEvent
+	if err := e.db.Where("action = ?", "worker.certificate.rotate").Find(&rotations).Error; err != nil || len(rotations) != 1 {
+		t.Fatalf("worker轮换审计=%d,%v", len(rotations), err)
+	}
+	if rotations[0].ActorID != "" {
+		t.Fatalf("worker轮换审计actor应为空=%q", rotations[0].ActorID)
+	}
+	var nullActor int64
+	if err := e.db.Raw(`SELECT COUNT(*) FROM audit_events WHERE action = 'worker.certificate.rotate' AND actor_id IS NULL`).Scan(&nullActor).Error; err != nil || nullActor != 1 {
+		t.Fatalf("worker轮换审计actor_id应为SQL NULL=%d,%v", nullActor, err)
+	}
+	if rotations[0].ObjectType != "execution_node" || rotations[0].ObjectID != "301" {
+		t.Fatalf("worker轮换审计对象=%#v", rotations[0])
+	}
+	if rotations[0].Metadata["worker_id"] != "worker-a" {
+		t.Fatalf("worker轮换审计元数据worker=%v", rotations[0].Metadata)
+	}
+	// The rotate fact logs the newly issued certificate's serial; compare it
+	// against the only live certificate left on the node.
+	var live certificateRecord
+	if err := e.db.First(&live, "node_id = ? AND revoked_at IS NULL", "301").Error; err != nil || rotations[0].Metadata["serial"] != live.Serial {
+		t.Fatalf("worker轮换审计元数据serial=%v live=%s,%v", rotations[0].Metadata["serial"], live.Serial, err)
 	}
 }
 

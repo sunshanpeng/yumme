@@ -82,8 +82,8 @@ func TestResolveMethodRailpackInputConstraints(t *testing.T) {
 		{"目标阶段", Config{Context: ".", Target: "prod"}},
 		{"参数名含点号", Config{Context: ".", Args: map[string]string{"a.b": "1"}}},
 		{"参数名以数字开头", Config{Context: ".", Args: map[string]string{"1A": "1"}}},
-		{"密钥名含连字符", Config{Context: ".", SecretRefs: []SecretRef{{SecretID: "sec_1", Name: "npm-token", Version: 1}}}},
-		{"参数与密钥重名", Config{Context: ".", Args: map[string]string{"TOKEN": "1"}, SecretRefs: []SecretRef{{SecretID: "sec_1", Name: "TOKEN", Version: 1}}}},
+		{"密钥名含连字符", Config{Context: ".", SecretRefs: []SecretRef{{SecretID: "sec_1", Name: "npm-token"}}}},
+		{"参数与密钥重名", Config{Context: ".", Args: map[string]string{"TOKEN": "1"}, SecretRefs: []SecretRef{{SecretID: "sec_1", Name: "TOKEN"}}}},
 		{"保留名称", Config{Context: ".", Args: map[string]string{"RAILPACK_CONFIG_FILE": "../x"}}},
 	}
 	for _, c := range bad {
@@ -93,7 +93,7 @@ func TestResolveMethodRailpackInputConstraints(t *testing.T) {
 			}
 		})
 	}
-	ok := Config{Context: ".", Args: map[string]string{"RAILPACK_START_CMD": "node server.js", "NEXT_PUBLIC_API": "https://api"}, SecretRefs: []SecretRef{{SecretID: "sec_1", Name: "NPM_TOKEN", Version: 1}}}
+	ok := Config{Context: ".", Args: map[string]string{"RAILPACK_START_CMD": "node server.js", "NEXT_PUBLIC_API": "https://api"}, SecretRefs: []SecretRef{{SecretID: "sec_1", Name: "NPM_TOKEN"}}}
 	got, err := resolveMethod(ok, entries)
 	if err != nil || got.Method != MethodRailpack {
 		t.Fatalf("合法的 Railpack 输入被拒绝: %+v %v", got, err)

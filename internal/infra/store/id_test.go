@@ -19,7 +19,7 @@ func TestDatabaseAllocatesPrimaryID(t *testing.T) {
 	if err := db.Create(&user).Error; err != nil {
 		t.Fatal(err)
 	}
-	row := model.IdempotencyKey{WorkspaceID: workspace.ID, ActorID: user.ID, Action: "runtime.config.save:1", Key: "config-first", Fingerprint: "fp", ResultID: "1", CreatedAt: time.Now().UTC()}
+	row := model.IdempotencyKey{WorkspaceID: workspace.ID, ActorID: user.ID, Action: "runtime.config.save:1", Key: "config-first", Fingerprint: fingerprint("config-first"), ResultID: "1", CreatedAt: time.Now().UTC(), ExpiresAt: time.Now().UTC().Add(time.Hour)}
 	if err := db.Create(&row).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +36,7 @@ func TestDatabaseAllocatesPrimaryID(t *testing.T) {
 		t.Fatalf("业务键命中行与写入 id 不一致: %q vs %q", found.ID, row.ID)
 	}
 	// 唯一约束保留：同业务键重复插入必须被拒绝（id 不同、业务键相同）。
-	dup := model.IdempotencyKey{WorkspaceID: row.WorkspaceID, ActorID: row.ActorID, Action: row.Action, Key: row.Key, Fingerprint: "fp2", ResultID: "1", CreatedAt: time.Now().UTC()}
+	dup := model.IdempotencyKey{WorkspaceID: row.WorkspaceID, ActorID: row.ActorID, Action: row.Action, Key: row.Key, Fingerprint: fingerprint("config-second"), ResultID: "1", CreatedAt: time.Now().UTC(), ExpiresAt: time.Now().UTC().Add(time.Hour)}
 	if err := db.Create(&dup).Error; err == nil {
 		t.Fatal("同业务键重复插入未被业务键 UNIQUE 拒绝")
 	}

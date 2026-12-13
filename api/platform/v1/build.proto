@@ -13,23 +13,23 @@ service BuildService {
   rpc CancelBuild(CancelBuildRequest) returns (CancelBuildResponse);
   rpc RetryBuild(RetryBuildRequest) returns (RetryBuildResponse);
 }
-message BuildSecretRef { string secret_id = 1; int64 version = 2; string name = 3; }
+message BuildSecretRef { string secret_id = 1; string name = 2; }
 // BuildConfig 的 dockerfile 为空表示不显式指定，受理时按上下文根目录自动选择构建方式。
 // method 只由服务端在受理冻结后填写（DOCKERFILE 或 RAILPACK），保存配置时忽略；
 // 冻结后的 dockerfile 是实际使用的文件路径，Railpack 构建为空。
 message BuildConfig { string dockerfile = 1; string context = 2; string target = 3; map<string,string> args = 4; repeated BuildSecretRef secret_refs = 5; string method = 6; }
 message BuildOverrides { optional string dockerfile = 1; optional string context = 2; optional string target = 3; map<string,string> args = 4; repeated BuildSecretRef secret_refs = 5; }
-message Artifact { string id = 1; string registry_id = 2; int64 credential_version = 3; string repository = 4; string tag = 5; string digest = 6; string platform = 7; string state = 8; string verified_at = 9; }
+message Artifact { string id = 1; string registry_id = 2; string repository = 3; string tag = 4; string digest = 5; string platform = 6; string state = 7; string verified_at = 8; }
 message Build {
   string id = 1; string workspace_id = 2; string application_id = 3; string actor_id = 4;
   string source_snapshot_id = 5; int64 config_revision = 6; BuildConfig config = 7; int64 policy_revision = 8;
   string node_id = 9; string repository = 10; string platform = 11; string state = 12; string stage = 13;
   string desired_state = 14; string error_code = 15; string queue_reason = 16; int64 version = 17;
   bool auto_deploy = 18; optional int64 runtime_config_revision = 19; string retry_of = 20;
-  bool logs_complete = 21; bool logs_truncated = 22; string created_at = 23; string finished_at = 24; Artifact artifact = 25;
+  string created_at = 21; string finished_at = 22; Artifact artifact = 23;
   // Git source provenance: source_type distinguishes UPLOAD and GIT builds;
   // git_* fields are filled only for builds created from a connected git repository.
-  string source_type = 26; string git_repo_url = 27; string git_branch = 28; string git_commit_sha = 29;
+  string source_type = 24; string git_repo_url = 25; string git_branch = 26; string git_commit_sha = 27;
 }
 message BuildPreview { string source_snapshot_id = 1; string source_sha256 = 2; int64 config_revision = 3; BuildConfig config = 4; ExecutionSummary execution = 5; bool auto_deploy = 6; optional int64 runtime_config_revision = 7; }
 message BuildInput {

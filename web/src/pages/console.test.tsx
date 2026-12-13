@@ -7,10 +7,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { router } from "../router";
 import { platform } from "../lib/platform";
 import { sessionOptions } from "../session";
-import { GetSessionResponseSchema } from "../gen/platform/v1/identity_pb";
+import { CreateUserResponseSchema, GetSessionResponseSchema } from "../gen/platform/v1/identity_pb";
 import { SaveRuntimeConfigResponseSchema } from "../gen/platform/v1/runtime_config_pb";
 import { Code, ConnectError } from "@connectrpc/connect";
-import { UpdateRegistryResponseSchema, VerifyRegistryResponseSchema } from "../gen/platform/v1/inventory_pb";
+import { GetRuntimeSettingResponseSchema, UpdateRegistryResponseSchema, UpdateRuntimeSettingResponseSchema, VerifyRegistryResponseSchema } from "../gen/platform/v1/inventory_pb";
 
 function mount(path: string, admin = false) {
   vi.spyOn(window, "scrollTo").mockImplementation(() => {});
@@ -150,7 +150,6 @@ describe("正式页面权限与作用域", () => {
         ListWorkspaces: { workspaces: [{ id: "w1", name: "验收空间", slug: "demo" }] },
         ListApplications: { applications: [{ id: "app1", name: "gateway" }] },
         GetRuntimeStatus: { status: { observedState: "NOT_DEPLOYED" } },
-        GetWorkspaceAllocation: { allocation: { allowedNodeIds: ["b1", "r1"], revision: 1n } },
       };
       return { stream: false, service: method.parent, method, header: new Headers(), trailer: new Headers(), message: create(method.output, values[method.name] ?? {}) };
     });
@@ -159,6 +158,7 @@ describe("正式页面权限与作用域", () => {
     await user.click(await screen.findByRole("button", { name: "接入检查" }));
     expect(await screen.findByText("输出仓库尚未验证，请先验证连接。")).toBeTruthy();
     expect(await screen.findByText("apps.example.test 已配置，等待 HTTP 应用的实际入口探测。")).toBeTruthy();
+    expect(await screen.findByText("「验收空间」已创建，可继续抽查其应用与运行状态。")).toBeTruthy();
     expect((await screen.findByRole("link", { name: "前往运行观测" })).getAttribute("href")).toBe("/w/demo/apps/gateway/deployments");
     expect(calls.mock.calls.filter(([method]) => method.name === "GetNode").map((entry) => entry[4])).toEqual(expect.arrayContaining([
       expect.objectContaining({ nodeId: "b1" }), expect.objectContaining({ nodeId: "r1" }),
@@ -198,7 +198,7 @@ describe("正式页面权限与作用域", () => {
     expect(call?.[4]).toMatchObject({ workspaceId: "space-id", limit: 24 });
   });
   it("仓库不替换凭据时完全省略optional凭据字段", async () => {
-    vi.spyOn(platform.transport, "unary").mockImplementation(async (method) => ({ stream: false, service: method.parent, method, header: new Headers(), trailer: new Headers(), message: create(method.output, { registries: [{ id: "registry-one", name: "output", url: "https://registry.example.com", status: "ACTIVE", revision: 2n, credentialConfigured: true, credentialVersion: 1n }] }) }));
+    vi.spyOn(platform.transport, "unary").mockImplementation(async (method) => ({ stream: false, service: method.parent, method, header: new Headers(), trailer: new Headers(), message: create(method.output, { registries: [{ id: "registry-one", name: "output", url: "https://registry.example.com", status: "ACTIVE", revision: 2n, credentialConfigured: true }] }) }));
     const save = vi.spyOn(platform.inventory, "updateRegistry").mockResolvedValue(create(UpdateRegistryResponseSchema, {}));
     mount("/platform/registries", true); const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "编辑" }));
@@ -370,6 +370,107 @@ describe("正式页面权限与作用域", () => {
       applicationId: "a1",
       userId: "u2",
       role: "viewer",
+    });
+  });
+  it("全局管理员创建用户并仅展示一次激活链接与到期时间", async () => {
+    vi.spyOn(platform.transport, "unary").mockImplementation(async (method) => {
+      const values = method.name === "ListUsers"
+        ? { users: [{ id: "user-current", username: "current", status: "ACTIVE", instanceAdmin: true, authVersion: 1n }] }
+        : {};
+      return { stream: false, service: method.parent, method, header: new Headers(), trailer: new Headers(), message: create(method.output, values) };
+    });
+    const createUser = vi.spyOn(platform.identity, "createUser").mockResolvedValue(
+      create(CreateUserResponseSchema, { activationToken: "act-token-123", expiresAt: "2026-12-01T00:00:00Z" }),
+    );
+    mount("/platform/users", true);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "创建用户" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByLabelText("用户名"), "new-member");
+    await user.click(within(dialog).getByRole("button", { name: "创建用户" }));
+    expect(createUser).toHaveBeenCalledWith({ username: "new-member", instanceAdmin: false });
+    const link = await within(dialog).findByText(/reset-password#token=act-token-123/);
+    expect(link.textContent).toContain("/reset-password#token=act-token-123");
+    expect(within(dialog).getByText(/链接有效期至/).textContent).toContain("2026年12月1日");
+    // 关闭后一次性链接不可再现。
+    await user.click(within(dialog).getByRole("button", { name: "完成并关闭" }));
+    await waitFor(() => expect(screen.queryByText(/act-token-123/)).toBeNull());
+  });
+  it("工作空间成员页直接按用户名添加成员并刷新列表", async () => {
+    vi.spyOn(platform.transport, "unary").mockImplementation(async (method) => {
+      const values = method.name === "GetWorkspace"
+        ? { workspace: { id: "w1", slug: "w1", name: "空间", capabilities: ["workspace:read", "workspace:write"] } }
+        : method.name === "ListWorkspaces" ? { workspaces: [] }
+        : method.name === "ListWorkspaceMembers" ? { members: [] }
+        : {};
+      return { stream: false, service: method.parent, method, header: new Headers(), trailer: new Headers(), message: create(method.output, values) };
+    });
+    const addMember = vi.spyOn(platform.workspaces, "addWorkspaceMember").mockResolvedValue({ $typeName: "platform.v1.AddWorkspaceMemberResponse" });
+    mount("/w/w1/manage/members");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "添加成员" }));
+    const dialog = await screen.findByRole("dialog");
+    await user.type(within(dialog).getByLabelText("用户名"), "alice");
+    await user.click(within(dialog).getByRole("button", { name: "添加成员" }));
+    expect(addMember).toHaveBeenCalledWith({ workspaceId: "w1", username: "alice", role: "member" });
+  });
+  it("登录页按已启用身份源渲染独立登录按钮并携带 provider 发起外部登录", async () => {
+    vi.spyOn(platform.transport, "unary").mockImplementation(async (method) => {
+      const values = method.name === "ListPublicOIDCProviders"
+        ? { providers: [{ name: "corp", displayName: "企业 SSO" }, { name: "partner-idp", displayName: "" }] }
+        : {};
+      return { stream: false, service: method.parent, method, header: new Headers(), trailer: new Headers(), message: create(method.output, values) };
+    });
+    const startExternal = vi.spyOn(platform, "startExternalLogin").mockImplementation(async () => {});
+    mount("/login");
+    const corpButton = await screen.findByRole("button", { name: "使用 企业 SSO 登录" });
+    expect(screen.getByRole("button", { name: "使用 partner-idp 登录" })).toBeTruthy();
+    const user = userEvent.setup();
+    await user.click(corpButton);
+    expect(startExternal).toHaveBeenCalledWith(expect.objectContaining({ provider: "corp" }));
+  });
+  it("运行时设置按分组读取并以修订号做并发保护保存", async () => {
+    const reads: string[] = [];
+    vi.spyOn(platform.transport, "unary").mockImplementation(async (method) => {
+      if (method.name === "GetRuntimeSetting") reads.push("read");
+      const group = reads.length === 1 ? "general" : reads.length === 2 ? "security" : "retention";
+      const values = method.name === "GetRuntimeSetting"
+        ? {
+            setting: group === "retention"
+              ? { groupKey: "retention", valueJson: '{"days":30}', revision: 4n, hasSecrets: false, updatedAt: "2026-11-01T08:00:00Z" }
+              : group === "security"
+                ? { groupKey: "security", valueJson: "{}", revision: 2n, hasSecrets: true, updatedAt: "2026-11-01T08:00:00Z" }
+                : { groupKey: "general", valueJson: "", revision: 0n, hasSecrets: false, updatedAt: "" },
+          }
+        : {};
+      return { stream: false, service: method.parent, method, header: new Headers(), trailer: new Headers(), message: create(method.output, values) };
+    });
+    const updateRuntimeSetting = vi.spyOn(platform.inventory, "updateRuntimeSetting").mockResolvedValue(
+      create(UpdateRuntimeSettingResponseSchema, {
+        setting: { groupKey: "retention", valueJson: '{"days":60}', revision: 5n, hasSecrets: false, updatedAt: "2026-11-01T09:00:00Z" },
+      }),
+    );
+    mount("/platform/settings", true);
+    await screen.findByRole("region", { name: "常规设置" });
+    await screen.findByRole("region", { name: "安全设置" });
+    const retentionEditor = await screen.findByRole("region", { name: "保留策略" });
+    expect(reads).toEqual(["read", "read", "read"]);
+    expect(within(retentionEditor).getByText("修订 v4")).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "安全设置" })).getByText("已存密钥")).toBeTruthy();
+    const textarea = within(retentionEditor).getByLabelText("设置内容（JSON 对象）") as HTMLTextAreaElement;
+    expect(textarea.value).toBe('{\n  "days": 30\n}');
+    // userEvent.type 会把花括号当作按键语法，JSON 文本改用 paste 写入。
+    await userEvent.click(textarea);
+    await userEvent.clear(textarea);
+    await userEvent.paste('{"days":60}');
+    await userEvent.click(within(retentionEditor).getByRole("button", { name: "保存保留策略" }));
+    await waitFor(() => expect(updateRuntimeSetting).toHaveBeenCalledTimes(1));
+    expect(updateRuntimeSetting.mock.calls[0][0]).toEqual({
+      groupKey: "retention",
+      valueJson: '{"days":60}',
+      secrets: {},
+      clearSecrets: false,
+      expectedRevision: 4n,
     });
   });
 });

@@ -15,10 +15,10 @@ func TestListSnapshotsOrderPaginationAndReadyFilter(t *testing.T) {
 	ctx := context.Background()
 	makeSnap := func() Snapshot {
 		upload := env.create(t)
-		if _, err := env.service.Upload(ctx, env.developer, sourceSpaceID, sourceAppID, upload.ID, bytes.NewReader(env.data)); err != nil {
+		if _, err := env.service.PutUpload(ctx, env.developer, sourceSpaceID, sourceAppID, upload.ID, bytes.NewReader(env.data)); err != nil {
 			t.Fatal(err)
 		}
-		snap, err := env.service.Complete(ctx, env.developer, sourceSpaceID, sourceAppID, upload.ID)
+		snap, err := env.service.CompleteUpload(ctx, env.developer, sourceSpaceID, sourceAppID, upload.ID)
 		if err != nil {
 			t.Fatal(err)
 		}

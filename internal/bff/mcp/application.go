@@ -77,15 +77,13 @@ type buildSecretCreateInput struct {
 
 type buildSecretReplaceInput struct {
 	appTarget
-	SecretID        string `json:"secretId" jsonschema:"构建密钥 ID"`
-	ExpectedVersion int64  `json:"expectedVersion" jsonschema:"当前密钥版本号"`
-	Value           string `json:"value" jsonschema:"新的密钥值"`
+	SecretID string `json:"secretId" jsonschema:"构建密钥 ID"`
+	Value    string `json:"value" jsonschema:"新的密钥值"`
 }
 
 type buildSecretDeactivateInput struct {
 	appTarget
-	SecretID        string `json:"secretId" jsonschema:"构建密钥 ID"`
-	ExpectedVersion int64  `json:"expectedVersion" jsonschema:"当前密钥版本号"`
+	SecretID string `json:"secretId" jsonschema:"构建密钥 ID"`
 }
 
 func registerApplicationTools(server *sdk.Server, s scope) {
@@ -256,14 +254,14 @@ func registerApplicationTools(server *sdk.Server, s scope) {
 			}
 			return out, nil
 		})
-		typedTool(server, "build_secret_replace", "轮换更新应用构建密钥版本；已受理构建继续使用原冻结版本。", annotations(false, true, false, false), func(ctx context.Context, in buildSecretReplaceInput) (any, *sdk.CallToolResult) {
+		typedTool(server, "build_secret_replace", "替换应用构建密钥的加密值（30 表基线下每密钥单行单值，原地更新）；已受理构建继续使用受理时冻结的解析值。", annotations(false, true, false, false), func(ctx context.Context, in buildSecretReplaceInput) (any, *sdk.CallToolResult) {
 			if err := s.checkAuth(); err != nil {
 				return nil, err
 			}
-			if !validApp(in.appTarget) || !validID(in.SecretID) || in.ExpectedVersion < 1 {
-				return nil, toolError("INVALID_ARGUMENT", "应用定位、密钥 ID 或版本号无效")
+			if !validApp(in.appTarget) || !validID(in.SecretID) {
+				return nil, toolError("INVALID_ARGUMENT", "应用定位或密钥 ID 无效")
 			}
-			out, err := s.services.BuildSecrets.Replace(ctx, s.principal, in.WorkspaceID, in.ApplicationID, in.SecretID, buildsecret.ReplaceInput{ExpectedVersion: in.ExpectedVersion, Value: in.Value})
+			out, err := s.services.BuildSecrets.Replace(ctx, s.principal, in.WorkspaceID, in.ApplicationID, in.SecretID, buildsecret.ReplaceInput{Value: in.Value})
 			if err != nil {
 				return nil, failure(err)
 			}
@@ -273,10 +271,10 @@ func registerApplicationTools(server *sdk.Server, s scope) {
 			if err := s.checkAuth(); err != nil {
 				return nil, err
 			}
-			if !validApp(in.appTarget) || !validID(in.SecretID) || in.ExpectedVersion < 1 {
-				return nil, toolError("INVALID_ARGUMENT", "应用定位、密钥 ID 或版本号无效")
+			if !validApp(in.appTarget) || !validID(in.SecretID) {
+				return nil, toolError("INVALID_ARGUMENT", "应用定位或密钥 ID 无效")
 			}
-			if err := s.services.BuildSecrets.Deactivate(ctx, s.principal, in.WorkspaceID, in.ApplicationID, in.SecretID, in.ExpectedVersion); err != nil {
+			if err := s.services.BuildSecrets.Deactivate(ctx, s.principal, in.WorkspaceID, in.ApplicationID, in.SecretID); err != nil {
 				return nil, failure(err)
 			}
 			return map[string]any{"deactivated": true, "secretId": in.SecretID}, nil

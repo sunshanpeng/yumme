@@ -2,8 +2,10 @@ package transport
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"connectrpc.com/connect"
@@ -42,22 +44,16 @@ func nodeMessage(v inventory.NodeView) *platformv1.ExecutionNode {
 	return &platformv1.ExecutionNode{Id: v.ID, Name: v.Name, WorkerId: v.WorkerID, Status: v.Status, ClusterNodeUid: v.ClusterNodeUID, Os: v.OS, Arch: v.Arch, ConnectedAt: optionalTimestamp(v.ConnectedAt), LastSeen: optionalTimestamp(v.LastSeen), BuildReady: v.BuildReady, RuntimeReady: v.RuntimeReady, IngressReady: v.IngressReady, MetricsReady: v.MetricsReady, ReadinessReason: v.ReadinessReason, Capacity: int32(v.Capacity), Revision: v.Revision}
 }
 func registryMessage(v inventory.RegistryView) *platformv1.RegistryConnection {
-	return &platformv1.RegistryConnection{Id: v.ID, Name: v.Name, Url: v.URL, RepositoryPrefix: v.RepositoryPrefix, Status: v.Status, CredentialConfigured: v.CredentialConfigured, CredentialVersion: v.CredentialVersion, Revision: v.Revision, VerifiedAt: optionalTimestamp(v.VerifiedAt)}
+	return &platformv1.RegistryConnection{Id: v.ID, Name: v.Name, Url: v.URL, RepositoryPrefix: v.RepositoryPrefix, Status: v.Status, CredentialConfigured: v.CredentialConfigured, Revision: v.Revision, VerifiedAt: optionalTimestamp(v.VerifiedAt)}
 }
 func executionResources(v inventory.Resources) *platformv1.ExecutionResources {
 	return &platformv1.ExecutionResources{CpuMillis: v.CPUMillis, MemoryMib: v.MemoryMiB}
 }
 func policyMessage(v inventory.PolicyView) *platformv1.ExecutionPolicy {
-	return &platformv1.ExecutionPolicy{InstanceId: v.InstanceID, Revision: v.Revision, BuildNodeId: v.BuildNodeID, RuntimeNodeId: v.RuntimeNodeID, RegistryId: v.RegistryID, RepositoryPrefix: v.RepositoryPrefix, BaseDomain: v.BaseDomain, ResourceDefault: executionResources(v.ResourceDefault), ResourceLimits: executionResources(v.ResourceLimits), AutoRecoveryEnabled: v.AutoRecoveryEnabled, CreatedAt: timestamp(v.CreatedAt)}
-}
-func allocationMessage(v inventory.AllocationView) *platformv1.WorkspaceAllocation {
-	return &platformv1.WorkspaceAllocation{WorkspaceId: v.WorkspaceID, AllowedNodeIds: v.AllowedNodeIDs, MaxApplications: int32(v.MaxApplications), BuildConcurrency: int32(v.BuildConcurrency), CpuMillis: v.CPUMillis, MemoryMib: v.MemoryMiB, Revision: v.Revision}
+	return &platformv1.ExecutionPolicy{Revision: v.Revision, BuildNodeId: v.BuildNodeID, RuntimeNodeId: v.RuntimeNodeID, RegistryId: v.RegistryID, RepositoryPrefix: v.RepositoryPrefix, BaseDomain: v.BaseDomain, ResourceDefault: executionResources(v.ResourceDefault), ResourceLimits: executionResources(v.ResourceLimits), AutoRecoveryEnabled: v.AutoRecoveryEnabled, CreatedAt: timestamp(v.CreatedAt)}
 }
 func summaryMessage(v inventory.ExecutionSummary) *platformv1.ExecutionSummary {
 	return &platformv1.ExecutionSummary{PolicyRevision: v.PolicyRevision, Platform: v.Platform, NodeId: v.NodeID, NodeName: v.NodeName, ImageRepository: v.ImageRepository, DefaultDomain: v.DefaultDomain, ResourceDefault: executionResources(v.ResourceDefault), ResourceLimits: executionResources(v.ResourceLimits), AutoRecoveryEnabled: v.AutoRecoveryEnabled, Ready: v.Ready, Reason: v.Reason}
-}
-func nodeQualificationMessage(v inventory.QualificationView) *platformv1.NodeQualification {
-	return &platformv1.NodeQualification{Id: v.ID, NodeId: v.NodeID, WorkerId: v.WorkerID, ClusterNodeUid: v.ClusterNodeUID, Os: v.OS, Arch: v.Arch, BuildReady: v.BuildReady, RuntimeReady: v.RuntimeReady, IngressReady: v.IngressReady, MetricsReady: v.MetricsReady, QualificationId: v.QualificationID, Status: v.Status, CreatedBy: v.CreatedBy, CreatedAt: timestamp(v.CreatedAt), RevokedAt: optionalTimestamp(v.RevokedAt)}
 }
 func domainTLSSecretMessage(v inventory.DomainTLSView) *platformv1.DomainTLSSecret {
 	return &platformv1.DomainTLSSecret{Domain: v.Domain, SecretName: v.SecretName}
@@ -220,29 +216,6 @@ func (h *InventoryHandler) SaveExecutionPolicy(ctx context.Context, r *connect.R
 	}
 	return connect.NewResponse(&platformv1.SaveExecutionPolicyResponse{Policy: policyMessage(v)}), nil
 }
-func (h *InventoryHandler) GetWorkspaceAllocation(ctx context.Context, r *connect.Request[platformv1.GetWorkspaceAllocationRequest]) (*connect.Response[platformv1.GetWorkspaceAllocationResponse], error) {
-	p, e := authorization.FromContext(ctx)
-	if e != nil {
-		return nil, inventoryError(h.Log, e)
-	}
-	v, e := h.Service.GetAllocation(ctx, p, r.Msg.WorkspaceId)
-	if e != nil {
-		return nil, inventoryError(h.Log, e)
-	}
-	return connect.NewResponse(&platformv1.GetWorkspaceAllocationResponse{Allocation: allocationMessage(v)}), nil
-}
-func (h *InventoryHandler) SetWorkspaceAllocation(ctx context.Context, r *connect.Request[platformv1.SetWorkspaceAllocationRequest]) (*connect.Response[platformv1.SetWorkspaceAllocationResponse], error) {
-	p, e := authorization.FromContext(ctx)
-	if e != nil {
-		return nil, inventoryError(h.Log, e)
-	}
-	m := r.Msg
-	v, e := h.Service.SetAllocation(ctx, p, m.WorkspaceId, inventory.AllocationInput{AllowedNodeIDs: m.AllowedNodeIds, MaxApplications: int(m.MaxApplications), BuildConcurrency: int(m.BuildConcurrency), CPUMillis: m.CpuMillis, MemoryMiB: m.MemoryMib, ExpectedRevision: m.ExpectedRevision})
-	if e != nil {
-		return nil, inventoryError(h.Log, e)
-	}
-	return connect.NewResponse(&platformv1.SetWorkspaceAllocationResponse{Allocation: allocationMessage(v)}), nil
-}
 func (h *InventoryHandler) ResolveExecution(ctx context.Context, r *connect.Request[platformv1.ResolveExecutionRequest]) (*connect.Response[platformv1.ResolveExecutionResponse], error) {
 	p, e := authorization.FromContext(ctx)
 	if e != nil {
@@ -264,47 +237,6 @@ func (h *InventoryHandler) ResolveExecution(ctx context.Context, r *connect.Requ
 		return nil, inventoryError(h.Log, e)
 	}
 	return connect.NewResponse(&platformv1.ResolveExecutionResponse{Summary: summaryMessage(v)}), nil
-}
-func (h *InventoryHandler) RegisterNodeQualification(ctx context.Context, r *connect.Request[platformv1.RegisterNodeQualificationRequest]) (*connect.Response[platformv1.RegisterNodeQualificationResponse], error) {
-	p, e := authorization.FromContext(ctx)
-	if e != nil {
-		return nil, inventoryError(h.Log, e)
-	}
-	evidence := make(map[string]string, len(r.Msg.Evidence))
-	for key, value := range r.Msg.Evidence {
-		evidence[key] = value
-	}
-	v, e := h.Service.RegisterQualification(ctx, p, inventory.QualificationInput{NodeID: r.Msg.NodeId, WorkerID: r.Msg.WorkerId, ClusterNodeUID: r.Msg.ClusterNodeUid, OS: r.Msg.Os, Arch: r.Msg.Arch, QualificationID: r.Msg.QualificationId, Build: r.Msg.BuildReady, Runtime: r.Msg.RuntimeReady, Ingress: r.Msg.IngressReady, Metrics: r.Msg.MetricsReady, Evidence: evidence})
-	if e != nil {
-		return nil, inventoryError(h.Log, e)
-	}
-	return connect.NewResponse(&platformv1.RegisterNodeQualificationResponse{Qualification: nodeQualificationMessage(v)}), nil
-}
-func (h *InventoryHandler) RevokeNodeQualification(ctx context.Context, r *connect.Request[platformv1.RevokeNodeQualificationRequest]) (*connect.Response[platformv1.RevokeNodeQualificationResponse], error) {
-	p, e := authorization.FromContext(ctx)
-	if e != nil {
-		return nil, inventoryError(h.Log, e)
-	}
-	v, e := h.Service.RevokeQualification(ctx, p, r.Msg.Id)
-	if e != nil {
-		return nil, inventoryError(h.Log, e)
-	}
-	return connect.NewResponse(&platformv1.RevokeNodeQualificationResponse{Qualification: nodeQualificationMessage(v)}), nil
-}
-func (h *InventoryHandler) ListNodeQualifications(ctx context.Context, r *connect.Request[platformv1.ListNodeQualificationsRequest]) (*connect.Response[platformv1.ListNodeQualificationsResponse], error) {
-	p, e := authorization.FromContext(ctx)
-	if e != nil {
-		return nil, inventoryError(h.Log, e)
-	}
-	v, e := h.Service.ListQualifications(ctx, p, int(r.Msg.Limit), r.Msg.Cursor)
-	if e != nil {
-		return nil, inventoryError(h.Log, e)
-	}
-	o := &platformv1.ListNodeQualificationsResponse{NextCursor: v.NextCursor}
-	for _, x := range v.Items {
-		o.Qualifications = append(o.Qualifications, nodeQualificationMessage(x))
-	}
-	return connect.NewResponse(o), nil
 }
 
 func (h *InventoryHandler) SetDomainTLSSecret(ctx context.Context, r *connect.Request[platformv1.SetDomainTLSSecretRequest]) (*connect.Response[platformv1.SetDomainTLSSecretResponse], error) {
@@ -347,19 +279,57 @@ func (h *InventoryHandler) VerifyRegistry(ctx context.Context, r *connect.Reques
 	return connect.NewResponse(response), nil
 }
 
-func (h *InventoryHandler) GetInstanceSettings(ctx context.Context, _ *connect.Request[platformv1.GetInstanceSettingsRequest]) (*connect.Response[platformv1.GetInstanceSettingsResponse], error) {
+// runtimeSettingMessage projects one grouped runtime setting; value_json is
+// the JSON object form of the domain's map value.
+func runtimeSettingMessage(v inventory.SettingView) (*platformv1.RuntimeSetting, error) {
+	raw, err := json.Marshal(v.Value)
+	if err != nil {
+		return nil, err
+	}
+	return &platformv1.RuntimeSetting{GroupKey: v.GroupKey, ValueJson: string(raw), HasSecrets: v.HasSecrets, Revision: v.Revision, UpdatedAt: timestamp(v.UpdatedAt)}, nil
+}
+
+func (h *InventoryHandler) GetRuntimeSetting(ctx context.Context, r *connect.Request[platformv1.GetRuntimeSettingRequest]) (*connect.Response[platformv1.GetRuntimeSettingResponse], error) {
 	p, e := authorization.FromContext(ctx)
 	if e != nil {
 		return nil, inventoryError(h.Log, e)
 	}
-	enabled, e := h.Service.GetInstanceSettings(ctx, p)
+	v, e := h.Service.GetSetting(ctx, p, r.Msg.GroupKey)
 	if e != nil {
 		return nil, inventoryError(h.Log, e)
 	}
-	return connect.NewResponse(&platformv1.GetInstanceSettingsResponse{
-		WorkspaceSelfCreate: enabled,
-		SystemStatusEnabled: h.Observer.SystemStatusEnabled,
-	}), nil
+	setting, e := runtimeSettingMessage(v)
+	if e != nil {
+		return nil, inventoryError(h.Log, e)
+	}
+	return connect.NewResponse(&platformv1.GetRuntimeSettingResponse{Setting: setting}), nil
+}
+
+func (h *InventoryHandler) UpdateRuntimeSetting(ctx context.Context, r *connect.Request[platformv1.UpdateRuntimeSettingRequest]) (*connect.Response[platformv1.UpdateRuntimeSettingResponse], error) {
+	p, e := authorization.FromContext(ctx)
+	if e != nil {
+		return nil, inventoryError(h.Log, e)
+	}
+	var value map[string]any
+	if r.Msg.ValueJson != "" {
+		decoder := json.NewDecoder(strings.NewReader(r.Msg.ValueJson))
+		decoder.UseNumber()
+		if e := decoder.Decode(&value); e != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("value_json 必须是 JSON 对象"))
+		}
+		if decoder.More() || value == nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("value_json 必须是 JSON 对象"))
+		}
+	}
+	v, e := h.Service.UpdateSetting(ctx, p, r.Msg.GroupKey, value, r.Msg.Secrets, r.Msg.ClearSecrets, r.Msg.ExpectedRevision)
+	if e != nil {
+		return nil, inventoryError(h.Log, e)
+	}
+	setting, e := runtimeSettingMessage(v)
+	if e != nil {
+		return nil, inventoryError(h.Log, e)
+	}
+	return connect.NewResponse(&platformv1.UpdateRuntimeSettingResponse{Setting: setting}), nil
 }
 
 func (h *InventoryHandler) ListSystemComponents(ctx context.Context, _ *connect.Request[platformv1.ListSystemComponentsRequest]) (*connect.Response[platformv1.ListSystemComponentsResponse], error) {
@@ -448,16 +418,4 @@ func (h *InventoryHandler) ReadSystemComponentLogs(ctx context.Context, r *conne
 			Truncated: resp.GetTruncated(),
 		}), nil
 	}
-}
-
-func (h *InventoryHandler) SetWorkspaceSelfCreate(ctx context.Context, r *connect.Request[platformv1.SetWorkspaceSelfCreateRequest]) (*connect.Response[platformv1.SetWorkspaceSelfCreateResponse], error) {
-	p, e := authorization.FromContext(ctx)
-	if e != nil {
-		return nil, inventoryError(h.Log, e)
-	}
-	enabled, e := h.Service.SetWorkspaceSelfCreate(ctx, p, r.Msg.Enabled)
-	if e != nil {
-		return nil, inventoryError(h.Log, e)
-	}
-	return connect.NewResponse(&platformv1.SetWorkspaceSelfCreateResponse{WorkspaceSelfCreate: enabled}), nil
 }

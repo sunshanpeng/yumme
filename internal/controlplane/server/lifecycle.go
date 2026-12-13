@@ -93,6 +93,11 @@ func (s *Server) startLifecycle() *lifecycle {
 			}())
 		})
 	}
+	// 过期瞬态行清理：一次性激活/重置令牌、共享幂等键与已消费的 oauth_sessions
+	// 由 SweepTransient 统一收敛，防止无界增长。
+	run(cleanupInterval, func(ctx context.Context) {
+		report("transient.cleanup")(s.SweepTransient(ctx))
+	})
 	return l
 }
 

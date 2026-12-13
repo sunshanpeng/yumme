@@ -71,5 +71,30 @@ services:
           esac
         done
 
+  # 可选观测后端（--profile observability 启动）：构建/运行日志与 worker 事件存 VictoriaLogs（9428），
+  # 运行时指标存 VictoriaMetrics（8428）。默认 docker compose up 不启动这两个服务；
+  # 控制面用 --victoria-logs-url / --victoria-metrics-url 指向它们，保留策略按生产需求自行调整。
+  # 镜像为精简镜像，无 shell/wget，因此不内置 healthcheck。
+  victorialogs:
+    image: docker.io/victoriametrics/victoria-logs:v1.20.0-victorialogs
+    profiles: ["observability"]
+    command: ["-storageDataPath=/victoria-logs-data", "-retentionPeriod=14d"]
+    ports:
+      # 只绑定本机回环地址，与上方演示依赖保持同一访问边界。
+      - "127.0.0.1:9428:9428"
+    volumes:
+      - victorialogs-data:/victoria-logs-data
+
+  victoriametrics:
+    image: docker.io/victoriametrics/victoria-metrics:v1.115.0
+    profiles: ["observability"]
+    command: ["-storageDataPath=/victoria-metrics-data", "-retentionPeriod=30d"]
+    ports:
+      - "127.0.0.1:8428:8428"
+    volumes:
+      - victoriametrics-data:/victoria-metrics-data
+
 volumes:
   rustfs-data:
+  victorialogs-data:
+  victoriametrics-data:

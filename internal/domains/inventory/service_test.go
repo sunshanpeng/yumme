@@ -27,7 +27,7 @@ type testEnvironment struct {
 func setup(t *testing.T) testEnvironment {
 	t.Helper()
 	db := testkit.OpenDatabase(t)
-	for _, value := range []any{&model.User{ID: "101", Username: "root", PasswordHash: "hash", InstanceAdmin: true}, &model.User{ID: "102", Username: "admin", PasswordHash: "hash"}, &model.User{ID: "103", Username: "viewer", PasswordHash: "hash"}, &model.Workspace{ID: "201", Name: "空间", Slug: "space"}, &model.WorkspaceMember{WorkspaceID: "201", UserID: "102", Role: "admin"}, &model.WorkspaceMember{WorkspaceID: "201", UserID: "103", Role: "member"}, &model.Application{ID: "301", WorkspaceID: "201", Name: "gateway", AddressSuffix: "k7m2x9"}, &model.Application{ID: "302", WorkspaceID: "201", Name: "worker"}, &model.ApplicationMember{WorkspaceID: "201", ApplicationID: "301", UserID: "103", Role: "viewer"}} {
+	for _, value := range []any{&model.User{ID: "101", Username: "root", PasswordHash: "hash", InstanceAdmin: true}, &model.User{ID: "102", Username: "admin", PasswordHash: "hash"}, &model.User{ID: "103", Username: "viewer", PasswordHash: "hash"}, &model.Workspace{ID: "201", Name: "空间", Slug: "space"}, &model.WorkspaceMember{WorkspaceID: "201", UserID: "102", Role: "admin"}, &model.WorkspaceMember{WorkspaceID: "201", UserID: "103", Role: "member"}, &model.Application{ID: "301", WorkspaceID: "201", Name: "gateway", AddressSuffix: "k7m2x9"}, &model.Application{ID: "302", WorkspaceID: "201", Name: "worker", AddressSuffix: "a1b2c3"}, &model.ApplicationMember{WorkspaceID: "201", ApplicationID: "301", UserID: "103", Role: "viewer"}} {
 		if err := db.Create(value).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -57,17 +57,15 @@ func configure(t *testing.T, env testEnvironment) (NodeView, RegistryView, Polic
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := env.service.SetAllocation(ctx, env.root, "201", AllocationInput{AllowedNodeIDs: []string{node.ID}, MaxApplications: 10, BuildConcurrency: 1, CPUMillis: 1000, MemoryMiB: 1024}); err != nil {
-		t.Fatal(err)
-	}
 	return node, registry, policy
 }
 
-// 只有测试直接写入资格事实；公开管理 API 不具备这些字段或入口。
+// Only tests write the mTLS-authenticated worker's self-reported readiness
+// facts directly; the public management API has no entry for these fields.
 func qualify(t *testing.T, env testEnvironment, node NodeView, registry RegistryView) {
 	t.Helper()
 	now := time.Now().UTC()
-	if err := env.db.Model(&nodeRecord{}).Where("id = ?", node.ID).Updates(map[string]any{"cluster_node_uid": "kubernetes-node-uid", "os": "linux", "arch": "amd64", "connected_at": now, "last_seen": now, "build_ready": true, "runtime_ready": true, "ingress_ready": true, "metrics_ready": true, "readiness_reason": "已通过测试资格"}).Error; err != nil {
+	if err := env.db.Model(&nodeRecord{}).Where("id = ?", node.ID).Updates(map[string]any{"cluster_node_uid": "kubernetes-node-uid", "os": "linux", "arch": "amd64", "connected_at": now, "last_seen": now, "build_ready": true, "runtime_ready": true, "ingress_ready": true, "metrics_ready": true, "readiness_reason": "worker已上报能力就绪"}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := env.db.Model(&registryRecord{}).Where("id = ?", registry.ID).Updates(map[string]any{"verified_at": now, "verified_revision": registry.Revision}).Error; err != nil {
@@ -75,26 +73,28 @@ func qualify(t *testing.T, env testEnvironment, node NodeView, registry Registry
 	}
 }
 
-func TestInstanceIDIsPersistentAndManagementRejectsWorkspaceAdminAndPAT(t *testing.T) {
+func auditActions(env testEnvironment, objectID string) map[string]bool {
+	var events []model.AuditEvent
+	if err := env.db.Where("object_id = ?", objectID).Find(&events).Error; err != nil {
+		return nil
+	}
+	result := map[string]bool{}
+	for _, event := range events {
+		result[event.Action] = true
+	}
+	return result
+}
+
+func TestInstanceManagementRejectsWorkspaceAdminAndAllowsPAT(t *testing.T) {
 	env := setup(t)
 	ctx := context.Background()
 	if _, err := env.service.CreateNode(ctx, env.admin, NodeInput{Name: "节点", WorkerID: "node", Capacity: 1}); !errors.Is(err, authorization.ErrDenied) {
 		t.Fatalf("空间管理员修改实例=%v", err)
 	}
-	id, err := env.service.InstanceID(ctx, env.root)
-	if err != nil {
-		t.Fatal(err)
+	if _, err := env.service.GetSetting(ctx, env.admin, model.SettingGroupGeneral); !errors.Is(err, authorization.ErrDenied) {
+		t.Fatalf("空间管理员读取运行时设置=%v", err)
 	}
-	access, err := authorization.NewAccess(env.db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	restarted := NewService(env.db, access, env.box)
-	next, err := restarted.InstanceID(ctx, env.root)
-	if err != nil || next != id {
-		t.Fatalf("实例ID重启变化=%s,%s,%v", id, next, err)
-	}
-	token := model.AccessToken{ID: "501", UserID: "101", Name: "管理员凭证", TokenHash: "token-digest", AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
+	token := model.AccessToken{ID: "501", UserID: "101", Name: "管理员凭证", TokenHash: strings.Repeat("ab", 32), AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
 	if err := env.db.Create(&token).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -102,12 +102,12 @@ func TestInstanceIDIsPersistentAndManagementRejectsWorkspaceAdminAndPAT(t *testi
 	if _, err := env.service.ListNodes(ctx, bearer, 20, ""); err != nil {
 		t.Fatalf("全局管理员 PAT 列出节点失败=%v", err)
 	}
-	if _, err := env.service.InstanceID(ctx, env.admin); !errors.Is(err, authorization.ErrDenied) {
-		t.Fatal(err)
+	if _, err := env.service.ListNodes(ctx, env.admin, 20, ""); !errors.Is(err, authorization.ErrDenied) {
+		t.Fatalf("空间管理员列出节点=%v", err)
 	}
 }
 
-func TestNodeRegistrationCannotForgeReadinessAndCASInvalidatesQualifications(t *testing.T) {
+func TestNodeConfigChangeClearsReportedReadiness(t *testing.T) {
 	env := setup(t)
 	ctx := context.Background()
 	node, registry, _ := configure(t, env)
@@ -126,14 +126,14 @@ func TestNodeRegistrationCannotForgeReadinessAndCASInvalidatesQualifications(t *
 		t.Fatal(err)
 	}
 	if updated.Revision != 2 || updated.BuildReady || updated.RuntimeReady || updated.Status != "DRAINING" {
-		t.Fatalf("变更未撤销资格=%#v", updated)
+		t.Fatalf("变更未清空上报就绪事实=%#v", updated)
 	}
 	if _, err := env.service.UpdateNode(ctx, env.root, node.ID, UpdateNodeInput{Name: "过期", Status: "ACTIVE", Capacity: 1, ExpectedRevision: 1}); !errors.Is(err, authorization.ErrConflict) {
 		t.Fatal(err)
 	}
 }
 
-func TestRegistryCredentialsAreEncryptedVersionedAndNeverReturned(t *testing.T) {
+func TestRegistryCredentialsAreEncryptedAndNeverReturned(t *testing.T) {
 	env := setup(t)
 	ctx := context.Background()
 	_, registry, _ := configure(t, env)
@@ -146,15 +146,17 @@ func TestRegistryCredentialsAreEncryptedVersionedAndNeverReturned(t *testing.T) 
 	if err := env.db.First(&stored, "id = ?", registry.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if bytes.Contains(stored.EncryptedPassword, []byte("secret-password")) {
+	if bytes.Contains([]byte(stored.EncryptedPassword), []byte("secret-password")) {
 		t.Fatal("数据库包含明文")
 	}
-	plaintext, err := env.box.Decrypt(stored.EncryptedPassword, credentialIdentity(stored.InstanceID, stored.ID, 1))
+	plaintext, err := env.box.DecryptField(stored.EncryptedPassword, registryCredentialIdentity(stored.ID))
 	if err != nil || string(plaintext) != "secret-password" {
 		t.Fatalf("密文=%q,%v", plaintext, err)
 	}
-	if _, err := env.box.Decrypt(stored.EncryptedPassword, credentialIdentity(stored.InstanceID, stored.ID, 2)); err == nil {
-		t.Fatal("跨版本密文应认证失败")
+	// Ciphertext is bound to the registry identity: another row's identity
+	// must fail authentication.
+	if _, err := env.box.DecryptField(stored.EncryptedPassword, "registry/999/password"); err == nil {
+		t.Fatal("跨行密文应认证失败")
 	}
 	data, err := json.Marshal(registry)
 	if err != nil {
@@ -165,22 +167,26 @@ func TestRegistryCredentialsAreEncryptedVersionedAndNeverReturned(t *testing.T) 
 	}
 	username, password := "robot-v2", "second-password"
 	updated, err := env.service.UpdateRegistry(ctx, env.root, registry.ID, UpdateRegistryInput{Name: "输出", URL: registry.URL, RepositoryPrefix: registry.RepositoryPrefix, Status: "ACTIVE", ExpectedRevision: 1, Username: &username, Password: &password})
-	if err != nil {
+	if err != nil || updated.VerifiedAt != nil {
+		t.Fatalf("%#v,%v", updated, err)
+	}
+	var replaced registryRecord
+	if err := env.db.First(&replaced, "id = ?", registry.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if updated.CredentialVersion != 2 || updated.VerifiedAt != nil {
-		t.Fatal(updated)
+	if replaced.EncryptedPassword == stored.EncryptedPassword {
+		t.Fatal("替换凭据未更新密文")
 	}
-	var versions []credentialRecord
-	if err := env.db.Where("registry_id = ?", registry.ID).Order("version ASC").Find(&versions).Error; err != nil {
-		t.Fatal(err)
-	}
-	if len(versions) != 2 || versions[0].Version != 1 || versions[1].Version != 2 {
-		t.Fatalf("凭据历史=%#v", versions)
+	if plaintext, err := env.box.DecryptField(replaced.EncryptedPassword, registryCredentialIdentity(replaced.ID)); err != nil || string(plaintext) != "second-password" {
+		t.Fatalf("新密文=%q,%v", plaintext, err)
 	}
 	unchanged, err := env.service.UpdateRegistry(ctx, env.root, registry.ID, UpdateRegistryInput{Name: "只改名", URL: registry.URL, RepositoryPrefix: registry.RepositoryPrefix, Status: "ACTIVE", ExpectedRevision: 2})
-	if err != nil || unchanged.CredentialVersion != 2 {
+	if err != nil {
 		t.Fatalf("省略替换应保留旧值=%#v,%v", unchanged, err)
+	}
+	var kept registryRecord
+	if err := env.db.First(&kept, "id = ?", registry.ID).Error; err != nil || kept.EncryptedPassword != replaced.EncryptedPassword {
+		t.Fatalf("省略替换改变了密文=%v,%v", kept.EncryptedPassword, err)
 	}
 	var audits []model.AuditEvent
 	if err := env.db.Find(&audits).Error; err != nil {
@@ -192,37 +198,52 @@ func TestRegistryCredentialsAreEncryptedVersionedAndNeverReturned(t *testing.T) 
 	}
 }
 
-func TestPolicyIsImmutableVersionedAndAllocationUsesSameInstanceFK(t *testing.T) {
+func TestExecutionPolicyLivesInInstanceSettingsWithOptimisticRevision(t *testing.T) {
 	env := setup(t)
 	ctx := context.Background()
+	if _, _, err := LoadExecutionPolicy(env.db); !errors.Is(err, authorization.ErrNotFound) {
+		t.Fatalf("未配置策略应返回ErrNotFound=%v", err)
+	}
 	node, registry, first := configure(t, env)
 	if first.Revision != 1 || first.BaseDomain != "apps.example.com" || first.AutoRecoveryEnabled {
 		t.Fatal(first)
 	}
-	input := PolicyInput{BuildNodeID: node.ID, RuntimeNodeID: node.ID, RegistryID: registry.ID, RepositoryPrefix: "new", BaseDomain: "apps.example.com", ResourceDefault: Resources{CPUMillis: 500, MemoryMiB: 512}, ResourceLimits: Resources{CPUMillis: 1000, MemoryMiB: 1024}, ExpectedRevision: 1}
+	var row model.InstanceSetting
+	if err := env.db.First(&row, "group_key = ?", model.SettingGroupExecutionPolicy).Error; err != nil {
+		t.Fatal(err)
+	}
+	if row.Revision != 1 {
+		t.Fatalf("策略行版本=%d", row.Revision)
+	}
+	spec, revision, err := LoadExecutionPolicy(env.db)
+	if err != nil || revision != 1 || spec.BuildNodeID != node.ID || spec.RegistryID != registry.ID || spec.BaseDomain != "apps.example.com" || spec.ResourceDefault.CPUMillis != 500 {
+		t.Fatalf("LoadExecutionPolicy=%#v,%d,%v", spec, revision, err)
+	}
+	input := PolicyInput{BuildNodeID: node.ID, RuntimeNodeID: node.ID, RegistryID: registry.ID, RepositoryPrefix: "new", BaseDomain: "apps.example.com", ResourceDefault: Resources{CPUMillis: 500, MemoryMiB: 512}, ResourceLimits: Resources{CPUMillis: 1000, MemoryMiB: 1024}, AutoRecoveryEnabled: true, ExpectedRevision: 1}
 	if _, err := env.service.SavePolicy(ctx, env.admin, input); !errors.Is(err, authorization.ErrDenied) {
 		t.Fatalf("空间修改策略=%v", err)
 	}
+	if _, err := env.service.SavePolicy(ctx, env.root, PolicyInput{BuildNodeID: "999", RuntimeNodeID: node.ID, RegistryID: registry.ID, ExpectedRevision: 1, ResourceDefault: Resources{CPUMillis: 1, MemoryMiB: 1}, ResourceLimits: Resources{CPUMillis: 2, MemoryMiB: 2}}); !errors.Is(err, authorization.ErrNotFound) {
+		t.Fatalf("不存在节点=%v", err)
+	}
 	second, err := env.service.SavePolicy(ctx, env.root, input)
-	if err != nil || second.Revision != 2 {
+	if err != nil || second.Revision != 2 || !second.AutoRecoveryEnabled {
 		t.Fatalf("新策略=%#v,%v", second, err)
 	}
 	if _, err := env.service.SavePolicy(ctx, env.root, input); !errors.Is(err, authorization.ErrConflict) {
 		t.Fatalf("策略CAS=%v", err)
 	}
-	old, err := env.service.GetPolicy(ctx, env.root, 1)
-	if err != nil || old.RepositoryPrefix != "apps" {
-		t.Fatalf("历史被改写=%#v,%v", old, err)
+	// Only the latest policy is retained: stale readers must conflict.
+	if _, err := env.service.GetPolicy(ctx, env.root, 1); !errors.Is(err, authorization.ErrConflict) {
+		t.Fatalf("历史版本读取=%v", err)
 	}
-	allocation, err := env.service.GetAllocation(ctx, env.root, "201")
-	if err != nil || len(allocation.AllowedNodeIDs) != 1 {
-		t.Fatal(allocation, err)
+	current, err := env.service.GetPolicy(ctx, env.root, 0)
+	if err != nil || current.Revision != 2 || current.RepositoryPrefix != "new" || current.UpdatedAt.Before(current.CreatedAt) {
+		t.Fatalf("当前策略=%#v,%v", current, err)
 	}
-	if _, err := env.service.SetAllocation(ctx, env.root, "201", AllocationInput{AllowedNodeIDs: []string{"999"}, MaxApplications: 1, BuildConcurrency: 1, CPUMillis: 1, MemoryMiB: 1, ExpectedRevision: 1}); !errors.Is(err, authorization.ErrNotFound) {
-		t.Fatalf("不存在节点分配=%v", err)
-	}
-	if _, err := env.service.SetAllocation(ctx, env.admin, "201", AllocationInput{AllowedNodeIDs: []string{node.ID}, MaxApplications: 1, BuildConcurrency: 1, CPUMillis: 1, MemoryMiB: 1, ExpectedRevision: 1}); !errors.Is(err, authorization.ErrDenied) {
-		t.Fatalf("空间修改额度=%v", err)
+	actions := auditActions(env, model.SettingGroupExecutionPolicy)
+	if !actions["instance.policy.save"] {
+		t.Fatalf("缺少策略审计=%v", actions)
 	}
 }
 
@@ -232,7 +253,7 @@ func TestResolveRequiresRealReadinessAndPreservesImmutableApplicationIdentity(t 
 	node, registry, policy := configure(t, env)
 	summary, err := env.service.ResolveBuild(ctx, env.viewer, "201", "301", policy.Revision)
 	if !errors.Is(err, ErrNotReady) || summary.Ready {
-		t.Fatalf("登记不能构建=%#v,%v", summary, err)
+		t.Fatalf("未就绪节点不能构建=%#v,%v", summary, err)
 	}
 	qualify(t, env, node, registry)
 	summary, err = env.service.ResolveBuild(ctx, env.viewer, "201", "301", policy.Revision)
@@ -242,8 +263,9 @@ func TestResolveRequiresRealReadinessAndPreservesImmutableApplicationIdentity(t 
 	if summary.ImageRepository != "registry.example.com/tenant/apps/301" || summary.DefaultDomain != "gateway-k7m2x9.apps.example.com" {
 		t.Fatalf("系统身份=%#v", summary)
 	}
-	if summary.ResourceLimits.CPUMillis != 1000 || summary.ResourceLimits.MemoryMiB != 1024 {
-		t.Fatalf("额度未收紧=%#v", summary)
+	// Workspace allocations are gone: the policy limits pass through unclamped.
+	if summary.ResourceLimits.CPUMillis != 2000 || summary.ResourceLimits.MemoryMiB != 2048 || summary.ResourceDefault.CPUMillis != 500 {
+		t.Fatalf("策略资源未透传=%#v", summary)
 	}
 	if err := env.db.Model(&model.Application{}).Where("id = ?", "301").Update("name", "renamed").Error; err != nil {
 		t.Fatal(err)
@@ -286,9 +308,9 @@ func TestCredentialUpdateRevokesVerificationAndAuditFailureRollsBack(t *testing.
 	if _, err := env.service.UpdateRegistry(ctx, env.root, registry.ID, input); err == nil {
 		t.Fatal("审计失败应回滚")
 	}
-	var count int64
-	if err := env.db.Model(&credentialRecord{}).Where("registry_id = ?", registry.ID).Count(&count).Error; err != nil || count != 1 {
-		t.Fatalf("凭据版本未回滚=%d,%v", count, err)
+	var stored registryRecord
+	if err := env.db.First(&stored, "id = ?", registry.ID).Error; err != nil || stored.Revision != 1 || stored.Username != "robot" {
+		t.Fatalf("凭据替换未回滚=%#v,%v", stored, err)
 	}
 	if err := env.db.Exec(`ALTER TABLE audit_events DROP CONSTRAINT test_reject_registry_update`).Error; err != nil {
 		t.Fatal(err)
@@ -298,5 +320,21 @@ func TestCredentialUpdateRevokesVerificationAndAuditFailureRollsBack(t *testing.
 	}
 	if _, err := env.service.ResolveBuild(ctx, env.root, "201", "301", policy.Revision); !errors.Is(err, ErrNotReady) {
 		t.Fatalf("旧验证不能覆盖新口令=%v", err)
+	}
+}
+
+func TestUnconfiguredPolicyResolvesAsNotReady(t *testing.T) {
+	env := setup(t)
+	ctx := context.Background()
+	if _, err := env.service.CreateNode(ctx, env.root, NodeInput{Name: "节点", WorkerID: "worker-1", Capacity: 1}); err != nil {
+		t.Fatal(err)
+	}
+	summary, err := env.service.ResolveBuild(ctx, env.root, "201", "301", 0)
+	if !errors.Is(err, ErrNotReady) || summary.Ready || summary.Reason == "" {
+		t.Fatalf("未配置策略=%#v,%v", summary, err)
+	}
+	base, err := env.service.CurrentBaseDomain(ctx)
+	if err != nil || base != "" {
+		t.Fatalf("未配置根域名=%q,%v", base, err)
 	}
 }

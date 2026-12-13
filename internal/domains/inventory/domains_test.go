@@ -3,6 +3,7 @@ package inventory
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -10,19 +11,10 @@ import (
 	"github.com/sunshanpeng/yumme/internal/infra/store/model"
 )
 
-// claimFixture 固定一个已受理的 HTTP placement 与两条域名声明，
-// 模拟发布受理后 application_domain_claims 的占用事实。
+// claimFixture fixes two occupied application_domain_claims rows, simulating
+// the occupation facts written by deployment acceptance.
 func claimFixture(t *testing.T, env testEnvironment) {
 	t.Helper()
-	ctx := context.Background()
-	instanceID, err := env.service.InstanceID(ctx, env.root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	node, _, _ := configure(t, env)
-	if err := env.db.Exec(`INSERT INTO application_placements (id, application_id, workspace_id, instance_id, node_id, worker_id, cluster_node_uid, policy_revision, runtime_type, default_domain) VALUES ('701','301','201',?,?,'worker-1','uid-a',1,'HTTP','app.apps.example.com')`, instanceID, node.ID).Error; err != nil {
-		t.Fatal(err)
-	}
 	for _, domain := range []string{"app.example.com", "extra.example.com"} {
 		if err := env.db.Exec(`INSERT INTO application_domain_claims (domain, workspace_id, application_id, is_default) VALUES (?, '201','301',FALSE)`, domain).Error; err != nil {
 			t.Fatal(err)
@@ -30,7 +22,8 @@ func claimFixture(t *testing.T, env testEnvironment) {
 	}
 }
 
-// 域名证书绑定属实例级平台管理；空间管理员、普通成员和PAT都不能代替全局管理员改证书事实。
+// Domain certificate binding is instance-level platform management; workspace
+// admins, members, and PATs must never replace certificate facts.
 func TestDomainTLSSetRequiresInstanceAdmin(t *testing.T) {
 	env := setup(t)
 	claimFixture(t, env)
@@ -44,7 +37,7 @@ func TestDomainTLSSetRequiresInstanceAdmin(t *testing.T) {
 	if _, err := env.service.GetDomainTLSSecret(ctx, env.viewer, "app.example.com"); !errors.Is(err, authorization.ErrDenied) {
 		t.Fatalf("普通成员读取绑定=%v", err)
 	}
-	token := model.AccessToken{ID: "501", UserID: "101", Name: "管理员凭证", TokenHash: "token-digest", AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
+	token := model.AccessToken{ID: "501", UserID: "101", Name: "管理员凭证", TokenHash: strings.Repeat("ab", 32), AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
 	if err := env.db.Create(&token).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +45,7 @@ func TestDomainTLSSetRequiresInstanceAdmin(t *testing.T) {
 	if _, err := env.service.SetDomainTLSSecret(ctx, bearer, "app.example.com", "pat-secret"); err != nil {
 		t.Fatalf("全局管理员 PAT 绑定证书失败=%v", err)
 	}
-	nonAdminToken := model.AccessToken{ID: "502", UserID: env.admin.UserID, Name: "空间管理员凭证", TokenHash: "admin-token-digest", AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
+	nonAdminToken := model.AccessToken{ID: "502", UserID: env.admin.UserID, Name: "空间管理员凭证", TokenHash: strings.Repeat("cd", 32), AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
 	if err := env.db.Create(&nonAdminToken).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -65,20 +58,21 @@ func TestDomainTLSSetValidatesClaimAndSecret(t *testing.T) {
 	env := setup(t)
 	claimFixture(t, env)
 	ctx := context.Background()
-	// 域声明必须已存在；未占用域名失败关闭，不预登记未来域名。
+	// The domain claim must exist; binding an unoccupied domain fails closed.
 	if _, err := env.service.SetDomainTLSSecret(ctx, env.root, "ghost.example.com", "wildcard-example"); !errors.Is(err, authorization.ErrNotFound) {
 		t.Fatalf("未占用域名绑定=%v", err)
 	}
 	if _, err := env.service.GetDomainTLSSecret(ctx, env.root, "ghost.example.com"); !errors.Is(err, authorization.ErrNotFound) {
 		t.Fatalf("未占用域名查询=%v", err)
 	}
-	// Secret 名与 kube.Runtime 装配 Ingress.Spec.TLS 的 DNS1123 子域规则一致。
+	// Secret names follow the same DNS1123 subdomain rule as kube.Runtime
+	// Ingress.Spec.TLS assembly.
 	for _, bad := range []string{"带 空格", "UPPER-CASE", "secret/name", "secret_name", "-leading", "-"} {
 		if _, err := env.service.SetDomainTLSSecret(ctx, env.root, "app.example.com", bad); !errors.Is(err, authorization.ErrInvalid) {
 			t.Fatalf("非法Secret名 %q = %v", bad, err)
 		}
 	}
-	// 绑定成功并落审计。
+	// Binding succeeds and lands an audit fact.
 	bound, err := env.service.SetDomainTLSSecret(ctx, env.root, "app.example.com", "wildcard-example")
 	if err != nil {
 		t.Fatal(err)
@@ -86,17 +80,17 @@ func TestDomainTLSSetValidatesClaimAndSecret(t *testing.T) {
 	if bound.Domain != "app.example.com" || bound.SecretName != "wildcard-example" || bound.WorkspaceID != "201" {
 		t.Fatalf("绑定视图=%#v", bound)
 	}
-	// 空格自动修剪，重复设置覆盖旧值。
+	// Spaces are trimmed and repeated settings overwrite the old value.
 	updated, err := env.service.SetDomainTLSSecret(ctx, env.root, "  app.example.com  ", " rotated-secret ")
 	if err != nil || updated.SecretName != "rotated-secret" {
 		t.Fatalf("覆盖绑定=%#v,%v", updated, err)
 	}
-	// Get 只读返回当前绑定。
+	// Get returns the current binding read-only.
 	got, err := env.service.GetDomainTLSSecret(ctx, env.root, "app.example.com")
 	if err != nil || got.SecretName != "rotated-secret" {
 		t.Fatalf("读取绑定=%#v,%v", got, err)
 	}
-	// 未绑定域名返回空 Secret，不报错。
+	// Unbound domains return an empty secret without error.
 	other, err := env.service.GetDomainTLSSecret(ctx, env.root, "extra.example.com")
 	if err != nil || other.SecretName != "" {
 		t.Fatalf("未绑定读取=%#v,%v", other, err)
@@ -107,7 +101,8 @@ func TestDomainTLSSetValidatesClaimAndSecret(t *testing.T) {
 	}
 }
 
-// 解除绑定幂等：空串重复提交仍成功且视图为空；只清绑定列，不动域名占用与 Secret 本身。
+// Unbinding is idempotent: repeated empty submissions still succeed with an
+// empty view; only the binding column is cleared, claims and secrets stay.
 func TestDomainTLSUnbindIsIdempotent(t *testing.T) {
 	env := setup(t)
 	claimFixture(t, env)

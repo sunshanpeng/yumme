@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/sunshanpeng/yumme/internal/domains/audit"
 	"github.com/sunshanpeng/yumme/internal/domains/authorization"
 	"github.com/sunshanpeng/yumme/internal/infra/store"
@@ -30,7 +31,13 @@ type Service struct {
 }
 
 func NewService(db *gorm.DB, access *authorization.Access) (*Service, error) {
-	dummy, err := security.HashPassword("timing-only-invalid-password")
+	// Generate a per-process random dummy hash for constant-time rejection of
+	// unknown or passwordless accounts.
+	randomDummy, err := security.NewToken("dummy_")
+	if err != nil {
+		return nil, err
+	}
+	dummy, err := security.HashPassword(randomDummy)
 	if err != nil {
 		return nil, err
 	}
@@ -51,6 +58,16 @@ func view(user model.User) UserView {
 
 func principal(user model.User) authorization.Principal {
 	return authorization.Principal{UserID: user.ID, AuthVersion: user.AuthVersion, InstanceAdmin: user.InstanceAdmin}
+}
+
+// userConflict maps the users.username unique constraint violation to the
+// business conflict error; every other failure is returned unchanged.
+func userConflict(err error) error {
+	var pgError *pgconn.PgError
+	if errors.As(err, &pgError) && pgError.Code == "23505" && pgError.ConstraintName == "uk_users_username" {
+		return fmt.Errorf("%w: 用户名已存在", authorization.ErrConflict)
+	}
+	return err
 }
 
 // InitializeAdmin 只提供给本机管理命令，不得挂载匿名 HTTP 入口。
@@ -84,6 +101,50 @@ func (s *Service) InitializeAdmin(ctx context.Context, username, password string
 	return view(user), err
 }
 
+// CreateUser provisions a new account on behalf of a global administrator:
+// the row starts without a password (password_hash IS NULL) and login is
+// impossible until the returned one-time activation token (24h TTL) is
+// exchanged for a credential via CompletePasswordSetup. The admin mutation
+// lock serializes duplicate-username detection with other admin account
+// mutations; the users.username unique constraint stays the final guarantee
+// under concurrency.
+func (s *Service) CreateUser(ctx context.Context, supplied authorization.Principal, username string, instanceAdmin bool) (CreatedUser, error) {
+	username, err := normalizeUsername(username)
+	if err != nil {
+		return CreatedUser{}, err
+	}
+	plain, err := security.NewToken("ym_act_")
+	if err != nil {
+		return CreatedUser{}, err
+	}
+	now := time.Now().UTC()
+	expiresAt := now.Add(24 * time.Hour)
+	var user model.User
+	err = s.Access.Do(ctx, supplied, true, func(tx *gorm.DB, p authorization.Principal) error {
+		if err := s.Access.RequireInstance(p); err != nil {
+			return err
+		}
+		if err := lockAdminMutation(tx); err != nil {
+			return err
+		}
+		// PasswordHash stays empty: the default:null tag inserts SQL NULL so
+		// the account cannot log in until activation.
+		user = model.User{Username: username, Status: model.UserActive, AuthVersion: 1, InstanceAdmin: instanceAdmin}
+		if err := tx.Create(&user).Error; err != nil {
+			return userConflict(err)
+		}
+		token := model.OneTimeToken{Purpose: model.TokenPurposeUserActivate, TargetID: user.ID, TokenHash: security.Digest(plain), ExpiresAt: expiresAt}
+		if err := tx.Create(&token).Error; err != nil {
+			return err
+		}
+		return audit.RecordWithMetadata(tx, p.UserID, "instance.user.create", "user", user.ID, nil, nil, map[string]any{"username": user.Username, "instance_admin": instanceAdmin})
+	})
+	if err != nil {
+		return CreatedUser{}, err
+	}
+	return CreatedUser{User: view(user), ActivationToken: plain, ExpiresAt: expiresAt}, nil
+}
+
 func (s *Service) Authenticate(ctx context.Context, username, password string) (UserView, authorization.Principal, error) {
 	username = strings.ToLower(strings.TrimSpace(username))
 	var user model.User
@@ -92,11 +153,15 @@ func (s *Service) Authenticate(ctx context.Context, username, password string) (
 		return UserView{}, authorization.Principal{}, err
 	}
 	hash := user.PasswordHash
-	if err != nil {
+	// Unactivated and OIDC-only accounts carry password_hash IS NULL. Verify
+	// the supplied password against a precomputed dummy hash so response
+	// timing matches a real credential check, then reject: no password set
+	// means no password login.
+	if hash == "" || err != nil {
 		hash = s.dummyHash
 	}
 	valid := security.VerifyPassword(hash, password)
-	if err != nil || !valid || user.Status != model.UserActive {
+	if err != nil || user.PasswordHash == "" || !valid || user.Status != model.UserActive {
 		return UserView{}, authorization.Principal{}, ErrCredentials
 	}
 	if err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error { return audit.Record(tx, user.ID, "account.login", "user", user.ID, nil, nil) }); err != nil {
@@ -283,6 +348,11 @@ func (s *Service) SetUserInstanceAdmin(ctx context.Context, supplied authorizati
 	})
 }
 
+// CreatePasswordReset issues a one-time PASSWORD_RESET token (30 minutes) for
+// an active user and revokes every still-unconsumed reset token of that user,
+// so only the freshly returned plaintext can complete the reset. Issuing the
+// reset also invalidates existing sessions and credentials by bumping
+// auth_version; the administrator still cannot read the old password.
 func (s *Service) CreatePasswordReset(ctx context.Context, supplied authorization.Principal, userID string) (string, error) {
 	plain, err := security.NewToken("ym_reset_")
 	if err != nil {
@@ -299,13 +369,15 @@ func (s *Service) CreatePasswordReset(ctx context.Context, supplied authorizatio
 			}
 			return err
 		}
-		if err := tx.Model(&model.PasswordReset{}).Where("user_id = ? AND consumed_at IS NULL", userID).Update("consumed_at", time.Now().UTC()).Error; err != nil {
+		// one_time_tokens_terminal_check forbids consumed_at and revoked_at
+		// together, so only rows carrying neither marker may be revoked.
+		if err := tx.Model(&model.OneTimeToken{}).Where("purpose = ? AND target_id = ? AND consumed_at IS NULL AND revoked_at IS NULL", model.TokenPurposePasswordReset, userID).Update("revoked_at", time.Now().UTC()).Error; err != nil {
 			return err
 		}
-		if err := tx.Create(&model.PasswordReset{UserID: userID, TokenHash: security.Digest(plain), ExpiresAt: time.Now().UTC().Add(30 * time.Minute)}).Error; err != nil {
+		token := model.OneTimeToken{Purpose: model.TokenPurposePasswordReset, TargetID: userID, TokenHash: security.Digest(plain), ExpiresAt: time.Now().UTC().Add(30 * time.Minute)}
+		if err := tx.Create(&token).Error; err != nil {
 			return err
 		}
-		// 发起重设立即使既有会话与凭证失效，管理员仍无法读取旧密码。
 		if err := tx.Model(&user).Update("auth_version", gorm.Expr("auth_version + 1")).Error; err != nil {
 			return err
 		}
@@ -317,44 +389,70 @@ func (s *Service) CreatePasswordReset(ctx context.Context, supplied authorizatio
 	return plain, nil
 }
 
-func (s *Service) CompletePasswordReset(ctx context.Context, plaintext, password string) error {
+// CompletePasswordSetup exchanges a valid one-time token — USER_ACTIVATE for
+// newly provisioned accounts or PASSWORD_RESET for resets — for a new
+// password. The token row is deleted inside the same transaction right after
+// winning the row lock, so a token can never be consumed twice, and
+// auth_version increments to invalidate outstanding sessions. It returns the
+// affected username for the activation/reset confirmation view.
+func (s *Service) CompletePasswordSetup(ctx context.Context, plaintext, password string) (string, error) {
 	hash, err := security.HashPassword(password)
 	if err != nil {
-		return err
+		return "", err
 	}
-	return s.Access.PublicMutation(ctx, func(tx *gorm.DB) error {
-		var reset model.PasswordReset
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&reset, "token_hash = ? AND consumed_at IS NULL AND expires_at > NOW()", security.Digest(plaintext)).Error; err != nil {
+	var username string
+	err = s.Access.PublicMutation(ctx, func(tx *gorm.DB) error {
+		var token model.OneTimeToken
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&token, "token_hash = ? AND purpose IN ? AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at > NOW()", security.Digest(plaintext), []string{model.TokenPurposeUserActivate, model.TokenPurposePasswordReset}).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return authorization.ErrNotFound
 			}
 			return err
 		}
 		var user model.User
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&user, "id = ? AND status = ?", reset.UserID, model.UserActive).Error; err != nil {
-			return authorization.ErrNotFound
-		}
-		if err := tx.Model(&reset).Update("consumed_at", time.Now().UTC()).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&user, "id = ? AND status = ?", token.TargetID, model.UserActive).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return authorization.ErrNotFound
+			}
 			return err
+		}
+		result := tx.Where("id = ? AND consumed_at IS NULL AND revoked_at IS NULL", token.ID).Delete(&model.OneTimeToken{})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return authorization.ErrConflict
 		}
 		if err := tx.Model(&user).Updates(map[string]any{"password_hash": hash, "auth_version": gorm.Expr("auth_version + 1")}).Error; err != nil {
 			return err
 		}
-		return audit.Record(tx, user.ID, "account.password.reset", "user", user.ID, nil, nil)
+		action := "account.password.reset"
+		if token.Purpose == model.TokenPurposeUserActivate {
+			action = "account.activate"
+		}
+		if err := audit.Record(tx, user.ID, action, "user", user.ID, nil, nil); err != nil {
+			return err
+		}
+		username = user.Username
+		return nil
 	})
+	return username, err
 }
 
-// WorkspaceSelfCreateEnabled 读取实例级"自由建空间"开关（2026-10-26 设计对齐：
-// SaaS 形态允许登录身份自助建空间）。无实例行或查询失败时按关闭处理——该位只是
-// 控制台入口的展示依据，授权仍由 CreateWorkspace 在事务内判定。
-func (s *Service) WorkspaceSelfCreateEnabled(ctx context.Context) bool {
-	var row struct {
-		WorkspaceSelfCreate bool `gorm:"column:workspace_self_create"`
-	}
-	if err := s.DB.WithContext(ctx).Table("instance_settings").Select("workspace_self_create").Where("singleton = TRUE").Take(&row).Error; err != nil {
-		return false
-	}
-	return row.WorkspaceSelfCreate
+// CompletePasswordReset keeps the reset-only entry point for existing callers;
+// activation and reset share the unified one-time token path.
+func (s *Service) CompletePasswordReset(ctx context.Context, plaintext, password string) error {
+	_, err := s.CompletePasswordSetup(ctx, plaintext, password)
+	return err
+}
+
+// PruneExpiredTokens removes one-time tokens that no consumer can use anymore:
+// expired, already consumed, or revoked rows. The background cleanup loop
+// calls it with a plain (non-transactional) database handle and its own clock;
+// history lives in audit_events.
+func (s *Service) PruneExpiredTokens(ctx context.Context, now time.Time) (int64, error) {
+	result := s.DB.WithContext(ctx).Where("expires_at <= ? OR consumed_at IS NOT NULL OR revoked_at IS NOT NULL", now).Delete(&model.OneTimeToken{})
+	return result.RowsAffected, result.Error
 }
 
 // ResolveUsernames 批量按用户 ID 查询用户名（仅投影 id 与 username，不触碰加密联系方式列）。

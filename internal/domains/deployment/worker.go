@@ -2,6 +2,7 @@ package deployment
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/sunshanpeng/yumme/internal/domains/authorization"
 	"github.com/sunshanpeng/yumme/internal/infra/store"
 	"github.com/sunshanpeng/yumme/internal/infra/store/model"
+	"github.com/sunshanpeng/yumme/internal/infra/victoria"
 	"github.com/sunshanpeng/yumme/internal/lib/runtimeconfig"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -27,7 +29,7 @@ func (s *Service) ClaimPending(ctx context.Context, worker WorkerIdentity) (Disp
 		if err := authenticateWorker(tx, worker); err != nil {
 			return err
 		}
-		err := tx.Table("deployment_operations AS o").Select("o.*").Joins("JOIN application_placements p ON p.workspace_id = o.workspace_id AND p.application_id = o.application_id").Where("o.active = TRUE AND o.next_dispatch_at <= NOW() AND p.node_id = ? AND p.worker_id = ?", worker.NodeID, worker.WorkerID).Order("CASE WHEN o.action = 'STOP' THEN 0 ELSE 1 END, o.next_dispatch_at, o.id").Take(&candidate).Error
+		err := tx.Table("deployment_operations AS o").Select("o.*").Joins("JOIN application_runtime_states st ON st.workspace_id = o.workspace_id AND st.application_id = o.application_id").Where("o.active = TRUE AND o.next_dispatch_at <= NOW() AND st.node_id = ? AND st.worker_id = ?", worker.NodeID, worker.WorkerID).Order("CASE WHEN o.action = 'STOP' THEN 0 ELSE 1 END, o.next_dispatch_at, o.id").Take(&candidate).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			// 无可领取操作时尝试合成观察恢复：worker 重启丢失内存中的运行采集器，
 			// 已完成的部署操作不会重投，恢复只能由控制面按停更事实主动下发。
@@ -118,7 +120,7 @@ func (s *Service) ClaimPending(ctx context.Context, worker WorkerIdentity) (Disp
 		if op.Action != Stop {
 			// 直接镜像发布：引用与凭据已在受理时冻结，不回查构建产物事实。
 			if release.ImageRef == "" {
-				artifact, err := s.builds.VerifiedArtifact(tx, op.WorkspaceID, op.ApplicationID, text(release.ArtifactID))
+				artifact, err := s.builds.VerifiedArtifact(tx, op.WorkspaceID, op.ApplicationID, text(release.BuildID))
 				if err != nil {
 					return err
 				}
@@ -182,10 +184,9 @@ func (s *Service) claimResume(tx *gorm.DB, worker WorkerIdentity) (Dispatch, err
 	var candidate struct {
 		WorkspaceID, ApplicationID, ServingReleaseID string
 	}
-	err := tx.Table("application_placements AS p").
-		Select("p.workspace_id, p.application_id, st.serving_release_id").
-		Joins("JOIN application_runtime_states st ON st.workspace_id = p.workspace_id AND st.application_id = p.application_id").
-		Where("p.node_id = ? AND p.worker_id = ?", worker.NodeID, worker.WorkerID).
+	err := tx.Table("application_runtime_states AS st").
+		Select("st.workspace_id, st.application_id, st.serving_release_id").
+		Where("st.node_id = ? AND st.worker_id = ?", worker.NodeID, worker.WorkerID).
 		Where("st.serving_release_id IS NOT NULL").
 		Where("st.desired_state = ?", Run).
 		Where("st.active_operation_id IS NULL").
@@ -304,19 +305,17 @@ func (s *Service) ApplyObservation(ctx context.Context, worker WorkerIdentity, e
 		if state.Generation != event.Generation || op.Generation != event.Generation || text(state.DesiredReleaseID) != event.ReleaseID || op.State == Superseded {
 			return ErrStaleObservation
 		}
-		var old observationRecord
-		err = tx.First(&old, "operation_id = ? AND seq = ?", op.ID, event.Seq).Error
-		if err == nil {
-			if old.PayloadHash != hash {
-				// Same-seq content conflict: report the next expected seq so
-				// stateless workers can resync their journal after restart.
+		// Deduplication lives on the operation row itself (event_seq +
+		// last_event_hash); the runtime_observations table is gone from the
+		// 30-table baseline. Same seq with the same payload hash is an
+		// idempotent ack, same seq with drifted content asks the worker to
+		// resync, strictly older seqs replay the stored ack unchanged.
+		if event.Seq <= op.EventSeq {
+			if event.Seq == op.EventSeq && op.LastEventHash != hash {
 				return &SequenceConflictError{ExpectedNextSeq: op.EventSeq + 1}
 			}
 			ack = Ack{Seq: event.Seq, Duplicate: true, State: op.State}
 			return nil
-		}
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
-			return err
 		}
 		monitoring := op.State == Succeeded && state.ActiveOperationID == nil
 		if !monitoring && (!op.Active || text(state.ActiveOperationID) != op.ID) {
@@ -337,12 +336,24 @@ func (s *Service) ApplyObservation(ctx context.Context, worker WorkerIdentity, e
 			op.DeploymentUID = event.DeploymentUID
 		}
 		op.EventSeq = event.Seq
+		op.LastEventHash = hash
 		op.LastObservedAt = &event.CollectedAt
 		state.LastObservedAt = &event.CollectedAt
 		state.ObservedGeneration = event.Generation
-		payload := observationRecord{WorkspaceID: event.WorkspaceID, ApplicationID: event.ApplicationID, OperationID: op.ID, Seq: event.Seq, NodeID: worker.NodeID, WorkerID: worker.WorkerID, CertificateSerial: worker.CertificateSerial, PayloadHash: hash, Payload: event, CollectedAt: event.CollectedAt}
-		if err = tx.Create(&payload).Error; err != nil {
-			return err
+		// emitEvent publishes the accepted observation to the VictoriaLogs
+		// event stream (RefID = operation id). Called inside the transaction on
+		// purpose: a write failure rolls the whole acceptance back so the worker
+		// retry replays the same seq idempotently instead of losing the event.
+		emitEvent := func() error {
+			raw, err := json.Marshal(event)
+			if err != nil {
+				return err
+			}
+			var payload map[string]any
+			if err := json.Unmarshal(raw, &payload); err != nil {
+				return err
+			}
+			return s.logs.WriteEvent(ctx, victoria.EventEntry{Stream: victoria.StreamRuntimeObservation, WorkspaceID: event.WorkspaceID, ApplicationID: event.ApplicationID, RefID: op.ID, Seq: event.Seq, Kind: event.Kind, Payload: payload, Timestamp: event.CollectedAt})
 		}
 		if monitoring {
 			// 历史发布结果保持 SUCCEEDED，后续失联或不健康仅更新运行观察事实。
@@ -378,6 +389,9 @@ func (s *Service) ApplyObservation(ctx context.Context, worker WorkerIdentity, e
 				return err
 			}
 			if err = tx.Save(&state).Error; err != nil {
+				return err
+			}
+			if err := emitEvent(); err != nil {
 				return err
 			}
 			ack = Ack{Seq: event.Seq, State: op.State}
@@ -443,6 +457,9 @@ func (s *Service) ApplyObservation(ctx context.Context, worker WorkerIdentity, e
 			if err = s.scheduleRecovery(tx, &state, op, release); err != nil {
 				return err
 			}
+		}
+		if err := emitEvent(); err != nil {
+			return err
 		}
 		ack = Ack{Seq: event.Seq, State: op.State}
 		return nil
@@ -516,7 +533,7 @@ func finish(tx *gorm.DB, state *stateRecord, op *operationRecord, result string)
 	if err := tx.Save(op).Error; err != nil {
 		return err
 	}
-	return audit.Record(tx, op.ActorID, "application.deployment."+stringLower(result), "deployment_operation", op.ID, &op.WorkspaceID, &op.ApplicationID)
+	return audit.Record(tx, op.CreatedBy, "application.deployment."+stringLower(result), "deployment_operation", op.ID, &op.WorkspaceID, &op.ApplicationID)
 }
 func stringLower(value string) string {
 	switch value {
@@ -542,15 +559,15 @@ func (s *Service) scheduleRecovery(tx *gorm.DB, state *stateRecord, failed opera
 	recovery.RollbackOf = &previous.ID
 	recovery.PreviousServingID = state.ServingReleaseID
 	recovery.AutoRecoveryEnabled = false
-	recovery.ActorID = failed.ActorID
+	recovery.CreatedBy = failed.CreatedBy
 	if err = tx.Create(&recovery).Error; err != nil {
 		return err
 	}
-	op, err := newOperation(tx, state, recovery, failed.ActorID, Recovery, "recovery:"+failed.ID, fingerprint([]string{Recovery, failed.ID}), &failed.ID)
+	op, err := newOperation(tx, state, recovery, failed.CreatedBy, Recovery, "recovery:"+failed.ID, fingerprint([]string{Recovery, failed.ID}), &failed.ID)
 	if err != nil {
 		return err
 	}
-	return audit.Record(tx, failed.ActorID, "application.deployment.recovery", "deployment_operation", op.ID, &op.WorkspaceID, &op.ApplicationID)
+	return audit.Record(tx, failed.CreatedBy, "application.deployment.recovery", "deployment_operation", op.ID, &op.WorkspaceID, &op.ApplicationID)
 }
 
 func (s *Service) ProbeTargets(ctx context.Context, limit int) ([]ProbeTarget, error) {
@@ -567,9 +584,13 @@ func (s *Service) ProbeTargets(ctx context.Context, limit int) ([]ProbeTarget, e
 		// 复探测）之前：已发布成功且频繁出证的应用不得长期占满批次，把停在
 		// VERIFYING_INGRESS 的发布饿死在窗口外；巡检按最近一次探测证据时间
 		// 升序轮转（未探测过的最先），每轮优先补最久未探测的目标。
-		// 【数据库专有】ASC NULLS FIRST 为 PostgreSQL 语法；MySQL 升序默认
-		// NULL 在前，可去除此子句。
-		if err := tx.Table("deployment_operations AS o").Select("o.*").Joins("JOIN application_runtime_states s ON s.workspace_id = o.workspace_id AND s.application_id = o.application_id AND s.generation = o.generation AND s.desired_release_id = o.release_id").Where("o.kubernetes_ready = TRUE AND o.action <> 'STOP' AND ((o.active = TRUE AND o.state = ?) OR (o.state = ? AND s.active_operation_id IS NULL)) AND o.id = (SELECT MAX(o2.id) FROM deployment_operations o2 WHERE o2.workspace_id = o.workspace_id AND o2.application_id = o.application_id AND o2.generation = o.generation)", VerifyingIngress, Succeeded).Order(clause.OrderBy{Expression: clause.Expr{SQL: "CASE WHEN o.active = TRUE AND o.state = ? THEN 0 ELSE 1 END, (SELECT MAX(p.observed_at) FROM deployment_probe_evidence p WHERE p.operation_id = o.id) ASC NULLS FIRST, o.id ASC", Vars: []interface{}{VerifyingIngress}}}).Limit(limit).Find(&ops).Error; err != nil {
+		// 【dialect note】ASC NULLS FIRST is PostgreSQL syntax; MySQL sorts NULL
+		// first ascending by default, so the clause can be dropped there. The
+		// monitoring rotation key is now the in-place probe evidence on
+		// application_domain_claims: MIN(last_probed_at) covers the domains this
+		// operation probed most recently (via the last_probe_operation_id
+		// back-reference), and unprobed operations sort first with a NULL key.
+		if err := tx.Table("deployment_operations AS o").Select("o.*").Joins("JOIN application_runtime_states s ON s.workspace_id = o.workspace_id AND s.application_id = o.application_id AND s.generation = o.generation AND s.desired_release_id = o.release_id").Where("o.kubernetes_ready = TRUE AND o.action <> 'STOP' AND ((o.active = TRUE AND o.state = ?) OR (o.state = ? AND s.active_operation_id IS NULL)) AND o.id = (SELECT MAX(o2.id) FROM deployment_operations o2 WHERE o2.workspace_id = o.workspace_id AND o2.application_id = o.application_id AND o2.generation = o.generation)", VerifyingIngress, Succeeded).Order(clause.OrderBy{Expression: clause.Expr{SQL: "CASE WHEN o.active = TRUE AND o.state = ? THEN 0 ELSE 1 END, (SELECT MIN(c.last_probed_at) FROM application_domain_claims c WHERE c.workspace_id = o.workspace_id AND c.application_id = o.application_id AND c.last_probe_operation_id = o.id) ASC NULLS FIRST, o.id ASC", Vars: []interface{}{VerifyingIngress}}}).Limit(limit).Find(&ops).Error; err != nil {
 			return err
 		}
 		for _, op := range ops {
@@ -652,7 +673,11 @@ func (s *Service) ApplyProbe(ctx context.Context, e ProbeEvidence) error {
 		if err = tx.First(&claim, "domain = ? AND workspace_id = ? AND application_id = ?", e.Domain, e.WorkspaceID, e.ApplicationID).Error; err != nil {
 			return authorization.ErrDenied
 		}
-		if err = tx.Create(&probeRecord{WorkspaceID: e.WorkspaceID, ApplicationID: e.ApplicationID, OperationID: e.OperationID, Generation: e.Generation, Domain: e.Domain, Path: e.Path, PodUID: e.PodUID, TLSVerified: e.TLSVerified, Healthy: e.Healthy, ObservedAt: e.ObservedAt}).Error; err != nil {
+		// Probe evidence is stored in place on application_domain_claims (the
+		// deployment_probe_evidence table is gone from the 30-table baseline):
+		// every newer probe overwrites the seven last_probe_* evidence columns.
+		updates := map[string]any{"last_probe_operation_id": e.OperationID, "last_probe_generation": e.Generation, "last_probe_pod_uid": e.PodUID, "last_probe_path": e.Path, "last_probe_tls_verified": e.TLSVerified, "last_probe_healthy": e.Healthy, "last_probed_at": e.ObservedAt}
+		if err = tx.Model(&domainRecord{}).Where("id = ?", claim.ID).Updates(updates).Error; err != nil {
 			return err
 		}
 		if !e.Healthy || !e.TLSVerified {
@@ -664,15 +689,21 @@ func (s *Service) ApplyProbe(ctx context.Context, e ProbeEvidence) error {
 		}
 		// 每个登记入口都需要对应同一 Pod、此次 Kubernetes 观察之后的新鲜 TLS/健康证据。
 		for _, domain := range release.Domains {
-			var proof probeRecord
-			err = tx.Where("operation_id = ? AND generation = ? AND domain = ? AND path = ? AND pod_uid = ? AND observed_at >= ? AND observed_at >= ?", op.ID, op.Generation, domain, e.Path, e.PodUID, *op.LastObservedAt, time.Now().Add(-time.Minute)).Order("observed_at DESC").Take(&proof).Error
+			var proof domainRecord
+			err = tx.Where("domain = ? AND workspace_id = ? AND application_id = ?", domain, e.WorkspaceID, e.ApplicationID).Take(&proof).Error
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return nil
 			}
 			if err != nil {
 				return err
 			}
-			if !proof.Healthy || !proof.TLSVerified {
+			fresh := proof.LastProbeOperationID != nil && *proof.LastProbeOperationID == op.ID &&
+				proof.LastProbeGeneration != nil && *proof.LastProbeGeneration == op.Generation &&
+				proof.LastProbePodUID == e.PodUID && proof.LastProbePath == e.Path &&
+				proof.LastProbeTLSVerified != nil && *proof.LastProbeTLSVerified &&
+				proof.LastProbeHealthy != nil && *proof.LastProbeHealthy &&
+				proof.LastProbedAt != nil && !proof.LastProbedAt.Before(*op.LastObservedAt) && !proof.LastProbedAt.Before(time.Now().Add(-time.Minute))
+			if !fresh {
 				return nil
 			}
 		}

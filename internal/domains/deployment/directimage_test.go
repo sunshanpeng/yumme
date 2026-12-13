@@ -113,8 +113,8 @@ func TestDirectImagePreviewAndCreateNeverVerifyOverNetwork(t *testing.T) {
 	if err := e.db.First(&row, "application_id = '301'").Error; err != nil {
 		t.Fatal(err)
 	}
-	if row.ImageRef != "nginx:alpine" || row.ArtifactID != nil || row.RegistryID != nil || row.CredentialVersion != nil {
-		t.Fatalf("直接镜像发布必须保留构建产物列为 NULL: image_ref=%q artifact_id=%v registry_id=%v credential_version=%v", row.ImageRef, row.ArtifactID, row.RegistryID, row.CredentialVersion)
+	if row.ImageRef != "nginx:alpine" || row.BuildID != nil || row.RegistryID != nil {
+		t.Fatalf("直接镜像发布必须保留构建产物列为 NULL: image_ref=%q build_id=%v registry_id=%v", row.ImageRef, row.BuildID, row.RegistryID)
 	}
 	if row.Repository != "index.docker.io/library/nginx" || row.Digest != "" || row.Platform != "linux/amd64" {
 		t.Fatalf("直接镜像发布冻结引用解析事实: %#v", row)
@@ -243,15 +243,15 @@ func TestDirectImageRegistryCredentials(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
 	r := directImage(t, e, "301", "one", "registry.example.com/tenant/app:v1", e.registry.ID)
-	if r.Release.Artifact.RegistryID != e.registry.ID || r.Release.Artifact.CredentialVersion != 1 {
+	if r.Release.Artifact.RegistryID != e.registry.ID {
 		t.Fatalf("仓库凭据未冻结: %#v", r.Release.Artifact)
 	}
 	var row releaseRecord
 	if err := e.db.First(&row, "application_id = '301'").Error; err != nil {
 		t.Fatal(err)
 	}
-	if row.RegistryID == nil || *row.RegistryID != e.registry.ID || row.CredentialVersion == nil || *row.CredentialVersion != 1 {
-		t.Fatalf("仓库凭据未落库: registry_id=%v credential_version=%v", row.RegistryID, row.CredentialVersion)
+	if row.RegistryID == nil || *row.RegistryID != e.registry.ID {
+		t.Fatalf("仓库凭据未落库: registry_id=%v", row.RegistryID)
 	}
 
 	// 镜像目标与仓库凭据主机不匹配：受理即拒绝，材料化阶段不会失败。
@@ -299,7 +299,7 @@ func TestDirectImageRollbackPreservesReference(t *testing.T) {
 	if err := e.db.First(&buildRow, "id = ?", back.Release.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if buildRow.ImageRef != "" || buildRow.ArtifactID == nil {
+	if buildRow.ImageRef != "" || buildRow.BuildID == nil {
 		t.Fatalf("构建产物回滚行不正确: %#v", buildRow)
 	}
 
@@ -317,8 +317,8 @@ func TestDirectImageRollbackPreservesReference(t *testing.T) {
 	if err := e.db.First(&directRow, "id = ?", again.Release.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if directRow.ImageRef != "nginx:alpine" || directRow.ArtifactID != nil {
-		t.Fatalf("直接镜像回滚行不正确: image_ref=%q artifact_id=%v", directRow.ImageRef, directRow.ArtifactID)
+	if directRow.ImageRef != "nginx:alpine" || directRow.BuildID != nil {
+		t.Fatalf("直接镜像回滚行不正确: image_ref=%q build_id=%v", directRow.ImageRef, directRow.BuildID)
 	}
 
 	// 直接镜像发布的预检（回滚目标）返回解析后的引用。
@@ -346,7 +346,7 @@ func TestFrozenDeploymentForDirectImageRelease(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if frozen.RegistryID != e.registry.ID || frozen.CredentialVersion != 1 || frozen.Repository != "registry.example.com/tenant/app" || frozen.Digest != digest || frozen.Platform != "linux/amd64" {
+	if frozen.RegistryID != e.registry.ID || frozen.Repository != "registry.example.com/tenant/app" || frozen.Digest != digest || frozen.Platform != "linux/amd64" {
 		t.Fatalf("私有仓库直接镜像冻结事实不正确: %#v", frozen)
 	}
 
@@ -360,7 +360,7 @@ func TestFrozenDeploymentForDirectImageRelease(t *testing.T) {
 	if err != nil {
 		t.Fatalf("公共镜像 NULL 列扫描失败: %v", err)
 	}
-	if publicFrozen.RegistryID != "" || publicFrozen.CredentialVersion != 0 || publicFrozen.Repository != "index.docker.io/library/nginx" || publicFrozen.Digest != "" {
+	if publicFrozen.RegistryID != "" || publicFrozen.Repository != "index.docker.io/library/nginx" || publicFrozen.Digest != "" {
 		t.Fatalf("公共镜像冻结事实不正确: %#v", publicFrozen)
 	}
 }

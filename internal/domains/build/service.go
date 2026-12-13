@@ -18,6 +18,7 @@ import (
 	"github.com/sunshanpeng/yumme/internal/domains/authorization"
 	"github.com/sunshanpeng/yumme/internal/domains/inventory"
 	"github.com/sunshanpeng/yumme/internal/infra/store/model"
+	"github.com/sunshanpeng/yumme/internal/infra/victoria"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -35,13 +36,25 @@ type Service struct {
 	resolver BuildResolver
 	secrets  SecretResolver
 	configs  ConfigFacts
+	logs     victoria.LogStore
 }
 
 // SetSecretResolver 只在装配阶段调用，不得在处理请求时更换依赖。
 func (s *Service) SetSecretResolver(resolver SecretResolver) { s.secrets = resolver }
 
+// WithLogStore sets the VictoriaLogs-backed observability store for build
+// events and build log chunks. When omitted, NewService falls back to a
+// bounded in-process victoria.MemoryStore so existing callers and tests work
+// out of the box.
+func (s *Service) WithLogStore(logs victoria.LogStore) *Service {
+	if logs != nil {
+		s.logs = logs
+	}
+	return s
+}
+
 func NewService(db *gorm.DB, access *authorization.Access, resolver BuildResolver, configs ConfigFacts) *Service {
-	return &Service{db: db, access: access, resolver: resolver, configs: configs}
+	return &Service{db: db, access: access, resolver: resolver, configs: configs, logs: victoria.NewMemoryStore(0)}
 }
 func hash(data []byte) string { v := sha256.Sum256(data); return hex.EncodeToString(v[:]) }
 func missing(err error) error {
@@ -77,7 +90,7 @@ func validateConfig(c Config) (Config, error) {
 		return c, invalid("构建密钥过多")
 	}
 	for _, ref := range c.SecretRefs {
-		if ref.SecretID == "" || len(ref.SecretID) > 128 || !utf8.ValidString(ref.SecretID) || strings.ContainsRune(ref.SecretID, 0) || ref.Version < 0 || (ref.Name != "" && !nameRE.MatchString(ref.Name)) {
+		if ref.SecretID == "" || len(ref.SecretID) > 128 || !utf8.ValidString(ref.SecretID) || strings.ContainsRune(ref.SecretID, 0) || (ref.Name != "" && !nameRE.MatchString(ref.Name)) {
 			return c, invalid("构建密钥引用非法")
 		}
 	}
@@ -169,10 +182,10 @@ func (s *Service) latestRevision(tx *gorm.DB, ws, app string) (int64, bool, erro
 	}
 	return s.configs.LatestRevision(tx, ws, app)
 }
-func (s *Service) prepare(tx *gorm.DB, ws, app string, in CreateInput) (Preview, settingsRecord, policyRecord, registryRecord, error) {
+func (s *Service) prepare(tx *gorm.DB, ws, app string, in CreateInput) (Preview, int64, registryRecord, error) {
 	var out Preview
-	fail := func(err error) (Preview, settingsRecord, policyRecord, registryRecord, error) {
-		return out, settingsRecord{}, policyRecord{}, registryRecord{}, err
+	fail := func(err error) (Preview, int64, registryRecord, error) {
+		return out, 0, registryRecord{}, err
 	}
 	if in.ExpectedPolicyRevision < 1 || in.ConfigRevision < 0 || (!in.AutoDeploy && (in.RuntimeConfigRevision != 0 || in.ExpectedServingRelease != "")) || len(in.SourceSnapshotID) > 128 || strings.ContainsRune(in.SourceSnapshotID, 0) || !utf8.ValidString(in.SourceSnapshotID) || (in.ExpectedServingRelease != "" && !store.ValidID(in.ExpectedServingRelease)) {
 		return fail(authorization.ErrInvalid)
@@ -231,73 +244,53 @@ func (s *Service) prepare(tx *gorm.DB, ws, app string, in CreateInput) (Preview,
 		}
 		out.RuntimeConfigRevision = &revision
 	}
-	settings, policy, registry, execution, err := s.prepareExecution(tx, ws, app, in.ExpectedPolicyRevision)
+	policyRevision, registry, execution, err := s.prepareExecution(tx, app, in.ExpectedPolicyRevision)
 	if err != nil {
 		return fail(err)
 	}
 	out.Execution = execution
-	return out, settings, policy, registry, nil
+	return out, policyRevision, registry, nil
 }
 
 // prepareExecution re-reads and re-verifies the frozen execution facts shared
-// by snapshot and Git build acceptance: instance settings, execution policy,
-// registry verification, workspace allocation, and build node eligibility.
-// expectedPolicyRevision keeps the caller's revision CAS against the current
-// instance settings; any mismatch is a conflict, never a silent fallback.
-func (s *Service) prepareExecution(tx *gorm.DB, ws, app string, expectedPolicyRevision int64) (settingsRecord, policyRecord, registryRecord, inventory.ExecutionSummary, error) {
-	var settings settingsRecord
-	var policy policyRecord
+// by snapshot and Git build acceptance: the execution policy via
+// inventory.LoadExecutionPolicy, registry verification, and build node
+// eligibility. expectedPolicyRevision keeps the caller's revision CAS against
+// the current instance settings; any mismatch is a conflict, never a silent
+// fallback.
+func (s *Service) prepareExecution(tx *gorm.DB, app string, expectedPolicyRevision int64) (int64, registryRecord, inventory.ExecutionSummary, error) {
 	var registry registryRecord
-	if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Where("singleton = TRUE").Take(&settings).Error; err != nil {
-		return settings, policy, registry, inventory.ExecutionSummary{}, missing(err)
+	fail := func(err error) (int64, registryRecord, inventory.ExecutionSummary, error) {
+		return 0, registry, inventory.ExecutionSummary{}, err
 	}
-	if settings.PolicyRevision != expectedPolicyRevision {
-		return settings, policy, registry, inventory.ExecutionSummary{}, authorization.ErrConflict
+	spec, revision, err := inventory.LoadExecutionPolicy(tx)
+	if err != nil {
+		return fail(err)
 	}
-	if err := tx.Where("instance_id = ? AND revision = ?", settings.ID, settings.PolicyRevision).Take(&policy).Error; err != nil {
-		return settings, policy, registry, inventory.ExecutionSummary{}, err
-	}
-	var allocation allocationRecord
-	if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Where("workspace_id = ? AND instance_id = ?", ws, settings.ID).Take(&allocation).Error; err != nil {
-		return settings, policy, registry, inventory.ExecutionSummary{}, fmt.Errorf("%w: 分配不存在: %v", inventory.ErrNotReady, err)
-	}
-	var count int64
-	if err := tx.Table("workspace_allocation_nodes").Where("workspace_id = ? AND instance_id = ? AND node_id = ?", ws, settings.ID, policy.BuildNodeID).Count(&count).Error; err != nil {
-		return settings, policy, registry, inventory.ExecutionSummary{}, err
-	}
-	if count != 1 {
-		return settings, policy, registry, inventory.ExecutionSummary{}, fmt.Errorf("%w: 策略节点不在工作空间分配范围", inventory.ErrNotReady)
+	if revision != expectedPolicyRevision {
+		return fail(authorization.ErrConflict)
 	}
 	var node nodeRecord
-	if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).First(&node, "id = ? AND instance_id = ?", policy.BuildNodeID, settings.ID).Error; err != nil {
-		return settings, policy, registry, inventory.ExecutionSummary{}, err
+	if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).First(&node, "id = ?", spec.BuildNodeID).Error; err != nil {
+		return fail(err)
 	}
 	if !nodeReady(node, time.Now()) {
-		return settings, policy, registry, inventory.ExecutionSummary{}, fmt.Errorf("%w: 构建节点资格未通过 (%s/%s, %s, buildReady=%t)", inventory.ErrNotReady, node.OS, node.Arch, node.Status, node.BuildReady)
+		return fail(fmt.Errorf("%w: 构建节点资格未通过 (%s/%s, %s, buildReady=%t)", inventory.ErrNotReady, node.OS, node.Arch, node.Status, node.BuildReady))
 	}
-	if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).First(&registry, "id = ? AND instance_id = ?", policy.RegistryID, settings.ID).Error; err != nil {
-		return settings, policy, registry, inventory.ExecutionSummary{}, err
+	if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).First(&registry, "id = ?", spec.RegistryID).Error; err != nil {
+		return fail(err)
 	}
 	if registry.Status != "ACTIVE" || registry.VerifiedAt == nil || registry.VerifiedRevision == nil || *registry.VerifiedRevision != registry.Revision {
-		return settings, policy, registry, inventory.ExecutionSummary{}, fmt.Errorf("%w: 输出仓库当前版本尚未验证", inventory.ErrNotReady)
+		return fail(fmt.Errorf("%w: 输出仓库当前版本尚未验证", inventory.ErrNotReady))
 	}
-	if policy.ResourceDefault.CPUMillis > allocation.CPUMillis || policy.ResourceDefault.MemoryMiB > allocation.MemoryMiB {
-		return settings, policy, registry, inventory.ExecutionSummary{}, fmt.Errorf("%w: 默认资源超过工作空间分配额度", inventory.ErrNotReady)
-	}
-	if policy.ResourceLimits.CPUMillis > allocation.CPUMillis {
-		policy.ResourceLimits.CPUMillis = allocation.CPUMillis
-	}
-	if policy.ResourceLimits.MemoryMiB > allocation.MemoryMiB {
-		policy.ResourceLimits.MemoryMiB = allocation.MemoryMiB
-	}
-	prefix := strings.Trim(strings.Join([]string{registry.RepositoryPrefix, policy.RepositoryPrefix}, "/"), "/")
+	prefix := strings.Trim(strings.Join([]string{registry.RepositoryPrefix, spec.RepositoryPrefix}, "/"), "/")
 	repo := strings.TrimPrefix(registry.URL, "https://") + "/"
 	if prefix != "" {
 		repo += prefix + "/"
 	}
 	repo += app
-	execution := inventory.ExecutionSummary{PolicyRevision: policy.Revision, Platform: Platform, NodeID: node.ID, NodeName: node.Name, ImageRepository: repo, ResourceDefault: policy.ResourceDefault, ResourceLimits: policy.ResourceLimits, Ready: true}
-	return settings, policy, registry, execution, nil
+	execution := inventory.ExecutionSummary{PolicyRevision: revision, Platform: Platform, NodeID: node.ID, NodeName: node.Name, ImageRepository: repo, ResourceDefault: spec.ResourceDefault, ResourceLimits: spec.ResourceLimits, AutoRecoveryEnabled: spec.AutoRecoveryEnabled, Ready: true}
+	return revision, registry, execution, nil
 }
 func nodeReady(node nodeRecord, now time.Time) bool {
 	return node.Status == "ACTIVE" && node.BuildReady && node.OS == "linux" && node.Arch == "amd64" && node.ClusterNodeUID != "" && node.LastSeen != nil && now.Sub(*node.LastSeen) <= 90*time.Second && !node.LastSeen.After(now.Add(30*time.Second))
@@ -315,7 +308,7 @@ func (s *Service) CreatePreview(ctx context.Context, p authorization.Principal, 
 			return err
 		}
 		var err error
-		out, _, _, _, err = s.prepare(tx, ws, app, in)
+		out, _, _, err = s.prepare(tx, ws, app, in)
 		return err
 	})
 	return out, err
@@ -343,24 +336,29 @@ func (s *Service) create(ctx context.Context, p authorization.Principal, ws, app
 		if err := lockIdempotencyKey(tx, string(key)); err != nil {
 			return err
 		}
-		var previous buildRecord
-		err := tx.Where("workspace_id = ? AND actor_id = ? AND idempotency_key = ?", ws, current.UserID, in.IdempotencyKey).Take(&previous).Error
-		if err == nil {
-			if previous.Fingerprint != fingerprint {
+		// Unified idempotency_keys lookup inside the acceptance transaction:
+		// an identical recorded payload replays the stored build, a different
+		// payload under the same key is rejected as a conflict.
+		resultID, replayed, err := store.LookupIdempotencyKey(tx, ws, current.UserID, idempotencyActionCreate, string(key), fingerprint)
+		if err != nil {
+			if errors.Is(err, store.ErrIdempotencyConflict) {
 				return authorization.ErrConflict
 			}
-			var err error
-			out, err = s.view(tx, previous)
 			return err
 		}
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
+		if replayed {
+			var previous buildRecord
+			if err := tx.First(&previous, "workspace_id = ? AND application_id = ? AND id = ?", ws, app, resultID).Error; err != nil {
+				return missing(err)
+			}
+			out, err = s.view(tx, previous)
 			return err
 		}
 		var application model.Application
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&application, "workspace_id = ? AND id = ? AND status = ?", ws, app, model.ResourceActive).Error; err != nil {
 			return missing(err)
 		}
-		preview, settings, policy, registry, err := s.prepare(tx, ws, app, in)
+		preview, policyRevision, registry, err := s.prepare(tx, ws, app, in)
 		if err != nil {
 			return err
 		}
@@ -369,7 +367,7 @@ func (s *Service) create(ctx context.Context, p authorization.Principal, ws, app
 			return err
 		}
 		now := time.Now().UTC()
-		record := buildRecord{ID: id, WorkspaceID: ws, ApplicationID: app, ActorID: current.UserID, ActorAuthVersion: current.AuthVersion, IdempotencyKey: in.IdempotencyKey, Fingerprint: fingerprint, SourceType: SourceTypeSnapshot, SourceSnapshotID: &preview.SourceSnapshotID, SourceSHA256: preview.SourceSHA256, ConfigRevision: in.ConfigRevision, ConfigSnapshot: preview.Config, InstanceID: settings.ID, PolicyRevision: policy.Revision, NodeID: policy.BuildNodeID, RegistryID: registry.ID, CredentialVersion: registry.CredentialVersion, Repository: preview.Execution.ImageRepository, Tag: id, Platform: Platform, ExecutionSnapshot: preview.Execution, AutoDeploy: in.AutoDeploy, RuntimeConfigRevision: preview.RuntimeConfigRevision, RetryOf: retry, State: Queued, DesiredState: "RUN", Version: 1, CreatedAt: now, UpdatedAt: now, DeadlineAt: now.Add(time.Hour)}
+		record := buildRecord{ID: id, WorkspaceID: ws, ApplicationID: app, ActorID: current.UserID, ActorAuthVersion: current.AuthVersion, SourceType: SourceTypeSnapshot, SourceSnapshotID: &preview.SourceSnapshotID, SourceSHA256: preview.SourceSHA256, ConfigRevision: in.ConfigRevision, ConfigSnapshot: preview.Config, PolicyRevision: policyRevision, NodeID: preview.Execution.NodeID, RegistryID: registry.ID, Repository: preview.Execution.ImageRepository, Tag: id, Platform: Platform, ExecutionSnapshot: preview.Execution, AutoDeploy: in.AutoDeploy, RuntimeConfigRevision: preview.RuntimeConfigRevision, RetryOf: retry, State: Queued, DesiredState: "RUN", Version: 1, CreatedAt: now, UpdatedAt: now, DeadlineAt: now.Add(time.Hour)}
 		if in.ExpectedServingRelease != "" {
 			record.ExpectedServingRelease = &in.ExpectedServingRelease
 		}
@@ -381,10 +379,8 @@ func (s *Service) create(ctx context.Context, p authorization.Principal, ws, app
 		if err := tx.Create(&record).Error; err != nil {
 			return err
 		}
-		for _, ref := range record.ConfigSnapshot.SecretRefs {
-			if err := tx.Create(&secretReferenceRecord{WorkspaceID: ws, ApplicationID: app, BuildID: id, SecretID: ref.SecretID, Version: ref.Version, Name: ref.Name}).Error; err != nil {
-				return err
-			}
+		if err := store.RecordIdempotencyKey(tx, ws, current.UserID, idempotencyActionCreate, string(key), fingerprint, id, store.DefaultIdempotencyTTL); err != nil {
+			return err
 		}
 		if err := audit.Record(tx, current.UserID, "build.create", "build", id, &ws, &app); err != nil {
 			return err
@@ -395,18 +391,15 @@ func (s *Service) create(ctx context.Context, p authorization.Principal, ws, app
 	return out, err
 }
 func (s *Service) view(tx *gorm.DB, b buildRecord) (View, error) {
-	out := View{ID: b.ID, WorkspaceID: b.WorkspaceID, ApplicationID: b.ApplicationID, ActorID: b.ActorID, SourceType: b.SourceType, GitRepoURL: b.GitRepoURL, GitBranch: b.GitBranch, GitCommitSHA: b.GitCommitSHA, ConfigRevision: b.ConfigRevision, Config: b.ConfigSnapshot, PolicyRevision: b.PolicyRevision, NodeID: b.NodeID, Repository: b.Repository, Platform: b.Platform, State: b.State, Stage: b.Stage, DesiredState: b.DesiredState, ErrorCode: b.ErrorCode, QueueReason: b.QueueReason, Version: b.Version, AutoDeploy: b.AutoDeploy, RuntimeConfigRevision: b.RuntimeConfigRevision, RetryOf: b.RetryOf, LogsComplete: b.LogsComplete, LogsTruncated: b.LogsTruncated, CreatedAt: b.CreatedAt, FinishedAt: b.FinishedAt}
+	out := View{ID: b.ID, WorkspaceID: b.WorkspaceID, ApplicationID: b.ApplicationID, ActorID: b.ActorID, SourceType: b.SourceType, GitRepoURL: b.GitRepoURL, GitBranch: b.GitBranch, GitCommitSHA: b.GitCommitSHA, ConfigRevision: b.ConfigRevision, Config: b.ConfigSnapshot, PolicyRevision: b.PolicyRevision, NodeID: b.NodeID, Repository: b.Repository, Platform: b.Platform, State: b.State, Stage: b.Stage, DesiredState: b.DesiredState, ErrorCode: b.ErrorCode, QueueReason: b.QueueReason, Version: b.Version, AutoDeploy: b.AutoDeploy, RuntimeConfigRevision: b.RuntimeConfigRevision, RetryOf: b.RetryOf, CreatedAt: b.CreatedAt, FinishedAt: b.FinishedAt}
 	if b.SourceSnapshotID != nil {
 		out.SourceSnapshotID = *b.SourceSnapshotID
 	}
 	if b.ExpectedServingRelease != nil {
 		out.ExpectedServingRelease = *b.ExpectedServingRelease
 	}
-	var a artifactRecord
-	if err := tx.Where("build_id = ?", b.ID).Take(&a).Error; err == nil {
-		out.Artifact = &Artifact{ID: a.ID, RegistryID: a.RegistryID, CredentialVersion: a.CredentialVersion, Repository: a.Repository, Tag: a.Tag, Digest: a.Digest, Platform: a.Platform, State: a.State, VerifiedAt: a.VerifiedAt}
-	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return out, err
+	if b.ArtifactState != "" || b.ArtifactDigest != "" {
+		out.Artifact = &Artifact{ID: b.ID, RegistryID: b.RegistryID, Repository: b.Repository, Tag: b.Tag, Digest: b.ArtifactDigest, Platform: b.Platform, State: b.ArtifactState, VerifiedAt: b.ArtifactVerifiedAt}
 	}
 	return out, nil
 }

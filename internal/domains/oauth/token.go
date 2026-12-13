@@ -11,8 +11,10 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// Token 把 Fosite 的请求处理和响应生成放进同一 PG 事务，避免 PKCE 消费、
-// authorization code 消费、refresh 轮换分散在不同事务；同 grant 行锁串行刷新族。
+// Token runs the Fosite request handling and response generation inside one
+// PG transaction, so PKCE consumption, authorization code consumption and
+// refresh rotation never land in separate transactions; the same grant row
+// lock serializes the refresh family.
 func (s *Service) Token(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if r.Method != http.MethodPost {
@@ -98,11 +100,12 @@ func (s *Service) lockTokenGrant(ctx context.Context, r *http.Request) (grantRec
 		return grantRecord{}, fosite.ErrServerError
 	}
 	var grant grantRecord
-	err := s.store.database(ctx).Clauses(clause.Locking{Strength: "UPDATE"}).First(&grant, "id = ?", record.RequestID).Error
+	err := s.store.database(ctx).Clauses(clause.Locking{Strength: "UPDATE"}).First(&grant, "id = ?", record.GrantID).Error
 	if err != nil {
 		return grant, fosite.ErrInvalidGrant
 	}
-	// 仅凭随机签名后缀不允许触发刷新族撤销；先由 Fosite 策略验证完整 HMAC。
+	// A random signature suffix alone must never trigger refresh family
+	// revocation; the full HMAC is validated by the Fosite strategy first.
 	req, err := s.store.decode(ctx, record.Payload)
 	if err != nil {
 		return grant, fosite.ErrInvalidGrant
@@ -140,8 +143,9 @@ func (s *Service) Revoke(w http.ResponseWriter, r *http.Request) {
 		s.provider.WriteRevocationResponse(ctx, w, nil)
 		return
 	}
-	// Fosite 的撤销 handler 使用签名定位会话；先校验完整 token HMAC，防仅知道
-	// 数据库签名的人通过拼接随机 token 内容触发合法授权的撤销。
+	// Fosite's revocation handler locates sessions by signature; validate the
+	// full token HMAC first so someone who only knows the database signature
+	// cannot revoke a live grant by assembling random token content.
 	valid := false
 	for _, kind := range []string{"access", "refresh"} {
 		var signature string

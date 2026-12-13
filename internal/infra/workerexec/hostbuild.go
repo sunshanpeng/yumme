@@ -282,7 +282,7 @@ func (e *Executor) hostBuildRun(ctx context.Context, command *platformv1.WorkerB
 			data, err := os.ReadFile(HostBuildFixedMetadataPath)
 			if err == nil {
 				if digest, err := buildrunner.HostBuildDigest(data); err == nil && digest != "" {
-					return emitter.BuildEvent(&platformv1.WorkerBuildEvent{AttemptId: command.AttemptId, Kind: "SUCCEEDED", JobUid: jobUID, Digest: digest, LogsComplete: true})
+					return emitter.BuildEvent(&platformv1.WorkerBuildEvent{AttemptId: command.AttemptId, Kind: "SUCCEEDED", JobUid: jobUID, Digest: digest})
 				}
 			}
 		}
@@ -446,7 +446,7 @@ func (e *Executor) hostBuildRun(ctx context.Context, command *platformv1.WorkerB
 			}
 			_, _ = fmt.Fprintf(redactor, "Railpack 识别失败：%v\n", planErr)
 			_ = redactor.Close()
-			return emitter.BuildEvent(&platformv1.WorkerBuildEvent{AttemptId: command.AttemptId, Kind: "FAILED", JobUid: jobUID, ErrorCode: code, LogsComplete: true})
+			return emitter.BuildEvent(&platformv1.WorkerBuildEvent{AttemptId: command.AttemptId, Kind: "FAILED", JobUid: jobUID, ErrorCode: code})
 		}
 		_, _ = fmt.Fprintln(redactor, buildrunner.PlanSummary(result))
 		if err := e.hostStage(command, jobUID, emitter, "BUILDING"); err != nil {
@@ -468,25 +468,26 @@ func (e *Executor) hostBuildRun(ctx context.Context, command *platformv1.WorkerB
 		return err
 	}
 	err = cmd.Wait()
-	// 先冲出被扣留的尾部，终态事件携带 LogsComplete 时日志必须已经完整上报。
+	// Flush the retained tail before the terminal event so journal replay
+	// keeps log chunks ahead of it.
 	_ = redactor.Close()
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return emitter.BuildEvent(&platformv1.WorkerBuildEvent{AttemptId: command.AttemptId, Kind: "FAILED", JobUid: jobUID, ErrorCode: "BUILD_EXEC_FAILED", LogsComplete: true})
+		return emitter.BuildEvent(&platformv1.WorkerBuildEvent{AttemptId: command.AttemptId, Kind: "FAILED", JobUid: jobUID, ErrorCode: "BUILD_EXEC_FAILED"})
 	}
 
 	// 摘要：只取守护写入 metadata 的可信 digest，绝不由日志文本推断。
 	data, err := os.ReadFile(HostBuildFixedMetadataPath)
 	if err != nil {
-		return emitter.BuildEvent(&platformv1.WorkerBuildEvent{AttemptId: command.AttemptId, Kind: "FAILED", JobUid: jobUID, ErrorCode: "ARTIFACT_METADATA_MISSING", LogsComplete: true})
+		return emitter.BuildEvent(&platformv1.WorkerBuildEvent{AttemptId: command.AttemptId, Kind: "FAILED", JobUid: jobUID, ErrorCode: "ARTIFACT_METADATA_MISSING"})
 	}
 	digest, err := buildrunner.HostBuildDigest(data)
 	if err != nil {
-		return emitter.BuildEvent(&platformv1.WorkerBuildEvent{AttemptId: command.AttemptId, Kind: "FAILED", JobUid: jobUID, ErrorCode: "ARTIFACT_METADATA_MISSING", LogsComplete: true})
+		return emitter.BuildEvent(&platformv1.WorkerBuildEvent{AttemptId: command.AttemptId, Kind: "FAILED", JobUid: jobUID, ErrorCode: "ARTIFACT_METADATA_MISSING"})
 	}
-	return emitter.BuildEvent(&platformv1.WorkerBuildEvent{AttemptId: command.AttemptId, Kind: "SUCCEEDED", JobUid: jobUID, Digest: digest, LogsComplete: true})
+	return emitter.BuildEvent(&platformv1.WorkerBuildEvent{AttemptId: command.AttemptId, Kind: "SUCCEEDED", JobUid: jobUID, Digest: digest})
 }
 
 // cancelHostBuild 取消在飞执行并等待源码准备、规划、构建和清理全部退出后才发射 STOPPED。
@@ -506,7 +507,7 @@ func (e *Executor) cancelHostBuild(ctx context.Context, command *platformv1.Work
 			jobUID = execution.jobUID
 		}
 	}
-	return emitter.BuildEvent(&platformv1.WorkerBuildEvent{AttemptId: command.AttemptId, Kind: "STOPPED", JobUid: jobUID, LogsComplete: true})
+	return emitter.BuildEvent(&platformv1.WorkerBuildEvent{AttemptId: command.AttemptId, Kind: "STOPPED", JobUid: jobUID})
 }
 
 // hostWorldReadable 让守护用户读取 worker(root) 准备的源码上下文。

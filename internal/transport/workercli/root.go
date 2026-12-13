@@ -206,6 +206,9 @@ func newRoot(settings map[string]any) *cobra.Command {
 		if err != nil {
 			return err
 		}
+		// Self-probe readiness from the effective configuration (installation
+		// file plus CLI flags); no offline qualification record or ID exists.
+		capabilities = workerexec.ProbeCapabilities(workerexec.CapabilityProbe{Installed: capabilities, BuildKitAddr: buildKitAddr, HostBuildCtl: hostBuildCtl, ClusterMode: clusterMode, MetricsEndpoint: kubeletMetricsEndpoint})
 		adapter, err := kube.NewFromRESTConfig(restConfig, kube.Config{Node: node, ClusterMode: clusterMode, BuildNamespace: buildNamespace, RuntimeNamespace: runtimeNamespace, Installed: capabilities, StorageClass: storageClass, IngressClass: ingressClass, IngressCertResolver: ingressCertResolver})
 		if err != nil {
 			return err
@@ -213,7 +216,7 @@ func newRoot(settings map[string]any) *cobra.Command {
 		guard := &generationClientHolder{}
 		runOptions := workerexec.Options{Adapter: adapter, Client: client, Node: node, BuildNamespace: buildNamespace, RuntimeNamespace: runtimeNamespace, Generation: workerexec.GenerationGuard(guard), ObserveInterval: observeInterval, Installed: capabilities, BuildKitAddr: buildKitAddr, HostBuildCtl: hostBuildCtl, RailpackPath: railpackPath}
 		// The container web terminal operates inside prod-<slug> namespaces;
-		// fail closed when runtime capability is not qualified.
+		// the runtime capability is always self-probed ready for a running worker.
 		var execManager *kubeexec.Manager
 		if capabilities.Runtime {
 			execManager, err = kubeexec.NewManager(kubeexec.Options{Client: client, RESTConfig: restConfig})
@@ -222,8 +225,10 @@ func newRoot(settings map[string]any) *cobra.Command {
 			}
 			runOptions.Exec = execManager
 		}
-		// 指标采集双重失败关闭：安装资格 metrics=true 且（单节点模式显式提供端点，或集群级模式自动按集群节点抓取）。
-		if capabilities.Metrics && (clusterMode || kubeletMetricsEndpoint != "") {
+		// Metrics stay fail-closed: ProbeCapabilities only reports metrics with a
+		// collector path (cluster-wide scraping in cluster mode, or an explicit
+		// kubelet endpoint on single nodes).
+		if capabilities.Metrics {
 			caData, err := os.ReadFile(kubeCAFile)
 			if err != nil {
 				return err
@@ -269,13 +274,10 @@ func newRoot(settings map[string]any) *cobra.Command {
 				return &platformv1.WorkerHeartbeat{ClusterNodeUid: facts.UID, Os: facts.OS, Arch: facts.Arch, ClusterMachines: report, SystemComponents: systemReport}
 			},
 			Qualification: func(nonce string) *platformv1.WorkerQualification {
-				// TODO(资格发放流程): probe_artifact_digest/registry_id/credential_version
-				// 待资格发放流程接入后补充；当前只上报资格文件登记的能力位与真实节点事实，
-				// 由控制面 qualification.Verifier 与登记记录严格核对。
-				if capabilities.QualificationID == "" {
-					return nil
-				}
-				return &platformv1.WorkerQualification{QualificationId: capabilities.QualificationID, Nonce: nonce, ClusterNodeUid: facts.UID, Os: facts.OS, Arch: facts.Arch, Build: capabilities.Build, Runtime: capabilities.Runtime, Ingress: capabilities.Ingress, Metrics: capabilities.Metrics}
+				// Self-reported capabilities travel directly on this
+				// certificate-authenticated stream; the gateway verifies the
+				// welcome nonce before persisting the readiness booleans.
+				return &platformv1.WorkerQualification{Nonce: nonce, ClusterNodeUid: facts.UID, Os: facts.OS, Arch: facts.Arch, Build: capabilities.Build, Runtime: capabilities.Runtime, Ingress: capabilities.Ingress, Metrics: capabilities.Metrics}
 			},
 			Instrumentation: obs.ConnectClientOptions(),
 			OnError:         func(err error) { obs.Logger.Error("worker错误", zap.Error(err)) },
@@ -334,7 +336,7 @@ func newRoot(settings map[string]any) *cobra.Command {
 	run.Flags().StringVar(&ingressCertResolver, "ingress-cert-resolver", "", "可选Traefik ACME certResolver 名称（如 letsencrypt），用于未绑定预置 Secret 的应用自动签发 HTTPS 证书")
 	run.Flags().StringVar(&runnerImage, "runner-image", "", "可选runner镜像（digest钉住，覆盖资格文件）")
 	run.Flags().StringVar(&buildKitImage, "buildkit-image", "", "可选BuildKit镜像（digest钉住，覆盖资格文件）")
-	run.Flags().StringVar(&qualificationFile, "qualification-file", "", "可选安装资格JSON文件（缺失时全部能力关闭）")
+	run.Flags().StringVar(&qualificationFile, "qualification-file", "", "可选安装配置JSON文件（镜像与安全放宽开关；能力就绪由 worker 自探后自报）")
 	run.Flags().StringVar(&journalDir, "journal-dir", "", "可选事件journal目录（缺省为state-dir/journal）")
 	run.Flags().StringVar(&buildKitAddr, "buildkit-addr", "", "构建服务地址：支持容器内 tcp://yumme-buildkit:1234 或宿主机 unix://...（资格 host_build=true 时必填）")
 	run.Flags().StringVar(&hostBuildCtl, "buildctl-path", "", "buildctl 固定二进制路径（资格 host_build=true 时必填）")

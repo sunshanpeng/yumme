@@ -117,6 +117,21 @@ func (h *WorkspaceHandler) ListWorkspaceMembers(ctx context.Context, req *connec
 	}
 	return connect.NewResponse(response), nil
 }
+func (h *WorkspaceHandler) AddWorkspaceMember(ctx context.Context, req *connect.Request[platformv1.AddWorkspaceMemberRequest]) (*connect.Response[platformv1.AddWorkspaceMemberResponse], error) {
+	p, err := authorization.FromContext(ctx)
+	if err != nil {
+		return nil, RPCError(h.Log, err)
+	}
+	v, err := h.Service.AddMember(ctx, p, req.Msg.WorkspaceId, req.Msg.Username, req.Msg.Role)
+	if err != nil {
+		return nil, RPCError(h.Log, err)
+	}
+	member := &platformv1.WorkspaceMember{UserId: v.UserID, Username: v.Username, UserStatus: v.UserStatus, Role: v.Role, InheritsAllApplications: v.InheritsAllApplications, ApplicationsTruncated: v.ApplicationsTruncated}
+	for _, grant := range v.Applications {
+		member.Applications = append(member.Applications, &platformv1.ApplicationGrant{ApplicationId: grant.ApplicationID, ApplicationName: grant.ApplicationName, Role: grant.Role})
+	}
+	return connect.NewResponse(&platformv1.AddWorkspaceMemberResponse{Member: member}), nil
+}
 func (h *WorkspaceHandler) ChangeWorkspaceMemberRole(ctx context.Context, req *connect.Request[platformv1.ChangeWorkspaceMemberRoleRequest]) (*connect.Response[platformv1.ChangeWorkspaceMemberRoleResponse], error) {
 	p, err := authorization.FromContext(ctx)
 	if err != nil {

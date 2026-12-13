@@ -221,7 +221,7 @@ func (e *independentExecutor) Build(ctx context.Context, value *platformv1.Worke
 		e.canceled.Store(true)
 		return ctx.Err()
 	case <-e.release:
-		return emitter.BuildEvent(&platformv1.WorkerBuildEvent{AttemptId: value.AttemptId, Kind: "SUCCEEDED", LogsComplete: true})
+		return emitter.BuildEvent(&platformv1.WorkerBuildEvent{AttemptId: value.AttemptId, Kind: "SUCCEEDED"})
 	}
 }
 func (e *independentExecutor) Deploy(context.Context, *platformv1.WorkerDeploymentCommand, bool, workerexec.Emitter) error {

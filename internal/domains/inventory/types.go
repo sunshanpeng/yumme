@@ -5,13 +5,31 @@ import (
 	"time"
 )
 
-var ErrNotReady = errors.New("平台执行资源尚未通过资格检查")
+// ErrNotReady reports that platform execution resources are not usable yet;
+// callers surface ExecutionSummary.Reason to the operator.
+var ErrNotReady = errors.New("平台执行资源尚未就绪")
 
+// Platform is the only execution platform supported in the first milestone.
 const Platform = "linux/amd64"
 
 type Resources struct {
 	CPUMillis int64 `json:"cpuMillis"`
 	MemoryMiB int64 `json:"memoryMiB"`
+}
+
+// ExecutionPolicySpec is the JSON schema stored in instance_settings.value
+// for group_key = 'execution_policy'. Build and deployment services load it
+// through LoadExecutionPolicy instead of duplicating the JSON parsing, and
+// freeze the returned revision into their own execution records.
+type ExecutionPolicySpec struct {
+	BuildNodeID         string    `json:"buildNodeId"`
+	RuntimeNodeID       string    `json:"runtimeNodeId"`
+	RegistryID          string    `json:"registryId"`
+	RepositoryPrefix    string    `json:"repositoryPrefix"`
+	BaseDomain          string    `json:"baseDomain"`
+	ResourceDefault     Resources `json:"resourceDefault"`
+	ResourceLimits      Resources `json:"resourceLimits"`
+	AutoRecoveryEnabled bool      `json:"autoRecoveryEnabled"`
 }
 
 type NodeInput struct {
@@ -46,34 +64,6 @@ type NodePage struct {
 	NextCursor string     `json:"nextCursor,omitempty"`
 }
 
-// QualificationInput 登记安装者线下验收的节点资格；登记本身不把节点置为就绪。
-type QualificationInput struct {
-	NodeID, WorkerID, ClusterNodeUID, OS, Arch, QualificationID string
-	Build, Runtime, Ingress, Metrics                            bool
-	Evidence                                                    map[string]string
-}
-type QualificationView struct {
-	ID              string     `json:"id"`
-	NodeID          string     `json:"nodeId"`
-	WorkerID        string     `json:"workerId"`
-	ClusterNodeUID  string     `json:"clusterNodeUid"`
-	OS              string     `json:"os"`
-	Arch            string     `json:"arch"`
-	BuildReady      bool       `json:"buildReady"`
-	RuntimeReady    bool       `json:"runtimeReady"`
-	IngressReady    bool       `json:"ingressReady"`
-	MetricsReady    bool       `json:"metricsReady"`
-	QualificationID string     `json:"qualificationId"`
-	Status          string     `json:"status"`
-	CreatedBy       string     `json:"createdBy"`
-	CreatedAt       time.Time  `json:"createdAt"`
-	RevokedAt       *time.Time `json:"revokedAt,omitempty"`
-}
-type QualificationPage struct {
-	Items      []QualificationView `json:"items"`
-	NextCursor string              `json:"nextCursor,omitempty"`
-}
-
 type RegistryInput struct{ Name, URL, RepositoryPrefix, Username, Password string }
 type UpdateRegistryInput struct {
 	Name, URL, RepositoryPrefix, Status string
@@ -88,7 +78,6 @@ type RegistryView struct {
 	RepositoryPrefix     string     `json:"repositoryPrefix"`
 	Status               string     `json:"status"`
 	CredentialConfigured bool       `json:"credentialConfigured"`
-	CredentialVersion    int64      `json:"credentialVersion"`
 	Revision             int64      `json:"revision"`
 	VerifiedAt           *time.Time `json:"verifiedAt,omitempty"`
 }
@@ -104,7 +93,6 @@ type PolicyInput struct {
 	ExpectedRevision                                                     int64
 }
 type PolicyView struct {
-	InstanceID          string    `json:"instanceId"`
 	Revision            int64     `json:"revision"`
 	BuildNodeID         string    `json:"buildNodeId"`
 	RuntimeNodeID       string    `json:"runtimeNodeId"`
@@ -115,24 +103,33 @@ type PolicyView struct {
 	ResourceLimits      Resources `json:"resourceLimits"`
 	AutoRecoveryEnabled bool      `json:"autoRecoveryEnabled"`
 	CreatedAt           time.Time `json:"createdAt"`
-}
-type AllocationInput struct {
-	AllowedNodeIDs                         []string
-	MaxApplications, BuildConcurrency      int
-	CPUMillis, MemoryMiB, ExpectedRevision int64
-}
-type AllocationView struct {
-	WorkspaceID      string   `json:"workspaceId"`
-	AllowedNodeIDs   []string `json:"allowedNodeIds"`
-	MaxApplications  int      `json:"maxApplications"`
-	BuildConcurrency int      `json:"buildConcurrency"`
-	CPUMillis        int64    `json:"cpuMillis"`
-	MemoryMiB        int64    `json:"memoryMiB"`
-	Revision         int64    `json:"revision"`
+	UpdatedAt           time.Time `json:"updatedAt"`
 }
 
-// ExecutionSummary 是业务可读摘要，不含凭据、worker 标识、主机地址或集群 UID。
-// 后续构建/部署服务必须在受理事务中再次核对 revision 并冻结内部执行记录。
+// SettingView is one runtime-editable instance setting group. Encrypted
+// secrets are never returned; HasSecrets only reports that a secret map
+// exists so consoles can offer rotation and clearing.
+type SettingView struct {
+	GroupKey   string         `json:"groupKey"`
+	Value      map[string]any `json:"value"`
+	HasSecrets bool           `json:"hasSecrets"`
+	Revision   int64          `json:"revision"`
+	UpdatedAt  time.Time      `json:"updatedAt"`
+}
+
+// RegistryCredential is handed to internal worker/build adapters only; it is
+// never a public API response.
+type RegistryCredential struct {
+	URL      string
+	Username string
+	Password []byte
+}
+
+func (c *RegistryCredential) Clear() { clear(c.Password); c.Password = nil }
+
+// ExecutionSummary is the business-readable digest without credentials,
+// worker identity, host addresses, or cluster UIDs. Build/deployment services
+// must re-check the frozen revision inside their own acceptance transaction.
 type ExecutionSummary struct {
 	PolicyRevision      int64     `json:"policyRevision"`
 	Platform            string    `json:"platform"`

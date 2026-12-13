@@ -23,10 +23,10 @@ import (
 
 // 对象键由控制面生成：固定前缀加 32 位十六进制随机串。
 //
-// 数据库里上传行的 storage_key 是 upload_<随机串>.tar.gz，快照行的是
-// snapshot_<同一随机串>.tar.gz（两张表各有格式约束）。对象存储没有改名，
-// 所以两者指向同一个对象 objectPrefix+upload_<随机串>.tar.gz：数据库里的 storage_key 是
-// 逻辑名，由 objectKey 确定性地映射到对象键。Complete 因此不需要“复制再删除”，
+// source_snapshots.storage_key 是逻辑名：PENDING/UPLOADED 会话保存
+// upload_<随机串>.tar.gz，完成后同一行改为 snapshot_<同一随机串>.tar.gz。
+// 对象存储里没有改名，两者由 objectKey 确定性地映射到同一个对象
+// objectPrefix+upload_<随机串>.tar.gz：Complete 因此不需要“复制再删除”，
 // 也就没有“同一归档同时存在两个对象”的中间态和由此产生的孤儿对象。
 const objectPrefix = "source/"
 
@@ -101,6 +101,11 @@ func effectiveLimits(configured sourcearchive.Limits) (sourcearchive.Limits, err
 	return configured, nil
 }
 
+// CreateUpload opens an upload session by inserting a PENDING
+// source_snapshots row. compressed_bytes/sha256 freeze the client's expected
+// archive size and digest, storage_key is the logical upload_ key, and
+// expires_at bounds the session. The row id doubles as the snapshot id, so
+// CompleteUpload later finalizes this exact row.
 func (s *Service) CreateUpload(ctx context.Context, principal authorization.Principal, workspaceID, applicationID string, input CreateInput) (result Upload, err error) {
 	digest, decodeErr := hex.DecodeString(input.SHA256)
 	if decodeErr != nil || len(digest) != 32 || input.Size <= 0 || input.Size > s.limits.MaxCompressedBytes {
@@ -121,14 +126,15 @@ func (s *Service) CreateUpload(ctx context.Context, principal authorization.Prin
 			return err
 		}
 		now := time.Now().UTC()
-		upload := uploadRecord{WorkspaceID: workspaceID, ApplicationID: applicationID, CreatedBy: current.UserID, ExpectedSize: input.Size, ExpectedSHA256: strings.ToLower(input.SHA256), Dockerfile: dockerfile, State: StatePending, StorageKey: storageName + ".tar.gz", CreatedAt: now, ExpiresAt: now.Add(UploadLifetime)}
-		if err := tx.Create(&upload).Error; err != nil {
+		// entries 是 NOT NULL JSONB 数组：会话期保持空数组占位，完成后写入真实条目。
+		session := snapshotRecord{WorkspaceID: workspaceID, ApplicationID: applicationID, CreatedBy: current.UserID, State: StatePending, StorageKey: storageName + ".tar.gz", SHA256: strings.ToLower(input.SHA256), CompressedBytes: input.Size, Dockerfile: dockerfile, Entries: []sourcearchive.Entry{}, ExpiresAt: now.Add(UploadLifetime)}
+		if err := tx.Create(&session).Error; err != nil {
 			return err
 		}
-		if err := audit.Record(tx, current.UserID, "source.upload.create", "source_upload", upload.ID, &workspaceID, &applicationID); err != nil {
+		if err := audit.Record(tx, current.UserID, "source.upload.create", "source_snapshot", session.ID, &workspaceID, &applicationID); err != nil {
 			return err
 		}
-		result = uploadDTO(upload)
+		result = uploadDTO(session)
 		return nil
 	})
 	return result, err
@@ -148,27 +154,28 @@ func (s *Service) authorize(ctx context.Context, principal authorization.Princip
 	})
 }
 
-func (s *Service) lockUpload(tx *gorm.DB, principal authorization.Principal, workspaceID, applicationID, uploadID string) (uploadRecord, error) {
-	if !store.ValidID(uploadID) {
-		return uploadRecord{}, authorization.ErrNotFound
+// lockSession locks the upload-session row (PENDING/UPLOADED states only).
+func (s *Service) lockSession(tx *gorm.DB, principal authorization.Principal, workspaceID, applicationID, sessionID string) (snapshotRecord, error) {
+	if !store.ValidID(sessionID) {
+		return snapshotRecord{}, authorization.ErrNotFound
 	}
-	var value uploadRecord
-	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&value, "id = ? AND workspace_id = ? AND application_id = ? AND created_by = ?", uploadID, workspaceID, applicationID, principal.UserID).Error
-	return finishLoadUpload(value, err)
+	var value snapshotRecord
+	err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&value, "id = ? AND workspace_id = ? AND application_id = ? AND created_by = ?", sessionID, workspaceID, applicationID, principal.UserID).Error
+	return finishLoadSession(value, err)
 }
 
-// loadUpload 无锁读取上传会话：收包与归档校验在数据库事务外进行，只需要会话
-// 事实的当下快照；提交前的短事务用 lockUpload 重新锁定并复核全部状态。
-func (s *Service) loadUpload(db *gorm.DB, principal authorization.Principal, workspaceID, applicationID, uploadID string) (uploadRecord, error) {
-	if !store.ValidID(uploadID) {
-		return uploadRecord{}, authorization.ErrNotFound
+// loadSession 无锁读取上传会话：收包与归档校验在数据库事务外进行，只需要会话
+// 事实的当下快照；提交前的短事务用 lockSession 重新锁定并复核全部状态。
+func (s *Service) loadSession(db *gorm.DB, principal authorization.Principal, workspaceID, applicationID, sessionID string) (snapshotRecord, error) {
+	if !store.ValidID(sessionID) {
+		return snapshotRecord{}, authorization.ErrNotFound
 	}
-	var value uploadRecord
-	err := db.First(&value, "id = ? AND workspace_id = ? AND application_id = ? AND created_by = ?", uploadID, workspaceID, applicationID, principal.UserID).Error
-	return finishLoadUpload(value, err)
+	var value snapshotRecord
+	err := db.First(&value, "id = ? AND workspace_id = ? AND application_id = ? AND created_by = ?", sessionID, workspaceID, applicationID, principal.UserID).Error
+	return finishLoadSession(value, err)
 }
 
-func finishLoadUpload(value uploadRecord, err error) (uploadRecord, error) {
+func finishLoadSession(value snapshotRecord, err error) (snapshotRecord, error) {
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return value, authorization.ErrNotFound
 	}
@@ -192,9 +199,9 @@ func (s *Service) commitAuthorized(ctx context.Context, principal authorization.
 	})
 }
 
-// snapshotKey 是快照行的逻辑存储键，与上传行的 storage_key 共用同一个随机串。
-func snapshotKey(upload uploadRecord) string {
-	return "snapshot_" + strings.TrimPrefix(upload.StorageKey, "upload_")
+// snapshotKey 是 READY 行的逻辑存储键，与会话的 upload_ 键共用同一个随机串。
+func snapshotKey(session snapshotRecord) string {
+	return "snapshot_" + strings.TrimPrefix(session.StorageKey, "upload_")
 }
 
 // objectKey 把数据库里的逻辑存储键映射为对象存储键：上传键与对应的快照键指向同一个对象。

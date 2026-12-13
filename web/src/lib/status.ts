@@ -230,9 +230,6 @@ const auditActionMap: Record<string, string> = {
   "workspace.member.add": "添加空间成员",
   "workspace.member.role": "变更空间成员角色",
   "workspace.member.remove": "移出空间成员",
-  "workspace.invitation.create": "创建空间邀请",
-  "workspace.invitation.accept": "接受空间邀请",
-  "workspace.invitation.revoke": "撤销空间邀请",
   "application.create": "创建应用",
   "application.update": "更新应用资料",
   "application.archive": "归档应用",
@@ -267,7 +264,6 @@ const auditActionMap: Record<string, string> = {
   "instance.registry.update": "更新输出仓库",
   "instance.registry.verify": "验证仓库连接",
   "instance.policy.save": "更新平台执行策略",
-  "instance.allocation.set": "更新空间资源分配",
   "instance.user.status": "更新用户状态",
   "instance.user.admin": "更新全局管理员身份",
   "instance.user.password-reset": "发起用户密码重置",
@@ -294,7 +290,6 @@ const auditObjectTypeMap: Record<string, string> = {
   execution_node: "执行节点",
   registry_connection: "输出仓库",
   execution_policy: "平台策略",
-  workspace_allocation: "资源分配",
   oauth_client: "OAuth 客户端",
 };
 

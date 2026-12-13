@@ -23,8 +23,8 @@ func Use(db *gorm.DB, opts ...gen.DOOption) *Query {
 		ApplicationMember: newApplicationMember(db, opts...),
 		AuditEvent:        newAuditEvent(db, opts...),
 		IdempotencyKey:    newIdempotencyKey(db, opts...),
-		Invitation:        newInvitation(db, opts...),
-		PasswordReset:     newPasswordReset(db, opts...),
+		InstanceSetting:   newInstanceSetting(db, opts...),
+		OneTimeToken:      newOneTimeToken(db, opts...),
 		User:              newUser(db, opts...),
 		Workspace:         newWorkspace(db, opts...),
 		WorkspaceMember:   newWorkspaceMember(db, opts...),
@@ -39,8 +39,8 @@ type Query struct {
 	ApplicationMember applicationMember
 	AuditEvent        auditEvent
 	IdempotencyKey    idempotencyKey
-	Invitation        invitation
-	PasswordReset     passwordReset
+	InstanceSetting   instanceSetting
+	OneTimeToken      oneTimeToken
 	User              user
 	Workspace         workspace
 	WorkspaceMember   workspaceMember
@@ -58,8 +58,8 @@ func (q *Query) clone(db *gorm.DB) *Query {
 		ApplicationMember: q.ApplicationMember.clone(db),
 		AuditEvent:        q.AuditEvent.clone(db),
 		IdempotencyKey:    q.IdempotencyKey.clone(db),
-		Invitation:        q.Invitation.clone(db),
-		PasswordReset:     q.PasswordReset.clone(db),
+		InstanceSetting:   q.InstanceSetting.clone(db),
+		OneTimeToken:      q.OneTimeToken.clone(db),
 		User:              q.User.clone(db),
 		Workspace:         q.Workspace.clone(db),
 		WorkspaceMember:   q.WorkspaceMember.clone(db),
@@ -82,8 +82,8 @@ func (q *Query) ReplaceDB(db *gorm.DB) *Query {
 		ApplicationMember: q.ApplicationMember.replaceDB(db),
 		AuditEvent:        q.AuditEvent.replaceDB(db),
 		IdempotencyKey:    q.IdempotencyKey.replaceDB(db),
-		Invitation:        q.Invitation.replaceDB(db),
-		PasswordReset:     q.PasswordReset.replaceDB(db),
+		InstanceSetting:   q.InstanceSetting.replaceDB(db),
+		OneTimeToken:      q.OneTimeToken.replaceDB(db),
 		User:              q.User.replaceDB(db),
 		Workspace:         q.Workspace.replaceDB(db),
 		WorkspaceMember:   q.WorkspaceMember.replaceDB(db),
@@ -96,8 +96,8 @@ type queryCtx struct {
 	ApplicationMember IApplicationMemberDo
 	AuditEvent        IAuditEventDo
 	IdempotencyKey    IIdempotencyKeyDo
-	Invitation        IInvitationDo
-	PasswordReset     IPasswordResetDo
+	InstanceSetting   IInstanceSettingDo
+	OneTimeToken      IOneTimeTokenDo
 	User              IUserDo
 	Workspace         IWorkspaceDo
 	WorkspaceMember   IWorkspaceMemberDo
@@ -110,8 +110,8 @@ func (q *Query) WithContext(ctx context.Context) *queryCtx {
 		ApplicationMember: q.ApplicationMember.WithContext(ctx),
 		AuditEvent:        q.AuditEvent.WithContext(ctx),
 		IdempotencyKey:    q.IdempotencyKey.WithContext(ctx),
-		Invitation:        q.Invitation.WithContext(ctx),
-		PasswordReset:     q.PasswordReset.WithContext(ctx),
+		InstanceSetting:   q.InstanceSetting.WithContext(ctx),
+		OneTimeToken:      q.OneTimeToken.WithContext(ctx),
 		User:              q.User.WithContext(ctx),
 		Workspace:         q.Workspace.WithContext(ctx),
 		WorkspaceMember:   q.WorkspaceMember.WithContext(ctx),

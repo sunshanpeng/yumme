@@ -29,17 +29,11 @@ type CreateTokenInput struct {
 	ExpiresAt time.Time
 }
 
-type InvitationView struct {
-	ID          string     `json:"id"`
-	WorkspaceID string     `json:"workspaceId"`
-	Username    string     `json:"username"`
-	Role        string     `json:"role"`
-	ExpiresAt   time.Time  `json:"expiresAt"`
-	ConsumedAt  *time.Time `json:"consumedAt,omitempty"`
-	RevokedAt   *time.Time `json:"revokedAt,omitempty"`
-}
-
-type NewInvitation struct {
-	Invitation InvitationView `json:"invitation"`
-	Plaintext  string         `json:"plaintext"`
+// CreatedUser is the result of instance-admin user provisioning: the new
+// account has no password yet (password_hash IS NULL) and the one-time
+// activation token is the only way to set the initial credential.
+type CreatedUser struct {
+	User            UserView  `json:"user"`
+	ActivationToken string    `json:"activationToken"`
+	ExpiresAt       time.Time `json:"expiresAt"`
 }

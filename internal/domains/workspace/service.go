@@ -163,20 +163,12 @@ func (s *Service) Create(ctx context.Context, p authorization.Principal, input C
 	}
 	var result View
 	err = s.Access.Do(ctx, p, true, func(tx *gorm.DB, current authorization.Principal) error {
-		// 授权：全局管理员恒可；非全局管理员取决于实例是否开启"自由建空间"。
-		// 四端（页面、API、CLI、MCP）权限一致。
-		selfCreate := current.InstanceAdmin
-		if !current.InstanceAdmin {
-			var settings instanceSettingsRow
-			if err := tx.Table("instance_settings").Select("workspace_self_create").Where("singleton = TRUE").Take(&settings).Error; err != nil {
-				if !errors.Is(err, gorm.ErrRecordNotFound) {
-					return err
-				}
-			}
-			selfCreate = settings.WorkspaceSelfCreate
-		}
-		if !selfCreate {
-			return authorization.ErrDenied
+		// Only global administrators create workspaces; membership for existing
+		// users is granted afterwards via AddMember. The self-service
+		// "workspace_self_create" instance flag is gone along with the SaaS
+		// form, so authorization no longer reads instance_settings.
+		if err := s.Access.RequireInstance(current); err != nil {
+			return err
 		}
 		value := model.Workspace{Name: input.Name, Slug: input.Slug, Description: input.Description, Status: model.ResourceActive, Revision: 1}
 		if err := tx.Create(&value).Error; err != nil {
@@ -201,13 +193,10 @@ func (s *Service) Create(ctx context.Context, p authorization.Principal, input C
 		if err := audit.Record(tx, current.UserID, "workspace.create", "workspace", value.ID, &value.ID, nil); err != nil {
 			return err
 		}
-		// 视图角色如实反映创建者身份：全局管理员保留其角色；非全局管理员经
-		// 自由建空间入口创建后即为空间管理员（成员插入已赋予）。
-		creatorRole := "workspace_admin"
-		if current.InstanceAdmin {
-			creatorRole = "instance_admin"
-		}
-		result = view(value, creatorRole, current)
+		// The creator view reflects the enforced authorization: only instance
+		// administrators reach this point, and they keep their instance role
+		// on top of being the workspace's first admin member.
+		result = view(value, "instance_admin", current)
 		return nil
 	})
 	return result, err
@@ -299,9 +288,4 @@ func (s *Service) Archive(ctx context.Context, p authorization.Principal, id str
 		}
 		return audit.Record(tx, current.UserID, "workspace.archive", "workspace", id, &id, nil)
 	})
-}
-
-// instanceSettingsRow 是工作空间服务读取实例开关的轻量投影。
-type instanceSettingsRow struct {
-	WorkspaceSelfCreate bool `gorm:"column:workspace_self_create"`
 }

@@ -90,7 +90,55 @@ func (a *clientApp) workspaceCommand() *cobra.Command {
 		}
 		return output(cmd, map[string]string{"workspace_id": id})
 	}}
-	root.AddCommand(list, create, use)
+	root.AddCommand(list, create, use, memberCommand(a))
+	return root
+}
+
+// memberCommand manages workspace membership directly by username, replacing
+// the removed invitation flow; the instance user must already exist.
+func memberCommand(a *clientApp) *cobra.Command {
+	root := &cobra.Command{Use: "member", Short: "工作空间成员操作"}
+	var limit int32
+	var cursor string
+	list := &cobra.Command{Use: "list", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
+		c, p, err := a.client()
+		if err != nil {
+			return err
+		}
+		w, err := requireWorkspace(p)
+		if err != nil {
+			return err
+		}
+		r, err := c.workspace.ListWorkspaceMembers(cmd.Context(), auth(c.token, &platformv1.ListWorkspaceMembersRequest{WorkspaceId: w, Limit: limit, Cursor: cursor}))
+		if err != nil {
+			return rpcError(err)
+		}
+		return output(cmd, r.Msg)
+	}}
+	list.Flags().Int32Var(&limit, "limit", 50, "分页大小")
+	list.Flags().StringVar(&cursor, "cursor", "", "分页游标")
+	var role string
+	add := &cobra.Command{Use: "add USERNAME", Short: "把已有实例用户直接加入工作空间", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+		c, p, err := a.client()
+		if err != nil {
+			return err
+		}
+		w, err := requireWorkspace(p)
+		if err != nil {
+			return err
+		}
+		username := strings.TrimSpace(args[0])
+		if username == "" {
+			return fail("INVALID_ARGUMENT", 2, false, "用户名不能为空")
+		}
+		r, err := c.workspace.AddWorkspaceMember(cmd.Context(), auth(c.token, &platformv1.AddWorkspaceMemberRequest{WorkspaceId: w, Username: username, Role: role}))
+		if err != nil {
+			return rpcError(err)
+		}
+		return output(cmd, r.Msg.GetMember())
+	}}
+	add.Flags().StringVar(&role, "role", "member", "成员角色：admin 或 member")
+	root.AddCommand(list, add)
 	return root
 }
 func (a *clientApp) applicationCommand() *cobra.Command {

@@ -35,6 +35,7 @@ func newIdempotencyKey(db *gorm.DB, opts ...gen.DOOption) idempotencyKey {
 	_idempotencyKey.Key = field.NewString(tableName, "key")
 	_idempotencyKey.Fingerprint = field.NewString(tableName, "fingerprint")
 	_idempotencyKey.ResultID = field.NewString(tableName, "result_id")
+	_idempotencyKey.ExpiresAt = field.NewTime(tableName, "expires_at")
 	_idempotencyKey.CreatedAt = field.NewTime(tableName, "created_at")
 	_idempotencyKey.UpdatedAt = field.NewTime(tableName, "updated_at")
 	_idempotencyKey.CreatedBy = field.NewString(tableName, "created_by")
@@ -56,6 +57,7 @@ type idempotencyKey struct {
 	Key         field.String
 	Fingerprint field.String
 	ResultID    field.String
+	ExpiresAt   field.Time
 	CreatedAt   field.Time
 	UpdatedAt   field.Time
 	CreatedBy   field.String
@@ -83,6 +85,7 @@ func (i *idempotencyKey) updateTableName(table string) *idempotencyKey {
 	i.Key = field.NewString(table, "key")
 	i.Fingerprint = field.NewString(table, "fingerprint")
 	i.ResultID = field.NewString(table, "result_id")
+	i.ExpiresAt = field.NewTime(table, "expires_at")
 	i.CreatedAt = field.NewTime(table, "created_at")
 	i.UpdatedAt = field.NewTime(table, "updated_at")
 	i.CreatedBy = field.NewString(table, "created_by")
@@ -115,7 +118,7 @@ func (i *idempotencyKey) GetFieldByName(fieldName string) (field.OrderExpr, bool
 }
 
 func (i *idempotencyKey) fillFieldMap() {
-	i.fieldMap = make(map[string]field.Expr, 11)
+	i.fieldMap = make(map[string]field.Expr, 12)
 	i.fieldMap["id"] = i.ID
 	i.fieldMap["workspace_id"] = i.WorkspaceID
 	i.fieldMap["actor_id"] = i.ActorID
@@ -123,6 +126,7 @@ func (i *idempotencyKey) fillFieldMap() {
 	i.fieldMap["key"] = i.Key
 	i.fieldMap["fingerprint"] = i.Fingerprint
 	i.fieldMap["result_id"] = i.ResultID
+	i.fieldMap["expires_at"] = i.ExpiresAt
 	i.fieldMap["created_at"] = i.CreatedAt
 	i.fieldMap["updated_at"] = i.UpdatedAt
 	i.fieldMap["created_by"] = i.CreatedBy

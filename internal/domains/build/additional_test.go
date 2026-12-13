@@ -14,10 +14,11 @@ import (
 	"github.com/sunshanpeng/yumme/internal/domains/authorization"
 	"github.com/sunshanpeng/yumme/internal/domains/buildsecret"
 	"github.com/sunshanpeng/yumme/internal/infra/store/model"
+	"github.com/sunshanpeng/yumme/internal/infra/victoria"
 	"github.com/sunshanpeng/yumme/internal/lib/security"
 )
 
-func TestSecretReferencesFreezeVersionAndRejectCrossApplication(t *testing.T) {
+func TestSecretReferencesResolveOwnershipAndRejectInactive(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
 	box, err := security.NewSecretBox(base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{42}, 32)))
@@ -40,51 +41,42 @@ func TestSecretReferencesFreezeVersionAndRejectCrossApplication(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(b.Config.SecretRefs) != 1 || b.Config.SecretRefs[0].Name != "npm_token" || b.Config.SecretRefs[0].Version != 1 {
+	// The frozen config snapshot carries {SecretID, Name} only: the single
+	// application_build_secrets row has no versions and no reference table.
+	if len(b.Config.SecretRefs) != 1 || b.Config.SecretRefs[0].Name != "npm_token" || b.Config.SecretRefs[0].SecretID != ref.ID {
 		t.Fatal(b.Config)
 	}
-	var stored []secretReferenceRecord
-	if err := e.db.Where("build_id=?", b.ID).Find(&stored).Error; err != nil {
+	var refs int64
+	if err := e.db.Table("build_secret_references").Where("build_id=?", b.ID).Count(&refs).Error; refs != 0 {
+		t.Fatalf("build_secret_references 表不得再被写入: %d %v", refs, err)
+	}
+	if _, err := secrets.Replace(ctx, e.admin, "201", "301", ref.ID, buildsecret.ReplaceInput{Value: "second-value"}); err != nil {
 		t.Fatal(err)
 	}
-	if len(stored) != 1 || stored[0].SecretID != ref.ID || stored[0].Version != 1 {
-		t.Fatal(stored)
-	}
-	if _, err := secrets.Replace(ctx, e.admin, "201", "301", ref.ID, buildsecret.ReplaceInput{ExpectedVersion: 1, Value: "second-value"}); err != nil {
-		t.Fatal(err)
-	}
-	if old := get(t, e, b.ID); old.Config.SecretRefs[0].Version != 1 {
+	// 已受理构建的冻结快照不受替换影响：引用事实只记录身份与名称。
+	if old := get(t, e, b.ID); old.Config.SecretRefs[0].Name != "npm_token" {
 		t.Fatal(old.Config)
-	}
-	in.IdempotencyKey = "secret-build-two"
-	next, err := e.service.CreateBuild(ctx, e.admin, "201", "301", in)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if next.Config.SecretRefs[0].Version != 2 {
-		t.Fatal(next.Config)
 	}
 	in.IdempotencyKey = "cross-secret"
 	in.Overrides.SecretRefs = []SecretRef{{SecretID: foreign.ID}}
 	if _, err := e.service.CreateBuild(ctx, e.admin, "201", "301", in); !errors.Is(err, authorization.ErrNotFound) {
 		t.Fatal(err)
 	}
-	if err := secrets.Deactivate(ctx, e.admin, "201", "301", ref.ID, 2); err != nil {
+	if err := secrets.Deactivate(ctx, e.admin, "201", "301", ref.ID); err != nil {
 		t.Fatal(err)
 	}
 	in.IdempotencyKey = "inactive-secret"
-	in.Overrides.SecretRefs = []SecretRef{{SecretID: ref.ID, Version: 1}}
+	in.Overrides.SecretRefs = []SecretRef{{SecretID: ref.ID}}
 	if _, err := e.service.CreateBuild(ctx, e.admin, "201", "301", in); !errors.Is(err, authorization.ErrNotFound) {
 		t.Fatal(err)
 	}
-	material, err := secrets.ReadVersion(e.db, "201", "301", buildsecret.Ref{SecretID: ref.ID, Version: 1, Name: "npm_token"})
+	materials, err := secrets.Materialize(e.db, "201", "301", []buildsecret.Ref{{SecretID: ref.ID, Name: "npm_token"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(material.Value) != "secret-plain-never-snapshot" {
-		t.Fatal("旧版本不可恢复")
+	if materials[ref.ID] != "second-value" {
+		t.Fatalf("材料化应读取当前值: %v", materials)
 	}
-	material.Clear()
 	rows := []buildRecord{}
 	if err := e.db.Find(&rows).Error; err != nil {
 		t.Fatal(err)
@@ -236,7 +228,7 @@ func TestConcurrentEventAndLogReplaysAreIdempotent(t *testing.T) {
 		}()
 		go func() {
 			defer wg.Done()
-			_, err := e.service.AppendLogs(context.Background(), e.worker, LogInput{AttemptID: d.AttemptID, Seq: 1, Content: []byte("same-log")})
+			_, err := e.service.ApplyLog(context.Background(), e.worker, LogInput{AttemptID: d.AttemptID, Seq: 1, Content: []byte("same-log")})
 			errs <- err
 		}()
 	}
@@ -247,11 +239,18 @@ func TestConcurrentEventAndLogReplaysAreIdempotent(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	var events, logs int64
-	e.db.Model(&eventRecord{}).Count(&events)
-	e.db.Model(&logRecord{}).Count(&logs)
-	if events != 1 || logs != 1 {
-		t.Fatal(events, logs)
+	// Events and log chunks live in the VictoriaLogs facade; the memory
+	// fallback deduplicates by (attempt, seq).
+	events, err := e.service.logs.QueryEvents(context.Background(), victoria.EventQuery{WorkspaceID: "201", ApplicationID: "301", RefID: d.AttemptID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	logs, err := e.service.logs.QueryBuildLogs(context.Background(), victoria.BuildLogQuery{WorkspaceID: "201", ApplicationID: "301", BuildID: d.BuildID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 1 || len(logs) != 1 {
+		t.Fatalf("events=%d logs=%d", len(events), len(logs))
 	}
 }
 

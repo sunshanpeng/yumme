@@ -107,10 +107,10 @@ func TestTxStoreTimeoutAndConcurrencyIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Upload(ctx, e.developer, sourceSpaceID, sourceAppID, upload.ID, bytes.NewReader(e.data)); err != nil {
+	if _, err := svc.PutUpload(ctx, e.developer, sourceSpaceID, sourceAppID, upload.ID, bytes.NewReader(e.data)); err != nil {
 		t.Fatal(err)
 	}
-	snapshot, err := svc.Complete(ctx, e.developer, sourceSpaceID, sourceAppID, upload.ID)
+	snapshot, err := svc.CompleteUpload(ctx, e.developer, sourceSpaceID, sourceAppID, upload.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,10 +130,6 @@ func TestTxStoreTimeoutAndConcurrencyIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = inv.SavePolicy(ctx, e.admin, inventory.PolicyInput{BuildNodeID: node.ID, RuntimeNodeID: node.ID, RegistryID: registry.ID, ResourceDefault: inventory.Resources{CPUMillis: 100, MemoryMiB: 128}, ResourceLimits: inventory.Resources{CPUMillis: 1000, MemoryMiB: 1024}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = inv.SetAllocation(ctx, e.admin, sourceSpaceID, inventory.AllocationInput{AllowedNodeIDs: []string{node.ID}, MaxApplications: 10, BuildConcurrency: 2, CPUMillis: 2000, MemoryMiB: 2048})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +177,7 @@ func TestTxStoreTimeoutAndConcurrencyIsolation(t *testing.T) {
 		t.Fatalf("OpenSnapshot 超时等待过长: %s", elapsed)
 	}
 	start = time.Now()
-	if _, _, err := svc.OpenBuildGrant(ctx, grant.ID, grant.Token); !errors.Is(err, ErrUnavailable) {
+	if _, _, err := svc.OpenBuildGrant(ctx, box, grant.Token); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("OpenBuildGrant 阻塞超时应返回 ErrUnavailable，实际: %v", err)
 	}
 	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {

@@ -3,29 +3,17 @@ package build
 import (
 	"context"
 	"errors"
-	"time"
 
 	"github.com/sunshanpeng/yumme/internal/domains/authorization"
 	"github.com/sunshanpeng/yumme/internal/domains/buildsecret"
 	"gorm.io/gorm"
 )
 
-// SecretResolver 只解析归属及不可变版本，不从公共构建服务读取明文。
+// SecretResolver 只解析归属及当前可用密钥，不从公共构建服务读取明文。
 type SecretResolver interface {
 	Resolve(*gorm.DB, string, string, []buildsecret.Ref) ([]buildsecret.Ref, error)
 }
-type secretReferenceRecord struct {
-	ID                                            string `gorm:"column:id;primaryKey;autoIncrement"`
-	WorkspaceID, ApplicationID, BuildID, SecretID string
-	Version                                       int64
-	Name                                          string
-	CreatedAt                                     time.Time `gorm:"column:created_at"`
-	UpdatedAt                                     time.Time `gorm:"column:updated_at"`
-	CreatedBy                                     string    `gorm:"column:created_by;default:null"`
-	UpdatedBy                                     string    `gorm:"column:updated_by;default:null"`
-}
 
-func (secretReferenceRecord) TableName() string { return "build_secret_references" }
 func (s *Service) resolveSecrets(tx *gorm.DB, ws, app string, refs []SecretRef) ([]SecretRef, error) {
 	if len(refs) == 0 {
 		return refs, nil
@@ -35,7 +23,7 @@ func (s *Service) resolveSecrets(tx *gorm.DB, ws, app string, refs []SecretRef) 
 	}
 	values := make([]buildsecret.Ref, 0, len(refs))
 	for _, r := range refs {
-		values = append(values, buildsecret.Ref{SecretID: r.SecretID, Version: r.Version, Name: r.Name})
+		values = append(values, buildsecret.Ref{SecretID: r.SecretID, Name: r.Name})
 	}
 	frozen, err := s.secrets.Resolve(tx, ws, app, values)
 	if err != nil {
@@ -43,7 +31,7 @@ func (s *Service) resolveSecrets(tx *gorm.DB, ws, app string, refs []SecretRef) 
 	}
 	out := make([]SecretRef, 0, len(frozen))
 	for _, r := range frozen {
-		out = append(out, SecretRef{SecretID: r.SecretID, Version: r.Version, Name: r.Name})
+		out = append(out, SecretRef{SecretID: r.SecretID, Name: r.Name})
 	}
 	return out, nil
 }

@@ -191,14 +191,19 @@ func (s *Service) Create(ctx context.Context, p authorization.Principal, workspa
 			return err
 		}
 		const action = "application.create"
-		var key model.IdempotencyKey
-		err := tx.First(&key, "workspace_id = ? AND actor_id = ? AND action = ? AND key = ?", workspaceID, current.UserID, action, input.IdempotencyKey).Error
-		if err == nil {
-			if key.Fingerprint != fingerprint {
+		// Idempotency keys are owned by the shared store helpers: lookup and
+		// record enforce the 24h TTL and delete expired rows in-transaction so
+		// a key can be reused after its TTL without waiting for the prune job.
+		storedResultID, hit, err := store.LookupIdempotencyKey(tx, workspaceID, current.UserID, action, input.IdempotencyKey, fingerprint)
+		if err != nil {
+			if errors.Is(err, store.ErrIdempotencyConflict) {
 				return fmt.Errorf("%w: 相同幂等键对应不同创建请求", authorization.ErrConflict)
 			}
+			return err
+		}
+		if hit {
 			var value model.Application
-			if err := tx.First(&value, "workspace_id = ? AND id = ?", workspaceID, key.ResultID).Error; err != nil {
+			if err := tx.First(&value, "workspace_id = ? AND id = ?", workspaceID, storedResultID).Error; err != nil {
 				return err
 			}
 			role, err := s.Access.WorkspaceRole(tx, current, workspaceID)
@@ -207,9 +212,6 @@ func (s *Service) Create(ctx context.Context, p authorization.Principal, workspa
 			}
 			result = s.view(value, role, current)
 			return nil
-		}
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
-			return err
 		}
 		// 默认地址后缀：创建时生成且不变（小写字母开头的6位小写字母数字）。
 		suffixBytes := make([]byte, 6)
@@ -225,8 +227,7 @@ func (s *Service) Create(ctx context.Context, p authorization.Principal, workspa
 		if err := tx.Create(&value).Error; err != nil {
 			return conflict(err)
 		}
-		key = model.IdempotencyKey{WorkspaceID: workspaceID, ActorID: current.UserID, Action: action, Key: input.IdempotencyKey, Fingerprint: fingerprint, ResultID: value.ID}
-		if err := tx.Create(&key).Error; err != nil {
+		if err := store.RecordIdempotencyKey(tx, workspaceID, current.UserID, action, input.IdempotencyKey, fingerprint, value.ID, store.DefaultIdempotencyTTL); err != nil {
 			return err
 		}
 		if err := audit.Record(tx, current.UserID, action, "application", value.ID, &workspaceID, &value.ID); err != nil {

@@ -128,15 +128,15 @@ func TestMigrationsAreVersionedAndRepeatable(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(MAX(version_id), 0) FROM goose_db_version WHERE version_id > 0 AND is_applied`).Scan(&count, &version); err != nil {
 		t.Fatal(err)
 	}
-	if count != 3 || version != 3 {
-		t.Fatalf("applied %d migrations, highest version %d, want 3 migrations: 01_init.sql (v0.1.0 baseline, version 1) plus 02_v0_2_0_core_features.sql (v0.2.0, version 2) plus 03_v0_2_0_unified_apps.sql (v0.2.0 unified apps, version 3)", count, version)
+	if count != 1 || version != 1 {
+		t.Fatalf("applied %d migrations, highest version %d, want the single consolidated 30-table baseline (01_init.sql, Goose version 1)", count, version)
 	}
 	var tables int
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = current_schema() AND table_name IN ('users', 'applications', 'commands', 'workers')`).Scan(&tables); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = current_schema() AND table_name <> 'goose_db_version'`).Scan(&tables); err != nil {
 		t.Fatal(err)
 	}
-	if tables != 4 {
-		t.Fatalf("核心/旧 demo 表数量 = %d，期望 4", tables)
+	if tables != 30 {
+		t.Fatalf("business table count = %d, want 30", tables)
 	}
 }
 
@@ -163,23 +163,26 @@ func TestMigrationsSerializeConcurrentEntrypoints(t *testing.T) {
 func TestBaselineRollsBackOnExistingTable(t *testing.T) {
 	_, db, _ := isolatedDatabase(t)
 	ctx := context.Background()
-	if _, err := db.ExecContext(ctx, `CREATE TABLE workers(id BIGINT PRIMARY KEY)`); err != nil {
+	// 基线首张表已存在时，整个基线必须失败：既不登记版本，也不能建出后续表。
+	if _, err := db.ExecContext(ctx, `CREATE TABLE users(id BIGINT PRIMARY KEY)`); err != nil {
 		t.Fatal(err)
 	}
 	if err := migrations.ApplySQL(ctx, db); err == nil {
 		t.Fatal("基线遇到同名表时必须失败")
 	}
-	var applied, usersCreated bool
+	var applied, workspacesCreated bool
 	if err := db.QueryRowContext(ctx, `
 		SELECT EXISTS (SELECT 1 FROM goose_db_version WHERE version_id > 0 AND is_applied),
-			to_regclass('users') IS NOT NULL`).Scan(&applied, &usersCreated); err != nil {
+			to_regclass('workspaces') IS NOT NULL`).Scan(&applied, &workspacesCreated); err != nil {
 		t.Fatal(err)
 	}
-	if applied || usersCreated {
+	if applied || workspacesCreated {
 		t.Fatal("失败的基线不能登记为已应用或留下部分结构")
 	}
 }
 
+// createFixture 建立两个工作空间、各一个同名应用，供约束与事务测试复用。
+// address_suffix 有格式 CHECK（6 位小写字母数字），每个应用必须带一个合法值。
 func createFixture(t *testing.T, db *gorm.DB) {
 	t.Helper()
 	for _, value := range []any{
@@ -187,8 +190,8 @@ func createFixture(t *testing.T, db *gorm.DB) {
 		&model.Workspace{ID: "201", Name: "空间甲", Slug: "space-a", Status: "ACTIVE", Revision: 1},
 		&model.Workspace{ID: "202", Name: "空间乙", Slug: "space-b", Status: "ACTIVE", Revision: 1},
 		&model.WorkspaceMember{WorkspaceID: "201", UserID: "101", Role: "admin"},
-		&model.Application{ID: "301", WorkspaceID: "201", Name: "gateway", Status: "ACTIVE", Revision: 1},
-		&model.Application{ID: "302", WorkspaceID: "202", Name: "gateway", Status: "ACTIVE", Revision: 1},
+		&model.Application{ID: "301", WorkspaceID: "201", Name: "gateway", AddressSuffix: "a1b2c3", Status: "ACTIVE", Revision: 1},
+		&model.Application{ID: "302", WorkspaceID: "202", Name: "gateway", AddressSuffix: "d4e5f6", Status: "ACTIVE", Revision: 1},
 	} {
 		if err := db.Create(value).Error; err != nil {
 			t.Fatal(err)
@@ -207,7 +210,7 @@ func requirePostgresCode(t *testing.T, err error, code string) {
 func TestBusinessConstraintsRemainEnforced(t *testing.T) {
 	db := openIsolatedStore(t)
 	createFixture(t, db)
-	requirePostgresCode(t, db.Create(&model.Application{WorkspaceID: "201", Name: "gateway"}).Error, "23505")
+	requirePostgresCode(t, db.Create(&model.Application{WorkspaceID: "201", Name: "gateway", AddressSuffix: "z9z9z9"}).Error, "23505")
 	requirePostgresCode(t, db.Create(&model.User{Username: "ALICE", PasswordHash: "hash"}).Error, "23514")
 	requirePostgresCode(t, db.Create(&model.User{Username: "alice", PasswordHash: "hash"}).Error, "23505")
 }
@@ -215,7 +218,7 @@ func TestBusinessConstraintsRemainEnforced(t *testing.T) {
 func TestAccessTokenRoundTripAndUniqueness(t *testing.T) {
 	db := openIsolatedStore(t)
 	createFixture(t, db)
-	token := model.AccessToken{ID: "501", UserID: "101", Name: "测试凭证", TokenHash: "test-digest", AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
+	token := model.AccessToken{ID: "501", UserID: "101", Name: "测试凭证", TokenHash: fingerprint("token-501"), AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
 	if err := db.Create(&token).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +229,7 @@ func TestAccessTokenRoundTripAndUniqueness(t *testing.T) {
 	if got.Name != "测试凭证" || got.AuthVersion != 1 {
 		t.Fatalf("AccessToken 未正确回读: %#v", got)
 	}
-	requirePostgresCode(t, db.Create(&model.AccessToken{ID: "503", UserID: "101", Name: "重复摘要", TokenHash: "test-digest", AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}).Error, "23505")
+	requirePostgresCode(t, db.Create(&model.AccessToken{ID: "503", UserID: "101", Name: "重复摘要", TokenHash: fingerprint("token-501"), AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}).Error, "23505")
 }
 
 func TestGeneratedQueryKeepsSerializationAndTransactionBoundary(t *testing.T) {
@@ -234,7 +237,7 @@ func TestGeneratedQueryKeepsSerializationAndTransactionBoundary(t *testing.T) {
 	createFixture(t, db)
 	ctx := context.Background()
 	queries := query.Use(db)
-	token := &model.AccessToken{ID: "502", UserID: "101", Name: "生成查询", TokenHash: "gen-token-digest", AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
+	token := &model.AccessToken{ID: "502", UserID: "101", Name: "生成查询", TokenHash: fingerprint("token-502"), AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
 	if err := queries.AccessToken.WithContext(ctx).Create(token); err != nil {
 		t.Fatal(err)
 	}
@@ -258,11 +261,13 @@ func TestGeneratedQueryKeepsSerializationAndTransactionBoundary(t *testing.T) {
 	}
 }
 
-func TestConditionalInvitationConsumptionHasOneWinner(t *testing.T) {
+// TestConditionalOneTimeTokenConsumptionHasOneWinner 验证一次性令牌的条件消费
+// 与旧邀请消费同一语义：并发竞争下只允许一个写入方成功。
+func TestConditionalOneTimeTokenConsumptionHasOneWinner(t *testing.T) {
 	db := openIsolatedStore(t)
 	createFixture(t, db)
-	invitation := model.Invitation{ID: "701", WorkspaceID: "201", Username: "alice", Role: "member", TokenHash: "invite-digest", CreatedBy: "101", ExpiresAt: time.Now().Add(time.Hour)}
-	if err := db.Create(&invitation).Error; err != nil {
+	token := model.OneTimeToken{ID: "701", Purpose: model.TokenPurposeUserActivate, TargetID: "101", TokenHash: fingerprint("activation-token"), ExpiresAt: time.Now().Add(time.Hour), CreatedBy: "101"}
+	if err := db.Create(&token).Error; err != nil {
 		t.Fatal(err)
 	}
 	var winners atomic.Int64
@@ -272,9 +277,9 @@ func TestConditionalInvitationConsumptionHasOneWinner(t *testing.T) {
 		workers.Add(1)
 		go func() {
 			defer workers.Done()
-			result := db.Model(&model.Invitation{}).
-				Where("id = ? AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at > NOW()", invitation.ID).
-				Updates(map[string]any{"consumed_at": time.Now().UTC(), "consumed_by": "101"})
+			result := db.Model(&model.OneTimeToken{}).
+				Where("id = ? AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at > NOW()", token.ID).
+				Updates(map[string]any{"consumed_at": time.Now().UTC(), "updated_at": time.Now().UTC()})
 			if result.Error != nil {
 				errors <- result.Error
 				return
@@ -288,8 +293,23 @@ func TestConditionalInvitationConsumptionHasOneWinner(t *testing.T) {
 		t.Error(err)
 	}
 	if winners.Load() != 1 {
-		t.Fatalf("邀请消费成功次数 = %d，期望 1", winners.Load())
+		t.Fatalf("一次性令牌消费成功次数 = %d，期望 1", winners.Load())
 	}
+}
+
+// TestOneTimeTokenConstraints 验证 30 表基线的一次性令牌约束：摘要唯一、用途
+// 受 CHECK 限制、终态互斥（consumed 与 revoked 不能同时成立）。
+func TestOneTimeTokenConstraints(t *testing.T) {
+	db := openIsolatedStore(t)
+	createFixture(t, db)
+	base := model.OneTimeToken{ID: "702", Purpose: model.TokenPurposePasswordReset, TargetID: "101", TokenHash: fingerprint("reset-token"), ExpiresAt: time.Now().Add(time.Hour)}
+	if err := db.Create(&base).Error; err != nil {
+		t.Fatal(err)
+	}
+	requirePostgresCode(t, db.Create(&model.OneTimeToken{ID: "703", Purpose: model.TokenPurposePasswordReset, TargetID: "101", TokenHash: fingerprint("reset-token"), ExpiresAt: time.Now().Add(time.Hour)}).Error, "23505")
+	requirePostgresCode(t, db.Create(&model.OneTimeToken{ID: "704", Purpose: "UNKNOWN_PURPOSE", TargetID: "101", TokenHash: fingerprint("unknown-purpose"), ExpiresAt: time.Now().Add(time.Hour)}).Error, "23514")
+	now := time.Now().UTC()
+	requirePostgresCode(t, db.Create(&model.OneTimeToken{ID: "705", Purpose: model.TokenPurposeWorkerRegister, TargetID: "101", TokenHash: fingerprint("terminal-token"), ExpiresAt: now.Add(time.Hour), ConsumedAt: &now, RevokedAt: &now}).Error, "23514")
 }
 
 func TestRevisionConditionalUpdateHasOneWinner(t *testing.T) {
@@ -337,7 +357,7 @@ func TestTransactionRollsBackDomainChangeAndAuditTogether(t *testing.T) {
 		if err := tx.Model(&model.Application{}).Where("id = ? AND revision = ?", "301", 1).Updates(map[string]any{"description": "未提交", "revision": 2}).Error; err != nil {
 			return err
 		}
-		if err := tx.Create(&model.AuditEvent{ID: "602", ActorID: "101", Action: "application.update", ObjectType: "application", ObjectID: "301", Result: "SUCCESS"}).Error; err != nil {
+		if err := tx.Create(&model.AuditEvent{ID: "602", ActorID: "101", Action: "application.update", ObjectType: "application", ObjectID: "301", Result: "SUCCESS", Metadata: map[string]any{"revision": "2"}}).Error; err != nil {
 			return err
 		}
 		return rollback
@@ -355,5 +375,79 @@ func TestTransactionRollsBackDomainChangeAndAuditTogether(t *testing.T) {
 	}
 	if application.Revision != 1 || application.Description != "" || count != 0 {
 		t.Fatalf("回滚未完整生效: %#v, audit_count=%d", application, count)
+	}
+}
+
+// TestAuditEventWritesNullActorAndObjectMetadata 验证审计事件的两个新契约：
+// 空 actor 落库为 NULL（系统/worker 事件），nil metadata 落库为 '{}' 对象。
+func TestAuditEventWritesNullActorAndObjectMetadata(t *testing.T) {
+	db := openIsolatedStore(t)
+	createFixture(t, db)
+	systemEvent := model.AuditEvent{ID: "603", Action: "system.prune", ObjectType: "system", ObjectID: "run-1", Result: "SUCCESS"}
+	if err := db.Create(&systemEvent).Error; err != nil {
+		t.Fatal(err)
+	}
+	var actorID *string
+	var metadata string
+	if err := db.Raw("SELECT actor_id, metadata::text FROM audit_events WHERE id = ?", "603").Row().Scan(&actorID, &metadata); err != nil {
+		t.Fatal(err)
+	}
+	if actorID != nil {
+		t.Fatalf("系统事件 actor_id 必须为 NULL: %v", *actorID)
+	}
+	if metadata != "{}" {
+		t.Fatalf("nil metadata 必须落库为 {} 对象: %s", metadata)
+	}
+
+	actorEvent := model.AuditEvent{ID: "604", ActorID: "101", Action: "workspace.update", ObjectType: "workspace", ObjectID: "201", Result: "SUCCESS", Metadata: map[string]any{"slug": "space-a"}}
+	if err := db.Create(&actorEvent).Error; err != nil {
+		t.Fatal(err)
+	}
+	var got model.AuditEvent
+	if err := db.First(&got, "id = ?", "604").Error; err != nil {
+		t.Fatal(err)
+	}
+	if got.ActorID != "101" || got.Metadata["slug"] != "space-a" {
+		t.Fatalf("审计事件回读错误: actor=%q metadata=%#v", got.ActorID, got.Metadata)
+	}
+}
+
+// TestInstanceSettingRoundTrip 验证分组实例配置的契约：value JSONB 对象回读、
+// encrypted_secrets 空串落 NULL、group_key 唯一、revision 默认 1、nil value 落 '{}'。
+func TestInstanceSettingRoundTrip(t *testing.T) {
+	db := openIsolatedStore(t)
+	setting := model.InstanceSetting{ID: "801", GroupKey: model.SettingGroupExecutionPolicy, Value: map[string]any{"max_parallel": "4"}}
+	if err := db.Create(&setting).Error; err != nil {
+		t.Fatal(err)
+	}
+	var encryptedSecrets *string
+	var valueText string
+	if err := db.Raw("SELECT encrypted_secrets, value::text FROM instance_settings WHERE id = ?", "801").Row().Scan(&encryptedSecrets, &valueText); err != nil {
+		t.Fatal(err)
+	}
+	if encryptedSecrets != nil {
+		t.Fatalf("空串 encrypted_secrets 必须落库为 NULL: %v", *encryptedSecrets)
+	}
+	var got model.InstanceSetting
+	if err := db.First(&got, "id = ?", "801").Error; err != nil {
+		t.Fatal(err)
+	}
+	if got.Revision != 1 || got.Value["max_parallel"] != "4" {
+		t.Fatalf("实例配置回读错误: revision=%d value=%#v", got.Revision, got.Value)
+	}
+
+	// group_key 唯一；同组重复插入必须被拒绝。
+	requirePostgresCode(t, db.Create(&model.InstanceSetting{ID: "802", GroupKey: model.SettingGroupExecutionPolicy, Value: map[string]any{}}).Error, "23505")
+
+	// nil value 必须落库为 '{}' 对象（default tag 省略列，数据库默认值生效）。
+	empty := model.InstanceSetting{ID: "803", GroupKey: model.SettingGroupRetention}
+	if err := db.Create(&empty).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Raw("SELECT value::text FROM instance_settings WHERE id = ?", "803").Row().Scan(&valueText); err != nil {
+		t.Fatal(err)
+	}
+	if valueText != "{}" {
+		t.Fatalf("nil value 必须落库为 {} 对象: %s", valueText)
 	}
 }

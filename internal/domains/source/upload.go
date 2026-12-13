@@ -15,15 +15,15 @@ import (
 	"github.com/sunshanpeng/yumme/internal/lib/security"
 )
 
-// Upload 仅接受上传会话既定的一份完整内容。中断不会修改会话状态，可以整包重传。
+// PutUpload 仅接受上传会话既定的一份完整内容。中断不会修改会话状态，可以整包重传。
 // reader 必须遵守外层传输 deadline/关闭语义：此处仅在 Read 边界检查 context，
 // 不通过无法取消的 goroutine 读取阻塞 reader。HTTP 层应设置绝对读截止时间。
 //
 // 收包、摘要校验与写入对象存储全部在数据库事务外：慢上传不占用连接池连接与会话行锁，
 // 其他空间的查询与权限修改照常进行。短事务只在提交点锁定会话、复核权限、
-// 有效期与状态后完成状态提交；复制到最终键已成功而提交失败（如中途撤权）时
-// 对象按会话派生键留存，后续重试按摘要核实复用，绝不覆盖异物。
-func (s *Service) Upload(ctx context.Context, principal authorization.Principal, workspaceID, applicationID, uploadID string, reader io.Reader) (result Upload, err error) {
+// 有效期与状态后把同一行从 PENDING 推进到 UPLOADED；复制到最终键已成功而提交失败
+// （如中途撤权）时对象按会话派生键留存，后续重试按摘要核实并恢复，绝不覆盖异物。
+func (s *Service) PutUpload(ctx context.Context, principal authorization.Principal, workspaceID, applicationID, sessionID string, reader io.Reader) (result Upload, err error) {
 	if reader == nil {
 		return result, authorization.ErrInvalid
 	}
@@ -33,14 +33,14 @@ func (s *Service) Upload(ctx context.Context, principal authorization.Principal,
 		return result, err
 	}
 	// 事务外预读会话事实；与提交之间的状态变化由短事务锁定后复核兜底。
-	upload, err := s.loadUpload(s.db.WithContext(ctx), principal, workspaceID, applicationID, uploadID)
+	session, err := s.loadSession(s.db.WithContext(ctx), principal, workspaceID, applicationID, sessionID)
 	if err != nil {
 		return result, err
 	}
-	if upload.State != StatePending {
+	if session.State != StatePending {
 		return result, authorization.ErrConflict
 	}
-	if !upload.ExpiresAt.After(time.Now()) {
+	if !session.ExpiresAt.After(time.Now()) {
 		return result, ErrExpired
 	}
 	id, err := security.NewID("part")
@@ -58,14 +58,14 @@ func (s *Service) Upload(ctx context.Context, principal authorization.Principal,
 		_ = s.store.Delete(cleanup, temporary)
 	}()
 	digest := sha256.New()
-	count, putErr := s.store.Put(ctx, temporary, io.TeeReader(io.LimitReader(readWithContext{ctx, reader}, upload.ExpectedSize+1), digest))
+	count, putErr := s.store.Put(ctx, temporary, io.TeeReader(io.LimitReader(readWithContext{ctx, reader}, session.CompressedBytes+1), digest))
 	if putErr != nil {
 		if errors.Is(putErr, objectstore.ErrUnavailable) || errors.Is(putErr, objectstore.ErrInvalid) {
 			return result, ErrUnavailable
 		}
 		return result, putErr
 	}
-	if count != upload.ExpectedSize || hex.EncodeToString(digest.Sum(nil)) != upload.ExpectedSHA256 {
+	if count != session.CompressedBytes || hex.EncodeToString(digest.Sum(nil)) != session.SHA256 {
 		return result, ErrContent
 	}
 	if err := ctx.Err(); err != nil {
@@ -74,10 +74,10 @@ func (s *Service) Upload(ctx context.Context, principal authorization.Principal,
 	// 复制到会话的最终键放在数据库事务之前：服务端复制对大对象可能要几秒，
 	// 不应占用连接池连接与会话行锁。提交失败（撤权、过期、并发提交）时对象按会话键留存，
 	// 后续重试按摘要核实复用，绝不覆盖异物；并发的两个请求内容必然相同（都已通过摘要校验）。
-	finalKey := objectKey(upload.StorageKey)
+	finalKey := objectKey(session.StorageKey)
 	if _, statErr := s.store.Stat(ctx, finalKey); statErr == nil {
 		// 进程在上次复制后、事务提交前崩溃时只复用相同内容，不覆盖异物。
-		if err := s.checkContent(ctx, upload.StorageKey, upload); err != nil {
+		if err := s.checkContent(ctx, session.StorageKey, session); err != nil {
 			return result, err
 		}
 	} else if !errors.Is(statErr, objectstore.ErrNotFound) {
@@ -90,45 +90,57 @@ func (s *Service) Upload(ctx context.Context, principal authorization.Principal,
 		return result, tx.Error
 	}
 	defer tx.Rollback()
-	upload, err = s.lockUpload(tx, principal, workspaceID, applicationID, uploadID)
+	session, err = s.lockSession(tx, principal, workspaceID, applicationID, sessionID)
 	if err != nil {
 		if errors.Is(err, authorization.ErrNotFound) {
-			// 会话行已不存在：上传跨过了会话到期时间，清理恰好落在到期与复制完成之间。
-			// 刚写出的最终对象不再有任何行引用，也不在 part 前缀的兜底回收范围内，只能在这里删除。
-			// 过期但行还在（ErrExpired）与已被并发提交（ErrConflict）的对象另有归属，不删。
-			cleanup, release := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
-			defer release()
-			_ = s.store.Delete(cleanup, finalKey)
+			// 会话行已不存在：上传跨过了会话到期时间且行已被人工清理，
+			// 刚写出的最终对象不再有任何行引用，只能在这里删除。
+			s.deleteOrphanObject(ctx, finalKey)
 		}
 		return result, err
 	}
-	if upload.State != StatePending {
+	if session.State == StateExpired || (session.State == StatePending && !session.ExpiresAt.After(time.Now())) {
+		// 会话已死且没有任何已提交内容引用最终对象：回收刚复制的对象，
+		// 避免留下无人引用的孤儿。并发成功提交必然表现为 UPLOADED（行锁串行），
+		// 绝不会走进这个分支。
+		s.deleteOrphanObject(ctx, finalKey)
+		return result, ErrExpired
+	}
+	if session.State != StatePending {
 		return result, authorization.ErrConflict
 	}
-	if !upload.ExpiresAt.After(time.Now()) {
+	if !session.ExpiresAt.After(time.Now()) {
 		return result, ErrExpired
 	}
 	now := time.Now().UTC()
-	if err := tx.Model(&upload).Updates(map[string]any{"state": StateUploaded, "uploaded_at": now}).Error; err != nil {
+	if err := tx.Model(&session).Updates(map[string]any{"state": StateUploaded, "uploaded_at": now}).Error; err != nil {
 		return result, err
 	}
-	if err := audit.Record(tx, principal.UserID, "source.upload.receive", "source_upload", upload.ID, &workspaceID, &applicationID); err != nil {
+	if err := audit.Record(tx, principal.UserID, "source.upload.receive", "source_snapshot", session.ID, &workspaceID, &applicationID); err != nil {
 		return result, err
 	}
 	if err := s.commitAuthorized(ctx, principal, workspaceID, applicationID, tx); err != nil {
 		return result, err
 	}
-	return uploadDTO(upload), nil
+	session.State = StateUploaded
+	return uploadDTO(session), nil
 }
 
-func (s *Service) checkContent(ctx context.Context, key string, upload uploadRecord) error {
+// deleteOrphanObject 删除无人引用的最终对象，使用独立超时避免调用方取消吞掉清理。
+func (s *Service) deleteOrphanObject(ctx context.Context, key string) {
+	cleanup, release := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer release()
+	_ = s.store.Delete(cleanup, key)
+}
+
+func (s *Service) checkContent(ctx context.Context, key string, session snapshotRecord) error {
 	file, _, err := s.openStored(ctx, key)
 	if err != nil {
 		return err
 	}
 	defer file.Close()
 	digest := sha256.New()
-	count, err := io.Copy(digest, io.LimitReader(readWithContext{ctx, file}, upload.ExpectedSize+1))
+	count, err := io.Copy(digest, io.LimitReader(readWithContext{ctx, file}, session.CompressedBytes+1))
 	if err != nil {
 		// 读的是存储里的对象流：连接重置、响应被截断都是存储故障，不带出底层网络错误文本。
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -136,46 +148,43 @@ func (s *Service) checkContent(ctx context.Context, key string, upload uploadRec
 		}
 		return ErrUnavailable
 	}
-	if count != upload.ExpectedSize || hex.EncodeToString(digest.Sum(nil)) != upload.ExpectedSHA256 {
+	if count != session.CompressedBytes || hex.EncodeToString(digest.Sum(nil)) != session.SHA256 {
 		return ErrContent
 	}
 	return nil
 }
 
-// Complete 仅校验归档，不解包或执行源码。Inspect 在数据库事务外：
-// 归档校验是本入口最重的一步，不应占用连接池连接与会话行锁。快照直接使用上传时
-// 写入的对象键，对象存储没有改名，也就没有“改名成功而事务未提交”的中间态；
-// 重试按同一个键重新校验即可恢复。
-func (s *Service) Complete(ctx context.Context, principal authorization.Principal, workspaceID, applicationID, uploadID string) (result Snapshot, err error) {
+// CompleteUpload 仅校验归档，不解包或执行源码。Inspect 在数据库事务外：
+// 归档校验是本入口最重的一步，不应占用连接池连接与会话行锁。快照与上传会话
+// 共用同一行与同一对象键，对象存储没有改名，也就没有“改名成功而事务未提交”的
+// 中间态；重试按同一个键重新校验即可恢复。验证通过后同一行推进到 READY，
+// 逻辑存储键改为 snapshot_ 前缀并延长有效期。
+func (s *Service) CompleteUpload(ctx context.Context, principal authorization.Principal, workspaceID, applicationID, sessionID string) (result Snapshot, err error) {
 	ctx, cancel := context.WithTimeout(ctx, UploadLifetime)
 	defer cancel()
 	if err := s.authorize(ctx, principal, workspaceID, applicationID, authorization.SourceUpload); err != nil {
 		return result, err
 	}
-	upload, err := s.loadUpload(s.db.WithContext(ctx), principal, workspaceID, applicationID, uploadID)
+	session, err := s.loadSession(s.db.WithContext(ctx), principal, workspaceID, applicationID, sessionID)
 	if err != nil {
 		return result, err
 	}
-	// 幂等重放：快照行与文件不可变，入口授权已通过时可直接返回既有事实。
-	if upload.State == StateComplete && upload.SnapshotID != nil {
-		var snapshot snapshotRecord
-		if err := s.db.WithContext(ctx).First(&snapshot, "id = ? AND workspace_id = ? AND application_id = ?", *upload.SnapshotID, workspaceID, applicationID).Error; err != nil {
-			return result, err
-		}
-		return snapshotDTO(snapshot, time.Now()), nil
+	// 幂等重放：READY 行与文件不可变，入口授权已通过时可直接返回既有事实。
+	if session.State == StateReady {
+		return snapshotDTO(session, time.Now()), nil
 	}
-	if !upload.ExpiresAt.After(time.Now()) {
+	if !session.ExpiresAt.After(time.Now()) {
 		return result, ErrExpired
 	}
-	if upload.State != StateUploaded {
+	if session.State != StateUploaded {
 		return result, ErrNotReady
 	}
-	file, _, err := s.openStored(ctx, upload.StorageKey)
+	file, _, err := s.openStored(ctx, session.StorageKey)
 	if err != nil {
 		return result, err
 	}
 	stream := &storageStream{reader: file}
-	inspected, inspectErr := sourcearchive.Inspect(ctx, stream, sourcearchive.ArchiveOptions{Dockerfile: upload.Dockerfile, ExpectedSHA256: upload.ExpectedSHA256, Limits: s.limits})
+	inspected, inspectErr := sourcearchive.Inspect(ctx, stream, sourcearchive.ArchiveOptions{Dockerfile: session.Dockerfile, ExpectedSHA256: session.SHA256, Limits: s.limits})
 	closeErr := file.Close()
 	if inspectErr != nil {
 		return result, stream.classify(inspectErr)
@@ -183,7 +192,7 @@ func (s *Service) Complete(ctx context.Context, principal authorization.Principa
 	if closeErr != nil {
 		return result, closeErr
 	}
-	if inspected.CompressedBytes != upload.ExpectedSize {
+	if inspected.CompressedBytes != session.CompressedBytes {
 		return result, ErrContent
 	}
 	tx := s.db.WithContext(ctx).Begin()
@@ -191,42 +200,46 @@ func (s *Service) Complete(ctx context.Context, principal authorization.Principa
 		return result, tx.Error
 	}
 	defer tx.Rollback()
-	upload, err = s.lockUpload(tx, principal, workspaceID, applicationID, uploadID)
+	session, err = s.lockSession(tx, principal, workspaceID, applicationID, sessionID)
 	if err != nil {
 		return result, err
 	}
-	if upload.State == StateComplete && upload.SnapshotID != nil {
-		// 并发 Complete 已提交：返回既有快照，绝不重复建行或再次改名。
-		var snapshot snapshotRecord
-		if err := tx.First(&snapshot, "id = ? AND workspace_id = ? AND application_id = ?", *upload.SnapshotID, workspaceID, applicationID).Error; err != nil {
-			return result, err
-		}
+	if session.State == StateReady {
+		// 并发 CompleteUpload 已提交：返回既有快照，绝不重复改行。
 		if err := s.commitAuthorized(ctx, principal, workspaceID, applicationID, tx); err != nil {
 			return result, err
 		}
-		return snapshotDTO(snapshot, time.Now()), nil
+		return snapshotDTO(session, time.Now()), nil
 	}
-	if !upload.ExpiresAt.After(time.Now()) {
+	if !session.ExpiresAt.After(time.Now()) {
 		return result, ErrExpired
 	}
-	if upload.State != StateUploaded {
+	if session.State != StateUploaded {
 		return result, ErrNotReady
 	}
 	now := time.Now().UTC()
-	snapshot := snapshotRecord{WorkspaceID: workspaceID, ApplicationID: applicationID, UploadID: upload.ID, CreatedBy: principal.UserID, State: StateReady, StorageKey: snapshotKey(upload), SHA256: inspected.SHA256, CompressedBytes: inspected.CompressedBytes, ExpandedBytes: inspected.ExpandedBytes, FileBytes: inspected.FileBytes, EntryCount: int64(len(inspected.Entries)), Dockerfile: inspected.Dockerfile, Entries: inspected.Entries, CreatedAt: now, ExpiresAt: now.Add(SnapshotRetention)}
-	if err := tx.Create(&snapshot).Error; err != nil {
+	// Struct + Select keeps the JSONB entries serializer active and writes the
+	// full READY projection in one UPDATE on the SAME row.
+	ready := snapshotRecord{State: StateReady, StorageKey: snapshotKey(session), ExpandedBytes: inspected.ExpandedBytes, FileBytes: inspected.FileBytes, EntryCount: int64(len(inspected.Entries)), Dockerfile: inspected.Dockerfile, Entries: inspected.Entries, CompletedAt: &now, ExpiresAt: now.Add(SnapshotRetention)}
+	if err := tx.Model(&session).Select("state", "storage_key", "expanded_bytes", "file_bytes", "entry_count", "dockerfile", "entries", "completed_at", "expires_at").Updates(ready).Error; err != nil {
 		return result, err
 	}
-	if err := tx.Model(&upload).Updates(map[string]any{"state": StateComplete, "snapshot_id": snapshot.ID, "completed_at": now}).Error; err != nil {
-		return result, err
-	}
-	if err := audit.Record(tx, principal.UserID, "source.snapshot.complete", "source_snapshot", snapshot.ID, &workspaceID, &applicationID); err != nil {
+	if err := audit.Record(tx, principal.UserID, "source.snapshot.complete", "source_snapshot", session.ID, &workspaceID, &applicationID); err != nil {
 		return result, err
 	}
 	if err := s.commitAuthorized(ctx, principal, workspaceID, applicationID, tx); err != nil {
 		return result, err
 	}
-	return snapshotDTO(snapshot, now), nil
+	session.State = StateReady
+	session.StorageKey = snapshotKey(session)
+	session.ExpandedBytes = inspected.ExpandedBytes
+	session.FileBytes = inspected.FileBytes
+	session.EntryCount = int64(len(inspected.Entries))
+	session.Dockerfile = inspected.Dockerfile
+	session.Entries = inspected.Entries
+	session.CompletedAt = &now
+	session.ExpiresAt = now.Add(SnapshotRetention)
+	return snapshotDTO(session, now), nil
 }
 
 // storageStream 记录对象存储流的第一个非 EOF 读错误。归档校验把任何读错误都当成归档损坏

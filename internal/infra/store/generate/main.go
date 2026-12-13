@@ -17,11 +17,11 @@ func main() {
 		model.WorkspaceMember{},
 		model.Application{},
 		model.ApplicationMember{},
-		model.Invitation{},
+		model.OneTimeToken{},
 		model.AccessToken{},
-		model.PasswordReset{},
 		model.AuditEvent{},
 		model.IdempotencyKey{},
+		model.InstanceSetting{},
 	)
 	generator.Execute()
 }

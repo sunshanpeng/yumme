@@ -137,7 +137,7 @@ func (s *Service) requestDeletion(ctx context.Context, p authorization.Principal
 				return nil
 			}
 			state = CleanupPending
-			if err := tx.Model(&job).Updates(map[string]any{"state": CleanupPending, "delete_volumes": volumes, "requested_by": current.UserID, "error_code": "", "connection_epoch": 0, "lease_until": gorm.Expr("CURRENT_TIMESTAMP")}).Error; err != nil {
+			if err := tx.Model(&job).Updates(map[string]any{"state": CleanupPending, "delete_volumes": volumes, "updated_by": current.UserID, "error_code": "", "connection_epoch": 0, "lease_until": gorm.Expr("CURRENT_TIMESTAMP")}).Error; err != nil {
 				return err
 			}
 			return recordCleanupRequest(tx, job, current.UserID, volumes)
@@ -153,7 +153,7 @@ func (s *Service) requestDeletion(ctx context.Context, p authorization.Principal
 			state = CleanupDeleted
 			return markDeleted(tx, row, current.UserID)
 		}
-		job = cleanupJob{WorkspaceID: ws, ApplicationID: id, NodeID: node, ClusterNodeUID: uid, RequestedBy: current.UserID, State: CleanupPending}
+		job = cleanupJob{WorkspaceID: ws, ApplicationID: id, NodeID: node, ClusterNodeUID: uid, CreatedBy: current.UserID, State: CleanupPending}
 		if err := tx.Create(&job).Error; err != nil {
 			return err
 		}

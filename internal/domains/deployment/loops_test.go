@@ -54,13 +54,13 @@ func TestAutoPublishSkipsUnverifiedOrManualBuilds(t *testing.T) {
 	}
 	// 产物仍在 VERIFYING（真实流程中构建事件先于产物验证到达）：不发布。
 	markAutoDeploy(t, e, "302", "")
-	mustExec(t, e.db, "UPDATE build_artifacts SET state='VERIFYING', verified_at=NULL WHERE id='302'")
+	mustExec(t, e.db, "UPDATE builds SET artifact_state='VERIFYING', artifact_verified_at=NULL WHERE id='302'")
 	if published, err := e.service.AutoPublish(ctx, 10); err != nil || published != 0 {
 		t.Fatalf("VERIFYING 产物被发布:%d %v", published, err)
 	}
 	// 构建未到 SUCCEEDED（RUNNING/VERIFYING_ARTIFACT 中间态）：即使产物已 VERIFIED 也不发布。
-	mustExec(t, e.db, "UPDATE build_artifacts SET state='VERIFIED', verified_at=NOW() WHERE id='302'")
-	mustExec(t, e.db, "UPDATE builds SET state='RUNNING', stage='VERIFYING_ARTIFACT' WHERE application_id='302'")
+	mustExec(t, e.db, "UPDATE builds SET artifact_state='VERIFIED', artifact_verified_at=NOW() WHERE id='302'")
+	mustExec(t, e.db, "UPDATE builds SET state='RUNNING', stage='VERIFYING_ARTIFACT' WHERE id='302'")
 	if published, err := e.service.AutoPublish(ctx, 10); err != nil || published != 0 {
 		t.Fatalf("未成功构建被发布:%d %v", published, err)
 	}
@@ -85,15 +85,19 @@ func TestAutoPublishCreatesReleaseAndOperationThenIdempotent(t *testing.T) {
 	if err := e.db.First(&release, "application_id = '302'").Error; err != nil {
 		t.Fatal(err)
 	}
-	if text(release.ArtifactID) != "302" || release.RuntimeConfigRevision != 1 || release.Source != Deploy || release.ActorID != "101" {
+	if text(release.BuildID) != build.ID || release.RuntimeConfigRevision != 1 || release.Source != Deploy || release.CreatedBy != "101" {
 		t.Fatalf("release 绑定错误:%#v", release)
 	}
 	var op operationRecord
 	if err := e.db.First(&op, "application_id = '302'").Error; err != nil {
 		t.Fatal(err)
 	}
-	if op.Action != Deploy || op.State != Queued || !op.Active || op.ActorID != "101" || op.IdempotencyKey != "autodeploy:"+build.ID {
+	if op.Action != Deploy || op.State != Queued || !op.Active || op.CreatedBy != "101" {
 		t.Fatalf("operation 受理错误:%#v", op)
+	}
+	// 请求幂等键已迁到共享 idempotency_keys 表（动作作用域限定本应用）。
+	if count := countRows(t, e, &model.IdempotencyKey{}, "action = ? AND key = ?", idempotencyAction(Deploy, "302"), "autodeploy:"+build.ID); count != 1 {
+		t.Fatalf("幂等键未落库:%d", count)
 	}
 	// 重复扫描幂等：不再产生第二个 release/operation，也不再计数。
 	if published, err := e.service.AutoPublish(ctx, 10); err != nil || published != 0 {
@@ -127,26 +131,19 @@ func TestAutoPublishConcurrentRunsProduceSingleRelease(t *testing.T) {
 	if count := countRows(t, e, &releaseRecord{}, "application_id = '302'"); count != 1 {
 		t.Fatal("并发自动发布产生多个 release")
 	}
-	if count := countRows(t, e, &operationRecord{}, "application_id = '302' AND idempotency_key LIKE 'autodeploy:%'"); count != 1 {
+	if count := countRows(t, e, &operationRecord{}, "application_id = '302'"); count != 1 {
 		t.Fatal("并发自动发布产生多个 operation")
 	}
 }
 
-// insertAutoDeployBuild 为指定应用注入第二个成功构建及其 VERIFIED 产物，
-// 用于构造“产物从未发布但 serving 期望不匹配”的场景。
+// insertAutoDeployBuild 为指定应用注入第二个成功构建（产物事实直接落在 builds
+// 行上，30 表基线没有独立产物表），用于构造“产物从未发布但 serving 期望不匹配”的场景。
 func insertAutoDeployBuild(t *testing.T, e environment, app, expectedServing string) string {
 	t.Helper()
-	var settings settingsRecord
-	if err := e.db.First(&settings, "singleton = TRUE").Error; err != nil {
-		t.Fatal(err)
-	}
 	buildID := "1" + app
-	artifactID := "1" + app
-	mustExec(t, e.db, `INSERT INTO builds(id,workspace_id,application_id,actor_id,actor_auth_version,idempotency_key,fingerprint,source_snapshot_id,source_sha256,config_revision,config_snapshot,instance_id,policy_revision,node_id,registry_id,credential_version,repository,tag,platform,execution_snapshot,auto_deploy,runtime_config_revision,expected_serving_release,state,desired_state,deadline_at) VALUES (?,'201',?,'101',1,?,?,?, ?,0,'{}'::jsonb,?,1,?,?,1,?,?, 'linux/amd64','{}'::jsonb,TRUE,1,NULLIF(?::text, '')::bigint,'SUCCEEDED','RUN',NOW()+INTERVAL '1 hour')`,
-		buildID, app, "extra-"+app, strings.Repeat("c", 64), app, strings.Repeat("d", 64), settings.ID, e.node.ID, e.registry.ID, "registry.example.com/tenant/"+app+"-extra", buildID, expectedServing)
-	mustExec(t, e.db, `INSERT INTO build_attempts(id,workspace_id,application_id,build_id,node_id,worker_id,job_name,occupied,stopped_at) VALUES (?,'201',?,?,?,?,?,FALSE,NOW())`, "1"+app, app, buildID, e.node.ID, e.node.WorkerID, "job-extra-"+app)
-	mustExec(t, e.db, `INSERT INTO build_artifacts(id,workspace_id,application_id,build_id,attempt_id,registry_id,credential_version,repository,tag,digest,platform,state,verified_at) VALUES (?,'201',?,?,?,?,1,?,?,?,'linux/amd64','VERIFIED',NOW())`, artifactID, app, buildID, "1"+app, e.registry.ID, "registry.example.com/tenant/"+app+"-extra", buildID, "sha256:"+strings.Repeat("e", 64))
-	return artifactID
+	mustExec(t, e.db, `INSERT INTO builds(id,workspace_id,application_id,actor_id,actor_auth_version,source_snapshot_id,source_sha256,config_revision,config_snapshot,policy_revision,node_id,registry_id,repository,tag,platform,execution_snapshot,auto_deploy,runtime_config_revision,expected_serving_release,state,artifact_state,artifact_verified_at,artifact_digest,desired_state,deadline_at) VALUES (?,'201',?,'101',1,?,?,0,'{}'::jsonb,1,?,?,?,?,'linux/amd64','{}'::jsonb,TRUE,1,NULLIF(?::text, '')::bigint,'SUCCEEDED','VERIFIED',NOW(),?,'RUN',NOW()+INTERVAL '1 hour')`,
+		buildID, app, app, strings.Repeat("c", 64), e.node.ID, e.registry.ID, "registry.example.com/tenant/"+app+"-extra", buildID, expectedServing, "sha256:"+strings.Repeat("e", 64))
+	return buildID
 }
 
 func TestAutoPublishExpectedServingMismatchSkipsWithoutRollback(t *testing.T) {
@@ -183,7 +180,7 @@ func TestAutoPublishExpectedServingMismatchSkipsWithoutRollback(t *testing.T) {
 	if err := e.db.Order("created_at DESC").First(&latest, "application_id = '301'").Error; err != nil {
 		t.Fatal(err)
 	}
-	if text(latest.ArtifactID) != artifact || text(latest.PreviousServingID) != serving.Release.ID {
+	if text(latest.BuildID) != artifact || text(latest.PreviousServingID) != serving.Release.ID {
 		t.Fatalf("自动发布未正确衔接 serving:%#v", latest)
 	}
 	if v := status(t, e); v.Generation != 2 || v.ServingReleaseID != serving.Release.ID {
@@ -613,7 +610,7 @@ func TestAutoPublishProcessesNewerCandidateBehindDeferredOldest(t *testing.T) {
 		t.Fatalf("退避中的最老候选占满名额:%d %v", published, err)
 	}
 	var release releaseRecord
-	if err := e.db.Order("created_at DESC").First(&release, "application_id = '301'").Error; err != nil || text(release.ArtifactID) != artifact {
+	if err := e.db.Order("created_at DESC").First(&release, "application_id = '301'").Error; err != nil || text(release.BuildID) != artifact {
 		t.Fatalf("未发布新候选: %+v %v", release, err)
 	}
 }

@@ -56,18 +56,19 @@ func (g *Gateway) heartbeat(ctx context.Context, s *session, message *platformv1
 	g.storeSystemComponents(s, registered.ClusterNodeUID, message.GetSystemComponents())
 	return nil
 }
+
+// qualification enforces the WorkerWelcome nonce challenge-response over the
+// certificate-authenticated mTLS stream, then persists the worker's
+// self-reported node identity and readiness booleans verbatim onto
+// execution_nodes. There is no qualification approval lookup in the 30-table
+// baseline: the mTLS-authenticated connection plus the server-issued nonce is
+// the entire trust base, and the UPDATE keeps an already-registered
+// cluster_node_uid from being silently replaced.
 func (g *Gateway) qualification(ctx context.Context, s *session, message *platformv1.WorkerQualification) error {
-	if g.config.Capabilities == nil || message.Nonce != s.nonce || message.QualificationId == "" {
-		return g.enqueue(s, &platformv1.ControlEnvelope{Payload: &platformv1.ControlEnvelope_Rejection{Rejection: &platformv1.WorkerRejection{Channel: "qualification", Code: "QUALIFICATION_REQUIRED"}}})
-	}
-	proof, err := g.config.Capabilities.Verify(ctx, s.identity, s.nonce, message)
-	if err != nil {
+	if message.Nonce != s.nonce || message.ClusterNodeUid == "" || message.Os == "" || message.Arch == "" || len(message.ClusterNodeUid) > 256 || len(message.Os) > 32 || len(message.Arch) > 32 {
 		return g.enqueue(s, &platformv1.ControlEnvelope{Payload: &platformv1.ControlEnvelope_Rejection{Rejection: &platformv1.WorkerRejection{Channel: "qualification", Code: "QUALIFICATION_REJECTED"}}})
 	}
-	if proof.ClusterNodeUID == "" || proof.OS != "linux" || proof.Arch != "amd64" || proof.ClusterNodeUID != message.ClusterNodeUid {
-		return workerprotocol.ErrQualification
-	}
-	updated := g.config.DB.WithContext(ctx).Table("execution_nodes").Where("id = ? AND connection_epoch = ? AND connection_owner = ? AND status IN ('ACTIVE','DRAINING') AND (cluster_node_uid = '' OR cluster_node_uid = ?)", s.identity.NodeID, s.epoch, s.owner, proof.ClusterNodeUID).Updates(map[string]any{"cluster_node_uid": proof.ClusterNodeUID, "os": proof.OS, "arch": proof.Arch, "build_ready": proof.Build, "runtime_ready": proof.Runtime, "ingress_ready": proof.Ingress, "metrics_ready": proof.Metrics, "readiness_reason": "已核验登记资格证据", "last_seen": time.Now().UTC()})
+	updated := g.config.DB.WithContext(ctx).Table("execution_nodes").Where("id = ? AND connection_epoch = ? AND connection_owner = ? AND status IN ('ACTIVE','DRAINING') AND (cluster_node_uid = '' OR cluster_node_uid = ?)", s.identity.NodeID, s.epoch, s.owner, message.ClusterNodeUid).Updates(map[string]any{"cluster_node_uid": message.ClusterNodeUid, "os": message.Os, "arch": message.Arch, "build_ready": message.Build, "runtime_ready": message.Runtime, "ingress_ready": message.Ingress, "metrics_ready": message.Metrics, "readiness_reason": "worker 自报能力已按 nonce 校验入库", "last_seen": time.Now().UTC()})
 	if updated.Error != nil {
 		return updated.Error
 	}

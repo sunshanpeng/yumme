@@ -3,7 +3,6 @@ package oauth
 import (
 	"context"
 	"errors"
-	"net/url"
 	"testing"
 	"time"
 
@@ -59,7 +58,7 @@ func TestRegisterClientViewSuccessRecordsAudit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if view.ID != "partner-app" || view.Name != "测试客户端" || view.Source != "pre-registered" || !view.Active || len(view.RedirectURIs) != 1 || view.RedirectURIs[0] != "https://client.example/callback" || len(view.Scopes) != 1 || view.Scopes[0] != "access" || len(view.Resources) != 1 || view.CreatedAt.IsZero() {
+	if view.ID != "partner-app" || view.Name != "测试客户端" || view.Source != clientSourceManual || !view.Active || len(view.RedirectURIs) != 1 || view.RedirectURIs[0] != "https://client.example/callback" || len(view.Scopes) != 1 || view.Scopes[0] != "access" || len(view.Resources) != 1 || view.CreatedAt.IsZero() {
 		t.Fatalf("登记视图=%+v", view)
 	}
 	events := auditEvents(t, e.db, "partner-app")
@@ -89,7 +88,7 @@ func TestRegisterClientViewDuplicateConflict(t *testing.T) {
 	if err := e.db.First(&client, "client_id = ?", "dup-app").Error; err != nil {
 		t.Fatal(err)
 	}
-	if client.Name != "测试客户端" || client.Source != "pre-registered" {
+	if client.Name != "测试客户端" || client.Source != clientSourceManual {
 		t.Fatalf("重复登记改动既有客户端=%+v", client)
 	}
 	if events := auditEvents(t, e.db, "dup-app"); len(events) != 1 {
@@ -202,29 +201,38 @@ func TestSetClientActiveViewRevokesGrantsAndLists(t *testing.T) {
 func TestCleanupExpiredRequestsBoundsAndRemoves(t *testing.T) {
 	env := setup(t)
 	ctx := context.Background()
-	if err := env.db.Create(&clientRecord{ClientID: "cleanup-client", Name: "清理探针", Source: "pre-registered", RedirectURIs: []string{"https://127.0.0.1/callback"}, Scopes: []string{"access"}, Resources: []string{"http://127.0.0.1:8080/api"}, Active: true}).Error; err != nil {
+	if err := env.db.Create(&clientRecord{ClientID: "cleanup-client", Name: "清理探针", Source: clientSourceManual, RedirectURIs: []string{"https://127.0.0.1/callback"}, Scopes: []string{"access"}, Resources: []string{"http://127.0.0.1:8080/api"}, Active: true}).Error; err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC()
-	expired := consentRecord{Token: "req_expired", Parameters: url.Values{"client_id": {"cleanup-client"}}, CSRFHash: "stale", ExpiresAt: now.Add(-time.Minute), CreatedAt: now.Add(-time.Hour)}
-	live := consentRecord{Token: "req_live", Parameters: url.Values{"client_id": {"cleanup-client"}}, CSRFHash: "stale", ExpiresAt: now.Add(5 * time.Minute), CreatedAt: now}
-	for _, record := range []*consentRecord{&expired, &live} {
-		if err := env.db.Create(record).Error; err != nil {
+	// Cleanup converges expired protocol session rows and consumed code rows;
+	// a live access session and an unconsumed code survive.
+	rows := []protocolRecord{
+		{Kind: "access", Signature: "expired-access", GrantID: 1, Payload: []byte(`{}`), Active: true, ExpiresAt: now.Add(-time.Minute), CreatedAt: now.Add(-time.Hour)},
+		{Kind: "code", Signature: "consumed-code", GrantID: 1, Payload: []byte(`{}`), Active: false, ExpiresAt: now.Add(4 * time.Minute), CreatedAt: now.Add(-time.Hour)},
+		{Kind: "access", Signature: "live-access", GrantID: 1, Payload: []byte(`{}`), Active: true, ExpiresAt: now.Add(time.Hour), CreatedAt: now.Add(-time.Hour)},
+		{Kind: "code", Signature: "live-code", GrantID: 1, Payload: []byte(`{}`), Active: true, ExpiresAt: now.Add(5 * time.Minute), CreatedAt: now},
+	}
+	for i := range rows {
+		if err := env.db.Create(&rows[i]).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
 	removed, err := env.service.CleanupExpiredRequests(ctx, 100)
-	if err != nil || removed != 1 {
+	if err != nil || removed != 2 {
 		t.Fatalf("清理应删除且仅删除过期行: removed=%d err=%v", removed, err)
 	}
 	var count int64
-	if err := env.db.Model(&consentRecord{}).Where("request_token = ?", "req_live").Count(&count).Error; err != nil || count != 1 {
-		t.Fatalf("未过期记录不应被删除: count=%d err=%v", count, err)
+	if err := env.db.Model(&protocolRecord{}).Where("signature = ?", "live-access").Count(&count).Error; err != nil || count != 1 {
+		t.Fatalf("未过期会话行不应被删除: count=%d err=%v", count, err)
+	}
+	if err := env.db.Model(&protocolRecord{}).Where("signature = ?", "live-code").Count(&count).Error; err != nil || count != 1 {
+		t.Fatalf("未消费 code 不应被删除: count=%d err=%v", count, err)
 	}
 	if _, err := env.service.CleanupExpiredRequests(ctx, 0); !errors.Is(err, authorization.ErrInvalid) {
 		t.Fatalf("非法 limit 应拒绝: %v", err)
 	}
-	// 幂等：再次清理无剩余行，返回 0。
+	// Idempotent: a second cleanup has nothing left to remove.
 	again, err := env.service.CleanupExpiredRequests(ctx, 100)
 	if err != nil || again != 0 {
 		t.Fatalf("重复清理应返回0: removed=%d err=%v", again, err)

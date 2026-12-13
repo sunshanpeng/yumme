@@ -1,68 +1,399 @@
 # Yumme 数据字典
 
-本页记录 PostgreSQL `public` schema 执行 [Goose 空库基线](../migrations/01_init.sql) 后的结构，共 55 张表和 690 个字段，包含旧 demo 表及 Goose 迁移记录。表间关系见 [ER 图](data-model-er.md)。
+本页记录 PostgreSQL `public` schema 执行 [Goose 空库基线](../migrations/01_init.sql)（版本 `1`，开发期唯一迁移文件）后的结构，共 **30 张业务表、439 个字段**；另有 Goose 自身的迁移记录表 `goose_db_version`（其 `id` 列已被基线调整为 `BIGINT`）。数据库外键数为 0，表间关系由应用层校验，见 [ER 图](data-model-er.md)。
 
-所有表均使用单列自增 `BIGINT` 主键。数据库外键数为 0。字段类型、可空性、默认值、约束和索引以 PostgreSQL 系统目录为准。表的用途及字段含义结合迁移和 Go 模型说明。Redis 会话、节点在线状态及对象存储中的源码归档属于其他存储路径。详见[技术文档](technical.md)。
+构建/运行日志与事件明细、运行时指标不落库，分别写入 VictoriaLogs / VictoriaMetrics（未配置时回退进程内内存存储）；浏览器 OAuth/OIDC 跳转与同意等短时效状态存放在 Redis；源码归档字节保存在 S3 兼容对象存储。详见[技术文档](technical.md)。
 
 ## 表索引
 
 | 领域 | 表 |
 | --- | --- |
-| [工作空间与成员](#工作空间与成员) | [`users`](#users)、[`workspaces`](#workspaces)、[`workspace_members`](#workspace_members)、[`applications`](#applications)、[`application_members`](#application_members)、[`invitations`](#invitations) |
-| [访问凭据与审计](#访问凭据与审计) | [`access_tokens`](#access_tokens)、[`password_resets`](#password_resets)、[`idempotency_keys`](#idempotency_keys)、[`audit_events`](#audit_events) |
-| [OAuth 与 OIDC](#oauth-与-oidc) | [`oauth_clients`](#oauth_clients)、[`oauth_requests`](#oauth_requests)、[`oauth_grants`](#oauth_grants)、[`oauth_sessions`](#oauth_sessions)、[`oauth_client_assertions`](#oauth_client_assertions)、[`oidc_identity_bindings`](#oidc_identity_bindings)、[`oidc_login_requests`](#oidc_login_requests) |
-| [实例策略与资源分配](#实例策略与资源分配) | [`instance_settings`](#instance_settings)、[`instance_data_keys`](#instance_data_keys)、[`execution_nodes`](#execution_nodes)、[`registries`](#registries)、[`registry_credential_versions`](#registry_credential_versions)、[`instance_execution_policies`](#instance_execution_policies)、[`workspace_allocations`](#workspace_allocations)、[`workspace_allocation_nodes`](#workspace_allocation_nodes) |
-| [Worker 登记与资格](#worker-登记与资格) | [`worker_registration_tokens`](#worker_registration_tokens)、[`worker_certificates`](#worker_certificates)、[`worker_credential_events`](#worker_credential_events)、[`node_qualifications`](#node_qualifications) |
-| [源码与下载授权](#源码与下载授权) | [`source_uploads`](#source_uploads)、[`source_snapshots`](#source_snapshots)、[`source_build_grants`](#source_build_grants) |
-| [构建配置与密钥](#构建配置与密钥) | [`build_config_revisions`](#build_config_revisions)、[`application_build_secrets`](#application_build_secrets)、[`application_build_secret_versions`](#application_build_secret_versions)、[`build_secret_references`](#build_secret_references) |
-| [构建执行与产物](#构建执行与产物) | [`builds`](#builds)、[`build_attempts`](#build_attempts)、[`build_events`](#build_events)、[`build_log_chunks`](#build_log_chunks)、[`build_artifacts`](#build_artifacts) |
-| [运行配置与发布](#运行配置与发布) | [`runtime_config_revisions`](#runtime_config_revisions)、[`application_placements`](#application_placements)、[`application_releases`](#application_releases)、[`application_domain_claims`](#application_domain_claims) |
-| [部署运行与清理](#部署运行与清理) | [`deployment_operations`](#deployment_operations)、[`application_runtime_states`](#application_runtime_states)、[`application_cleanup_jobs`](#application_cleanup_jobs) |
-| [运行观测](#运行观测) | [`runtime_observations`](#runtime_observations)、[`deployment_probe_evidence`](#deployment_probe_evidence)、[`runtime_log_chunks`](#runtime_log_chunks)、[`runtime_metric_samples`](#runtime_metric_samples) |
-| [兼容与迁移元数据](#兼容与迁移元数据) | [`workers`](#workers)、[`commands`](#commands)、[`goose_db_version`](#goose_db_version) |
+| [身份与认证](#1-身份与认证9-张) | [`users`](#users)、[`access_tokens`](#access_tokens)、[`one_time_tokens`](#one_time_tokens)、[`idempotency_keys`](#idempotency_keys)、[`oauth_clients`](#oauth_clients)、[`oauth_grants`](#oauth_grants)、[`oauth_sessions`](#oauth_sessions)、[`oidc_providers`](#oidc_providers)、[`oidc_identity_bindings`](#oidc_identity_bindings) |
+| [审计与实例设置](#2-审计与实例设置2-张) | [`audit_events`](#audit_events)、[`instance_settings`](#instance_settings) |
+| [工作空间与应用](#3-工作空间与应用5-张) | [`workspaces`](#workspaces)、[`workspace_members`](#workspace_members)、[`applications`](#applications)、[`application_members`](#application_members)、[`application_cleanup_jobs`](#application_cleanup_jobs) |
+| [执行节点与镜像仓库](#4-执行节点与镜像仓库3-张) | [`execution_nodes`](#execution_nodes)、[`registries`](#registries)、[`worker_certificates`](#worker_certificates) |
+| [源码、Git 与构建](#5-源码git-与构建6-张) | [`source_snapshots`](#source_snapshots)、[`application_git_sources`](#application_git_sources)、[`build_config_revisions`](#build_config_revisions)、[`application_build_secrets`](#application_build_secrets)、[`builds`](#builds)、[`build_attempts`](#build_attempts) |
+| [运行配置、发布与运维](#6-运行配置发布与运维5-张) | [`runtime_config_revisions`](#runtime_config_revisions)、[`application_releases`](#application_releases)、[`application_domain_claims`](#application_domain_claims)、[`deployment_operations`](#deployment_operations)、[`application_runtime_states`](#application_runtime_states) |
 
 ## 阅读约定
 
 - 默认值栏的 `—` 表示数据库未声明默认表达式。`自增` 表示 PostgreSQL 的 `GENERATED BY DEFAULT AS IDENTITY`。数据库主键、审计列和应用层关联规则见[数据库建模规范](../.agents/skills/db-modeling/SKILL.md)。
-- 约束列出主键、唯一约束和检查约束。非空约束在字段表的「可空」列体现。独立索引单独列出，主键和唯一约束关联的索引已由对应约束体现。
-- 应用层关联列出关系两端的字段，复合列组按原引用顺序展示。业务写入路径负责校验存在性、归属和依赖。
+- 每张业务表都含 `id`（自增主键）、`created_at` / `updated_at` / `created_by` / `updated_by` 五列（下称「五件套」），字段表中不再重复说明：`created_at` / `updated_at` 为 `timestamptz NOT NULL DEFAULT now()`，`created_by` / `updated_by` 为可空 `bigint`（机器写入无操作者时为 `NULL`）。三张 append-only / 协议存储表豁免 `updated_at` / `updated_by`：`audit_events`、`oauth_sessions`、`oidc_identity_bindings`。
+- 约束列出主键、唯一约束（`uk_` 前缀）和检查约束（`<table>_<desc>_check`）。非空约束在字段表的「可空」列体现。独立索引单独列出（`idx_` 前缀），主键和唯一约束关联的索引已由对应约束体现；部分唯一索引按 `uk_` 命名并列在索引小节。`migrations/schema_test.go` 按前缀强制校验命名。
+- 应用层关联列出关系两端的字段。业务写入路径负责在同一事务中校验存在性、归属和依赖；数据库外键数为 0。
 - 部分索引的 `WHERE` 谓词属于索引定义，只限制索引覆盖的记录。
 
-## 工作空间与成员
+## 1. 身份与认证（9 张）
 
 ### users
 
-用户账号、登录校验信息及全局管理员身份。
+用户账号、登录校验信息及全局管理员身份。无自助注册：账号由全局管理员创建（经一次性激活链接设密）或 OIDC 首次登录按身份源配置自动建立。
 
 | 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
 | `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `username` | `text` | 否 | — | 登录或关联外部系统使用的用户名。 |
-| `password_hash` | `text` | 否 | — | 账号密码的 Argon2id 哈希。 |
-| `status` | `text` | 否 | `'ACTIVE'::text` | 用户、凭据或业务资源的状态值。 |
-| `auth_version` | `bigint` | 否 | `1` | 账号鉴权版本，用于判断会话或凭据是否仍有效。 |
-| `instance_admin` | `boolean` | 否 | `false` | 用户是否具有全局管理员身份。 |
-| `email` | `text` | 是 | — | 账号邮箱，规范化（去空白、转小写）后用实例数据密钥（用途 `accounts`）经 AES-SIV 加密，存为 `ENC(v2.…)`；未设置为 `NULL`。同一邮箱得到同一密文，所以 `UNIQUE` 能判重。 |
-| `phone` | `text` | 是 | — | 账号手机号，规范化为 E.164（如 `+8613800138000`）后用同一把实例数据密钥加密，存为 `ENC(v2.…)`；未设置为 `NULL`，不要求唯一。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-| `updated_at` | `timestamp with time zone` | 否 | `now()` | 记录最近修改时间。 |
-| `created_by` | `bigint` | 是 | — | 创建记录的用户 ID，无操作者时为 `NULL`。 |
-| `updated_by` | `bigint` | 是 | — | 最近修改记录的用户 ID，无操作者时为 `NULL`。 |
+| `username` | `text` | 否 | — | 登录用户名，入库前去除首尾空白并转小写（CHECK 保证非空且已规范化）。 |
+| `password_hash` | `text` | 是 | — | 密码的 Argon2id 单向哈希；待激活账号与仅 OIDC 登录的账号为 `NULL`。 |
+| `status` | `text` | 否 | `'ACTIVE'::text` | 账号状态：`ACTIVE` / `DISABLED`。 |
+| `auth_version` | `bigint` | 否 | `1` | 账号鉴权版本；变更后既有会话与令牌失效，须 ≥ 1。 |
+| `instance_admin` | `boolean` | 否 | `false` | 是否具有全局管理员身份。 |
+| `email` | `text` | 是 | — | 账号邮箱，规范化（去空白、转小写）后由实例主密钥经 HKDF 直接派生的 AES-SIV 密钥（用途 `accounts`）加密，存为 `ENC(v2.…)`；同一邮箱同一密文，`UNIQUE` 判重。派生密钥不落库（原 `instance_data_keys` 表已移除）。 |
+| `phone` | `text` | 是 | — | 账号手机号，规范化为 E.164（如 `+8613800138000`）后用同一把实例密钥加密，存为 `ENC(v2.…)`，不要求唯一。 |
+| 五件套 | — | — | — | `created_at` / `updated_at` / `created_by` / `updated_by` 按阅读约定。 |
 
-`email`、`phone` 只由 `model.UserContact` 投影读写，`model.User` 不含这两列，所以一般的读用户路径不需要密钥环。
+`email`、`phone` 只由专用投影（`model.UserContact`）读写，共享的用户模型不含这两列，一般读用户的路径不需要携带密钥环。
 
 **约束**
 
 | 名称 | 定义 |
 | --- | --- |
 | `users_pkey` | `PRIMARY KEY (id)` |
-| `users_email_key` | `UNIQUE (email)` |
-| `users_username_key` | `UNIQUE (username)` |
-| `users_auth_version_check` | `CHECK ((auth_version >= 1))` |
-| `users_email_check` | `CHECK ((email IS NULL) OR ((CHAR_LENGTH(email) BETWEEN 32 AND 512) AND (email ~ '^ENC[(]v2[.][A-Za-z0-9+/]+={0,2}[)]$')))` |
-| `users_phone_check` | `CHECK ((phone IS NULL) OR ((CHAR_LENGTH(phone) BETWEEN 32 AND 128) AND (phone ~ '^ENC[(]v2[.][A-Za-z0-9+/]+={0,2}[)]$')))` |
-| `users_status_check` | `CHECK ((status = ANY (ARRAY['ACTIVE'::text, 'DISABLED'::text])))` |
-| `users_username_normalized` | `CHECK (((username <> ''::text) AND (username = lower(btrim(username)))))` |
+| `uk_users_username` | `UNIQUE (username)` |
+| `uk_users_email` | `UNIQUE (email)`（密文判重，同一规范化原值得到同一密文） |
+| `users_username_normalized` | `CHECK (username <> '' AND username = lower(btrim(username)))` |
+| `users_password_hash_check` | `CHECK (password_hash IS NULL OR password_hash <> '')` |
+| `users_status_check` | `CHECK (status IN ('ACTIVE', 'DISABLED'))` |
+| `users_auth_version_check` | `CHECK (auth_version >= 1)` |
+| `users_email_check` | `CHECK (email IS NULL OR (长度 32..512 且匹配 `ENC(v2.…)` 格式))` |
+| `users_phone_check` | `CHECK (phone IS NULL OR (长度 32..128 且匹配 `ENC(v2.…)` 格式))` |
+
+### access_tokens
+
+个人访问令牌（PAT）的摘要存储；令牌仅校验摘要，不保存原值。
+
+| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `id` | `bigint` | 否 | 自增 | 行主键。 |
+| `user_id` | `bigint` | 否 | — | 所属用户 ID。 |
+| `name` | `text` | 否 | — | 令牌名称，非空白。 |
+| `token_hash` | `text` | 否 | — | 令牌的 SHA-256 摘要，64 位十六进制。 |
+| `auth_version` | `bigint` | 否 | — | 签发时的账号鉴权版本，须 ≥ 1。 |
+| `expires_at` | `timestamptz` | 否 | — | 过期时间，须晚于 `created_at`。 |
+| `revoked_at` | `timestamptz` | 是 | — | 撤销时间。 |
+| `last_used_at` | `timestamptz` | 是 | — | 最近使用时间。 |
+| 五件套 | — | — | — | 按阅读约定。 |
+
+**约束**
+
+| 名称 | 定义 |
+| --- | --- |
+| `access_tokens_pkey` | `PRIMARY KEY (id)` |
+| `uk_access_tokens_token_hash` | `UNIQUE (token_hash)` |
+| `access_tokens_name_check` | `CHECK (btrim(name) <> '')` |
+| `access_tokens_token_hash_check` | `CHECK (token_hash ~ '^[0-9a-f]{64}$')` |
+| `access_tokens_auth_version_check` | `CHECK (auth_version >= 1)` |
+| `access_tokens_expires_check` | `CHECK (expires_at > created_at)` |
+
+**索引**
+
+| 名称 | 定义 |
+| --- | --- |
+| `idx_access_tokens_user_created` | `(user_id, created_at DESC, id)` |
+
+**应用层关联**：`user_id` → `users.id`。
+
+### one_time_tokens
+
+统一一次性令牌：账号激活（`USER_ACTIVATE`）、密码重置（`PASSWORD_RESET`）与 worker 注册（`WORKER_REGISTER`）。已消费、已撤销或过期的行由后台定期删除，历史留在审计日志。
+
+| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `id` | `bigint` | 否 | 自增 | 行主键。 |
+| `purpose` | `text` | 否 | — | 用途：`USER_ACTIVATE` / `PASSWORD_RESET` / `WORKER_REGISTER`。 |
+| `target_id` | `bigint` | 否 | — | 目标记录 ID：前两种用途指向 `users.id`，`WORKER_REGISTER` 指向 `execution_nodes.id`；须 > 0。 |
+| `token_hash` | `text` | 否 | — | 令牌 SHA-256 摘要，64 位十六进制。 |
+| `expires_at` | `timestamptz` | 否 | — | 过期时间，须晚于 `created_at`。 |
+| `consumed_at` | `timestamptz` | 是 | — | 消费时间。 |
+| `revoked_at` | `timestamptz` | 是 | — | 撤销时间；与 `consumed_at` 不得同时非空。 |
+| 五件套 | — | — | — | 按阅读约定。 |
+
+**约束**
+
+| 名称 | 定义 |
+| --- | --- |
+| `one_time_tokens_pkey` | `PRIMARY KEY (id)` |
+| `uk_one_time_tokens_token_hash` | `UNIQUE (token_hash)` |
+| `one_time_tokens_purpose_check` | `CHECK (purpose IN ('USER_ACTIVATE', 'PASSWORD_RESET', 'WORKER_REGISTER'))` |
+| `one_time_tokens_target_id_check` | `CHECK (target_id > 0)` |
+| `one_time_tokens_token_hash_check` | `CHECK (token_hash ~ '^[0-9a-f]{64}$')` |
+| `one_time_tokens_expires_check` | `CHECK (expires_at > created_at)` |
+| `one_time_tokens_terminal_check` | `CHECK (NOT (consumed_at IS NOT NULL AND revoked_at IS NOT NULL))` |
+
+**索引**
+
+| 名称 | 定义 |
+| --- | --- |
+| `idx_one_time_tokens_target` | `(purpose, target_id, created_at DESC)` |
+| `idx_one_time_tokens_expiry` | `(expires_at)`（过期清理扫描） |
+
+**应用层关联**：`target_id` → `users.id`（`USER_ACTIVATE` / `PASSWORD_RESET`）或 `execution_nodes.id`（`WORKER_REGISTER`），由 `purpose` 区分。
+
+### idempotency_keys
+
+全站写接口统一的幂等存储（覆盖应用、运行配置、构建、部署及实例级操作）。过期行由后台定期删除。
+
+| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `id` | `bigint` | 否 | 自增 | 行主键。 |
+| `workspace_id` | `bigint` | 否 | `0` | 作用域工作空间 ID；`0` 表示实例级操作，保证唯一键无 `NULL` 歧义，须 ≥ 0。 |
+| `actor_id` | `bigint` | 否 | — | 发起操作的用户 ID。 |
+| `action` | `text` | 否 | — | 业务动作名，非空。 |
+| `key` | `text` | 否 | — | 调用方提供的幂等键，长度 1..128。 |
+| `fingerprint` | `text` | 否 | — | 请求指纹，64 位十六进制。 |
+| `result_id` | `bigint` | 否 | — | 已受理结果记录 ID，须 > 0。 |
+| `expires_at` | `timestamptz` | 否 | — | 过期时间（默认 24 小时），须晚于 `created_at`。 |
+| 五件套 | — | — | — | 按阅读约定。 |
+
+**约束**
+
+| 名称 | 定义 |
+| --- | --- |
+| `idempotency_keys_pkey` | `PRIMARY KEY (id)` |
+| `uk_idempotency_keys_business_key` | `UNIQUE (workspace_id, actor_id, action, key)` |
+| `idempotency_keys_workspace_id_check` | `CHECK (workspace_id >= 0)` |
+| `idempotency_keys_action_check` | `CHECK (action <> '')` |
+| `idempotency_keys_key_check` | `CHECK (长度 1..128 且非空白)` |
+| `idempotency_keys_fingerprint_check` | `CHECK (fingerprint ~ '^[0-9a-f]{64}$')` |
+| `idempotency_keys_result_id_check` | `CHECK (result_id > 0)` |
+| `idempotency_keys_expires_check` | `CHECK (expires_at > created_at)` |
+
+**索引**
+
+| 名称 | 定义 |
+| --- | --- |
+| `idx_idempotency_keys_expiry` | `(expires_at)`（过期清理扫描） |
+
+**应用层关联**：`workspace_id` → `workspaces.id`（`0` 表示实例级）；`actor_id` → `users.id`；`result_id` → 各动作受理结果记录（由 `action` 解释）。
+
+### oauth_clients
+
+OAuth 客户端：受管登记（`MANUAL`）或 CIMD 动态登记（`CIMD`）。
+
+| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `id` | `bigint` | 否 | 自增 | 行主键。 |
+| `client_id` | `text` | 否 | — | 协议客户端标识，全局唯一。 |
+| `name` | `text` | 否 | — | 客户端名称，非空白。 |
+| `source` | `text` | 否 | — | 来源：`MANUAL` / `CIMD`。 |
+| `redirect_uris` | `jsonb` | 否 | — | 回调地址数组（`jsonb_typeof = 'array'`）。 |
+| `scopes` | `jsonb` | 否 | — | 允许的 scope 数组。 |
+| `resources` | `jsonb` | 否 | — | 允许的资源标识数组。 |
+| `active` | `boolean` | 否 | `true` | 是否启用。 |
+| 五件套 | — | — | — | 按阅读约定。 |
+
+**约束**
+
+| 名称 | 定义 |
+| --- | --- |
+| `oauth_clients_pkey` | `PRIMARY KEY (id)` |
+| `uk_oauth_clients_client_id` | `UNIQUE (client_id)` |
+| `oauth_clients_client_id_check` | `CHECK (btrim(client_id) <> '')` |
+| `oauth_clients_name_check` | `CHECK (btrim(name) <> '')` |
+| `oauth_clients_source_check` | `CHECK (source IN ('MANUAL', 'CIMD'))` |
+| `oauth_clients_redirect_uris_check` | `CHECK (jsonb_typeof(redirect_uris) = 'array')` |
+| `oauth_clients_scopes_check` | `CHECK (jsonb_typeof(scopes) = 'array')` |
+| `oauth_clients_resources_check` | `CHECK (jsonb_typeof(resources) = 'array')` |
+
+### oauth_grants
+
+用户对客户端在具体资源上的授权记录。
+
+| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `id` | `bigint` | 否 | 自增 | 行主键。 |
+| `user_id` | `bigint` | 否 | — | 授权主体用户 ID。 |
+| `client_id` | `bigint` | 否 | — | 关联 `oauth_clients.id`。 |
+| `resource` | `text` | 否 | — | 授权的资源标识（如 `<base>/api`、`<base>/mcp`），非空。 |
+| `scopes` | `jsonb` | 否 | — | 授予的 scope 数组。 |
+| `auth_version` | `bigint` | 否 | — | 签发时的账号鉴权版本，须 ≥ 1。 |
+| `expires_at` | `timestamptz` | 否 | — | 过期时间，须晚于 `created_at`。 |
+| `revoked_at` | `timestamptz` | 是 | — | 撤销时间。 |
+| 五件套 | — | — | — | 按阅读约定。 |
+
+**约束**
+
+| 名称 | 定义 |
+| --- | --- |
+| `oauth_grants_pkey` | `PRIMARY KEY (id)` |
+| `oauth_grants_resource_check` | `CHECK (resource <> '')` |
+| `oauth_grants_scopes_check` | `CHECK (jsonb_typeof(scopes) = 'array')` |
+| `oauth_grants_auth_version_check` | `CHECK (auth_version >= 1)` |
+| `oauth_grants_expires_check` | `CHECK (expires_at > created_at)` |
+
+**索引**
+
+| 名称 | 定义 |
+| --- | --- |
+| `idx_oauth_grants_owner` | `(user_id, created_at DESC, id)` |
+| `idx_oauth_grants_client` | `(client_id)` |
+
+**应用层关联**：`user_id` → `users.id`；`client_id` → `oauth_clients.id`。
+
+### oauth_sessions
+
+OAuth 协议令牌存储（Fosite），`kind` 覆盖授权码、访问与刷新令牌及 PKCE 记录。append-only 豁免 `updated_at` / `updated_by`；过期行与已消费的 `code` / `pkce` 记录由后台定期删除。
+
+| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `id` | `bigint` | 否 | 自增 | 行主键。 |
+| `kind` | `text` | 否 | — | 记录类型：`code` / `access` / `refresh` / `pkce`。 |
+| `signature` | `text` | 否 | — | 令牌签名（摘要），同一 `kind` 下唯一。 |
+| `grant_id` | `bigint` | 否 | — | 关联 `oauth_grants.id`。 |
+| `payload` | `jsonb` | 否 | — | 协议载荷（`jsonb_typeof = 'object'`）。 |
+| `active` | `boolean` | 否 | `true` | 是否仍有效。 |
+| `expires_at` | `timestamptz` | 否 | — | 过期时间。 |
+| `created_at` | `timestamptz` | 否 | `now()` | 行创建时间（豁免 `updated_*`）。 |
+
+**约束**
+
+| 名称 | 定义 |
+| --- | --- |
+| `oauth_sessions_pkey` | `PRIMARY KEY (id)` |
+| `uk_oauth_sessions_business_key` | `UNIQUE (kind, signature)` |
+| `oauth_sessions_kind_check` | `CHECK (kind IN ('code', 'access', 'refresh', 'pkce'))` |
+| `oauth_sessions_signature_check` | `CHECK (signature <> '')` |
+| `oauth_sessions_payload_check` | `CHECK (jsonb_typeof(payload) = 'object')` |
+
+**索引**
+
+| 名称 | 定义 |
+| --- | --- |
+| `idx_oauth_sessions_grant` | `(grant_id, kind)` |
+| `idx_oauth_sessions_expiry` | `(expires_at)`（过期清理扫描） |
+
+**应用层关联**：`grant_id` → `oauth_grants.id`。
+
+### oidc_providers
+
+运行时可编辑的外部 OIDC 身份源：支持多 IdP、在管理界面增删改并免重启即时生效。启动配置中的 `oidc-*` 参数只作为首组身份源的引导种子。
+
+| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `id` | `bigint` | 否 | 自增 | 行主键。 |
+| `name` | `text` | 否 | — | 身份源小写标识（`^[a-z][a-z0-9_-]{0,62}$`），全局唯一。 |
+| `display_name` | `text` | 否 | — | 登录页展示名称，非空白且 ≤ 128 字符。 |
+| `issuer` | `text` | 否 | — | OIDC Issuer URL（`http(s)://` 前缀，≤ 512 字符），全局唯一。 |
+| `client_id` | `text` | 否 | — | 在身份源注册的客户端 ID，非空白且 ≤ 256 字符。 |
+| `encrypted_client_secret` | `text` | 否 | — | 客户端密钥密文，`ENC(v1.…)` 格式，长度 48..87428。 |
+| `scopes` | `jsonb` | 否 | `["openid","profile","email"]` | 授权 scope 数组。 |
+| `enabled` | `boolean` | 否 | `true` | 是否启用。 |
+| `auto_provision` | `boolean` | 否 | `false` | 首次登录是否自动建立本地账号（JIT）。 |
+| 五件套 | — | — | — | 按阅读约定。 |
+
+**约束**
+
+| 名称 | 定义 |
+| --- | --- |
+| `oidc_providers_pkey` | `PRIMARY KEY (id)` |
+| `uk_oidc_providers_name` | `UNIQUE (name)` |
+| `uk_oidc_providers_issuer` | `UNIQUE (issuer)` |
+| `oidc_providers_name_check` | `CHECK (name ~ '^[a-z][a-z0-9_-]{0,62}$')` |
+| `oidc_providers_display_name_check` | `CHECK (非空白且长度 ≤ 128)` |
+| `oidc_providers_issuer_check` | `CHECK (issuer ~ '^https?://' 且长度 ≤ 512)` |
+| `oidc_providers_client_id_check` | `CHECK (非空白且长度 ≤ 256)` |
+| `oidc_providers_encrypted_secret_check` | `CHECK (长度 48..87428 且匹配 `ENC(v1.…)` 格式)` |
+| `oidc_providers_scopes_check` | `CHECK (jsonb_typeof(scopes) = 'array')` |
+
+**应用层关联**：无外联；被 `oidc_identity_bindings.provider_id` 可选引用。
+
+### oidc_identity_bindings
+
+外部身份与本地账号的绑定，以 `issuer` + `subject` 为业务键。append-only 豁免 `updated_at` / `updated_by`；更换绑定按删除重建处理。
+
+| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `id` | `bigint` | 否 | 自增 | 行主键。 |
+| `provider_id` | `bigint` | 是 | — | 关联 `oidc_providers.id`；可空（业务唯一键仍是 `issuer` + `subject`）。 |
+| `issuer` | `text` | 否 | — | 外部身份源 Issuer，非空。 |
+| `subject` | `text` | 否 | — | 身份源返回的 subject，非空。 |
+| `user_id` | `bigint` | 否 | — | 绑定的本地用户 ID。 |
+| `created_at` | `timestamptz` | 否 | `now()` | 行创建时间（豁免 `updated_*`）。 |
+
+**约束**
+
+| 名称 | 定义 |
+| --- | --- |
+| `oidc_identity_bindings_pkey` | `PRIMARY KEY (id)` |
+| `uk_oidc_identity_bindings_business_key` | `UNIQUE (issuer, subject)` |
+| `oidc_identity_bindings_issuer_check` | `CHECK (issuer <> '')` |
+| `oidc_identity_bindings_subject_check` | `CHECK (subject <> '')` |
+
+**索引**
+
+| 名称 | 定义 |
+| --- | --- |
+| `idx_oidc_identity_bindings_user` | `(user_id)` |
+| `idx_oidc_identity_bindings_provider` | `(provider_id) WHERE provider_id IS NOT NULL` |
+
+**应用层关联**：`user_id` → `users.id`；`provider_id` → `oidc_providers.id`（可空）。
+
+## 2. 审计与实例设置（2 张）
+
+### audit_events
+
+追加写的事务审计日志（含 worker 证书登记与轮换事件），按保留期定期清理。append-only 豁免 `updated_at` / `updated_by`。
+
+| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `id` | `bigint` | 否 | 自增 | 行主键。 |
+| `workspace_id` | `bigint` | 是 | — | 作用域工作空间 ID；实例级事件为 `NULL`。 |
+| `application_id` | `bigint` | 是 | — | 作用域应用 ID；非空时 `workspace_id` 必须非空。 |
+| `actor_id` | `bigint` | 是 | — | 操作者用户 ID；系统后台任务或 worker 自主动作为 `NULL`。 |
+| `action` | `text` | 否 | — | 动作名（如 `application.connection.reveal`），非空。 |
+| `object_type` | `text` | 否 | — | 对象类型，非空。 |
+| `object_id` | `text` | 否 | — | 对象标识（十进制 ID 或外部业务键），非空。 |
+| `result` | `text` | 否 | — | 结果（成功/拒绝等），非空。 |
+| `metadata` | `jsonb` | 否 | `'{}'::jsonb` | 变更摘要等元数据（`jsonb_typeof = 'object'`）。 |
+| `trace_id` | `text` | 否 | `''::text` | W3C trace ID，与日志、响应头同源。 |
+| `created_at` | `timestamptz` | 否 | `now()` | 行创建时间（豁免 `updated_*`）。 |
+
+**约束**
+
+| 名称 | 定义 |
+| --- | --- |
+| `audit_events_pkey` | `PRIMARY KEY (id)` |
+| `audit_events_action_check` | `CHECK (action <> '')` |
+| `audit_events_object_type_check` | `CHECK (object_type <> '')` |
+| `audit_events_object_id_check` | `CHECK (object_id <> '')` |
+| `audit_events_result_check` | `CHECK (result <> '')` |
+| `audit_events_metadata_check` | `CHECK (jsonb_typeof(metadata) = 'object')` |
+| `audit_events_scope_check` | `CHECK (application_id IS NULL OR workspace_id IS NOT NULL)` |
+
+**索引**
+
+| 名称 | 定义 |
+| --- | --- |
+| `idx_audit_events_created` | `(created_at DESC, id DESC)` |
+| `idx_audit_events_workspace_created` | `(workspace_id, created_at DESC, id) WHERE workspace_id IS NOT NULL` |
+| `idx_audit_events_actor_created` | `(actor_id, created_at DESC, id) WHERE actor_id IS NOT NULL` |
+
+**应用层关联**：`workspace_id` → `workspaces.id`（可空）；`application_id` → `applications.id`（可空）；`actor_id` → `users.id`（可空）。
+
+### instance_settings
+
+按模块分组的运行时可编辑实例设置：一行一个 `group_key`（如 `execution_policy`、`security`、`retention`、`general`、`object_store`、`notifications`），改后免重启即时生效，`revision` 作乐观锁。`value` JSONB 禁止存放明文密钥，敏感键值集中存 `encrypted_secrets`。
+
+| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `id` | `bigint` | 否 | 自增 | 行主键。 |
+| `group_key` | `text` | 否 | — | 设置分组标识（`^[a-z][a-z0-9_]{0,62}$`），全局唯一。 |
+| `value` | `jsonb` | 否 | `'{}'::jsonb` | 该分组的明文配置对象（禁止明文密钥）。 |
+| `encrypted_secrets` | `text` | 是 | — | 该分组的加密敏感键值集合，`ENC(v1. …)` 格式，长度 48..87428。 |
+| `revision` | `bigint` | 否 | `1` | 行级修订号（乐观锁并发校验），须 ≥ 1。 |
+| 五件套 | — | — | — | 按阅读约定。 |
+
+**约束**
+
+| 名称 | 定义 |
+| --- | --- |
+| `instance_settings_pkey` | `PRIMARY KEY (id)` |
+| `uk_instance_settings_group_key` | `UNIQUE (group_key)` |
+| `instance_settings_group_key_check` | `CHECK (group_key ~ '^[a-z][a-z0-9_]{0,62}$')` |
+| `instance_settings_value_check` | `CHECK (jsonb_typeof(value) = 'object')` |
+| `instance_settings_encrypted_secrets_check` | `CHECK (encrypted_secrets IS NULL OR (长度 48..87428 且匹配 `ENC(v1.…)` 格式))` |
+| `instance_settings_revision_check` | `CHECK (revision >= 1)` |
+
+## 3. 工作空间与应用（5 张）
 
 ### workspaces
 
@@ -71,2176 +402,781 @@
 | 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
 | `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `name` | `text` | 否 | — | 资源或凭据的名称。 |
-| `slug` | `text` | 否 | — | 工作空间在 URL 中使用的稳定标识。 |
-| `description` | `text` | 否 | `''::text` | 用户提供的资源说明。 |
-| `encrypted_data_key` | `text` | 是 | — | 工作空间数据密钥的主密钥封装密文，存为 `ENC(v1.…)`。封装身份含空间 ID，只能在行插入后回填，所以创建空间的事务先写入空值，再在同一事务内更新为密文，之后不再修改。空间内可搜索加密字段（`ENC(v2.…)`）与等值索引子密钥由该密钥经 HKDF 派生，密文无法跨空间替换、解密或关联。 |
-| `status` | `text` | 否 | `'ACTIVE'::text` | 用户、凭据或业务资源的状态值。 |
-| `revision` | `bigint` | 否 | `1` | 记录或配置的业务修订号。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-| `updated_at` | `timestamp with time zone` | 否 | `now()` | 记录最近修改时间。 |
-| `created_by` | `bigint` | 是 | — | 创建记录的用户 ID，无操作者时为 `NULL`。 |
-| `updated_by` | `bigint` | 是 | — | 最近修改记录的用户 ID，无操作者时为 `NULL`。 |
+| `name` | `text` | 否 | — | 空间显示名称，非空白。 |
+| `slug` | `text` | 否 | — | URL 中使用的稳定标识（`^[a-z][a-z0-9-]{0,62}$` 且不以 `-` 结尾），全局唯一。 |
+| `description` | `text` | 否 | `''::text` | 空间说明。 |
+| `encrypted_data_key` | `text` | 是 | — | 空间数据密钥的主密钥封装密文（`ENC(v1.…)`，长度 48..256）。空间内可搜索加密字段（`ENC(v2.…)`）与等值索引子密钥由它派生，密文无法跨空间替换、解密或关联；创建空间的事务内生成并回填，之后不再修改。 |
+| `status` | `text` | 否 | `'ACTIVE'::text` | 空间状态：`ACTIVE` / `ARCHIVED`。 |
+| `revision` | `bigint` | 否 | `1` | 空间行业务修订号，须 ≥ 1。 |
+| 五件套 | — | — | — | 按阅读约定。 |
 
 **约束**
 
 | 名称 | 定义 |
 | --- | --- |
 | `workspaces_pkey` | `PRIMARY KEY (id)` |
-| `workspaces_slug_key` | `UNIQUE (slug)` |
-| `workspaces_name_check` | `CHECK ((btrim(name) <> ''::text))` |
-| `workspaces_encrypted_data_key_check` | `CHECK ((encrypted_data_key IS NULL) OR ((CHAR_LENGTH(encrypted_data_key) BETWEEN 48 AND 256) AND (encrypted_data_key ~ '^ENC[(]v1[.][A-Za-z0-9+/]+={0,2}[)]$')))` |
-| `workspaces_revision_check` | `CHECK ((revision >= 1))` |
-| `workspaces_slug_check` | `CHECK (((slug ~ '^[a-z][a-z0-9-]{0,62}$'::text) AND ("right"(slug, 1) <> '-'::text)))` |
-| `workspaces_status_check` | `CHECK ((status = ANY (ARRAY['ACTIVE'::text, 'ARCHIVED'::text])))` |
+| `uk_workspaces_slug` | `UNIQUE (slug)` |
+| `workspaces_name_check` | `CHECK (btrim(name) <> '')` |
+| `workspaces_slug_check` | `CHECK (slug ~ '^[a-z][a-z0-9-]{0,62}$' AND right(slug, 1) <> '-')` |
+| `workspaces_encrypted_data_key_check` | `CHECK (encrypted_data_key IS NULL OR (长度 48..256 且匹配 `ENC(v1.…)` 格式))` |
+| `workspaces_status_check` | `CHECK (status IN ('ACTIVE', 'ARCHIVED'))` |
+| `workspaces_revision_check` | `CHECK (revision >= 1)` |
 
 ### workspace_members
 
-工作空间与用户的成员关系，以及空间角色。
+工作空间与用户的成员关系及空间角色（`admin` / `member`）。空间成员从已有用户中直接添加。
 
 | 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
-| `workspace_id` | `bigint` | 否 | — | 所属或目标工作空间 ID。 |
-| `user_id` | `bigint` | 否 | — | 关联的本地用户 ID。 |
-| `role` | `text` | 否 | — | 用户在当前范围内承担的角色。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-| `updated_at` | `timestamp with time zone` | 否 | `now()` | 记录最近修改时间。 |
 | `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `created_by` | `bigint` | 是 | — | 创建记录的用户 ID，无操作者时为 `NULL`。 |
-| `updated_by` | `bigint` | 是 | — | 最近修改记录的用户 ID，无操作者时为 `NULL`。 |
+| `workspace_id` | `bigint` | 否 | — | 所属工作空间 ID。 |
+| `user_id` | `bigint` | 否 | — | 成员用户 ID；同一空间内唯一。 |
+| `role` | `text` | 否 | — | 空间角色：`admin` / `member`。 |
+| 五件套 | — | — | — | 按阅读约定。 |
 
 **约束**
 
 | 名称 | 定义 |
 | --- | --- |
-| `workspace_members_id_pkey` | `PRIMARY KEY (id)` |
-| `workspace_members_business_key` | `UNIQUE (workspace_id, user_id)` |
-| `workspace_members_role_check` | `CHECK ((role = ANY (ARRAY['admin'::text, 'member'::text])))` |
+| `workspace_members_pkey` | `PRIMARY KEY (id)` |
+| `uk_workspace_members_business_key` | `UNIQUE (workspace_id, user_id)` |
+| `workspace_members_role_check` | `CHECK (role IN ('admin', 'member'))` |
 
-**应用层关联**
-
-| 本表字段 | 目标字段 |
-| --- | --- |
-| `(user_id)` | `users(id)` |
-| `(workspace_id)` | `workspaces(id)` |
-
-**独立索引**
+**索引**
 
 | 名称 | 定义 |
 | --- | --- |
-| `workspace_members_user_idx` | `CREATE INDEX workspace_members_user_idx ON public.workspace_members USING btree (user_id, workspace_id)` |
+| `idx_workspace_members_user` | `(user_id, workspace_id)` |
+
+**应用层关联**：`workspace_id` → `workspaces.id`；`user_id` → `users.id`。
 
 ### applications
 
-工作空间内的应用、名称、生命周期状态和默认地址后缀。
+统一应用模型：源码构建（`SOURCE`）、镜像直部署（`IMAGE`）与模板一键部署（`TEMPLATE`，含 PostgreSQL、Redis 等托管服务与开源应用）。
 
 | 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
 | `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `workspace_id` | `bigint` | 否 | — | 所属或目标工作空间 ID。 |
-| `name` | `text` | 否 | — | 资源或凭据的名称。 |
-| `description` | `text` | 否 | `''::text` | 用户提供的资源说明。 |
-| `status` | `text` | 否 | `'ACTIVE'::text` | 用户、凭据或业务资源的状态值。 |
-| `revision` | `bigint` | 否 | `1` | 记录或配置的业务修订号。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-| `updated_at` | `timestamp with time zone` | 否 | `now()` | 记录最近修改时间。 |
-| `address_suffix` | `text` | 否 | — | 平台生成并保留的默认地址后缀。 |
-| `created_by` | `bigint` | 是 | — | 创建记录的用户 ID，无操作者时为 `NULL`。 |
-| `updated_by` | `bigint` | 是 | — | 最近修改记录的用户 ID，无操作者时为 `NULL`。 |
+| `workspace_id` | `bigint` | 否 | — | 所属工作空间 ID。 |
+| `name` | `text` | 否 | — | 应用名（`^[a-z][a-z0-9-]{0,62}$` 且不以 `-` 结尾），同空间未删除应用内唯一。 |
+| `description` | `text` | 否 | `''::text` | 应用说明。 |
+| `deploy_mode` | `text` | 否 | `'SOURCE'::text` | 交付模式：`SOURCE` / `IMAGE` / `TEMPLATE`。 |
+| `template_id` | `text` | 否 | `''::text` | 模板标识；仅 `TEMPLATE` 模式非空（CHECK 与模式互斥）。 |
+| `address_suffix` | `text` | 否 | — | 默认地址的六位后缀（`^[a-z0-9]{6}$`），创建时生成且不变。 |
+| `status` | `text` | 否 | `'ACTIVE'::text` | 应用状态：`ACTIVE` / `ARCHIVED` / `DELETED`。 |
+| `revision` | `bigint` | 否 | `1` | 应用行业务修订号，须 ≥ 1。 |
+| 五件套 | — | — | — | 按阅读约定。 |
 
 **约束**
 
 | 名称 | 定义 |
 | --- | --- |
 | `applications_pkey` | `PRIMARY KEY (id)` |
-| `applications_workspace_id_id_key` | `UNIQUE (workspace_id, id)` |
-| `applications_name_check` | `CHECK (((name ~ '^[a-z][a-z0-9-]{0,62}$'::text) AND ("right"(name, 1) <> '-'::text)))` |
-| `applications_revision_check` | `CHECK ((revision >= 1))` |
-| `applications_status_check` | `CHECK ((status = ANY (ARRAY['ACTIVE'::text, 'ARCHIVED'::text, 'DELETED'::text])))` |
+| `applications_name_check` | `CHECK (name ~ '^[a-z][a-z0-9-]{0,62}$' AND right(name, 1) <> '-')` |
+| `applications_deploy_mode_check` | `CHECK (deploy_mode IN ('SOURCE', 'IMAGE', 'TEMPLATE'))` |
+| `applications_template_id_check` | `CHECK ((deploy_mode = 'TEMPLATE') = (template_id <> ''))` |
+| `applications_address_suffix_check` | `CHECK (address_suffix ~ '^[a-z0-9]{6}$')` |
+| `applications_status_check` | `CHECK (status IN ('ACTIVE', 'ARCHIVED', 'DELETED'))` |
+| `applications_revision_check` | `CHECK (revision >= 1)` |
 
-**应用层关联**
-
-| 本表字段 | 目标字段 |
-| --- | --- |
-| `(workspace_id)` | `workspaces(id)` |
-
-**独立索引**
+**索引**
 
 | 名称 | 定义 |
 | --- | --- |
-| `applications_reserved_name_idx` | `CREATE UNIQUE INDEX applications_reserved_name_idx ON public.applications USING btree (workspace_id, name) WHERE (status = ANY (ARRAY['ACTIVE'::text, 'ARCHIVED'::text]))` |
-| `applications_workspace_created_idx` | `CREATE INDEX applications_workspace_created_idx ON public.applications USING btree (workspace_id, created_at DESC, id)` |
+| `uk_applications_reserved_name` | `UNIQUE (workspace_id, name) WHERE status IN ('ACTIVE', 'ARCHIVED')`（`DELETED` 行让出名称） |
+| `idx_applications_workspace_created` | `(workspace_id, created_at DESC, id)` |
+
+**应用层关联**：`workspace_id` → `workspaces.id`。
 
 ### application_members
 
-应用与空间成员的授权关系，以及应用角色。
+应用级成员授权（`maintainer` / `developer` / `viewer`），含 `workspace_id` 冗余列便于按空间查询。
 
 | 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
-| `workspace_id` | `bigint` | 否 | — | 所属或目标工作空间 ID。 |
-| `application_id` | `bigint` | 否 | — | 所属或目标应用 ID。 |
-| `user_id` | `bigint` | 否 | — | 关联的本地用户 ID。 |
-| `role` | `text` | 否 | — | 用户在当前范围内承担的角色。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-| `updated_at` | `timestamp with time zone` | 否 | `now()` | 记录最近修改时间。 |
 | `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `created_by` | `bigint` | 是 | — | 创建记录的用户 ID，无操作者时为 `NULL`。 |
-| `updated_by` | `bigint` | 是 | — | 最近修改记录的用户 ID，无操作者时为 `NULL`。 |
+| `workspace_id` | `bigint` | 否 | — | 所属工作空间 ID（冗余列，与应用归属一致）。 |
+| `application_id` | `bigint` | 否 | — | 目标应用 ID。 |
+| `user_id` | `bigint` | 否 | — | 被授权用户 ID；同一应用内唯一。 |
+| `role` | `text` | 否 | — | 应用角色：`maintainer` / `developer` / `viewer`。 |
+| 五件套 | — | — | — | 按阅读约定。 |
 
 **约束**
 
 | 名称 | 定义 |
 | --- | --- |
-| `application_members_id_pkey` | `PRIMARY KEY (id)` |
-| `application_members_business_key` | `UNIQUE (application_id, user_id)` |
-| `application_members_role_check` | `CHECK ((role = ANY (ARRAY['maintainer'::text, 'developer'::text, 'viewer'::text])))` |
+| `application_members_pkey` | `PRIMARY KEY (id)` |
+| `uk_application_members_business_key` | `UNIQUE (application_id, user_id)` |
+| `application_members_role_check` | `CHECK (role IN ('maintainer', 'developer', 'viewer'))` |
 
-**应用层关联**
+**索引**
 
-| 本表字段 | 目标字段 |
-| --- | --- |
-| `(workspace_id, application_id)` | `applications(workspace_id, id)` |
-| `(workspace_id, user_id)` | `workspace_members(workspace_id, user_id)` |
-
-**独立索引**
-
-| 名称 | 定义 |
-| --- | --- |
-| `application_members_user_idx` | `CREATE INDEX application_members_user_idx ON public.application_members USING btree (user_id, workspace_id, application_id)` |
-| `application_members_workspace_member_idx` | `CREATE INDEX application_members_workspace_member_idx ON public.application_members USING btree (workspace_id, user_id)` |
-
-### invitations
-
-有效期内可一次性接受的工作空间成员邀请。
-
-| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `workspace_id` | `bigint` | 否 | — | 所属或目标工作空间 ID。 |
-| `username` | `text` | 否 | — | 此邀请绑定的用户名。 |
-| `role` | `text` | 否 | — | 用户在当前范围内承担的角色。 |
-| `token_hash` | `text` | 否 | — | 一次性令牌或 PAT 的摘要，用于比对原令牌。 |
-| `created_by` | `bigint` | 是 | — | 创建记录的用户 ID，无操作者时为 `NULL`。 |
-| `expires_at` | `timestamp with time zone` | 否 | — | 凭据、请求状态或资源的到期时间。 |
-| `consumed_at` | `timestamp with time zone` | 是 | — | 一次性凭据或请求状态被消费的时间。 |
-| `consumed_by` | `bigint` | 是 | — | 接受邀请并消费邀请凭据的用户 ID。 |
-| `revoked_at` | `timestamp with time zone` | 是 | — | 凭据、邀请或资格被撤销的时间。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-| `updated_at` | `timestamp with time zone` | 否 | `now()` | 记录最近修改时间。 |
-| `updated_by` | `bigint` | 是 | — | 最近修改记录的用户 ID，无操作者时为 `NULL`。 |
-
-**约束**
-
-| 名称 | 定义 |
-| --- | --- |
-| `invitations_pkey` | `PRIMARY KEY (id)` |
-| `invitations_token_hash_key` | `UNIQUE (token_hash)` |
-| `invitations_check` | `CHECK ((expires_at > created_at))` |
-| `invitations_check1` | `CHECK (((consumed_at IS NULL) = (consumed_by IS NULL)))` |
-| `invitations_role_check` | `CHECK ((role = ANY (ARRAY['admin'::text, 'member'::text])))` |
-| `invitations_token_hash_check` | `CHECK ((token_hash <> ''::text))` |
-| `invitations_username_check` | `CHECK (((username <> ''::text) AND (username = lower(btrim(username)))))` |
-
-**应用层关联**
-
-| 本表字段 | 目标字段 |
-| --- | --- |
-| `(consumed_by)` | `users(id)` |
-| `(created_by)` | `users(id)` |
-| `(workspace_id)` | `workspaces(id)` |
-
-**独立索引**
-
-| 名称 | 定义 |
-| --- | --- |
-| `invitations_workspace_created_idx` | `CREATE INDEX invitations_workspace_created_idx ON public.invitations USING btree (workspace_id, created_at DESC, id)` |
-
-## 访问凭据与审计
-
-### access_tokens
-
-个人访问令牌（PAT）的摘要、持有人及生命周期。令牌权限与持有人当前实时角色一致，不再单独记录应用或 scope。
-
-| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `user_id` | `bigint` | 否 | — | 关联的本地用户 ID。 |
-| `name` | `text` | 否 | — | 资源或凭据的名称。 |
-| `token_hash` | `text` | 否 | — | 一次性令牌或 PAT 的摘要，用于比对原令牌。 |
-| `auth_version` | `bigint` | 否 | — | 账号鉴权版本，用于判断会话或凭据是否仍有效。 |
-| `expires_at` | `timestamp with time zone` | 否 | — | 凭据、请求状态或资源的到期时间。 |
-| `revoked_at` | `timestamp with time zone` | 是 | — | 凭据、邀请或资格被撤销的时间。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-| `last_used_at` | `timestamp with time zone` | 是 | — | PAT 最近使用时间。 |
-| `updated_at` | `timestamp with time zone` | 否 | `now()` | 记录最近修改时间。 |
-| `created_by` | `bigint` | 是 | — | 创建记录的用户 ID，无操作者时为 `NULL`。 |
-| `updated_by` | `bigint` | 是 | — | 最近修改记录的用户 ID，无操作者时为 `NULL`。 |
-
-**约束**
-
-| 名称 | 定义 |
-| --- | --- |
-| `access_tokens_pkey` | `PRIMARY KEY (id)` |
-| `access_tokens_token_hash_key` | `UNIQUE (token_hash)` |
-| `access_tokens_auth_version_check` | `CHECK ((auth_version >= 1))` |
-| `access_tokens_check` | `CHECK ((expires_at > created_at))` |
-| `access_tokens_name_check` | `CHECK ((btrim(name) <> ''::text))` |
-| `access_tokens_token_hash_check` | `CHECK ((token_hash <> ''::text))` |
-
-**应用层关联**
-
-| 本表字段 | 目标字段 |
-| --- | --- |
-| `(user_id)` | `users(id)` |
-
-**独立索引**
-
-| 名称 | 定义 |
-| --- | --- |
-| `access_tokens_user_created_idx` | `CREATE INDEX access_tokens_user_created_idx ON public.access_tokens USING btree (user_id, created_at DESC, id)` |
-
-### password_resets
-
-一次性账号密码重置凭据的摘要和消费状态。
-
-| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `user_id` | `bigint` | 否 | — | 关联的本地用户 ID。 |
-| `token_hash` | `text` | 否 | — | 一次性令牌或 PAT 的摘要，用于比对原令牌。 |
-| `expires_at` | `timestamp with time zone` | 否 | — | 凭据、请求状态或资源的到期时间。 |
-| `consumed_at` | `timestamp with time zone` | 是 | — | 一次性凭据或请求状态被消费的时间。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-| `updated_at` | `timestamp with time zone` | 否 | `now()` | 记录最近修改时间。 |
-| `created_by` | `bigint` | 是 | — | 创建记录的用户 ID，无操作者时为 `NULL`。 |
-| `updated_by` | `bigint` | 是 | — | 最近修改记录的用户 ID，无操作者时为 `NULL`。 |
-
-**约束**
-
-| 名称 | 定义 |
-| --- | --- |
-| `password_resets_pkey` | `PRIMARY KEY (id)` |
-| `password_resets_token_hash_key` | `UNIQUE (token_hash)` |
-| `password_resets_check` | `CHECK ((expires_at > created_at))` |
-| `password_resets_token_hash_check` | `CHECK ((token_hash <> ''::text))` |
-
-**应用层关联**
-
-| 本表字段 | 目标字段 |
-| --- | --- |
-| `(user_id)` | `users(id)` |
-
-**独立索引**
-
-| 名称 | 定义 |
-| --- | --- |
-| `password_resets_user_idx` | `CREATE INDEX password_resets_user_idx ON public.password_resets USING btree (user_id, created_at DESC)` |
-
-### idempotency_keys
-
-业务写请求的作用域、幂等键、请求指纹与结果引用。
-
-| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| `workspace_id` | `bigint` | 否 | — | 所属或目标工作空间 ID。 |
-| `actor_id` | `bigint` | 否 | — | 发起操作或触发审计的用户 ID。 |
-| `action` | `text` | 否 | — | 操作或事件类型。 |
-| `key` | `text` | 否 | — | 请求幂等键。 |
-| `fingerprint` | `text` | 否 | — | 用于比较幂等请求内容是否一致的指纹。 |
-| `result_id` | `bigint` | 否 | — | 由 `action` 决定的结果记录 ID，例如应用或运行配置版本。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-| `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `updated_at` | `timestamp with time zone` | 否 | `now()` | 记录最近修改时间。 |
-| `created_by` | `bigint` | 是 | — | 创建记录的用户 ID，无操作者时为 `NULL`。 |
-| `updated_by` | `bigint` | 是 | — | 最近修改记录的用户 ID，无操作者时为 `NULL`。 |
-
-**约束**
-
-| 名称 | 定义 |
-| --- | --- |
-| `idempotency_keys_id_pkey` | `PRIMARY KEY (id)` |
-| `idempotency_keys_business_key` | `UNIQUE (workspace_id, actor_id, action, key)` |
-| `idempotency_keys_action_check` | `CHECK ((action <> ''::text))` |
-| `idempotency_keys_fingerprint_check` | `CHECK ((fingerprint <> ''::text))` |
-| `idempotency_keys_key_check` | `CHECK ((((length(key) >= 1) AND (length(key) <= 128)) AND (btrim(key) <> ''::text)))` |
-| `idempotency_keys_result_id_check` | `CHECK ((result_id > 0))` |
-
-**应用层关联**
-
-| 本表字段 | 目标字段 |
-| --- | --- |
-| `(actor_id)` | `users(id)` |
-| `(workspace_id)` | `workspaces(id)` |
-
-### audit_events
-
-控制面操作审计事件，关联操作者、资源范围与 trace。
-
-| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `workspace_id` | `bigint` | 是 | — | 所属或目标工作空间 ID。 |
-| `application_id` | `bigint` | 是 | — | 所属或目标应用 ID。 |
-| `actor_id` | `bigint` | 否 | — | 发起操作或触发审计的用户 ID。 |
-| `action` | `text` | 否 | — | 操作或事件类型。 |
-| `object_type` | `text` | 否 | — | 审计事件所记录的业务对象类型。 |
-| `object_id` | `text` | 否 | — | 由对象类型解释的审计标识，可以记录资源 ID 或 OAuth 客户端等协议标识。 |
-| `result` | `text` | 否 | — | 审计操作结果。 |
-| `trace_id` | `text` | 否 | `''::text` | 与请求或处理链路关联的 trace ID。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-
-**约束**
-
-| 名称 | 定义 |
-| --- | --- |
-| `audit_events_pkey` | `PRIMARY KEY (id)` |
-| `audit_events_action_check` | `CHECK ((action <> ''::text))` |
-| `audit_events_check` | `CHECK (((application_id IS NULL) OR (workspace_id IS NOT NULL)))` |
-
-**应用层关联**
-
-| 本表字段 | 目标字段 |
-| --- | --- |
-| `(actor_id)` | `users(id)` |
-| `(workspace_id, application_id)` | `applications(workspace_id, id)` |
-| `(workspace_id)` | `workspaces(id)` |
-
-**独立索引**
-
-| 名称 | 定义 |
-| --- | --- |
-| `audit_events_actor_created_idx` | `CREATE INDEX audit_events_actor_created_idx ON public.audit_events USING btree (actor_id, created_at DESC, id)` |
-| `audit_events_workspace_created_idx` | `CREATE INDEX audit_events_workspace_created_idx ON public.audit_events USING btree (workspace_id, created_at DESC, id)` |
-
-## OAuth 与 OIDC
-
-### oauth_clients
-
-OAuth 客户端及批准的回调地址、资源与作用域。
-
-| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `name` | `text` | 否 | — | 资源或凭据的名称。 |
-| `source` | `text` | 否 | — | OAuth 客户端登记来源。 |
-| `redirect_uris` | `jsonb` | 否 | — | OAuth 客户端允许使用的回调地址列表。 |
-| `scopes` | `jsonb` | 否 | — | 允许执行的授权作用域列表。 |
-| `resources` | `jsonb` | 否 | — | OAuth 客户端允许访问的资源 URI 列表。 |
-| `active` | `boolean` | 否 | `true` | 是否处于启用或活动状态。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-| `updated_at` | `timestamp with time zone` | 否 | `now()` | 记录最近修改时间。 |
-| `created_by` | `bigint` | 是 | — | 创建记录的用户 ID，无操作者时为 `NULL`。 |
-| `updated_by` | `bigint` | 是 | — | 最近修改记录的用户 ID，无操作者时为 `NULL`。 |
-| `client_id` | `text` | 否 | — | OAuth 协议客户端标识，例如内置 CLI 的 `yumme-cli`。 |
-
-**约束**
-
-| 名称 | 定义 |
-| --- | --- |
-| `oauth_clients_pkey` | `PRIMARY KEY (id)` |
-| `oauth_clients_client_id_key` | `UNIQUE (client_id)` |
-
-### oauth_requests
-
-OAuth 授权同意过程中的短期请求状态和参数。
-
-| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `parameters` | `jsonb` | 否 | — | OAuth 授权请求参数快照。 |
-| `user_id` | `bigint` | 是 | — | 发起授权同意操作的本地用户 ID。 |
-| `csrf_hash` | `text` | 否 | `''::text` | OAuth 授权同意过程中的 CSRF 校验值摘要。 |
-| `expires_at` | `timestamp with time zone` | 否 | — | 凭据、请求状态或资源的到期时间。 |
-| `consumed_at` | `timestamp with time zone` | 是 | — | 一次性凭据或请求状态被消费的时间。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-| `updated_at` | `timestamp with time zone` | 否 | `now()` | 记录最近修改时间。 |
-| `created_by` | `bigint` | 是 | — | 创建记录的用户 ID，无操作者时为 `NULL`。 |
-| `updated_by` | `bigint` | 是 | — | 最近修改记录的用户 ID，无操作者时为 `NULL`。 |
-| `request_token` | `text` | 否 | — | 授权同意 URL 用于定位短期请求的随机令牌。 |
-
-**约束**
-
-| 名称 | 定义 |
-| --- | --- |
-| `oauth_requests_pkey` | `PRIMARY KEY (id)` |
-| `oauth_requests_request_token_key` | `UNIQUE (request_token)` |
-
-**应用层关联**
-
-| 本表字段 | 目标字段 |
-| --- | --- |
-| `(user_id)` | `users(id)` |
-
-### oauth_grants
-
-用户对客户端的授权记录，绑定目标规范资源（`/api` 或 `/mcp`）及协议作用域（`access`、`offline_access`）。
-
-| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `user_id` | `bigint` | 否 | — | 关联的本地用户 ID。 |
-| `client_id` | `bigint` | 否 | — | 关联的 OAuth 客户端记录 ID。 |
-| `resource` | `text` | 否 | — | OAuth 授权绑定的规范资源 URI（`/api` 或 `/mcp`）。 |
-| `scopes` | `jsonb` | 否 | — | 授权协议作用域列表（`access`、`offline_access`）。 |
-| `auth_version` | `bigint` | 否 | — | 账号鉴权版本，用于判断会话或凭据是否仍有效。 |
-| `expires_at` | `timestamp with time zone` | 否 | — | 凭据、请求状态或资源的到期时间。 |
-| `revoked_at` | `timestamp with time zone` | 是 | — | 凭据、邀请或资格被撤销的时间。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-| `updated_at` | `timestamp with time zone` | 否 | `now()` | 记录最近修改时间。 |
-| `created_by` | `bigint` | 是 | — | 创建记录的用户 ID，无操作者时为 `NULL`。 |
-| `updated_by` | `bigint` | 是 | — | 最近修改记录的用户 ID，无操作者时为 `NULL`。 |
-
-**约束**
-
-| 名称 | 定义 |
-| --- | --- |
-| `oauth_grants_pkey` | `PRIMARY KEY (id)` |
-| `oauth_grants_auth_version_check` | `CHECK ((auth_version >= 1))` |
-
-**应用层关联**
-
-| 本表字段 | 目标字段 |
-| --- | --- |
-| `(client_id)` | `oauth_clients(id)` |
-| `(user_id)` | `users(id)` |
-
-**独立索引**
-
-| 名称 | 定义 |
-| --- | --- |
-| `oauth_grants_owner_idx` | `CREATE INDEX oauth_grants_owner_idx ON public.oauth_grants USING btree (user_id, created_at DESC, id)` |
-
-### oauth_sessions
-
-Fosite 按协议记录类型和签名保存的会话状态。
-
-| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| `kind` | `text` | 否 | — | Fosite 协议记录类型。 |
-| `signature` | `text` | 否 | — | Fosite 访问协议记录时使用的签名或凭据标识。 |
-| `request_id` | `bigint` | 否 | — | Fosite 请求标识，持久化时关联 OAuth 授权记录 ID。 |
-| `payload` | `jsonb` | 否 | — | Fosite 协议请求和会话的序列化数据。 |
-| `active` | `boolean` | 否 | `true` | Fosite 协议会话记录是否处于活动状态。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-| `id` | `bigint` | 否 | 自增 | 行主键。 |
-
-**约束**
-
-| 名称 | 定义 |
-| --- | --- |
-| `oauth_sessions_id_pkey` | `PRIMARY KEY (id)` |
-| `oauth_sessions_business_key` | `UNIQUE (kind, signature)` |
-| `oauth_sessions_kind_check` | `CHECK ((kind = ANY (ARRAY['code'::text, 'access'::text, 'refresh'::text, 'pkce'::text])))` |
-
-**应用层关联**
-
-| 本表字段 | 目标字段 |
-| --- | --- |
-| `(request_id)` | `oauth_grants(id)` |
-
-**独立索引**
-
-| 名称 | 定义 |
-| --- | --- |
-| `oauth_sessions_request_idx` | `CREATE INDEX oauth_sessions_request_idx ON public.oauth_sessions USING btree (request_id, kind)` |
-
-### oauth_client_assertions
-
-客户端断言已使用标识的摘要，用于防止重放。
-
-| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| `jti_hash` | `text` | 否 | — | OAuth 客户端断言 jti 的摘要，用于重放校验。 |
-| `expires_at` | `timestamp with time zone` | 否 | — | 凭据、请求状态或资源的到期时间。 |
-| `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-
-**约束**
-
-| 名称 | 定义 |
-| --- | --- |
-| `oauth_client_assertions_id_pkey` | `PRIMARY KEY (id)` |
-| `oauth_client_assertions_business_key` | `UNIQUE (jti_hash)` |
-
-### oidc_identity_bindings
-
-外部 OIDC 的发行方和 subject 到本地用户的绑定。
-
-| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| `issuer` | `text` | 否 | — | 外部 OIDC 发行方标识。 |
-| `subject` | `text` | 否 | — | 外部 OIDC 的用户 subject。 |
-| `user_id` | `bigint` | 否 | — | 关联的本地用户 ID。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-| `id` | `bigint` | 否 | 自增 | 行主键。 |
-
-**约束**
-
-| 名称 | 定义 |
-| --- | --- |
-| `oidc_identity_bindings_id_pkey` | `PRIMARY KEY (id)` |
-| `oidc_identity_bindings_business_key` | `UNIQUE (issuer, subject)` |
-
-**应用层关联**
-
-| 本表字段 | 目标字段 |
-| --- | --- |
-| `(user_id)` | `users(id)` |
-
-### oidc_login_requests
-
-外部 OIDC 登录过程中的短期浏览器绑定和回调校验状态。
-
-| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `provider_name` | `text` | 否 | — | 外部 OIDC 登录提供方配置名称。 |
-| `state_hash` | `text` | 否 | — | 用于 OIDC 回调关联和校验的 state 摘要。 |
-| `browser_binding_hash` | `text` | 否 | — | 用于校验发起登录浏览器的绑定值摘要。 |
-| `nonce_hash` | `text` | 否 | — | 用于校验 OIDC ID Token 中 nonce 的摘要。 |
-| `pkce_verifier` | `text` | 否 | — | OIDC 登录期间保存的短期 PKCE 校验值，完成消费后清空。 |
-| `expires_at` | `timestamp with time zone` | 否 | — | 凭据、请求状态或资源的到期时间。 |
-| `consumed_at` | `timestamp with time zone` | 是 | — | 一次性凭据或请求状态被消费的时间。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-| `updated_at` | `timestamp with time zone` | 否 | `now()` | 记录最近修改时间。 |
-| `created_by` | `bigint` | 是 | — | 创建记录的用户 ID，无操作者时为 `NULL`。 |
-| `updated_by` | `bigint` | 是 | — | 最近修改记录的用户 ID，无操作者时为 `NULL`。 |
-
-**约束**
-
-| 名称 | 定义 |
-| --- | --- |
-| `oidc_login_requests_pkey` | `PRIMARY KEY (id)` |
-| `oidc_login_requests_state_hash_key` | `UNIQUE (state_hash)` |
-
-**独立索引**
-
-| 名称 | 定义 |
-| --- | --- |
-| `oidc_login_requests_expiry_idx` | `CREATE INDEX oidc_login_requests_expiry_idx ON public.oidc_login_requests USING btree (expires_at)` |
-
-## 实例策略与资源分配
-
-### instance_settings
-
-实例运行期设置单例，包含当前执行策略版本和空间自建开关。
-
-| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| `singleton` | `boolean` | 否 | `true` | 实例设置单例键。 |
-| `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `policy_revision` | `bigint` | 否 | `0` | 当前激活的实例执行策略版本号。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-| `workspace_self_create` | `boolean` | 否 | `false` | 是否允许已登录用户自行创建工作空间。 |
-| `updated_at` | `timestamp with time zone` | 否 | `now()` | 记录最近修改时间。 |
-| `created_by` | `bigint` | 是 | — | 创建记录的用户 ID，无操作者时为 `NULL`。 |
-| `updated_by` | `bigint` | 是 | — | 最近修改记录的用户 ID，无操作者时为 `NULL`。 |
-
-**约束**
-
-| 名称 | 定义 |
-| --- | --- |
-| `instance_settings_pkey` | `PRIMARY KEY (id)` |
-| `instance_settings_policy_revision_check` | `CHECK ((policy_revision >= 0))` |
-| `instance_settings_singleton_check` | `CHECK (singleton)` |
-| `instance_settings_singleton_key` | `UNIQUE (singleton)` |
-
-### instance_data_keys
-
-实例级数据密钥：不属于任何工作空间的数据（目前是账号联系方式）使用。
-
-| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `purpose` | `text` | 否 | — | 数据密钥的用途，如 `accounts`；每个用途一把，互相独立。 |
-| `encrypted_data_key` | `text` | 否 | — | 随机 32 字节数据密钥的主密钥封装密文，按用途绑定，存为 `ENC(v1.…)`。控制面启动时缺失才创建，之后不再修改；字段加密与等值索引子密钥由它经 HKDF 派生。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-| `updated_at` | `timestamp with time zone` | 否 | `now()` | 记录最近修改时间。 |
-| `created_by` | `bigint` | 是 | — | 创建记录的用户 ID，无操作者时为 `NULL`。 |
-| `updated_by` | `bigint` | 是 | — | 最近修改记录的用户 ID，无操作者时为 `NULL`。 |
-
-**约束**
-
-| 名称 | 定义 |
-| --- | --- |
-| `instance_data_keys_pkey` | `PRIMARY KEY (id)` |
-| `instance_data_keys_purpose_key` | `UNIQUE (purpose)` |
-| `instance_data_keys_encrypted_data_key_check` | `CHECK ((CHAR_LENGTH(encrypted_data_key) BETWEEN 48 AND 256) AND (encrypted_data_key ~ '^ENC[(]v1[.][A-Za-z0-9+/]+={0,2}[)]$'))` |
-| `instance_data_keys_purpose_check` | `CHECK ((purpose ~ '^[a-z][a-z0-9-]{0,62}$'))` |
-
-### execution_nodes
-
-受平台管理的节点、能力、容量和连接状态。
-
-| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `instance_id` | `bigint` | 否 | — | 所属 Yumme 实例 ID。 |
-| `name` | `text` | 否 | — | 资源或凭据的名称。 |
-| `worker_id` | `text` | 否 | — | 关联的 worker 标识。 |
-| `status` | `text` | 否 | `'ACTIVE'::text` | 用户、凭据或业务资源的状态值。 |
-| `cluster_node_uid` | `text` | 否 | `''::text` | Kubernetes Node 对象的 UID。 |
-| `os` | `text` | 否 | `''::text` | 节点操作系统。 |
-| `arch` | `text` | 否 | `''::text` | 节点 CPU 架构。 |
-| `connected_at` | `timestamp with time zone` | 是 | — | 当前 worker 连接建立时间。 |
-| `last_seen` | `timestamp with time zone` | 是 | — | 节点最近一次被控制面观测到的时间。 |
-| `build_ready` | `boolean` | 否 | `false` | 节点是否已满足构建能力要求。 |
-| `runtime_ready` | `boolean` | 否 | `false` | 节点是否已满足运行能力要求。 |
-| `ingress_ready` | `boolean` | 否 | `false` | 节点是否已满足应用入口能力要求。 |
-| `metrics_ready` | `boolean` | 否 | `false` | 节点是否已满足指标采集能力要求。 |
-| `readiness_reason` | `text` | 否 | `'等待真实节点资格检查'::text` | 节点能力状态说明。 |
-| `capacity` | `integer` | 否 | `1` | 节点上报的资源容量。 |
-| `revision` | `bigint` | 否 | `1` | 记录或配置的业务修订号。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-| `updated_at` | `timestamp with time zone` | 否 | `now()` | 记录最近修改时间。 |
-| `connection_epoch` | `bigint` | 否 | `0` | 节点连接代次，用于区分新旧连接。 |
-| `connection_owner` | `text` | 否 | `''::text` | 持有当前节点连接的控制面标识。 |
-| `created_by` | `bigint` | 是 | — | 创建记录的用户 ID，无操作者时为 `NULL`。 |
-| `updated_by` | `bigint` | 是 | — | 最近修改记录的用户 ID，无操作者时为 `NULL`。 |
-
-**约束**
-
-| 名称 | 定义 |
-| --- | --- |
-| `execution_nodes_pkey` | `PRIMARY KEY (id)` |
-| `execution_nodes_instance_id_id_key` | `UNIQUE (instance_id, id)` |
-| `execution_nodes_worker_id_key` | `UNIQUE (worker_id)` |
-| `execution_nodes_worker_identity_unique` | `UNIQUE (id, worker_id)` |
-| `execution_nodes_capacity_check` | `CHECK ((capacity >= 1))` |
-| `execution_nodes_check` | `CHECK (((NOT (build_ready OR runtime_ready OR ingress_ready OR metrics_ready)) OR ((cluster_node_uid <> ''::text) AND (os <> ''::text) AND (arch <> ''::text) AND (last_seen IS NOT NULL))))` |
-| `execution_nodes_connection_epoch_check` | `CHECK ((connection_epoch >= 0))` |
-| `execution_nodes_name_check` | `CHECK ((btrim(name) <> ''::text))` |
-| `execution_nodes_revision_check` | `CHECK ((revision >= 1))` |
-| `execution_nodes_status_check` | `CHECK ((status = ANY (ARRAY['ACTIVE'::text, 'DISABLED'::text, 'DRAINING'::text])))` |
-| `execution_nodes_worker_id_check` | `CHECK ((worker_id ~ '^[A-Za-z0-9._-]{1,128}$'::text))` |
-
-**应用层关联**
-
-| 本表字段 | 目标字段 |
-| --- | --- |
-| `(instance_id)` | `instance_settings(id)` |
-
-**独立索引**
-
-| 名称 | 定义 |
-| --- | --- |
-| `execution_nodes_instance_idx` | `CREATE INDEX execution_nodes_instance_idx ON public.execution_nodes USING btree (instance_id, id)` |
-
-### registries
-
-实例输出镜像仓库、当前凭据版本和校验状态。
-
-| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `instance_id` | `bigint` | 否 | — | 所属 Yumme 实例 ID。 |
-| `name` | `text` | 否 | — | 资源或凭据的名称。 |
-| `url` | `text` | 否 | — | 镜像仓库地址。 |
-| `repository_prefix` | `text` | 否 | `''::text` | 镜像路径前缀。 |
-| `username` | `text` | 否 | `''::text` | 当前仓库凭据的用户名。 |
-| `encrypted_password` | `bytea` | 否 | — | 经主密钥加密的镜像仓库密码。 |
-| `credential_version` | `bigint` | 否 | `1` | 当前生效的镜像仓库凭据版本号。 |
-| `status` | `text` | 否 | `'ACTIVE'::text` | 用户、凭据或业务资源的状态值。 |
-| `revision` | `bigint` | 否 | `1` | 记录或配置的业务修订号。 |
-| `verified_at` | `timestamp with time zone` | 是 | — | 对当前仓库配置或镜像产物完成校验的时间。 |
-| `verified_revision` | `bigint` | 是 | — | 最近完成校验的仓库配置修订号。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-| `updated_at` | `timestamp with time zone` | 否 | `now()` | 记录最近修改时间。 |
-| `created_by` | `bigint` | 是 | — | 创建记录的用户 ID，无操作者时为 `NULL`。 |
-| `updated_by` | `bigint` | 是 | — | 最近修改记录的用户 ID，无操作者时为 `NULL`。 |
-
-**约束**
-
-| 名称 | 定义 |
-| --- | --- |
-| `registries_pkey` | `PRIMARY KEY (id)` |
-| `registries_instance_id_id_key` | `UNIQUE (instance_id, id)` |
-| `registries_check` | `CHECK (((verified_at IS NULL) = (verified_revision IS NULL)))` |
-| `registries_check1` | `CHECK (((verified_revision IS NULL) OR (verified_revision <= revision)))` |
-| `registries_credential_version_check` | `CHECK ((credential_version >= 1))` |
-| `registries_name_check` | `CHECK ((btrim(name) <> ''::text))` |
-| `registries_revision_check` | `CHECK ((revision >= 1))` |
-| `registries_status_check` | `CHECK ((status = ANY (ARRAY['ACTIVE'::text, 'DISABLED'::text])))` |
-| `registries_url_check` | `CHECK ((url ~~ 'https://%'::text))` |
-
-**应用层关联**
-
-| 本表字段 | 目标字段 |
-| --- | --- |
-| `(instance_id)` | `instance_settings(id)` |
-
-**独立索引**
-
-| 名称 | 定义 |
-| --- | --- |
-| `registries_instance_idx` | `CREATE INDEX registries_instance_idx ON public.registries USING btree (instance_id, id)` |
-
-### registry_credential_versions
-
-镜像仓库的历史凭据版本及对应仓库地址和路径前缀。
-
-| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| `registry_id` | `bigint` | 否 | — | 关联的镜像仓库 ID。 |
-| `version` | `bigint` | 否 | — | 镜像仓库凭据的历史版本号。 |
-| `username` | `text` | 否 | `''::text` | 该仓库凭据版本对应的用户名。 |
-| `encrypted_password` | `bytea` | 否 | — | 经主密钥加密的镜像仓库密码。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-| `registry_url` | `text` | 否 | — | 此凭据版本保存的仓库地址。 |
-| `repository_prefix` | `text` | 否 | — | 镜像路径前缀。 |
-| `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `updated_at` | `timestamp with time zone` | 否 | `now()` | 记录最近修改时间。 |
-| `created_by` | `bigint` | 是 | — | 创建记录的用户 ID，无操作者时为 `NULL`。 |
-| `updated_by` | `bigint` | 是 | — | 最近修改记录的用户 ID，无操作者时为 `NULL`。 |
-
-**约束**
-
-| 名称 | 定义 |
-| --- | --- |
-| `registry_credential_versions_id_pkey` | `PRIMARY KEY (id)` |
-| `registry_credential_versions_business_key` | `UNIQUE (registry_id, version)` |
-| `registry_credential_versions_https` | `CHECK ((registry_url ~~ 'https://%'::text))` |
-| `registry_credential_versions_version_check` | `CHECK ((version >= 1))` |
-
-**应用层关联**
-
-| 本表字段 | 目标字段 |
-| --- | --- |
-| `(registry_id)` | `registries(id)` |
-
-### instance_execution_policies
-
-实例执行策略版本，确定构建节点、运行节点、仓库和资源策略。
-
-| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| `instance_id` | `bigint` | 否 | — | 所属 Yumme 实例 ID。 |
-| `revision` | `bigint` | 否 | — | 实例执行策略版本号。 |
-| `build_node_id` | `bigint` | 否 | — | 执行策略指定的构建节点 ID。 |
-| `runtime_node_id` | `bigint` | 否 | — | 执行策略指定的运行节点 ID。 |
-| `registry_id` | `bigint` | 否 | — | 关联的镜像仓库 ID。 |
-| `repository_prefix` | `text` | 否 | `''::text` | 镜像路径前缀。 |
-| `base_domain` | `text` | 否 | `''::text` | 平台策略中的应用默认根域名。 |
-| `resource_default` | `jsonb` | 否 | — | 实例默认的运行资源配置。 |
-| `resource_limits` | `jsonb` | 否 | — | 实例允许的运行资源限额。 |
-| `auto_recovery_enabled` | `boolean` | 否 | `false` | 是否允许运行故障后的自动恢复。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-| `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `updated_at` | `timestamp with time zone` | 否 | `now()` | 记录最近修改时间。 |
-| `created_by` | `bigint` | 是 | — | 创建记录的用户 ID，无操作者时为 `NULL`。 |
-| `updated_by` | `bigint` | 是 | — | 最近修改记录的用户 ID，无操作者时为 `NULL`。 |
-
-**约束**
-
-| 名称 | 定义 |
-| --- | --- |
-| `instance_execution_policies_id_pkey` | `PRIMARY KEY (id)` |
-| `instance_execution_policies_business_key` | `UNIQUE (instance_id, revision)` |
-| `instance_execution_policies_resource_default_check` | `CHECK ((jsonb_typeof(resource_default) = 'object'::text))` |
-| `instance_execution_policies_resource_limits_check` | `CHECK ((jsonb_typeof(resource_limits) = 'object'::text))` |
-| `instance_execution_policies_revision_check` | `CHECK ((revision >= 1))` |
-
-**应用层关联**
-
-| 本表字段 | 目标字段 |
-| --- | --- |
-| `(instance_id, build_node_id)` | `execution_nodes(instance_id, id)` |
-| `(instance_id)` | `instance_settings(id)` |
-| `(instance_id, registry_id)` | `registries(instance_id, id)` |
-| `(instance_id, runtime_node_id)` | `execution_nodes(instance_id, id)` |
-
-### workspace_allocations
-
-工作空间的实例归属及应用数量、构建并发和资源配额。
-
-| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| `workspace_id` | `bigint` | 否 | — | 所属或目标工作空间 ID。 |
-| `instance_id` | `bigint` | 否 | — | 所属 Yumme 实例 ID。 |
-| `max_applications` | `integer` | 否 | — | 工作空间允许创建的应用上限。 |
-| `build_concurrency` | `integer` | 否 | — | 工作空间允许的并发构建数。 |
-| `cpu_millis` | `bigint` | 否 | — | 工作空间 CPU 配额，单位为 millicores。 |
-| `memory_mib` | `bigint` | 否 | — | 工作空间内存配额，单位为 MiB。 |
-| `revision` | `bigint` | 否 | `1` | 记录或配置的业务修订号。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-| `updated_at` | `timestamp with time zone` | 否 | `now()` | 记录最近修改时间。 |
-| `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `created_by` | `bigint` | 是 | — | 创建记录的用户 ID，无操作者时为 `NULL`。 |
-| `updated_by` | `bigint` | 是 | — | 最近修改记录的用户 ID，无操作者时为 `NULL`。 |
-
-**约束**
-
-| 名称 | 定义 |
-| --- | --- |
-| `workspace_allocations_id_pkey` | `PRIMARY KEY (id)` |
-| `workspace_allocations_business_key` | `UNIQUE (workspace_id)` |
-| `workspace_allocations_workspace_id_instance_id_key` | `UNIQUE (workspace_id, instance_id)` |
-| `workspace_allocations_build_concurrency_check` | `CHECK ((build_concurrency >= 1))` |
-| `workspace_allocations_cpu_millis_check` | `CHECK ((cpu_millis >= 1))` |
-| `workspace_allocations_max_applications_check` | `CHECK ((max_applications >= 1))` |
-| `workspace_allocations_memory_mib_check` | `CHECK ((memory_mib >= 1))` |
-| `workspace_allocations_revision_check` | `CHECK ((revision >= 1))` |
-
-**应用层关联**
-
-| 本表字段 | 目标字段 |
-| --- | --- |
-| `(instance_id)` | `instance_settings(id)` |
-| `(workspace_id)` | `workspaces(id)` |
-
-### workspace_allocation_nodes
-
-分配给工作空间的节点集合。
-
-| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| `workspace_id` | `bigint` | 否 | — | 所属或目标工作空间 ID。 |
-| `instance_id` | `bigint` | 否 | — | 所属 Yumme 实例 ID。 |
-| `node_id` | `bigint` | 否 | — | 关联的执行节点 ID。 |
-| `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-| `updated_at` | `timestamp with time zone` | 否 | `now()` | 记录最近修改时间。 |
-| `created_by` | `bigint` | 是 | — | 创建记录的用户 ID，无操作者时为 `NULL`。 |
-| `updated_by` | `bigint` | 是 | — | 最近修改记录的用户 ID，无操作者时为 `NULL`。 |
-
-**约束**
-
-| 名称 | 定义 |
-| --- | --- |
-| `workspace_allocation_nodes_id_pkey` | `PRIMARY KEY (id)` |
-| `workspace_allocation_nodes_business_key` | `UNIQUE (workspace_id, node_id)` |
-
-**应用层关联**
-
-| 本表字段 | 目标字段 |
-| --- | --- |
-| `(instance_id, node_id)` | `execution_nodes(instance_id, id)` |
-| `(workspace_id, instance_id)` | `workspace_allocations(workspace_id, instance_id)` |
-
-**独立索引**
-
-| 名称 | 定义 |
-| --- | --- |
-| `workspace_allocation_nodes_node_idx` | `CREATE INDEX workspace_allocation_nodes_node_idx ON public.workspace_allocation_nodes USING btree (instance_id, node_id)` |
-
-## Worker 登记与资格
-
-### worker_registration_tokens
-
-控制面发放的短期一次性 worker 注册码摘要。
-
-| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `node_id` | `bigint` | 否 | — | 关联的执行节点 ID。 |
-| `token_hash` | `text` | 否 | — | 一次性令牌或 PAT 的摘要，用于比对原令牌。 |
-| `created_by` | `bigint` | 是 | — | 创建记录的用户 ID，无操作者时为 `NULL`。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-| `expires_at` | `timestamp with time zone` | 否 | — | 凭据、请求状态或资源的到期时间。 |
-| `consumed_at` | `timestamp with time zone` | 是 | — | 一次性凭据或请求状态被消费的时间。 |
-| `revoked_at` | `timestamp with time zone` | 是 | — | 凭据、邀请或资格被撤销的时间。 |
-| `updated_at` | `timestamp with time zone` | 否 | `now()` | 记录最近修改时间。 |
-| `updated_by` | `bigint` | 是 | — | 最近修改记录的用户 ID，无操作者时为 `NULL`。 |
-
-**约束**
-
-| 名称 | 定义 |
-| --- | --- |
-| `worker_registration_tokens_pkey` | `PRIMARY KEY (id)` |
-| `worker_registration_tokens_token_hash_key` | `UNIQUE (token_hash)` |
-| `worker_registration_tokens_check` | `CHECK ((expires_at > created_at))` |
-| `worker_registration_tokens_token_hash_check` | `CHECK ((token_hash ~ '^[0-9a-f]{64}$'::text))` |
-
-**应用层关联**
-
-| 本表字段 | 目标字段 |
-| --- | --- |
-| `(created_by)` | `users(id)` |
-| `(node_id)` | `execution_nodes(id)` |
-
-**独立索引**
-
-| 名称 | 定义 |
-| --- | --- |
-| `worker_registration_tokens_node_idx` | `CREATE INDEX worker_registration_tokens_node_idx ON public.worker_registration_tokens USING btree (node_id, created_at DESC)` |
-
-### worker_certificates
-
-worker mTLS 证书的序列号、指纹、有效期和轮换链。
-
-| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| `serial` | `text` | 否 | — | mTLS worker 证书序列号。 |
-| `node_id` | `bigint` | 否 | — | 关联的执行节点 ID。 |
-| `worker_id` | `text` | 否 | — | 关联的 worker 标识。 |
-| `certificate_sha256` | `text` | 否 | — | mTLS 证书字节的 SHA-256 指纹。 |
-| `public_key_sha256` | `text` | 否 | — | worker 证书公钥的 SHA-256 指纹。 |
-| `not_before` | `timestamp with time zone` | 否 | — | worker 证书有效期开始时间。 |
-| `not_after` | `timestamp with time zone` | 否 | — | worker 证书有效期结束时间。 |
-| `issued_at` | `timestamp with time zone` | 否 | `now()` | worker 证书签发时间。 |
-| `revoked_at` | `timestamp with time zone` | 是 | — | 凭据、邀请或资格被撤销的时间。 |
-| `rotated_from` | `text` | 是 | — | 此证书轮换前的证书序列号。 |
-| `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-| `updated_at` | `timestamp with time zone` | 否 | `now()` | 记录最近修改时间。 |
-| `created_by` | `bigint` | 是 | — | 创建记录的用户 ID，无操作者时为 `NULL`。 |
-| `updated_by` | `bigint` | 是 | — | 最近修改记录的用户 ID，无操作者时为 `NULL`。 |
-
-**约束**
-
-| 名称 | 定义 |
-| --- | --- |
-| `worker_certificates_id_pkey` | `PRIMARY KEY (id)` |
-| `worker_certificates_business_key` | `UNIQUE (serial)` |
-| `worker_certificates_certificate_sha256_key` | `UNIQUE (certificate_sha256)` |
-| `worker_certificates_certificate_sha256_check` | `CHECK ((certificate_sha256 ~ '^[0-9a-f]{64}$'::text))` |
-| `worker_certificates_check` | `CHECK ((not_after > not_before))` |
-| `worker_certificates_public_key_sha256_check` | `CHECK ((public_key_sha256 ~ '^[0-9a-f]{64}$'::text))` |
-| `worker_certificates_serial_check` | `CHECK ((serial ~ '^[0-9a-f]{1,40}$'::text))` |
-
-**应用层关联**
-
-| 本表字段 | 目标字段 |
-| --- | --- |
-| `(node_id, worker_id)` | `execution_nodes(id, worker_id)` |
-| `(rotated_from)` | `worker_certificates(serial)` |
-
-**独立索引**
-
-| 名称 | 定义 |
-| --- | --- |
-| `worker_certificates_node_idx` | `CREATE INDEX worker_certificates_node_idx ON public.worker_certificates USING btree (node_id, issued_at DESC)` |
-| `worker_certificates_one_live_per_node_idx` | `CREATE UNIQUE INDEX worker_certificates_one_live_per_node_idx ON public.worker_certificates USING btree (node_id) WHERE (revoked_at IS NULL)` |
-
-### worker_credential_events
-
-节点证书注册、轮换或吊销相关事件。
-
-| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `node_id` | `bigint` | 否 | — | 关联的执行节点 ID。 |
-| `worker_id` | `text` | 否 | — | 关联的 worker 标识。 |
-| `serial` | `text` | 否 | — | mTLS worker 证书序列号。 |
-| `action` | `text` | 否 | — | 节点凭据状态变化的事件类型。 |
-| `trace_id` | `text` | 否 | `''::text` | 与请求或处理链路关联的 trace ID。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-
-**约束**
-
-| 名称 | 定义 |
-| --- | --- |
-| `worker_credential_events_pkey` | `PRIMARY KEY (id)` |
-| `worker_credential_events_action_check` | `CHECK ((action = ANY (ARRAY['REGISTER'::text, 'ROTATE'::text])))` |
-
-**应用层关联**
-
-| 本表字段 | 目标字段 |
-| --- | --- |
-| `(node_id, worker_id)` | `execution_nodes(id, worker_id)` |
-| `(serial)` | `worker_certificates(serial)` |
-
-**独立索引**
-
-| 名称 | 定义 |
-| --- | --- |
-| `worker_credential_events_node_idx` | `CREATE INDEX worker_credential_events_node_idx ON public.worker_credential_events USING btree (node_id, created_at DESC)` |
-
-### node_qualifications
-
-节点能力检查结果、证据及资格状态。
-
-| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `node_id` | `bigint` | 否 | — | 关联的执行节点 ID。 |
-| `worker_id` | `text` | 否 | — | 关联的 worker 标识。 |
-| `cluster_node_uid` | `text` | 否 | — | Kubernetes Node 对象的 UID。 |
-| `os` | `text` | 否 | `'linux'::text` | 节点操作系统。 |
-| `arch` | `text` | 否 | `'amd64'::text` | 节点 CPU 架构。 |
-| `build_ready` | `boolean` | 否 | `false` | 节点是否已满足构建能力要求。 |
-| `runtime_ready` | `boolean` | 否 | `false` | 节点是否已满足运行能力要求。 |
-| `ingress_ready` | `boolean` | 否 | `false` | 节点是否已满足应用入口能力要求。 |
-| `metrics_ready` | `boolean` | 否 | `false` | 节点是否已满足指标采集能力要求。 |
-| `qualification_id` | `text` | 否 | — | 节点资格报告标识。 |
-| `evidence` | `jsonb` | 否 | — | 节点资格检查返回的结构化证据。 |
-| `status` | `text` | 否 | `'ACTIVE'::text` | 用户、凭据或业务资源的状态值。 |
-| `created_by` | `bigint` | 是 | — | 创建记录的用户 ID，无操作者时为 `NULL`。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-| `revoked_at` | `timestamp with time zone` | 是 | — | 凭据、邀请或资格被撤销的时间。 |
-| `updated_at` | `timestamp with time zone` | 否 | `now()` | 记录最近修改时间。 |
-| `updated_by` | `bigint` | 是 | — | 最近修改记录的用户 ID，无操作者时为 `NULL`。 |
-
-**约束**
-
-| 名称 | 定义 |
-| --- | --- |
-| `node_qualifications_pkey` | `PRIMARY KEY (id)` |
-| `node_qualifications_check` | `CHECK (((status = 'ACTIVE'::text) = (revoked_at IS NULL)))` |
-| `node_qualifications_cluster_node_uid_check` | `CHECK (((cluster_node_uid <> ''::text) AND (length(cluster_node_uid) <= 256)))` |
-| `node_qualifications_evidence_check` | `CHECK ((jsonb_typeof(evidence) = 'object'::text))` |
-| `node_qualifications_qualification_id_check` | `CHECK ((qualification_id ~ '^[A-Za-z0-9._:-]{1,128}$'::text))` |
-| `node_qualifications_status_check` | `CHECK ((status = ANY (ARRAY['ACTIVE'::text, 'REVOKED'::text])))` |
-
-**应用层关联**
-
-| 本表字段 | 目标字段 |
-| --- | --- |
-| `(created_by)` | `users(id)` |
-| `(node_id, worker_id)` | `execution_nodes(id, worker_id)` |
-
-**独立索引**
-
-| 名称 | 定义 |
-| --- | --- |
-| `node_qualifications_active_node_idx` | `CREATE UNIQUE INDEX node_qualifications_active_node_idx ON public.node_qualifications USING btree (node_id) WHERE (status = 'ACTIVE'::text)` |
-| `node_qualifications_active_qualification_idx` | `CREATE UNIQUE INDEX node_qualifications_active_qualification_idx ON public.node_qualifications USING btree (qualification_id) WHERE (status = 'ACTIVE'::text)` |
-| `node_qualifications_node_idx` | `CREATE INDEX node_qualifications_node_idx ON public.node_qualifications USING btree (node_id, id)` |
-
-## 源码与下载授权
-
-### source_uploads
-
-源码归档上传会话，记录预期大小、摘要、状态和完成后的快照。
-
-| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `workspace_id` | `bigint` | 否 | — | 所属或目标工作空间 ID。 |
-| `application_id` | `bigint` | 否 | — | 所属或目标应用 ID。 |
-| `created_by` | `bigint` | 是 | — | 创建记录的用户 ID，无操作者时为 `NULL`。 |
-| `expected_size` | `bigint` | 否 | — | 发起上传时声明的归档字节数。 |
-| `expected_sha256` | `text` | 否 | — | 发起上传时声明的归档 SHA-256。 |
-| `dockerfile` | `text` | 否 | — | 归档中声明或识别到的 Dockerfile 相对路径。 |
-| `state` | `text` | 否 | `'PENDING'::text` | 资源或任务的内部状态机状态。 |
-| `storage_key` | `text` | 否 | — | 本次上传在归档存储里的逻辑键，格式 `upload_<32 位十六进制>.tar.gz`。对象存储里的对象键是 `source/` 加该值，由控制面确定性映射。 |
-| `snapshot_id` | `bigint` | 是 | — | 关联的源码快照 ID。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-| `expires_at` | `timestamp with time zone` | 否 | — | 凭据、请求状态或资源的到期时间。 |
-| `uploaded_at` | `timestamp with time zone` | 是 | — | 归档内容上传完成的时间。 |
-| `completed_at` | `timestamp with time zone` | 是 | — | 上传会话完成并关联快照的时间。 |
-| `updated_at` | `timestamp with time zone` | 否 | `now()` | 记录最近修改时间。 |
-| `updated_by` | `bigint` | 是 | — | 最近修改记录的用户 ID，无操作者时为 `NULL`。 |
-
-**约束**
-
-| 名称 | 定义 |
-| --- | --- |
-| `source_uploads_pkey` | `PRIMARY KEY (id)` |
-| `source_uploads_storage_key_key` | `UNIQUE (storage_key)` |
-| `source_uploads_workspace_id_application_id_id_key` | `UNIQUE (workspace_id, application_id, id)` |
-| `source_uploads_check` | `CHECK ((expires_at > created_at))` |
-| `source_uploads_check1` | `CHECK (((state = 'COMPLETE'::text) = (snapshot_id IS NOT NULL)))` |
-| `source_uploads_check2` | `CHECK (((state = 'COMPLETE'::text) = (completed_at IS NOT NULL)))` |
-| `source_uploads_expected_sha256_check` | `CHECK ((expected_sha256 ~ '^[0-9a-f]{64}$'::text))` |
-| `source_uploads_expected_size_check` | `CHECK (((expected_size > 0) AND (expected_size <= 268435456)))` |
-| `source_uploads_state_check` | `CHECK ((state = ANY (ARRAY['PENDING'::text, 'UPLOADED'::text, 'COMPLETE'::text, 'EXPIRED'::text])))` |
-| `source_uploads_storage_key_check` | `CHECK ((storage_key ~ '^upload_[0-9a-f]{32}\.tar\.gz$'::text))` |
-
-**应用层关联**
-
-| 本表字段 | 目标字段 |
-| --- | --- |
-| `(workspace_id, application_id)` | `applications(workspace_id, id)` |
-| `(created_by)` | `users(id)` |
-| `(workspace_id, application_id, snapshot_id)` | `source_snapshots(workspace_id, application_id, id)` |
-
-**独立索引**
-
-| 名称 | 定义 |
-| --- | --- |
-| `source_uploads_application_idx` | `CREATE INDEX source_uploads_application_idx ON public.source_uploads USING btree (application_id, created_at DESC, id)` |
-| `source_uploads_expiry_idx` | `CREATE INDEX source_uploads_expiry_idx ON public.source_uploads USING btree (expires_at) WHERE (state <> 'COMPLETE'::text)` |
-
-### source_snapshots
-
-已校验的不可变源码归档元数据及文件清单。归档字节保存在对象存储，不在数据库里。
-
-| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `workspace_id` | `bigint` | 否 | — | 所属或目标工作空间 ID。 |
-| `application_id` | `bigint` | 否 | — | 所属或目标应用 ID。 |
-| `upload_id` | `bigint` | 否 | — | 产生此快照的源码上传会话 ID。 |
-| `created_by` | `bigint` | 是 | — | 创建记录的用户 ID，无操作者时为 `NULL`。 |
-| `state` | `text` | 否 | — | 资源或任务的内部状态机状态。 |
-| `storage_key` | `text` | 否 | — | 已校验归档的逻辑键，格式 `snapshot_<32 位十六进制>.tar.gz`。快照与产生它的上传共用同一个对象（对象存储没有改名操作，避免复制后删除留下孤儿），对象键是 `source/upload_<同一随机串>.tar.gz`，由控制面确定性映射。 |
-| `sha256` | `text` | 否 | — | 源码压缩归档的 SHA-256。 |
-| `compressed_bytes` | `bigint` | 否 | — | 源码压缩归档字节数。 |
-| `expanded_bytes` | `bigint` | 否 | — | 解压后的 tar 流字节数，包含归档结构开销。 |
-| `file_bytes` | `bigint` | 否 | — | 归档中普通文件内容的字节数总和。 |
-| `entry_count` | `bigint` | 否 | — | 源码归档条目数量。 |
-| `dockerfile` | `text` | 否 | — | 归档中声明或识别到的 Dockerfile 相对路径。 |
-| `entries` | `jsonb` | 否 | — | 源码归档中经校验的文件和目录条目。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-| `expires_at` | `timestamp with time zone` | 否 | — | 凭据、请求状态或资源的到期时间。 |
-| `updated_at` | `timestamp with time zone` | 否 | `now()` | 记录最近修改时间。 |
-| `updated_by` | `bigint` | 是 | — | 最近修改记录的用户 ID，无操作者时为 `NULL`。 |
-
-**约束**
-
-| 名称 | 定义 |
-| --- | --- |
-| `source_snapshots_pkey` | `PRIMARY KEY (id)` |
-| `source_snapshots_storage_key_key` | `UNIQUE (storage_key)` |
-| `source_snapshots_upload_id_key` | `UNIQUE (upload_id)` |
-| `source_snapshots_workspace_id_application_id_id_key` | `UNIQUE (workspace_id, application_id, id)` |
-| `source_snapshots_check` | `CHECK (((file_bytes >= 0) AND (file_bytes <= expanded_bytes)))` |
-| `source_snapshots_check1` | `CHECK ((expires_at > created_at))` |
-| `source_snapshots_compressed_bytes_check` | `CHECK (((compressed_bytes > 0) AND (compressed_bytes <= 268435456)))` |
-| `source_snapshots_entries_check` | `CHECK ((jsonb_typeof(entries) = 'array'::text))` |
-| `source_snapshots_entry_count_check` | `CHECK (((entry_count > 0) AND (entry_count <= 50000)))` |
-| `source_snapshots_expanded_bytes_check` | `CHECK (((expanded_bytes >= 0) AND (expanded_bytes <= 1073741824)))` |
-| `source_snapshots_sha256_check` | `CHECK ((sha256 ~ '^[0-9a-f]{64}$'::text))` |
-| `source_snapshots_state_check` | `CHECK ((state = ANY (ARRAY['READY'::text, 'EXPIRED'::text])))` |
-| `source_snapshots_storage_key_check` | `CHECK ((storage_key ~ '^snapshot_[0-9a-f]{32}\.tar\.gz$'::text))` |
-
-**应用层关联**
-
-| 本表字段 | 目标字段 |
-| --- | --- |
-| `(workspace_id, application_id)` | `applications(workspace_id, id)` |
-| `(created_by)` | `users(id)` |
-| `(workspace_id, application_id, upload_id)` | `source_uploads(workspace_id, application_id, id)` |
-
-**独立索引**
-
-| 名称 | 定义 |
-| --- | --- |
-| `source_snapshots_application_idx` | `CREATE INDEX source_snapshots_application_idx ON public.source_snapshots USING btree (application_id, created_at DESC, id)` |
-| `source_snapshots_expiry_idx` | `CREATE INDEX source_snapshots_expiry_idx ON public.source_snapshots USING btree (expires_at) WHERE (state = 'READY'::text)` |
-
-### source_build_grants
-
-绑定执行尝试、节点和证书的短期源码下载授权。
-
-| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `workspace_id` | `bigint` | 否 | — | 所属或目标工作空间 ID。 |
-| `application_id` | `bigint` | 否 | — | 所属或目标应用 ID。 |
-| `snapshot_id` | `bigint` | 否 | — | 关联的源码快照 ID。 |
-| `build_id` | `bigint` | 否 | — | 所属构建 ID。 |
-| `attempt_id` | `bigint` | 否 | — | 构建执行尝试 ID。 |
-| `node_id` | `bigint` | 否 | — | 关联的执行节点 ID。 |
-| `worker_id` | `text` | 否 | — | 关联的 worker 标识。 |
-| `certificate_serial` | `text` | 否 | — | 上报观测或领取授权时关联的证书序列号。 |
-| `token_hash` | `text` | 否 | — | 一次性令牌或 PAT 的摘要，用于比对原令牌。 |
-| `encrypted_token` | `bytea` | 否 | — | 经主密钥加密、可供授权执行读取的短期源码下载令牌。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-| `expires_at` | `timestamp with time zone` | 否 | — | 凭据、请求状态或资源的到期时间。 |
-| `updated_at` | `timestamp with time zone` | 否 | `now()` | 记录最近修改时间。 |
-| `created_by` | `bigint` | 是 | — | 创建记录的用户 ID，无操作者时为 `NULL`。 |
-| `updated_by` | `bigint` | 是 | — | 最近修改记录的用户 ID，无操作者时为 `NULL`。 |
-
-**约束**
-
-| 名称 | 定义 |
-| --- | --- |
-| `source_build_grants_pkey` | `PRIMARY KEY (id)` |
-| `source_build_grants_attempt_id_key` | `UNIQUE (attempt_id)` |
-| `source_build_grants_token_hash_key` | `UNIQUE (token_hash)` |
-| `source_build_grants_check` | `CHECK ((expires_at > created_at))` |
-| `source_build_grants_token_hash_check` | `CHECK ((token_hash ~ '^[0-9a-f]{64}$'::text))` |
-
-**应用层关联**
-
-| 本表字段 | 目标字段 |
-| --- | --- |
-| `(certificate_serial)` | `worker_certificates(serial)` |
-| `(node_id, worker_id)` | `execution_nodes(id, worker_id)` |
-| `(workspace_id, application_id, build_id, attempt_id)` | `build_attempts(workspace_id, application_id, build_id, id)` |
-| `(workspace_id, application_id, snapshot_id)` | `source_snapshots(workspace_id, application_id, id)` |
-
-**独立索引**
-
-| 名称 | 定义 |
-| --- | --- |
-| `source_build_grants_expiry_idx` | `CREATE INDEX source_build_grants_expiry_idx ON public.source_build_grants USING btree (expires_at)` |
-
-## 构建配置与密钥
-
-### build_config_revisions
-
-应用的已保存构建配置版本。
-
-| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| `workspace_id` | `bigint` | 否 | — | 所属或目标工作空间 ID。 |
-| `application_id` | `bigint` | 否 | — | 所属或目标应用 ID。 |
-| `revision` | `bigint` | 否 | — | 记录或配置的业务修订号。 |
-| `spec` | `jsonb` | 否 | — | 构建配置的 JSON 版本内容，记录构建方式及相应设置。 |
-| `created_by` | `bigint` | 是 | — | 创建记录的用户 ID，无操作者时为 `NULL`。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-| `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `updated_at` | `timestamp with time zone` | 否 | `now()` | 记录最近修改时间。 |
-| `updated_by` | `bigint` | 是 | — | 最近修改记录的用户 ID，无操作者时为 `NULL`。 |
-
-**约束**
-
-| 名称 | 定义 |
-| --- | --- |
-| `build_config_revisions_id_pkey` | `PRIMARY KEY (id)` |
-| `build_config_revisions_business_key` | `UNIQUE (workspace_id, application_id, revision)` |
-| `build_config_revisions_revision_check` | `CHECK ((revision > 0))` |
-| `build_config_revisions_spec_check` | `CHECK ((jsonb_typeof(spec) = 'object'::text))` |
-
-**应用层关联**
-
-| 本表字段 | 目标字段 |
-| --- | --- |
-| `(created_by)` | `users(id)` |
-| `(workspace_id, application_id)` | `applications(workspace_id, id)` |
-
-### application_build_secrets
-
-应用构建密钥的名称、用途、状态及当前版本指针。
-
-| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `workspace_id` | `bigint` | 否 | — | 所属或目标工作空间 ID。 |
-| `application_id` | `bigint` | 否 | — | 所属或目标应用 ID。 |
-| `name` | `text` | 否 | — | 资源或凭据的名称。 |
-| `purpose` | `text` | 否 | `''::text` | 构建密钥用途说明。 |
-| `status` | `text` | 否 | `'ACTIVE'::text` | 用户、凭据或业务资源的状态值。 |
-| `current_version` | `bigint` | 否 | `1` | 此构建密钥当前启用的版本号。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-| `updated_at` | `timestamp with time zone` | 否 | `now()` | 记录最近修改时间。 |
-| `created_by` | `bigint` | 是 | — | 创建记录的用户 ID，无操作者时为 `NULL`。 |
-| `updated_by` | `bigint` | 是 | — | 最近修改记录的用户 ID，无操作者时为 `NULL`。 |
-
-**约束**
-
-| 名称 | 定义 |
-| --- | --- |
-| `application_build_secrets_pkey` | `PRIMARY KEY (id)` |
-| `application_build_secrets_application_id_name_key` | `UNIQUE (application_id, name)` |
-| `application_build_secrets_workspace_id_application_id_id_key` | `UNIQUE (workspace_id, application_id, id)` |
-| `application_build_secrets_current_version_check` | `CHECK ((current_version >= 1))` |
-| `application_build_secrets_name_check` | `CHECK ((name ~ '^[A-Za-z_][A-Za-z0-9_.-]{0,62}$'::text))` |
-| `application_build_secrets_status_check` | `CHECK ((status = ANY (ARRAY['ACTIVE'::text, 'DISABLED'::text])))` |
-
-**应用层关联**
-
-| 本表字段 | 目标字段 |
-| --- | --- |
-| `(workspace_id, application_id, id, current_version)` | `application_build_secret_versions(workspace_id, application_id, secret_id, version)` |
-| `(workspace_id, application_id)` | `applications(workspace_id, id)` |
-
-**独立索引**
-
-| 名称 | 定义 |
-| --- | --- |
-| `application_build_secrets_application_idx` | `CREATE INDEX application_build_secrets_application_idx ON public.application_build_secrets USING btree (workspace_id, application_id, id)` |
-
-### application_build_secret_versions
-
-指定构建密钥版本的密文值，供授权执行路径按版本读取。
-
-密文列保存带 `ENC(...)` 包装的文本。
-
-| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| `secret_id` | `bigint` | 否 | — | 应用构建密钥 ID。 |
-| `version` | `bigint` | 否 | — | 构建密钥的不可变版本号。 |
-| `workspace_id` | `bigint` | 否 | — | 所属或目标工作空间 ID。 |
-| `application_id` | `bigint` | 否 | — | 所属或目标应用 ID。 |
-| `encrypted_value` | `text` | 否 | — | 绑定工作空间、应用、密钥和版本的 AES-256-GCM 密文，存为 `ENC(v1.…)`。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-| `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `updated_at` | `timestamp with time zone` | 否 | `now()` | 记录最近修改时间。 |
-| `created_by` | `bigint` | 是 | — | 创建记录的用户 ID，无操作者时为 `NULL`。 |
-| `updated_by` | `bigint` | 是 | — | 最近修改记录的用户 ID，无操作者时为 `NULL`。 |
-
-**约束**
-
-| 名称 | 定义 |
-| --- | --- |
-| `application_build_secret_versions_id_pkey` | `PRIMARY KEY (id)` |
-| `application_build_secret_vers_workspace_id_application_id_s_key` | `UNIQUE (workspace_id, application_id, secret_id, version)` |
-| `application_build_secret_versions_business_key` | `UNIQUE (secret_id, version)` |
-| `application_build_secret_versions_encrypted_value_check` | `CHECK ((((char_length(encrypted_value) >= 48) AND (char_length(encrypted_value) <= 87428)) AND (encrypted_value ~ '^ENC[(]v1[.][A-Za-z0-9+/]+={0,2}[)]$'::text)))` |
-| `application_build_secret_versions_version_check` | `CHECK ((version >= 1))` |
-
-**应用层关联**
-
-| 本表字段 | 目标字段 |
-| --- | --- |
-| `(workspace_id, application_id, secret_id)` | `application_build_secrets(workspace_id, application_id, id)` |
-
-### build_secret_references
-
-构建受理时冻结的密钥版本引用和挂载名称。
-
-| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| `workspace_id` | `bigint` | 否 | — | 所属或目标工作空间 ID。 |
-| `application_id` | `bigint` | 否 | — | 所属或目标应用 ID。 |
-| `build_id` | `bigint` | 否 | — | 所属构建 ID。 |
-| `secret_id` | `bigint` | 否 | — | 应用构建密钥 ID。 |
-| `version` | `bigint` | 否 | — | 此次构建绑定的密钥版本号。 |
-| `name` | `text` | 否 | — | 受理时冻结的密钥挂载名称。 |
-| `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-| `updated_at` | `timestamp with time zone` | 否 | `now()` | 记录最近修改时间。 |
-| `created_by` | `bigint` | 是 | — | 创建记录的用户 ID，无操作者时为 `NULL`。 |
-| `updated_by` | `bigint` | 是 | — | 最近修改记录的用户 ID，无操作者时为 `NULL`。 |
-
-**约束**
-
-| 名称 | 定义 |
-| --- | --- |
-| `build_secret_references_id_pkey` | `PRIMARY KEY (id)` |
-| `build_secret_references_build_id_name_key` | `UNIQUE (build_id, name)` |
-| `build_secret_references_business_key` | `UNIQUE (build_id, secret_id)` |
-| `build_secret_references_version_check` | `CHECK ((version > 0))` |
-
-**应用层关联**
-
-| 本表字段 | 目标字段 |
-| --- | --- |
-| `(workspace_id, application_id, build_id)` | `builds(workspace_id, application_id, id)` |
-| `(workspace_id, application_id, secret_id, version)` | `application_build_secret_versions(workspace_id, application_id, secret_id, version)` |
-
-## 构建执行与产物
-
-### builds
-
-构建请求、源码与配置快照、执行目标、状态及自动发布前置条件。
-
-| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `workspace_id` | `bigint` | 否 | — | 所属或目标工作空间 ID。 |
-| `application_id` | `bigint` | 否 | — | 所属或目标应用 ID。 |
-| `actor_id` | `bigint` | 否 | — | 发起操作或触发审计的用户 ID。 |
-| `actor_auth_version` | `bigint` | 否 | — | 受理构建时使用的操作者鉴权版本。 |
-| `token_id` | `bigint` | 是 | — | 关联的个人访问令牌 ID。 |
-| `idempotency_key` | `text` | 否 | — | 客户端提供的写操作幂等键。 |
-| `fingerprint` | `text` | 否 | — | 用于比较幂等请求内容是否一致的指纹。 |
-| `source_snapshot_id` | `bigint` | 否 | — | 构建消费的源码快照 ID。 |
-| `source_sha256` | `text` | 否 | — | 构建所使用的源码归档 SHA-256 快照。 |
-| `config_revision` | `bigint` | 否 | — | 构建请求采用的构建配置版本号，配置内容另存快照。 |
-| `config_snapshot` | `jsonb` | 否 | — | 受理时冻结的构建配置。 |
-| `instance_id` | `bigint` | 否 | — | 所属 Yumme 实例 ID。 |
-| `policy_revision` | `bigint` | 否 | — | 关联的执行策略版本号。 |
-| `node_id` | `bigint` | 否 | — | 关联的执行节点 ID。 |
-| `registry_id` | `bigint` | 否 | — | 关联的镜像仓库 ID。 |
-| `credential_version` | `bigint` | 否 | — | 关联的镜像仓库凭据版本号。 |
-| `repository` | `text` | 否 | — | 镜像 repository 路径。 |
-| `tag` | `text` | 否 | — | 构建或产物的镜像标签。 |
-| `platform` | `text` | 否 | — | 构建或执行所用的目标平台。 |
-| `execution_snapshot` | `jsonb` | 否 | — | 受理时冻结的执行目标和镜像输出等摘要。 |
-| `auto_deploy` | `boolean` | 否 | `false` | 构建成功并校验产物后是否尝试自动发布。 |
-| `runtime_config_revision` | `bigint` | 是 | — | 自动发布时冻结的运行配置版本。 |
-| `expected_serving_release` | `bigint` | 是 | — | 自动发布检查的预期在服发布 ID，`NULL` 表示期望没有在服发布。 |
-| `retry_of` | `bigint` | 是 | — | 此构建所重试的原构建 ID。 |
-| `state` | `text` | 否 | `'QUEUED'::text` | 资源或任务的内部状态机状态。 |
-| `stage` | `text` | 否 | `''::text` | 构建流程当前阶段。 |
-| `desired_state` | `text` | 否 | `'RUN'::text` | 构建的期望运行或停止状态。 |
-| `stop_reason` | `text` | 否 | `''::text` | 构建停止原因。 |
-| `error_code` | `text` | 否 | `''::text` | 状态机或执行结果的错误码。 |
-| `queue_reason` | `text` | 否 | `''::text` | 构建排队原因。 |
-| `version` | `bigint` | 否 | `1` | 构建状态记录的并发控制版本。 |
-| `logs_bytes` | `bigint` | 否 | `0` | 构建已记录的日志字节数。 |
-| `logs_complete` | `boolean` | 否 | `false` | 构建日志是否已经收齐。 |
-| `logs_truncated` | `boolean` | 否 | `false` | 构建日志是否触发截断。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-| `updated_at` | `timestamp with time zone` | 否 | `now()` | 记录最近修改时间。 |
-| `started_at` | `timestamp with time zone` | 是 | — | 构建开始执行的时间。 |
-| `finished_at` | `timestamp with time zone` | 是 | — | 执行终止并得到最终结果的时间。 |
-| `deadline_at` | `timestamp with time zone` | 否 | — | 构建执行截止时间。 |
-| `created_by` | `bigint` | 是 | — | 创建记录的用户 ID，无操作者时为 `NULL`。 |
-| `updated_by` | `bigint` | 是 | — | 最近修改记录的用户 ID，无操作者时为 `NULL`。 |
-| `expected_runtime_generation` | `bigint` | 是 | — | 自动发布检查的预期运行代次。 |
-
-**约束**
-
-| 名称 | 定义 |
-| --- | --- |
-| `builds_pkey` | `PRIMARY KEY (id)` |
-| `builds_workspace_id_actor_id_idempotency_key_key` | `UNIQUE (workspace_id, actor_id, idempotency_key)` |
-| `builds_workspace_id_application_id_id_key` | `UNIQUE (workspace_id, application_id, id)` |
-| `builds_workspace_id_application_id_id_node_id_key` | `UNIQUE (workspace_id, application_id, id, node_id)` |
-| `builds_check` | `CHECK ((tag = (id)::text))` |
-| `builds_check1` | `CHECK ((auto_deploy = (runtime_config_revision IS NOT NULL)))` |
-| `builds_check2` | `CHECK ((deadline_at > created_at))` |
-| `builds_config_revision_check` | `CHECK ((config_revision >= 0))` |
-| `builds_config_snapshot_check` | `CHECK ((jsonb_typeof(config_snapshot) = 'object'::text))` |
-| `builds_desired_state_check` | `CHECK ((desired_state = ANY (ARRAY['RUN'::text, 'CANCEL'::text])))` |
-| `builds_execution_snapshot_check` | `CHECK ((jsonb_typeof(execution_snapshot) = 'object'::text))` |
-| `builds_expected_runtime_generation_check` | `CHECK ((expected_runtime_generation >= 0))` |
-| `builds_fingerprint_check` | `CHECK ((fingerprint ~ '^[0-9a-f]{64}$'::text))` |
-| `builds_idempotency_key_check` | `CHECK (((length(idempotency_key) >= 1) AND (length(idempotency_key) <= 200)))` |
-| `builds_logs_bytes_check` | `CHECK (((logs_bytes >= 0) AND (logs_bytes <= 20971520)))` |
-| `builds_platform_check` | `CHECK ((platform = 'linux/amd64'::text))` |
-| `builds_repository_check` | `CHECK ((repository <> ''::text))` |
-| `builds_source_sha256_check` | `CHECK ((source_sha256 ~ '^[0-9a-f]{64}$'::text))` |
-| `builds_state_check` | `CHECK ((state = ANY (ARRAY['QUEUED'::text, 'STARTING'::text, 'RUNNING'::text, 'CANCELING'::text, 'RECONCILING'::text, 'SUCCEEDED'::text, 'FAILED'::text, 'CANCELED'::text, 'TIMED_OUT'::text, 'LOST'::text])))` |
-| `builds_version_check` | `CHECK ((version > 0))` |
-
-**应用层关联**
-
-| 本表字段 | 目标字段 |
-| --- | --- |
-| `(actor_id)` | `users(id)` |
-| `(instance_id, node_id)` | `execution_nodes(instance_id, id)` |
-| `(instance_id, registry_id)` | `registries(instance_id, id)` |
-| `(instance_id, policy_revision)` | `instance_execution_policies(instance_id, revision)` |
-| `(registry_id, credential_version)` | `registry_credential_versions(registry_id, version)` |
-| `(token_id)` | `access_tokens(id)` |
-| `(workspace_id, application_id)` | `applications(workspace_id, id)` |
-| `(workspace_id, application_id, retry_of)` | `builds(workspace_id, application_id, id)` |
-| `(workspace_id, application_id, runtime_config_revision)` | `runtime_config_revisions(workspace_id, application_id, revision)` |
-| `(workspace_id, application_id, source_snapshot_id)` | `source_snapshots(workspace_id, application_id, id)` |
-
-**独立索引**
-
-| 名称 | 定义 |
-| --- | --- |
-| `builds_application_idx` | `CREATE INDEX builds_application_idx ON public.builds USING btree (workspace_id, application_id, created_at DESC, id DESC)` |
-| `builds_queue_idx` | `CREATE INDEX builds_queue_idx ON public.builds USING btree (created_at, id) WHERE (state = 'QUEUED'::text)` |
-
-### build_attempts
-
-构建在节点上的一次执行尝试，记录占用、投递和执行进度。
-
-| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `workspace_id` | `bigint` | 否 | — | 所属或目标工作空间 ID。 |
-| `application_id` | `bigint` | 否 | — | 所属或目标应用 ID。 |
-| `build_id` | `bigint` | 否 | — | 所属构建 ID。 |
-| `node_id` | `bigint` | 否 | — | 关联的执行节点 ID。 |
-| `worker_id` | `text` | 否 | — | 关联的 worker 标识。 |
-| `job_name` | `text` | 否 | — | 承担此次构建尝试的 Kubernetes Job 名称。 |
-| `job_uid` | `text` | 否 | `''::text` | 承担此次构建尝试的 Kubernetes Job UID。 |
-| `occupied` | `boolean` | 否 | `true` | 执行尝试是否仍占用构建资源。 |
-| `event_seq` | `bigint` | 否 | `0` | 最后接受的构建事件序号。 |
-| `log_seq` | `bigint` | 否 | `0` | 已接收的最新构建日志分块序号。 |
-| `dispatch_count` | `integer` | 否 | `0` | 已尝试投递的次数。 |
-| `next_dispatch_at` | `timestamp with time zone` | 否 | `now()` | 允许下一次调度投递的时间。 |
-| `last_event_at` | `timestamp with time zone` | 是 | — | 最近一次执行事件上报时间。 |
-| `reconciling_at` | `timestamp with time zone` | 是 | — | 构建尝试进入恢复核对阶段的时间。 |
-| `stopped_at` | `timestamp with time zone` | 是 | — | worker 确认构建尝试停止的时间。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-| `updated_at` | `timestamp with time zone` | 否 | `now()` | 记录最近修改时间。 |
-| `created_by` | `bigint` | 是 | — | 创建记录的用户 ID，无操作者时为 `NULL`。 |
-| `updated_by` | `bigint` | 是 | — | 最近修改记录的用户 ID，无操作者时为 `NULL`。 |
-
-**约束**
-
-| 名称 | 定义 |
-| --- | --- |
-| `build_attempts_pkey` | `PRIMARY KEY (id)` |
-| `build_attempts_build_id_key` | `UNIQUE (build_id)` |
-| `build_attempts_job_name_key` | `UNIQUE (job_name)` |
-| `build_attempts_workspace_id_application_id_build_id_id_key` | `UNIQUE (workspace_id, application_id, build_id, id)` |
-| `build_attempts_check` | `CHECK ((occupied OR (stopped_at IS NOT NULL)))` |
-| `build_attempts_dispatch_count_check` | `CHECK ((dispatch_count >= 0))` |
-| `build_attempts_event_seq_check` | `CHECK ((event_seq >= 0))` |
-| `build_attempts_log_seq_check` | `CHECK ((log_seq >= 0))` |
-
-**应用层关联**
-
-| 本表字段 | 目标字段 |
-| --- | --- |
-| `(node_id, worker_id)` | `execution_nodes(id, worker_id)` |
-| `(workspace_id, application_id, build_id, node_id)` | `builds(workspace_id, application_id, id, node_id)` |
-
-**独立索引**
-
-| 名称 | 定义 |
-| --- | --- |
-| `build_attempts_node_occupancy_idx` | `CREATE INDEX build_attempts_node_occupancy_idx ON public.build_attempts USING btree (node_id) WHERE occupied` |
-| `build_attempts_workspace_occupancy_idx` | `CREATE INDEX build_attempts_workspace_occupancy_idx ON public.build_attempts USING btree (workspace_id) WHERE occupied` |
-
-### build_events
-
-worker 上报的构建事件，按尝试内序号幂等入库。
-
-| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| `workspace_id` | `bigint` | 否 | — | 所属或目标工作空间 ID。 |
-| `application_id` | `bigint` | 否 | — | 所属或目标应用 ID。 |
-| `build_id` | `bigint` | 否 | — | 所属构建 ID。 |
-| `attempt_id` | `bigint` | 否 | — | 构建执行尝试 ID。 |
-| `seq` | `bigint` | 否 | — | 记录在所属事件流或日志流中的序号。 |
-| `payload_hash` | `text` | 否 | — | 用于幂等比较的事件、日志或采样内容摘要。 |
-| `payload` | `jsonb` | 否 | — | 构建执行事件的结构化内容。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-| `id` | `bigint` | 否 | 自增 | 行主键。 |
-
-**约束**
-
-| 名称 | 定义 |
-| --- | --- |
-| `build_events_id_pkey` | `PRIMARY KEY (id)` |
-| `build_events_business_key` | `UNIQUE (attempt_id, seq)` |
-| `build_events_payload_check` | `CHECK ((jsonb_typeof(payload) = 'object'::text))` |
-| `build_events_payload_hash_check` | `CHECK ((payload_hash ~ '^[0-9a-f]{64}$'::text))` |
-| `build_events_seq_check` | `CHECK ((seq > 0))` |
-
-**应用层关联**
-
-| 本表字段 | 目标字段 |
-| --- | --- |
-| `(workspace_id, application_id, build_id, attempt_id)` | `build_attempts(workspace_id, application_id, build_id, id)` |
-
-### build_log_chunks
-
-worker 上报的构建日志分块，按尝试内序号保存。
-
-| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| `workspace_id` | `bigint` | 否 | — | 所属或目标工作空间 ID。 |
-| `application_id` | `bigint` | 否 | — | 所属或目标应用 ID。 |
-| `build_id` | `bigint` | 否 | — | 所属构建 ID。 |
-| `attempt_id` | `bigint` | 否 | — | 构建执行尝试 ID。 |
-| `seq` | `bigint` | 否 | — | 记录在所属事件流或日志流中的序号。 |
-| `payload_hash` | `text` | 否 | — | 用于幂等比较的事件、日志或采样内容摘要。 |
-| `content` | `bytea` | 否 | — | 本条构建日志分块的文本。 |
-| `truncated` | `boolean` | 否 | `false` | 此日志分块是否截断。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-| `id` | `bigint` | 否 | 自增 | 行主键。 |
-
-**约束**
-
-| 名称 | 定义 |
-| --- | --- |
-| `build_log_chunks_id_pkey` | `PRIMARY KEY (id)` |
-| `build_log_chunks_business_key` | `UNIQUE (attempt_id, seq)` |
-| `build_log_chunks_content_check` | `CHECK ((octet_length(content) <= 16384))` |
-| `build_log_chunks_payload_hash_check` | `CHECK ((payload_hash ~ '^[0-9a-f]{64}$'::text))` |
-| `build_log_chunks_seq_check` | `CHECK ((seq > 0))` |
-
-**应用层关联**
-
-| 本表字段 | 目标字段 |
-| --- | --- |
-| `(workspace_id, application_id, build_id, attempt_id)` | `build_attempts(workspace_id, application_id, build_id, id)` |
-
-### build_artifacts
-
-构建产出的镜像地址、摘要、目标架构和校验状态。
-
-| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `workspace_id` | `bigint` | 否 | — | 所属或目标工作空间 ID。 |
-| `application_id` | `bigint` | 否 | — | 所属或目标应用 ID。 |
-| `build_id` | `bigint` | 否 | — | 所属构建 ID。 |
-| `attempt_id` | `bigint` | 否 | — | 构建执行尝试 ID。 |
-| `registry_id` | `bigint` | 否 | — | 关联的镜像仓库 ID。 |
-| `credential_version` | `bigint` | 否 | — | 关联的镜像仓库凭据版本号。 |
-| `repository` | `text` | 否 | — | 镜像 repository 路径。 |
-| `tag` | `text` | 否 | — | 构建或产物的镜像标签。 |
-| `digest` | `text` | 否 | — | 镜像内容摘要，用于按内容拉取。 |
-| `platform` | `text` | 否 | — | 镜像产物的目标平台。 |
-| `state` | `text` | 否 | — | 资源或任务的内部状态机状态。 |
-| `verified_at` | `timestamp with time zone` | 是 | — | 对当前仓库配置或镜像产物完成校验的时间。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-| `updated_at` | `timestamp with time zone` | 否 | `now()` | 记录最近修改时间。 |
-| `created_by` | `bigint` | 是 | — | 创建记录的用户 ID，无操作者时为 `NULL`。 |
-| `updated_by` | `bigint` | 是 | — | 最近修改记录的用户 ID，无操作者时为 `NULL`。 |
-
-**约束**
-
-| 名称 | 定义 |
-| --- | --- |
-| `build_artifacts_pkey` | `PRIMARY KEY (id)` |
-| `build_artifacts_build_id_key` | `UNIQUE (build_id)` |
-| `build_artifacts_workspace_id_application_id_id_key` | `UNIQUE (workspace_id, application_id, id)` |
-| `build_artifacts_digest_check` | `CHECK ((digest ~ '^sha256:[0-9a-f]{64}$'::text))` |
-| `build_artifacts_platform_check` | `CHECK ((platform = 'linux/amd64'::text))` |
-| `build_artifacts_state_check` | `CHECK ((state = ANY (ARRAY['VERIFYING'::text, 'VERIFIED'::text, 'RESIDUAL'::text, 'INVALID'::text])))` |
-
-**应用层关联**
-
-| 本表字段 | 目标字段 |
-| --- | --- |
-| `(registry_id, credential_version)` | `registry_credential_versions(registry_id, version)` |
-| `(workspace_id, application_id, build_id, attempt_id)` | `build_attempts(workspace_id, application_id, build_id, id)` |
-
-## 运行配置与发布
-
-### runtime_config_revisions
-
-应用的运行配置快照。敏感变量和文件内容在 JSON 内加密。
-
-| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `workspace_id` | `bigint` | 否 | — | 所属或目标工作空间 ID。 |
-| `application_id` | `bigint` | 否 | — | 所属或目标应用 ID。 |
-| `revision` | `bigint` | 否 | — | 记录或配置的业务修订号。 |
-| `confirmed` | `boolean` | 否 | `false` | 运行配置版本是否已经确认。 |
-| `spec` | `jsonb` | 否 | — | 运行配置 JSON 快照，含端口、探针、运行参数、资源、文件和变量，标记为敏感的值以密文表示。 |
-| `created_by` | `bigint` | 是 | — | 创建记录的用户 ID，无操作者时为 `NULL`。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-| `updated_at` | `timestamp with time zone` | 否 | `now()` | 记录最近修改时间。 |
-| `updated_by` | `bigint` | 是 | — | 最近修改记录的用户 ID，无操作者时为 `NULL`。 |
-
-**约束**
-
-| 名称 | 定义 |
-| --- | --- |
-| `runtime_config_revisions_pkey` | `PRIMARY KEY (id)` |
-| `runtime_config_revisions_application_id_revision_key` | `UNIQUE (application_id, revision)` |
-| `runtime_config_revisions_workspace_id_application_id_revisi_key` | `UNIQUE (workspace_id, application_id, revision)` |
-| `runtime_config_revisions_revision_check` | `CHECK ((revision >= 1))` |
-
-**应用层关联**
-
-| 本表字段 | 目标字段 |
-| --- | --- |
-| `(created_by)` | `users(id)` |
-| `(workspace_id, application_id)` | `applications(workspace_id, id)` |
-
-**独立索引**
-
-| 名称 | 定义 |
-| --- | --- |
-| `runtime_config_application_time_idx` | `CREATE INDEX runtime_config_application_time_idx ON public.runtime_config_revisions USING btree (application_id, created_at DESC)` |
-
-### application_placements
-
-应用运行位置，绑定实例、节点、执行策略和默认域名。
-
-| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| `application_id` | `bigint` | 否 | — | 所属或目标应用 ID。 |
-| `workspace_id` | `bigint` | 否 | — | 所属或目标工作空间 ID。 |
-| `instance_id` | `bigint` | 否 | — | 所属 Yumme 实例 ID。 |
-| `node_id` | `bigint` | 否 | — | 关联的执行节点 ID。 |
-| `worker_id` | `text` | 否 | — | 关联的 worker 标识。 |
-| `cluster_node_uid` | `text` | 否 | — | Kubernetes Node 对象的 UID。 |
-| `policy_revision` | `bigint` | 否 | — | 关联的执行策略版本号。 |
-| `runtime_type` | `text` | 否 | — | 已绑定的应用运行类型。 |
-| `default_domain` | `text` | 否 | `''::text` | 应用运行位置绑定的默认域名。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-| `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `updated_at` | `timestamp with time zone` | 否 | `now()` | 记录最近修改时间。 |
-| `created_by` | `bigint` | 是 | — | 创建记录的用户 ID，无操作者时为 `NULL`。 |
-| `updated_by` | `bigint` | 是 | — | 最近修改记录的用户 ID，无操作者时为 `NULL`。 |
-
-**约束**
-
-| 名称 | 定义 |
-| --- | --- |
-| `application_placements_id_pkey` | `PRIMARY KEY (id)` |
-| `application_placements_business_key` | `UNIQUE (application_id)` |
-| `application_placements_workspace_id_application_id_key` | `UNIQUE (workspace_id, application_id)` |
-| `application_placements_check` | `CHECK (((runtime_type = 'HTTP'::text) OR (default_domain = ''::text)))` |
-| `application_placements_cluster_node_uid_check` | `CHECK ((cluster_node_uid <> ''::text))` |
-| `application_placements_runtime_type_check` | `CHECK ((runtime_type = ANY (ARRAY['HTTP'::text, 'WORKER'::text])))` |
-
-**应用层关联**
-
-| 本表字段 | 目标字段 |
-| --- | --- |
-| `(instance_id, node_id)` | `execution_nodes(instance_id, id)` |
-| `(node_id, worker_id)` | `execution_nodes(id, worker_id)` |
-| `(instance_id, policy_revision)` | `instance_execution_policies(instance_id, revision)` |
-| `(workspace_id, application_id)` | `applications(workspace_id, id)` |
-
-### application_releases
-
-不可变发布记录，固定镜像产物、运行配置、仓库凭据及部署位置。
-
-| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `workspace_id` | `bigint` | 否 | — | 所属或目标工作空间 ID。 |
-| `application_id` | `bigint` | 否 | — | 所属或目标应用 ID。 |
-| `artifact_id` | `bigint` | 否 | — | 此次发布使用的构建产物 ID。 |
-| `runtime_config_revision` | `bigint` | 否 | — | 关联的应用运行配置版本号。 |
-| `registry_id` | `bigint` | 否 | — | 关联的镜像仓库 ID。 |
-| `credential_version` | `bigint` | 否 | — | 关联的镜像仓库凭据版本号。 |
-| `repository` | `text` | 否 | — | 镜像 repository 路径。 |
-| `digest` | `text` | 否 | — | 镜像内容摘要，用于按内容拉取。 |
-| `platform` | `text` | 否 | — | 构建或执行所用的目标平台。 |
-| `placement_snapshot` | `jsonb` | 否 | — | 发布时冻结的应用运行位置。 |
-| `domains` | `jsonb` | 否 | — | 发布时冻结的应用域名集合。 |
-| `previous_serving_id` | `bigint` | 是 | — | 发布受理时正在服务的上一条发布记录。 |
-| `rollback_of` | `bigint` | 是 | — | 回滚发布所关联的原发布 ID。 |
-| `source` | `text` | 否 | — | 发布来源类型，描述此次发布如何触发。 |
-| `auto_recovery_enabled` | `boolean` | 否 | `false` | 是否允许运行故障后的自动恢复。 |
-| `actor_id` | `bigint` | 否 | — | 发起操作或触发审计的用户 ID。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-| `updated_at` | `timestamp with time zone` | 否 | `now()` | 记录最近修改时间。 |
-| `created_by` | `bigint` | 是 | — | 创建记录的用户 ID，无操作者时为 `NULL`。 |
-| `updated_by` | `bigint` | 是 | — | 最近修改记录的用户 ID，无操作者时为 `NULL`。 |
-
-**约束**
-
-| 名称 | 定义 |
-| --- | --- |
-| `application_releases_pkey` | `PRIMARY KEY (id)` |
-| `application_releases_workspace_id_application_id_id_key` | `UNIQUE (workspace_id, application_id, id)` |
-| `application_releases_digest_check` | `CHECK ((digest ~ '^sha256:[0-9a-f]{64}$'::text))` |
-| `application_releases_domains_check` | `CHECK ((jsonb_typeof(domains) = 'array'::text))` |
-| `application_releases_placement_snapshot_check` | `CHECK ((jsonb_typeof(placement_snapshot) = 'object'::text))` |
-| `application_releases_platform_check` | `CHECK ((platform = 'linux/amd64'::text))` |
-| `application_releases_repository_check` | `CHECK ((repository <> ''::text))` |
-| `application_releases_runtime_config_revision_check` | `CHECK ((runtime_config_revision > 0))` |
-| `application_releases_source_check` | `CHECK ((source = ANY (ARRAY['DEPLOY'::text, 'ROLLBACK'::text, 'RECOVERY'::text])))` |
-
-**应用层关联**
-
-| 本表字段 | 目标字段 |
-| --- | --- |
-| `(actor_id)` | `users(id)` |
-| `(registry_id, credential_version)` | `registry_credential_versions(registry_id, version)` |
-| `(workspace_id, application_id, artifact_id)` | `build_artifacts(workspace_id, application_id, id)` |
-| `(workspace_id, application_id)` | `application_placements(workspace_id, application_id)` |
-| `(workspace_id, application_id, previous_serving_id)` | `application_releases(workspace_id, application_id, id)` |
-| `(workspace_id, application_id, rollback_of)` | `application_releases(workspace_id, application_id, id)` |
-| `(workspace_id, application_id, runtime_config_revision)` | `runtime_config_revisions(workspace_id, application_id, revision)` |
-
-### application_domain_claims
-
-应用占用的默认域名或自定义域名，以及关联的 TLS Secret 名称。
-
-| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| `domain` | `text` | 否 | — | 应用声明或探测的主机名。 |
-| `workspace_id` | `bigint` | 否 | — | 所属或目标工作空间 ID。 |
-| `application_id` | `bigint` | 否 | — | 所属或目标应用 ID。 |
-| `is_default` | `boolean` | 否 | `false` | 此域名是否为应用默认域名。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-| `tls_secret_name` | `text` | 否 | `''::text` | 应用运行命名空间中的 Kubernetes TLS Secret 名称。 |
-| `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `updated_at` | `timestamp with time zone` | 否 | `now()` | 记录最近修改时间。 |
-| `created_by` | `bigint` | 是 | — | 创建记录的用户 ID，无操作者时为 `NULL`。 |
-| `updated_by` | `bigint` | 是 | — | 最近修改记录的用户 ID，无操作者时为 `NULL`。 |
-
-**约束**
-
-| 名称 | 定义 |
-| --- | --- |
-| `application_domain_claims_id_pkey` | `PRIMARY KEY (id)` |
-| `application_domain_claims_business_key` | `UNIQUE (domain)` |
-| `application_domain_claims_domain_check` | `CHECK (((domain <> ''::text) AND (domain = lower(domain))))` |
-
-**应用层关联**
-
-| 本表字段 | 目标字段 |
-| --- | --- |
-| `(workspace_id, application_id)` | `application_placements(workspace_id, application_id)` |
-
-**独立索引**
-
-| 名称 | 定义 |
-| --- | --- |
-| `application_domain_claims_default_idx` | `CREATE UNIQUE INDEX application_domain_claims_default_idx ON public.application_domain_claims USING btree (application_id) WHERE is_default` |
-
-## 部署运行与清理
-
-### deployment_operations
-
-发布、启停或者恢复操作的调度状态及最近观测。
-
-| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `workspace_id` | `bigint` | 否 | — | 所属或目标工作空间 ID。 |
-| `application_id` | `bigint` | 否 | — | 所属或目标应用 ID。 |
-| `release_id` | `bigint` | 否 | — | 运行、日志或部署操作关联的发布 ID。 |
-| `generation` | `bigint` | 否 | — | 此操作对应的应用运行代次。 |
-| `action` | `text` | 否 | — | 本次部署操作类型，例如发布、重启或恢复。 |
-| `state` | `text` | 否 | — | 资源或任务的内部状态机状态。 |
-| `active` | `boolean` | 否 | `true` | 是否处于启用或活动状态。 |
-| `actor_id` | `bigint` | 否 | — | 发起操作或触发审计的用户 ID。 |
-| `idempotency_key` | `text` | 否 | — | 客户端提供的写操作幂等键。 |
-| `fingerprint` | `text` | 否 | — | 用于比较幂等请求内容是否一致的指纹。 |
-| `error_code` | `text` | 否 | `''::text` | 状态机或执行结果的错误码。 |
-| `recovery_of` | `bigint` | 是 | — | 当前恢复操作所针对的原部署操作 ID。 |
-| `event_seq` | `bigint` | 否 | `0` | 已接收的最新事件序号。 |
-| `deployment_uid` | `text` | 否 | `''::text` | Kubernetes Deployment 对象 UID。 |
-| `pod_uid` | `text` | 否 | `''::text` | Kubernetes Pod 对象 UID。 |
-| `kubernetes_ready` | `boolean` | 否 | `false` | 最近 Kubernetes 执行观察是否就绪。 |
-| `last_observed_at` | `timestamp with time zone` | 是 | — | 最近一次运行观测时间。 |
-| `next_dispatch_at` | `timestamp with time zone` | 否 | `now()` | 允许下一次调度投递的时间。 |
-| `next_observation_at` | `timestamp with time zone` | 否 | `now()` | 到期后可请求下一次运行观测的时间。 |
-| `dispatch_count` | `integer` | 否 | `0` | 已尝试投递的次数。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-| `finished_at` | `timestamp with time zone` | 是 | — | 执行终止并得到最终结果的时间。 |
-| `updated_at` | `timestamp with time zone` | 否 | `now()` | 记录最近修改时间。 |
-| `created_by` | `bigint` | 是 | — | 创建记录的用户 ID，无操作者时为 `NULL`。 |
-| `updated_by` | `bigint` | 是 | — | 最近修改记录的用户 ID，无操作者时为 `NULL`。 |
-
-**约束**
-
 | 名称 | 定义 |
 | --- | --- |
-| `deployment_operations_pkey` | `PRIMARY KEY (id)` |
-| `deployment_operations_application_id_generation_key` | `UNIQUE (application_id, generation)` |
-| `deployment_operations_workspace_id_application_id_actor_id__key` | `UNIQUE (workspace_id, application_id, actor_id, idempotency_key)` |
-| `deployment_operations_workspace_id_application_id_id_key` | `UNIQUE (workspace_id, application_id, id)` |
-| `deployment_operations_action_check` | `CHECK ((action = ANY (ARRAY['DEPLOY'::text, 'ROLLBACK'::text, 'RECOVERY'::text, 'RESTART'::text, 'STOP'::text, 'START'::text])))` |
-| `deployment_operations_check` | `CHECK ((active = (state = ANY (ARRAY['QUEUED'::text, 'APPLYING'::text, 'WAITING_READY'::text, 'VERIFYING_INGRESS'::text, 'RECONCILING'::text]))))` |
-| `deployment_operations_dispatch_count_check` | `CHECK ((dispatch_count >= 0))` |
-| `deployment_operations_event_seq_check` | `CHECK ((event_seq >= 0))` |
-| `deployment_operations_fingerprint_check` | `CHECK ((fingerprint ~ '^[0-9a-f]{64}$'::text))` |
-| `deployment_operations_generation_check` | `CHECK ((generation > 0))` |
-| `deployment_operations_idempotency_key_check` | `CHECK (((length(idempotency_key) >= 1) AND (length(idempotency_key) <= 128)))` |
-| `deployment_operations_state_check` | `CHECK ((state = ANY (ARRAY['QUEUED'::text, 'APPLYING'::text, 'WAITING_READY'::text, 'VERIFYING_INGRESS'::text, 'RECONCILING'::text, 'SUCCEEDED'::text, 'FAILED'::text, 'SUPERSEDED'::text])))` |
+| `idx_application_members_user` | `(user_id, workspace_id, application_id)` |
+| `idx_application_members_workspace_member` | `(workspace_id, user_id)` |
 
-**应用层关联**
-
-| 本表字段 | 目标字段 |
-| --- | --- |
-| `(actor_id)` | `users(id)` |
-| `(recovery_of)` | `deployment_operations(id)` |
-| `(workspace_id, application_id, release_id)` | `application_releases(workspace_id, application_id, id)` |
-
-**独立索引**
-
-| 名称 | 定义 |
-| --- | --- |
-| `deployment_operations_history_idx` | `CREATE INDEX deployment_operations_history_idx ON public.deployment_operations USING btree (workspace_id, application_id, created_at DESC, id DESC)` |
-| `deployment_operations_one_active_idx` | `CREATE UNIQUE INDEX deployment_operations_one_active_idx ON public.deployment_operations USING btree (application_id) WHERE active` |
-| `deployment_operations_one_recovery_idx` | `CREATE UNIQUE INDEX deployment_operations_one_recovery_idx ON public.deployment_operations USING btree (recovery_of) WHERE (recovery_of IS NOT NULL)` |
-| `deployment_operations_pending_idx` | `CREATE INDEX deployment_operations_pending_idx ON public.deployment_operations USING btree (next_dispatch_at, id) WHERE active` |
-
-### application_runtime_states
-
-应用当前的期望、正在服务和已观测运行状态。
-
-| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| `application_id` | `bigint` | 否 | — | 所属或目标应用 ID。 |
-| `workspace_id` | `bigint` | 否 | — | 所属或目标工作空间 ID。 |
-| `generation` | `bigint` | 否 | `0` | 当前应用运行目标的代次。 |
-| `desired_state` | `text` | 否 | — | 应用期望达到的启停状态。 |
-| `desired_release_id` | `bigint` | 是 | — | 应用期望切换到的发布 ID。 |
-| `serving_release_id` | `bigint` | 是 | — | 当前正在服务的发布 ID。 |
-| `active_operation_id` | `bigint` | 是 | — | 当前处理应用目标状态的部署操作 ID。 |
-| `serving_generation` | `bigint` | 否 | `0` | 当前在服发布对应的运行代次。 |
-| `observed_generation` | `bigint` | 否 | `0` | 最近已观察到的运行代次。 |
-| `observed_state` | `text` | 否 | `'NOT_DEPLOYED'::text` | 最近观察到的应用运行状态。 |
-| `deployment_uid` | `text` | 否 | `''::text` | Kubernetes Deployment 对象 UID。 |
-| `pod_uid` | `text` | 否 | `''::text` | Kubernetes Pod 对象 UID。 |
-| `last_observed_at` | `timestamp with time zone` | 是 | — | 最近一次运行观测时间。 |
-| `updated_at` | `timestamp with time zone` | 否 | `now()` | 记录最近修改时间。 |
-| `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-| `created_by` | `bigint` | 是 | — | 创建记录的用户 ID，无操作者时为 `NULL`。 |
-| `updated_by` | `bigint` | 是 | — | 最近修改记录的用户 ID，无操作者时为 `NULL`。 |
-
-**约束**
-
-| 名称 | 定义 |
-| --- | --- |
-| `application_runtime_states_id_pkey` | `PRIMARY KEY (id)` |
-| `application_runtime_states_business_key` | `UNIQUE (application_id)` |
-| `application_runtime_states_check` | `CHECK (((serving_generation <= generation) AND (observed_generation <= generation)))` |
-| `application_runtime_states_desired_state_check` | `CHECK ((desired_state = ANY (ARRAY['RUN'::text, 'STOP'::text])))` |
-| `application_runtime_states_generation_check` | `CHECK ((generation >= 0))` |
-| `application_runtime_states_observed_generation_check` | `CHECK ((observed_generation >= 0))` |
-| `application_runtime_states_observed_state_check` | `CHECK ((observed_state = ANY (ARRAY['NOT_DEPLOYED'::text, 'PENDING'::text, 'RUNNING'::text, 'UNHEALTHY'::text, 'STOPPING'::text, 'STOPPED'::text, 'UNKNOWN'::text])))` |
-| `application_runtime_states_serving_generation_check` | `CHECK ((serving_generation >= 0))` |
-
-**应用层关联**
-
-| 本表字段 | 目标字段 |
-| --- | --- |
-| `(workspace_id, application_id, active_operation_id)` | `deployment_operations(workspace_id, application_id, id)` |
-| `(workspace_id, application_id, desired_release_id)` | `application_releases(workspace_id, application_id, id)` |
-| `(workspace_id, application_id)` | `applications(workspace_id, id)` |
-| `(workspace_id, application_id, serving_release_id)` | `application_releases(workspace_id, application_id, id)` |
+**应用层关联**：`workspace_id` → `workspaces.id`；`application_id` → `applications.id`；`user_id` → `users.id`。
 
 ### application_cleanup_jobs
 
-应用删除后的异步资源清理任务、租约和持久卷删除授权。
+已删除应用的异步工作负载与 PVC 清理任务。到达 `DELETED` 终态并记录审计后自动删行。
 
 | 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
 | `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `workspace_id` | `bigint` | 否 | — | 所属或目标工作空间 ID。 |
-| `application_id` | `bigint` | 否 | — | 所属或目标应用 ID。 |
-| `node_id` | `bigint` | 否 | — | 关联的执行节点 ID。 |
-| `cluster_node_uid` | `text` | 否 | `''::text` | Kubernetes Node 对象的 UID。 |
-| `requested_by` | `bigint` | 否 | — | 发起应用清理任务的用户 ID。 |
-| `delete_volumes` | `boolean` | 否 | `false` | 清理任务是否获得删除持久卷声明的授权。 |
-| `state` | `text` | 否 | `'PENDING'::text` | 清理任务当前状态，包括等待执行、等待持久卷确认及完成等阶段。 |
-| `error_code` | `text` | 否 | `''::text` | 状态机或执行结果的错误码。 |
-| `lease_revision` | `bigint` | 否 | `0` | 应用清理任务的租约版本。 |
-| `connection_epoch` | `bigint` | 否 | `0` | 领取清理租约的节点连接代次。 |
-| `lease_until` | `timestamp with time zone` | 否 | `CURRENT_TIMESTAMP` | 应用清理任务租约截止时间。 |
-| `created_at` | `timestamp with time zone` | 否 | `CURRENT_TIMESTAMP` | 记录创建时间。 |
-| `updated_at` | `timestamp with time zone` | 否 | `CURRENT_TIMESTAMP` | 记录最近修改时间。 |
-| `created_by` | `bigint` | 是 | — | 创建记录的用户 ID，无操作者时为 `NULL`。 |
-| `updated_by` | `bigint` | 是 | — | 最近修改记录的用户 ID，无操作者时为 `NULL`。 |
+| `workspace_id` | `bigint` | 否 | — | 所属工作空间 ID。 |
+| `application_id` | `bigint` | 否 | — | 目标应用 ID；一应用同时至多一条任务。 |
+| `node_id` | `bigint` | 否 | — | 执行清理的节点 ID。 |
+| `cluster_node_uid` | `text` | 否 | `''::text` | 集群节点 UID。 |
+| `delete_volumes` | `boolean` | 否 | `false` | 是否同时删除持久卷。 |
+| `state` | `text` | 否 | `'PENDING'::text` | 任务状态：`PENDING` / `WAITING_VOLUMES` / `FAILED` / `DELETED`。 |
+| `error_code` | `text` | 否 | `''::text` | 最近失败错误码。 |
+| `lease_revision` | `bigint` | 否 | `0` | 任务租约版本（乐观锁），须 ≥ 0。 |
+| `connection_epoch` | `bigint` | 否 | `0` | 受理时节点的连接代次，须 ≥ 0。 |
+| `lease_until` | `timestamptz` | 否 | `now()` | 租约到期时间。 |
+| 五件套 | — | — | — | 按阅读约定。 |
 
 **约束**
 
 | 名称 | 定义 |
 | --- | --- |
 | `application_cleanup_jobs_pkey` | `PRIMARY KEY (id)` |
-| `application_cleanup_jobs_application_id_key` | `UNIQUE (application_id)` |
-| `application_cleanup_jobs_connection_epoch_check` | `CHECK ((connection_epoch >= 0))` |
-| `application_cleanup_jobs_lease_revision_check` | `CHECK ((lease_revision >= 0))` |
-| `application_cleanup_jobs_state_check` | `CHECK ((state = ANY (ARRAY['PENDING'::text, 'WAITING_VOLUMES'::text, 'FAILED'::text, 'DELETED'::text])))` |
+| `uk_application_cleanup_jobs_application_id` | `UNIQUE (application_id)` |
+| `application_cleanup_jobs_state_check` | `CHECK (state IN ('PENDING', 'WAITING_VOLUMES', 'FAILED', 'DELETED'))` |
+| `application_cleanup_jobs_lease_revision_check` | `CHECK (lease_revision >= 0)` |
+| `application_cleanup_jobs_connection_epoch_check` | `CHECK (connection_epoch >= 0)` |
 
-**应用层关联**
-
-| 本表字段 | 目标字段 |
-| --- | --- |
-| `(node_id)` | `execution_nodes(id)` |
-| `(requested_by)` | `users(id)` |
-| `(workspace_id, application_id)` | `applications(workspace_id, id)` |
-
-**独立索引**
+**索引**
 
 | 名称 | 定义 |
 | --- | --- |
-| `application_cleanup_jobs_dispatch_idx` | `CREATE INDEX application_cleanup_jobs_dispatch_idx ON public.application_cleanup_jobs USING btree (node_id, state, lease_until, id)` |
-| `application_cleanup_jobs_workspace_idx` | `CREATE INDEX application_cleanup_jobs_workspace_idx ON public.application_cleanup_jobs USING btree (workspace_id, state)` |
+| `idx_application_cleanup_jobs_dispatch` | `(node_id, state, lease_until, id)` |
+| `idx_application_cleanup_jobs_workspace` | `(workspace_id, state)` |
 
-## 运行观测
+**应用层关联**：`workspace_id` → `workspaces.id`；`application_id` → `applications.id`；`node_id` → `execution_nodes.id`。
 
-### runtime_observations
+## 4. 执行节点与镜像仓库（3 张）
 
-worker 对部署操作上报的运行观察记录。
+### execution_nodes
 
-| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
-| --- | --- | --- | --- | --- |
-| `workspace_id` | `bigint` | 否 | — | 所属或目标工作空间 ID。 |
-| `application_id` | `bigint` | 否 | — | 所属或目标应用 ID。 |
-| `operation_id` | `bigint` | 否 | — | 关联的部署操作 ID。 |
-| `seq` | `bigint` | 否 | — | 记录在所属事件流或日志流中的序号。 |
-| `node_id` | `bigint` | 否 | — | 关联的执行节点 ID。 |
-| `worker_id` | `text` | 否 | — | 关联的 worker 标识。 |
-| `certificate_serial` | `text` | 否 | — | 上报观测或领取授权时关联的证书序列号。 |
-| `payload_hash` | `text` | 否 | — | 用于幂等比较的事件、日志或采样内容摘要。 |
-| `payload` | `jsonb` | 否 | — | 部署观察的结构化内容。 |
-| `collected_at` | `timestamp with time zone` | 否 | — | worker 采集观测或指标的时间。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-| `id` | `bigint` | 否 | 自增 | 行主键。 |
-
-**约束**
-
-| 名称 | 定义 |
-| --- | --- |
-| `runtime_observations_id_pkey` | `PRIMARY KEY (id)` |
-| `runtime_observations_business_key` | `UNIQUE (operation_id, seq)` |
-| `runtime_observations_payload_check` | `CHECK ((jsonb_typeof(payload) = 'object'::text))` |
-| `runtime_observations_payload_hash_check` | `CHECK ((payload_hash ~ '^[0-9a-f]{64}$'::text))` |
-| `runtime_observations_seq_check` | `CHECK ((seq > 0))` |
-
-**应用层关联**
-
-| 本表字段 | 目标字段 |
-| --- | --- |
-| `(certificate_serial)` | `worker_certificates(serial)` |
-| `(node_id)` | `execution_nodes(id)` |
-| `(node_id, worker_id)` | `execution_nodes(id, worker_id)` |
-| `(workspace_id, application_id, operation_id)` | `deployment_operations(workspace_id, application_id, id)` |
-
-### deployment_probe_evidence
-
-对应用域名或健康路径的探测结果。
+集群级 `yumme-worker` 的登记与自报能力就绪状态。worker 经 mTLS 认证后自探测并直接上报能力位与原因（无线下审批表），控制面按上报内容展示与调度。
 
 | 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
 | `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `workspace_id` | `bigint` | 否 | — | 所属或目标工作空间 ID。 |
-| `application_id` | `bigint` | 否 | — | 所属或目标应用 ID。 |
-| `operation_id` | `bigint` | 否 | — | 关联的部署操作 ID。 |
-| `generation` | `bigint` | 否 | — | 运行目标或执行观测所属的代次。 |
-| `domain` | `text` | 否 | — | 应用声明或探测的主机名。 |
-| `path` | `text` | 否 | — | 被探测的 HTTP 路径。 |
-| `pod_uid` | `text` | 否 | — | Kubernetes Pod 对象 UID。 |
-| `tls_verified` | `boolean` | 否 | — | 本次探测是否通过 TLS 验证。 |
-| `healthy` | `boolean` | 否 | — | 本次应用探测是否健康。 |
-| `observed_at` | `timestamp with time zone` | 否 | — | 应用探测发生时间。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-| `created_by` | `bigint` | 是 | — | 创建记录的用户 ID，无操作者时为 `NULL`。 |
-| `updated_by` | `bigint` | 是 | — | 最近修改记录的用户 ID，无操作者时为 `NULL`。 |
+| `name` | `text` | 否 | — | 节点显示名称，非空白。 |
+| `worker_id` | `text` | 否 | — | worker 稳定身份（`^[A-Za-z0-9._-]{1,128}$`），全局唯一。 |
+| `status` | `text` | 否 | `'ACTIVE'::text` | 节点状态：`ACTIVE` / `DISABLED` / `DRAINING`。 |
+| `cluster_node_uid` | `text` | 否 | `''::text` | 集群节点 UID（如 `kube-system` 命名空间 UID）。 |
+| `os` | `text` | 否 | `''::text` | 上报的操作系统。 |
+| `arch` | `text` | 否 | `''::text` | 上报的 CPU 架构。 |
+| `connected_at` | `timestamptz` | 是 | — | 当前连接建立时间。 |
+| `last_seen` | `timestamptz` | 是 | — | 最近心跳时间。 |
+| `build_ready` | `boolean` | 否 | `false` | 构建能力就绪（自报）。 |
+| `runtime_ready` | `boolean` | 否 | `false` | 运行能力就绪（自报）。 |
+| `ingress_ready` | `boolean` | 否 | `false` | 入口能力就绪（自报）。 |
+| `metrics_ready` | `boolean` | 否 | `false` | 指标采集能力就绪（自报）。 |
+| `readiness_reason` | `text` | 否 | `''::text` | 能力未就绪时的原因说明。 |
+| `capacity` | `integer` | 否 | `1` | 并发任务容量，须 ≥ 1。 |
+| `revision` | `bigint` | 否 | `1` | 节点行业务修订号，须 ≥ 1。 |
+| `connection_epoch` | `bigint` | 否 | `0` | 连接代次（断线重连递增），须 ≥ 0。 |
+| `connection_owner` | `text` | 否 | `''::text` | 当前持有连接的控制面成员标识。 |
+| 五件套 | — | — | — | 按阅读约定。 |
 
 **约束**
 
 | 名称 | 定义 |
 | --- | --- |
-| `deployment_probe_evidence_pkey` | `PRIMARY KEY (id)` |
-| `deployment_probe_evidence_generation_check` | `CHECK ((generation > 0))` |
+| `execution_nodes_pkey` | `PRIMARY KEY (id)` |
+| `uk_execution_nodes_worker_id` | `UNIQUE (worker_id)` |
+| `execution_nodes_name_check` | `CHECK (btrim(name) <> '')` |
+| `execution_nodes_worker_id_check` | `CHECK (worker_id ~ '^[A-Za-z0-9._-]{1,128}$')` |
+| `execution_nodes_status_check` | `CHECK (status IN ('ACTIVE', 'DISABLED', 'DRAINING'))` |
+| `execution_nodes_capacity_check` | `CHECK (capacity >= 1)` |
+| `execution_nodes_revision_check` | `CHECK (revision >= 1)` |
+| `execution_nodes_connection_epoch_check` | `CHECK (connection_epoch >= 0)` |
+| `execution_nodes_readiness_facts_check` | `CHECK (任一能力就绪时 cluster_node_uid、os、arch 非空且 last_seen 非空)` |
 
-**应用层关联**
+### registries
 
-| 本表字段 | 目标字段 |
-| --- | --- |
-| `(domain)` | `application_domain_claims(domain)` |
-| `(workspace_id, application_id, operation_id)` | `deployment_operations(workspace_id, application_id, id)` |
-
-### runtime_log_chunks
-
-应用容器的日志分块，记录来源 Pod、容器及可选的发布 ID。
+镜像仓库及拉取/推送凭据；凭据加密保存，普通查询不返回明文。
 
 | 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
 | `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `workspace_id` | `bigint` | 否 | — | 所属或目标工作空间 ID。 |
-| `application_id` | `bigint` | 否 | — | 所属或目标应用 ID。 |
-| `pod_uid` | `text` | 否 | — | Kubernetes Pod 对象 UID。 |
-| `container` | `text` | 否 | — | 来源 Pod 内的容器名。 |
-| `restart_count` | `integer` | 否 | — | 采集日志时来源容器的重启计数。 |
-| `seq` | `bigint` | 否 | — | 记录在所属事件流或日志流中的序号。 |
-| `payload_hash` | `text` | 否 | — | 用于幂等比较的事件、日志或采样内容摘要。 |
-| `content` | `bytea` | 否 | — | 日志分块正文。 |
-| `truncated` | `boolean` | 否 | `false` | 此日志分块是否截断。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-| `release_id` | `bigint` | 是 | — | 来源 Pod 对应的发布 ID。早期日志可空。 |
+| `name` | `text` | 否 | — | 仓库名称，非空白。 |
+| `url` | `text` | 否 | — | 仓库地址（`http(s)://` 前缀，≤ 512 字符）。 |
+| `repository_prefix` | `text` | 否 | `''::text` | 仓库路径前缀。 |
+| `username` | `text` | 否 | `''::text` | 凭据用户名。 |
+| `encrypted_password` | `text` | 是 | — | 凭据密码密文，`ENC(v1.…)` 格式，长度 48..87428；匿名仓库为 `NULL`。 |
+| `status` | `text` | 否 | `'ACTIVE'::text` | 仓库状态：`ACTIVE` / `DISABLED`。 |
+| `revision` | `bigint` | 否 | `1` | 仓库行业务修订号，须 ≥ 1。 |
+| `verified_at` | `timestamptz` | 是 | — | 最近一次连通性验证时间（与 `verified_revision` 同空同非空）。 |
+| `verified_revision` | `bigint` | 是 | — | 验证时的修订号，非空时须 ≤ `revision`；凭据更新会重置验证标记。 |
+| 五件套 | — | — | — | 按阅读约定。 |
 
 **约束**
 
 | 名称 | 定义 |
 | --- | --- |
-| `runtime_log_chunks_pkey` | `PRIMARY KEY (id)` |
-| `runtime_log_chunks_workspace_id_application_id_pod_uid_cont_key` | `UNIQUE (workspace_id, application_id, pod_uid, container, restart_count, seq)` |
-| `runtime_log_chunks_container_check` | `CHECK (((container <> ''::text) AND (length(container) <= 128)))` |
-| `runtime_log_chunks_content_check` | `CHECK ((octet_length(content) <= 16384))` |
-| `runtime_log_chunks_payload_hash_check` | `CHECK ((payload_hash ~ '^[0-9a-f]{64}$'::text))` |
-| `runtime_log_chunks_pod_uid_check` | `CHECK (((pod_uid <> ''::text) AND (length(pod_uid) <= 64)))` |
-| `runtime_log_chunks_restart_count_check` | `CHECK ((restart_count >= 0))` |
-| `runtime_log_chunks_seq_check` | `CHECK ((seq > 0))` |
+| `registries_pkey` | `PRIMARY KEY (id)` |
+| `registries_name_check` | `CHECK (btrim(name) <> '')` |
+| `registries_url_check` | `CHECK (url ~ '^https?://' 且长度 ≤ 512)` |
+| `registries_encrypted_password_check` | `CHECK (encrypted_password IS NULL OR (长度 48..87428 且匹配 `ENC(v1.…)` 格式))` |
+| `registries_status_check` | `CHECK (status IN ('ACTIVE', 'DISABLED'))` |
+| `registries_revision_check` | `CHECK (revision >= 1)` |
+| `registries_verified_pair_check` | `CHECK ((verified_at IS NULL) = (verified_revision IS NULL))` |
+| `registries_verified_revision_check` | `CHECK (verified_revision IS NULL OR verified_revision <= revision)` |
 
-**应用层关联**
+### worker_certificates
 
-| 本表字段 | 目标字段 |
-| --- | --- |
-| `(workspace_id, application_id, release_id)` | `application_releases(workspace_id, application_id, id)` |
-| `(workspace_id, application_id)` | `applications(workspace_id, id)` |
-
-**独立索引**
-
-| 名称 | 定义 |
-| --- | --- |
-| `runtime_log_chunks_listing_idx` | `CREATE INDEX runtime_log_chunks_listing_idx ON public.runtime_log_chunks USING btree (workspace_id, application_id, created_at, id)` |
-| `runtime_log_chunks_release_idx` | `CREATE INDEX runtime_log_chunks_release_idx ON public.runtime_log_chunks USING btree (workspace_id, application_id, release_id, created_at, id)` |
-
-### runtime_metric_samples
-
-应用 Pod 的 CPU 和内存采样。
+worker mTLS 客户端证书登记：序列号与证书指纹唯一，每个节点同时至多一张未撤销证书。
 
 | 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
 | `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `workspace_id` | `bigint` | 否 | — | 所属或目标工作空间 ID。 |
-| `application_id` | `bigint` | 否 | — | 所属或目标应用 ID。 |
-| `release_id` | `bigint` | 否 | — | 上报时来源 Pod 的发布 ID。 |
-| `generation` | `bigint` | 否 | — | 运行目标或执行观测所属的代次。 |
-| `pod_uid` | `text` | 否 | — | Kubernetes Pod 对象 UID。 |
-| `cpu_nano_cores` | `bigint` | 否 | — | 采样窗口内的 CPU 使用量，单位为纳核。 |
-| `cpu_window_millis` | `bigint` | 否 | — | CPU 采样窗口长度，单位为毫秒。 |
-| `memory_working_set_bytes` | `bigint` | 否 | — | Pod 内存工作集大小，单位为字节。 |
-| `payload_hash` | `text` | 否 | — | 用于幂等比较的事件、日志或采样内容摘要。 |
-| `collected_at` | `timestamp with time zone` | 否 | — | worker 采集观测或指标的时间。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
+| `serial` | `text` | 否 | — | 证书序列号（`^[0-9a-f]{1,40}$`），全局唯一。 |
+| `node_id` | `bigint` | 否 | — | 所属节点 ID。 |
+| `worker_id` | `text` | 否 | — | 签发时的 worker 身份。 |
+| `certificate_sha256` | `text` | 否 | — | 证书 DER 摘要（64 位十六进制），全局唯一。 |
+| `public_key_sha256` | `text` | 否 | — | 公钥摘要（64 位十六进制）。 |
+| `not_before` | `timestamptz` | 否 | — | 证书生效起点。 |
+| `not_after` | `timestamptz` | 否 | — | 证书失效终点，须晚于 `not_before`。 |
+| `revoked_at` | `timestamptz` | 是 | — | 撤销时间。 |
+| `rotated_from` | `text` | 是 | — | 轮换来源证书序列号。 |
+| 五件套 | — | — | — | 按阅读约定。 |
 
 **约束**
 
 | 名称 | 定义 |
 | --- | --- |
-| `runtime_metric_samples_pkey` | `PRIMARY KEY (id)` |
-| `runtime_metric_samples_pod_uid_collected_at_key` | `UNIQUE (pod_uid, collected_at)` |
-| `runtime_metric_samples_cpu_nano_cores_check` | `CHECK ((cpu_nano_cores >= 0))` |
-| `runtime_metric_samples_cpu_window_millis_check` | `CHECK ((cpu_window_millis > 0))` |
-| `runtime_metric_samples_generation_check` | `CHECK ((generation > 0))` |
-| `runtime_metric_samples_memory_working_set_bytes_check` | `CHECK ((memory_working_set_bytes >= 0))` |
-| `runtime_metric_samples_payload_hash_check` | `CHECK ((payload_hash ~ '^[0-9a-f]{64}$'::text))` |
-| `runtime_metric_samples_pod_uid_check` | `CHECK (((pod_uid <> ''::text) AND (length(pod_uid) <= 128)))` |
+| `worker_certificates_pkey` | `PRIMARY KEY (id)` |
+| `uk_worker_certificates_serial` | `UNIQUE (serial)` |
+| `uk_worker_certificates_certificate_sha256` | `UNIQUE (certificate_sha256)` |
+| `worker_certificates_serial_check` | `CHECK (serial ~ '^[0-9a-f]{1,40}$')` |
+| `worker_certificates_certificate_sha256_check` | `CHECK (certificate_sha256 ~ '^[0-9a-f]{64}$')` |
+| `worker_certificates_public_key_sha256_check` | `CHECK (public_key_sha256 ~ '^[0-9a-f]{64}$')` |
+| `worker_certificates_validity_check` | `CHECK (not_after > not_before)` |
 
-**应用层关联**
-
-| 本表字段 | 目标字段 |
-| --- | --- |
-| `(workspace_id, application_id)` | `applications(workspace_id, id)` |
-| `(workspace_id, application_id, release_id)` | `application_releases(workspace_id, application_id, id)` |
-
-**独立索引**
+**索引**
 
 | 名称 | 定义 |
 | --- | --- |
-| `runtime_metric_samples_window_idx` | `CREATE INDEX runtime_metric_samples_window_idx ON public.runtime_metric_samples USING btree (workspace_id, application_id, collected_at)` |
+| `idx_worker_certificates_node` | `(node_id, created_at DESC)` |
+| `uk_worker_certificates_one_live_per_node` | `UNIQUE (node_id) WHERE revoked_at IS NULL` |
 
-## 兼容与迁移元数据
+**应用层关联**：`node_id` → `execution_nodes.id`。
 
-### workers
+## 5. 源码、Git 与构建（6 张）
 
-旧 demo 的 worker 记录。
+### source_snapshots
+
+统一源码归档生命周期：`PENDING`（上传会话）→ `UPLOADED` → `READY`（校验通过的快照）→ `EXPIRED`。归档字节在 S3 兼容对象存储，本表只存清单与摘要。
 
 | 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
 | `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `version` | `text` | 否 | `''::text` | 旧 demo worker 上报的版本号。 |
-| `created_at` | `timestamp with time zone` | 否 | `now()` | 记录创建时间。 |
-| `updated_at` | `timestamp with time zone` | 否 | `now()` | 记录最近修改时间。 |
+| `workspace_id` | `bigint` | 否 | — | 所属工作空间 ID。 |
+| `application_id` | `bigint` | 否 | — | 所属应用 ID。 |
+| `state` | `text` | 否 | `'PENDING'::text` | 生命周期状态：`PENDING` / `UPLOADED` / `READY` / `EXPIRED`。 |
+| `storage_key` | `text` | 否 | — | 对象存储逻辑键（`upload_` / `snapshot_` 前缀 + 32 位十六进制 + `.tar.gz`），全局唯一。 |
+| `sha256` | `text` | 否 | — | 归档 SHA-256 摘要（64 位十六进制）。 |
+| `compressed_bytes` | `bigint` | 否 | — | 压缩体积，1..256 MiB。 |
+| `expanded_bytes` | `bigint` | 否 | `0` | 解压后总体积，0..1 GiB。 |
+| `file_bytes` | `bigint` | 否 | `0` | 文件内容总体积，不超过 `expanded_bytes`。 |
+| `entry_count` | `bigint` | 否 | `0` | 条目数，0..50000；`READY` 时须 > 0。 |
+| `dockerfile` | `text` | 否 | `''::text` | 上报的 Dockerfile 路径。 |
+| `entries` | `jsonb` | 否 | `'[]'::jsonb` | 文件清单数组。 |
+| `expires_at` | `timestamptz` | 否 | — | 到期时间，须晚于 `created_at`。 |
+| `uploaded_at` | `timestamptz` | 是 | — | 上传完成时间。 |
+| `completed_at` | `timestamptz` | 是 | — | 快照校验完成时间；仅 `READY` 状态非空。 |
+| 五件套 | — | — | — | 按阅读约定。 |
 
 **约束**
 
 | 名称 | 定义 |
 | --- | --- |
-| `workers_pkey` | `PRIMARY KEY (id)` |
+| `source_snapshots_pkey` | `PRIMARY KEY (id)` |
+| `uk_source_snapshots_storage_key` | `UNIQUE (storage_key)` |
+| `source_snapshots_state_check` | `CHECK (state IN ('PENDING', 'UPLOADED', 'READY', 'EXPIRED'))` |
+| `source_snapshots_storage_key_check` | `CHECK (storage_key ~ '^(upload|snapshot)_[0-9a-f]{32}\.tar\.gz$')` |
+| `source_snapshots_sha256_check` | `CHECK (sha256 ~ '^[0-9a-f]{64}$')` |
+| `source_snapshots_compressed_bytes_check` | `CHECK (compressed_bytes > 0 AND compressed_bytes <= 268435456)` |
+| `source_snapshots_expanded_bytes_check` | `CHECK (expanded_bytes >= 0 AND expanded_bytes <= 1073741824)` |
+| `source_snapshots_file_bytes_check` | `CHECK (file_bytes >= 0 AND file_bytes <= expanded_bytes)` |
+| `source_snapshots_entry_count_check` | `CHECK (entry_count >= 0 AND entry_count <= 50000)` |
+| `source_snapshots_entries_check` | `CHECK (jsonb_typeof(entries) = 'array')` |
+| `source_snapshots_expires_check` | `CHECK (expires_at > created_at)` |
+| `source_snapshots_ready_check` | `CHECK ((state = 'READY') = (completed_at IS NOT NULL) AND (state <> 'READY' OR entry_count > 0))` |
 
-### commands
+**索引**
 
-旧 demo 的 worker 命令及执行结果。
+| 名称 | 定义 |
+| --- | --- |
+| `idx_source_snapshots_application` | `(application_id, created_at DESC, id)` |
+| `idx_source_snapshots_expiry` | `(expires_at) WHERE state <> 'EXPIRED'`（过期回收扫描未过期行） |
 
-历史 demo 中 `worker_id` 对应 `workers.id`。
+**应用层关联**：`workspace_id` → `workspaces.id`；`application_id` → `applications.id`；被 `builds.source_snapshot_id`（`SNAPSHOT` 来源）引用。
+
+### application_git_sources
+
+每应用唯一的 Git 源配置与 Webhook 设置；访问令牌与签名密钥均加密保存。
 
 | 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
 | `id` | `bigint` | 否 | 自增 | 行主键。 |
-| `worker_id` | `bigint` | 否 | — | 关联的 worker 标识。 |
-| `input` | `text` | 否 | — | 旧 demo 命令输入。 |
-| `output` | `text` | 否 | `''::text` | 旧 demo 命令输出。 |
-| `error` | `text` | 否 | `''::text` | 旧 demo 命令执行错误信息。 |
-| `status` | `text` | 否 | — | 用户、凭据或业务资源的状态值。 |
-| `created_at` | `timestamp with time zone` | 否 | — | 记录创建时间。 |
-| `updated_at` | `timestamp with time zone` | 否 | — | 记录最近修改时间。 |
+| `workspace_id` | `bigint` | 否 | — | 所属工作空间 ID（冗余列）。 |
+| `application_id` | `bigint` | 否 | — | 所属应用 ID；一应用至多一份配置。 |
+| `repo_url` | `text` | 否 | — | HTTPS 仓库地址，非空且 ≤ 1024 字符。 |
+| `branch` | `text` | 否 | `'main'::text` | 跟踪分支，非空白且 ≤ 255 字符。 |
+| `auth_type` | `text` | 否 | `'NONE'::text` | 认证方式：`NONE` / `TOKEN`。 |
+| `username` | `text` | 否 | `''::text` | 认证用户名，≤ 255 字符。 |
+| `encrypted_token` | `text` | 是 | — | 访问令牌密文，`ENC(v1.…)` 格式，长度 48..87428。 |
+| `auto_deploy` | `boolean` | 否 | `true` | 推送事件后是否自动创建构建与发布。 |
+| `webhook_enabled` | `boolean` | 否 | `true` | 是否启用 Webhook。 |
+| `webhook_token` | `text` | 否 | — | Webhook URL 令牌（`^[A-Za-z0-9_-]{24,128}$`），全局唯一。 |
+| `encrypted_webhook_secret` | `text` | 否 | — | Webhook 签名密钥密文，`ENC(v1.…)` 格式，长度 48..87428。 |
+| `last_commit_sha` | `text` | 否 | `''::text` | 最近触发的提交 SHA（空或 7..64 位十六进制）。 |
+| `last_triggered_at` | `timestamptz` | 是 | — | 最近触发时间。 |
+| 五件套 | — | — | — | 按阅读约定。 |
 
 **约束**
 
 | 名称 | 定义 |
 | --- | --- |
-| `commands_pkey` | `PRIMARY KEY (id)` |
+| `application_git_sources_pkey` | `PRIMARY KEY (id)` |
+| `uk_application_git_sources_application_id` | `UNIQUE (application_id)` |
+| `uk_application_git_sources_webhook_token` | `UNIQUE (webhook_token)` |
+| `application_git_sources_repo_url_check` | `CHECK (repo_url <> '' AND 长度 ≤ 1024)` |
+| `application_git_sources_branch_check` | `CHECK (非空白且长度 ≤ 255)` |
+| `application_git_sources_auth_type_check` | `CHECK (auth_type IN ('NONE', 'TOKEN'))` |
+| `application_git_sources_username_check` | `CHECK (长度 ≤ 255)` |
+| `application_git_sources_encrypted_token_check` | `CHECK (encrypted_token IS NULL OR (长度 48..87428 且匹配 `ENC(v1.…)` 格式))` |
+| `application_git_sources_webhook_token_check` | `CHECK (webhook_token ~ '^[A-Za-z0-9_-]{24,128}$')` |
+| `application_git_sources_encrypted_webhook_secret_check` | `CHECK (长度 48..87428 且匹配 `ENC(v1.…)` 格式)` |
+| `application_git_sources_last_commit_sha_check` | `CHECK (last_commit_sha = '' OR last_commit_sha ~ '^[0-9a-f]{7,64}$')` |
 
-**应用层关联**
-
-| 本表字段 | 目标字段 |
-| --- | --- |
-| `(worker_id)` | `workers(id)` |
-
-**独立索引**
+**索引**
 
 | 名称 | 定义 |
 | --- | --- |
-| `commands_created_at_idx` | `CREATE INDEX commands_created_at_idx ON public.commands USING btree (created_at DESC)` |
+| `idx_application_git_sources_workspace` | `(workspace_id, id)` |
 
-### goose_db_version
+**应用层关联**：`workspace_id` → `workspaces.id`；`application_id` → `applications.id`。
 
-Goose 管理的迁移版本和应用状态。
+### build_config_revisions
 
-迁移入口 [`migrations.ApplySQL`](../migrations/embed.go)。
+不可变构建配置版本快照。
 
 | 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
-| `id` | `bigint` | 否 | 自增 | Goose 迁移版本记录的主键。 |
-| `version_id` | `bigint` | 否 | — | Goose 迁移编号。 |
-| `is_applied` | `boolean` | 否 | — | 此 Goose 历史版本记录是否标为已应用。 |
-| `tstamp` | `timestamp without time zone` | 否 | `now()` | Goose 写入版本记录的无时区时间戳。 |
+| `id` | `bigint` | 否 | 自增 | 行主键。 |
+| `workspace_id` | `bigint` | 否 | — | 所属工作空间 ID（冗余列）。 |
+| `application_id` | `bigint` | 否 | — | 所属应用 ID。 |
+| `revision` | `bigint` | 否 | — | 应用内递增版本号，须 ≥ 1；与 `application_id` 组成业务键。 |
+| `spec` | `jsonb` | 否 | — | 冻结的构建配置对象（`jsonb_typeof = 'object'`）。 |
+| 五件套 | — | — | — | 按阅读约定。 |
 
 **约束**
 
 | 名称 | 定义 |
 | --- | --- |
-| `goose_db_version_pkey` | `PRIMARY KEY (id)` |
+| `build_config_revisions_pkey` | `PRIMARY KEY (id)` |
+| `uk_build_config_revisions_business_key` | `UNIQUE (application_id, revision)` |
+| `build_config_revisions_revision_check` | `CHECK (revision >= 1)` |
+| `build_config_revisions_spec_check` | `CHECK (jsonb_typeof(spec) = 'object')` |
+
+**应用层关联**：`workspace_id` → `workspaces.id`；`application_id` → `applications.id`；被 `builds.config_revision` 按版本引用。
+
+### application_build_secrets
+
+应用构建密钥：当前值加密存储（`ENC(v1.…)`），历史不再按版本分行。
+
+| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `id` | `bigint` | 否 | 自增 | 行主键。 |
+| `workspace_id` | `bigint` | 否 | — | 所属工作空间 ID（冗余列）。 |
+| `application_id` | `bigint` | 否 | — | 所属应用 ID。 |
+| `name` | `text` | 否 | — | 密钥名（`^[A-Za-z_][A-Za-z0-9_.-]{0,62}$`），同应用唯一。 |
+| `purpose` | `text` | 否 | `''::text` | 用途说明。 |
+| `encrypted_value` | `text` | 否 | — | 密钥值密文，`ENC(v1.…)` 格式，长度 48..87428。 |
+| `status` | `text` | 否 | `'ACTIVE'::text` | 密钥状态：`ACTIVE` / `DISABLED`。 |
+| 五件套 | — | — | — | 按阅读约定。 |
+
+**约束**
+
+| 名称 | 定义 |
+| --- | --- |
+| `application_build_secrets_pkey` | `PRIMARY KEY (id)` |
+| `uk_application_build_secrets_business_key` | `UNIQUE (application_id, name)` |
+| `application_build_secrets_name_check` | `CHECK (name ~ '^[A-Za-z_][A-Za-z0-9_.-]{0,62}$')` |
+| `application_build_secrets_encrypted_value_check` | `CHECK (长度 48..87428 且匹配 `ENC(v1.…)` 格式)` |
+| `application_build_secrets_status_check` | `CHECK (status IN ('ACTIVE', 'DISABLED'))` |
+
+**索引**
+
+| 名称 | 定义 |
+| --- | --- |
+| `idx_application_build_secrets_application` | `(workspace_id, application_id, id)` |
+
+**应用层关联**：`workspace_id` → `workspaces.id`；`application_id` → `applications.id`；构建执行时按 `builds.config_snapshot` 冻结的密钥引用读取。
+
+### builds
+
+构建请求、冻结快照、执行状态与产物元数据（产物结果直接落本表，不再单设产物表）。构建日志与详细事件写入 VictoriaLogs。
+
+| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `id` | `bigint` | 否 | 自增 | 行主键；`tag` 恒等于该值的十进制文本。 |
+| `workspace_id` | `bigint` | 否 | — | 所属工作空间 ID。 |
+| `application_id` | `bigint` | 否 | — | 所属应用 ID。 |
+| `actor_id` | `bigint` | 否 | — | 发起用户 ID。 |
+| `actor_auth_version` | `bigint` | 否 | — | 发起时的账号鉴权版本。 |
+| `token_id` | `bigint` | 是 | — | 发起使用的访问令牌 ID（会话发起为 `NULL`）。 |
+| `source_type` | `text` | 否 | `'SNAPSHOT'::text` | 来源类型：`SNAPSHOT` / `GIT`，两种来源互斥（CHECK）。 |
+| `source_snapshot_id` | `bigint` | 是 | — | `SNAPSHOT` 来源的快照 ID；`GIT` 来源必须为空。 |
+| `source_sha256` | `text` | 否 | `''::text` | `SNAPSHOT` 来源的归档摘要（64 位十六进制）。 |
+| `git_repo_url` | `text` | 否 | `''::text` | `GIT` 来源的仓库地址。 |
+| `git_branch` | `text` | 否 | `''::text` | `GIT` 来源的分支。 |
+| `git_commit_sha` | `text` | 否 | `''::text` | `GIT` 来源冻结的提交 SHA。 |
+| `config_revision` | `bigint` | 否 | — | 受理时冻结的构建配置版本，须 ≥ 0。 |
+| `config_snapshot` | `jsonb` | 否 | — | 冻结的构建配置对象（含密钥引用）。 |
+| `policy_revision` | `bigint` | 否 | — | 受理时的执行策略修订号，须 ≥ 1。 |
+| `node_id` | `bigint` | 否 | — | 调度目标节点 ID。 |
+| `registry_id` | `bigint` | 否 | — | 输出镜像仓库 ID。 |
+| `repository` | `text` | 否 | — | 输出镜像路径，非空。 |
+| `tag` | `text` | 否 | — | 输出镜像 tag，恒等于 `id` 的十进制文本。 |
+| `platform` | `text` | 否 | — | 目标平台（如 `linux/amd64`），非空且 ≤ 64 字符。 |
+| `execution_snapshot` | `jsonb` | 否 | — | 执行环境快照（`jsonb_typeof = 'object'`）。 |
+| `auto_deploy` | `boolean` | 否 | `false` | 是否构建成功后自动发布；与 `runtime_config_revision` 同真同假。 |
+| `runtime_config_revision` | `bigint` | 是 | — | 自动发布绑定的运行配置版本。 |
+| `expected_serving_release` | `bigint` | 是 | — | 自动发布的运行版本条件。 |
+| `expected_runtime_generation` | `bigint` | 是 | — | 自动发布的运行代次条件，非空时须 ≥ 0。 |
+| `retry_of` | `bigint` | 是 | — | 重试来源构建 ID。 |
+| `state` | `text` | 否 | `'QUEUED'::text` | 构建状态：`QUEUED` / `STARTING` / `RUNNING` / `CANCELING` / `RECONCILING` / `SUCCEEDED` / `FAILED` / `CANCELED` / `TIMED_OUT` / `LOST`。 |
+| `stage` | `text` | 否 | `''::text` | 当前阶段。 |
+| `desired_state` | `text` | 否 | `'RUN'::text` | 期望状态：`RUN` / `CANCEL`。 |
+| `stop_reason` | `text` | 否 | `''::text` | 停止原因。 |
+| `error_code` | `text` | 否 | `''::text` | 失败错误码。 |
+| `queue_reason` | `text` | 否 | `''::text` | 排队原因。 |
+| `version` | `bigint` | 否 | `1` | 行级修订号（乐观锁），须 ≥ 1。 |
+| `artifact_digest` | `text` | 否 | `''::text` | 产物镜像摘要（`sha256:` + 64 位十六进制）。 |
+| `artifact_state` | `text` | 否 | `''::text` | 产物校验状态：`''` / `VERIFYING` / `VERIFIED` / `RESIDUAL` / `INVALID`。 |
+| `artifact_verified_at` | `timestamptz` | 是 | — | 产物校验完成时间。 |
+| `started_at` | `timestamptz` | 是 | — | 开始执行时间。 |
+| `finished_at` | `timestamptz` | 是 | — | 结束时间。 |
+| `deadline_at` | `timestamptz` | 否 | — | 执行截止时间，须晚于 `created_at`。 |
+| 五件套 | — | — | — | 按阅读约定。 |
+
+**约束**
+
+| 名称 | 定义 |
+| --- | --- |
+| `builds_pkey` | `PRIMARY KEY (id)` |
+| `builds_source_type_check` | `CHECK (source_type IN ('SNAPSHOT', 'GIT'))` |
+| `builds_source_origin_check` | `CHECK (SNAPSHOT 时 source_snapshot_id 非空且 source_sha256 为 64 位十六进制；GIT 时 source_snapshot_id 为空且 git_repo_url 非空)` |
+| `builds_config_revision_check` | `CHECK (config_revision >= 0)` |
+| `builds_config_snapshot_check` | `CHECK (jsonb_typeof(config_snapshot) = 'object')` |
+| `builds_policy_revision_check` | `CHECK (policy_revision >= 1)` |
+| `builds_repository_check` | `CHECK (repository <> '')` |
+| `builds_tag_check` | `CHECK (tag = id::text)` |
+| `builds_platform_check` | `CHECK (platform <> '' AND 长度 ≤ 64)` |
+| `builds_execution_snapshot_check` | `CHECK (jsonb_typeof(execution_snapshot) = 'object')` |
+| `builds_auto_deploy_check` | `CHECK (auto_deploy = (runtime_config_revision IS NOT NULL))` |
+| `builds_expected_runtime_generation_check` | `CHECK (expected_runtime_generation IS NULL OR expected_runtime_generation >= 0)` |
+| `builds_state_check` | `CHECK (state IN ('QUEUED', 'STARTING', 'RUNNING', 'CANCELING', 'RECONCILING', 'SUCCEEDED', 'FAILED', 'CANCELED', 'TIMED_OUT', 'LOST'))` |
+| `builds_desired_state_check` | `CHECK (desired_state IN ('RUN', 'CANCEL'))` |
+| `builds_version_check` | `CHECK (version >= 1)` |
+| `builds_artifact_digest_check` | `CHECK (artifact_digest = '' OR artifact_digest ~ '^sha256:[0-9a-f]{64}$')` |
+| `builds_artifact_state_check` | `CHECK (artifact_state IN ('', 'VERIFYING', 'VERIFIED', 'RESIDUAL', 'INVALID'))` |
+| `builds_deadline_check` | `CHECK (deadline_at > created_at)` |
+
+**索引**
+
+| 名称 | 定义 |
+| --- | --- |
+| `idx_builds_application` | `(workspace_id, application_id, created_at DESC, id DESC)` |
+| `idx_builds_queue` | `(created_at, id) WHERE state = 'QUEUED'` |
+
+**应用层关联**：`workspace_id` → `workspaces.id`；`application_id` → `applications.id`；`actor_id` → `users.id`；`token_id` → `access_tokens.id`（可空）；`source_snapshot_id` → `source_snapshots.id`（`SNAPSHOT` 来源）；`node_id` → `execution_nodes.id`；`registry_id` → `registries.id`；`retry_of` → `builds.id`（可空）；被 `build_attempts.build_id`（1:1）与 `application_releases.build_id`（可空）引用。
+
+### build_attempts
+
+构建执行尝试的调度与占用热表（与 `builds` 分离）；`event_seq` + `last_event_hash` 对 worker 事件重发做幂等去重，事件明细写 VictoriaLogs。
+
+| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `id` | `bigint` | 否 | 自增 | 行主键。 |
+| `workspace_id` | `bigint` | 否 | — | 所属工作空间 ID（冗余列）。 |
+| `application_id` | `bigint` | 否 | — | 所属应用 ID（冗余列）。 |
+| `build_id` | `bigint` | 否 | — | 目标构建 ID；一构建至多一条尝试。 |
+| `node_id` | `bigint` | 否 | — | 执行节点 ID。 |
+| `worker_id` | `text` | 否 | — | 执行 worker 身份。 |
+| `job_name` | `text` | 否 | — | 构建任务名，全局唯一。 |
+| `job_uid` | `text` | 否 | `''::text` | 构建任务 UID。 |
+| `occupied` | `boolean` | 否 | `true` | 是否仍占用节点；为假时必须已有 `stopped_at`。 |
+| `event_seq` | `bigint` | 否 | `0` | 已确认事件序号，须 ≥ 0。 |
+| `last_event_hash` | `text` | 否 | `''::text` | 最近事件哈希（空或 64 位十六进制），与 `event_seq` 共同去重重发。 |
+| `dispatch_count` | `integer` | 否 | `0` | 派发次数，须 ≥ 0。 |
+| `next_dispatch_at` | `timestamptz` | 否 | `now()` | 下次派发时间。 |
+| `last_event_at` | `timestamptz` | 是 | — | 最近事件时间。 |
+| `reconciling_at` | `timestamptz` | 是 | — | 进入对账时间。 |
+| `stopped_at` | `timestamptz` | 是 | — | 尝试停止时间。 |
+| 五件套 | — | — | — | 按阅读约定。 |
+
+**约束**
+
+| 名称 | 定义 |
+| --- | --- |
+| `build_attempts_pkey` | `PRIMARY KEY (id)` |
+| `uk_build_attempts_build_id` | `UNIQUE (build_id)` |
+| `uk_build_attempts_job_name` | `UNIQUE (job_name)` |
+| `build_attempts_occupied_check` | `CHECK (occupied OR stopped_at IS NOT NULL)` |
+| `build_attempts_event_seq_check` | `CHECK (event_seq >= 0)` |
+| `build_attempts_last_event_hash_check` | `CHECK (last_event_hash = '' OR last_event_hash ~ '^[0-9a-f]{64}$')` |
+| `build_attempts_dispatch_count_check` | `CHECK (dispatch_count >= 0)` |
+
+**索引**
+
+| 名称 | 定义 |
+| --- | --- |
+| `idx_build_attempts_node_occupancy` | `(node_id) WHERE occupied` |
+| `idx_build_attempts_workspace_occupancy` | `(workspace_id) WHERE occupied` |
+
+**应用层关联**：`build_id` → `builds.id`（1:1）；`workspace_id` → `workspaces.id`；`application_id` → `applications.id`；`node_id` → `execution_nodes.id`。
+
+## 6. 运行配置、发布与运维（5 张）
+
+### runtime_config_revisions
+
+不可变运行配置版本；`spec` 包含端口、附加内网端口、探针、变量、配置文件、持久卷与域名。
+
+| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `id` | `bigint` | 否 | 自增 | 行主键。 |
+| `workspace_id` | `bigint` | 否 | — | 所属工作空间 ID（冗余列）。 |
+| `application_id` | `bigint` | 否 | — | 所属应用 ID。 |
+| `revision` | `bigint` | 否 | — | 应用内递增版本号，须 ≥ 1；与 `application_id` 组成业务键。 |
+| `confirmed` | `boolean` | 否 | `false` | 是否已确认为可部署版本。 |
+| `spec` | `jsonb` | 否 | — | 冻结的运行配置对象（`jsonb_typeof = 'object'`）。 |
+| 五件套 | — | — | — | 按阅读约定。 |
+
+**约束**
+
+| 名称 | 定义 |
+| --- | --- |
+| `runtime_config_revisions_pkey` | `PRIMARY KEY (id)` |
+| `uk_runtime_config_revisions_business_key` | `UNIQUE (application_id, revision)` |
+| `runtime_config_revisions_revision_check` | `CHECK (revision >= 1)` |
+| `runtime_config_revisions_spec_check` | `CHECK (jsonb_typeof(spec) = 'object')` |
+
+**索引**
+
+| 名称 | 定义 |
+| --- | --- |
+| `idx_runtime_config_revisions_application_time` | `(application_id, created_at DESC)` |
+
+**应用层关联**：`workspace_id` → `workspaces.id`；`application_id` → `applications.id`；被 `application_releases.runtime_config_revision`、`builds.runtime_config_revision` 按版本引用。
+
+### application_releases
+
+不可变发布快照：绑定一个已验证构建产物或一个直接 OCI 镜像引用，搭配固定运行配置版本。
+
+| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `id` | `bigint` | 否 | 自增 | 行主键。 |
+| `workspace_id` | `bigint` | 否 | — | 所属工作空间 ID（冗余列）。 |
+| `application_id` | `bigint` | 否 | — | 所属应用 ID。 |
+| `build_id` | `bigint` | 是 | — | 来源构建 ID；直接镜像发布为 `NULL`（两种来源互斥，CHECK）。 |
+| `runtime_config_revision` | `bigint` | 否 | — | 绑定的运行配置版本，须 ≥ 1。 |
+| `registry_id` | `bigint` | 是 | — | 构建来源镜像的仓库凭据 ID（直接镜像可选绑定）。 |
+| `repository` | `text` | 否 | `''::text` | 构建来源的镜像路径。 |
+| `digest` | `text` | 否 | `''::text` | 构建来源的镜像摘要（`sha256:` + 64 位十六进制）。 |
+| `image_ref` | `text` | 否 | `''::text` | 直接镜像引用（≤ 512 字符）；仅直接镜像发布非空。 |
+| `platform` | `text` | 否 | — | 目标平台，非空且 ≤ 64 字符。 |
+| `placement_snapshot` | `jsonb` | 否 | — | 冻结的运行位置快照（`jsonb_typeof = 'object'`）。 |
+| `domains` | `jsonb` | 否 | — | 冻结的域名数组（`jsonb_typeof = 'array'`）。 |
+| `previous_serving_id` | `bigint` | 是 | — | 发布前的服务中版本 ID。 |
+| `rollback_of` | `bigint` | 是 | — | 回滚来源发布 ID。 |
+| `source` | `text` | 否 | — | 发布来源：`DEPLOY` / `ROLLBACK` / `RECOVERY`。 |
+| `auto_recovery_enabled` | `boolean` | 否 | `false` | 是否启用自动恢复。 |
+| 五件套 | — | — | — | 按阅读约定。 |
+
+**约束**
+
+| 名称 | 定义 |
+| --- | --- |
+| `application_releases_pkey` | `PRIMARY KEY (id)` |
+| `application_releases_runtime_config_revision_check` | `CHECK (runtime_config_revision >= 1)` |
+| `application_releases_image_origin_check` | `CHECK (build_id 非空时 repository 非空且 digest 匹配 `sha256:…`；build_id 为空时 image_ref 非空)` |
+| `application_releases_image_ref_check` | `CHECK (长度 ≤ 512)` |
+| `application_releases_platform_check` | `CHECK (platform <> '' AND 长度 ≤ 64)` |
+| `application_releases_placement_snapshot_check` | `CHECK (jsonb_typeof(placement_snapshot) = 'object')` |
+| `application_releases_domains_check` | `CHECK (jsonb_typeof(domains) = 'array')` |
+| `application_releases_source_check` | `CHECK (source IN ('DEPLOY', 'ROLLBACK', 'RECOVERY'))` |
+
+**索引**
+
+| 名称 | 定义 |
+| --- | --- |
+| `idx_application_releases_application` | `(application_id, created_at DESC, id DESC)` |
+
+**应用层关联**：`workspace_id` → `workspaces.id`；`application_id` → `applications.id`；`build_id` → `builds.id`（可空）；`registry_id` → `registries.id`（可空）；`runtime_config_revision` → `runtime_config_revisions`（`application_id` + `revision`）；`previous_serving_id` / `rollback_of` → `application_releases.id`；被 `deployment_operations.release_id`、`application_runtime_states.desired_release_id` / `serving_release_id` 引用。
+
+### application_domain_claims
+
+全局唯一的域名预留与 TLS 绑定，并原地保存最新一次入口探测状态。
+
+| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `id` | `bigint` | 否 | 自增 | 行主键。 |
+| `domain` | `text` | 否 | — | 域名（非空且已转小写），全局唯一。 |
+| `workspace_id` | `bigint` | 否 | — | 所属工作空间 ID。 |
+| `application_id` | `bigint` | 否 | — | 所属应用 ID。 |
+| `is_default` | `boolean` | 否 | `false` | 是否应用默认域名；一应用至多一条默认（部分唯一索引）。 |
+| `tls_secret_name` | `text` | 否 | `''::text` | 预置 TLS Secret 名称。 |
+| `last_probe_operation_id` | `bigint` | 是 | — | 最近探测所属部署操作 ID。 |
+| `last_probe_generation` | `bigint` | 是 | — | 最近探测的运行代次，非空时须 ≥ 1。 |
+| `last_probe_pod_uid` | `text` | 否 | `''::text` | 最近探测目标 Pod UID。 |
+| `last_probe_path` | `text` | 否 | `''::text` | 最近探测路径。 |
+| `last_probe_tls_verified` | `boolean` | 是 | — | 最近探测的 HTTPS 校验结果；未探测为 `NULL`。 |
+| `last_probe_healthy` | `boolean` | 是 | — | 最近探测健康结果；未探测为 `NULL`。 |
+| `last_probed_at` | `timestamptz` | 是 | — | 最近探测时间。 |
+| 五件套 | — | — | — | 按阅读约定。 |
+
+**约束**
+
+| 名称 | 定义 |
+| --- | --- |
+| `application_domain_claims_pkey` | `PRIMARY KEY (id)` |
+| `uk_application_domain_claims_domain` | `UNIQUE (domain)` |
+| `application_domain_claims_domain_check` | `CHECK (domain <> '' AND domain = lower(domain))` |
+| `application_domain_claims_probe_generation_check` | `CHECK (last_probe_generation IS NULL OR last_probe_generation >= 1)` |
+
+**索引**
+
+| 名称 | 定义 |
+| --- | --- |
+| `idx_application_domain_claims_application` | `(application_id)` |
+| `uk_application_domain_claims_default` | `UNIQUE (application_id) WHERE is_default` |
+
+**应用层关联**：`workspace_id` → `workspaces.id`；`application_id` → `applications.id`；`last_probe_operation_id` → `deployment_operations.id`（可空）。
+
+### deployment_operations
+
+部署与生命周期操作（`DEPLOY` / `ROLLBACK` / `RECOVERY` / `RESTART` / `STOP` / `START`）的状态机。运行观测事件明细写 VictoriaLogs；`event_seq` + `last_event_hash` 对 worker 事件重发做幂等去重。
+
+| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `id` | `bigint` | 否 | 自增 | 行主键。 |
+| `workspace_id` | `bigint` | 否 | — | 所属工作空间 ID（冗余列）。 |
+| `application_id` | `bigint` | 否 | — | 所属应用 ID。 |
+| `release_id` | `bigint` | 否 | — | 目标发布 ID。 |
+| `generation` | `bigint` | 否 | — | 应用内递增运行代次，须 ≥ 1；与 `application_id` 组成业务键。 |
+| `action` | `text` | 否 | — | 操作类型：`DEPLOY` / `ROLLBACK` / `RECOVERY` / `RESTART` / `STOP` / `START`。 |
+| `state` | `text` | 否 | — | 操作状态：`QUEUED` / `APPLYING` / `WAITING_READY` / `VERIFYING_INGRESS` / `RECONCILING` / `SUCCEEDED` / `FAILED` / `SUPERSEDED`。 |
+| `active` | `boolean` | 否 | `true` | 是否在途；等于状态属于前五个值（CHECK）。 |
+| `error_code` | `text` | 否 | `''::text` | 失败错误码。 |
+| `recovery_of` | `bigint` | 是 | — | 恢复来源操作 ID；一个来源至多一条恢复操作。 |
+| `event_seq` | `bigint` | 否 | `0` | 已确认事件序号，须 ≥ 0。 |
+| `last_event_hash` | `text` | 否 | `''::text` | 最近事件哈希（空或 64 位十六进制）。 |
+| `deployment_uid` | `text` | 否 | `''::text` | 目标 Deployment UID。 |
+| `pod_uid` | `text` | 否 | `''::text` | 目标 Pod UID。 |
+| `kubernetes_ready` | `boolean` | 否 | `false` | Kubernetes 侧是否已就绪。 |
+| `last_observed_at` | `timestamptz` | 是 | — | 最近观察时间。 |
+| `next_dispatch_at` | `timestamptz` | 否 | `now()` | 下次派发时间。 |
+| `next_observation_at` | `timestamptz` | 否 | `now()` | 下次观察时间。 |
+| `dispatch_count` | `integer` | 否 | `0` | 派发次数，须 ≥ 0。 |
+| `finished_at` | `timestamptz` | 是 | — | 结束时间。 |
+| 五件套 | — | — | — | 按阅读约定。 |
+
+**约束**
+
+| 名称 | 定义 |
+| --- | --- |
+| `deployment_operations_pkey` | `PRIMARY KEY (id)` |
+| `uk_deployment_operations_generation` | `UNIQUE (application_id, generation)` |
+| `deployment_operations_generation_check` | `CHECK (generation >= 1)` |
+| `deployment_operations_action_check` | `CHECK (action IN ('DEPLOY', 'ROLLBACK', 'RECOVERY', 'RESTART', 'STOP', 'START'))` |
+| `deployment_operations_state_check` | `CHECK (state IN ('QUEUED', 'APPLYING', 'WAITING_READY', 'VERIFYING_INGRESS', 'RECONCILING', 'SUCCEEDED', 'FAILED', 'SUPERSEDED'))` |
+| `deployment_operations_active_check` | `CHECK (active = (state IN ('QUEUED', 'APPLYING', 'WAITING_READY', 'VERIFYING_INGRESS', 'RECONCILING')))` |
+| `deployment_operations_event_seq_check` | `CHECK (event_seq >= 0)` |
+| `deployment_operations_last_event_hash_check` | `CHECK (last_event_hash = '' OR last_event_hash ~ '^[0-9a-f]{64}$')` |
+| `deployment_operations_dispatch_count_check` | `CHECK (dispatch_count >= 0)` |
+
+**索引**
+
+| 名称 | 定义 |
+| --- | --- |
+| `idx_deployment_operations_history` | `(workspace_id, application_id, created_at DESC, id DESC)` |
+| `uk_deployment_operations_one_active` | `UNIQUE (application_id) WHERE active` |
+| `uk_deployment_operations_one_recovery` | `UNIQUE (recovery_of) WHERE recovery_of IS NOT NULL` |
+| `idx_deployment_operations_pending` | `(next_dispatch_at, id) WHERE active` |
+
+**应用层关联**：`workspace_id` → `workspaces.id`；`application_id` → `applications.id`；`release_id` → `application_releases.id`；`recovery_of` → `deployment_operations.id`（可空）；被 `application_runtime_states.active_operation_id`、`application_domain_claims.last_probe_operation_id` 引用。
+
+### application_runtime_states
+
+每应用的热运行状态，以及首次部署时冻结的运行位置（`HTTP` / `WORKER` / `TCP`）。首次部署前位置字段全部为空，之后不再迁移。
+
+| 字段 | PostgreSQL 类型 | 可空 | 默认值 | 说明 |
+| --- | --- | --- | --- | --- |
+| `id` | `bigint` | 否 | 自增 | 行主键。 |
+| `workspace_id` | `bigint` | 否 | — | 所属工作空间 ID（冗余列）。 |
+| `application_id` | `bigint` | 否 | — | 所属应用 ID；一应用至多一行。 |
+| `node_id` | `bigint` | 是 | — | 首次部署冻结的执行节点 ID；未部署为 `NULL`。 |
+| `worker_id` | `text` | 否 | `''::text` | 首次部署冻结的 worker 身份。 |
+| `cluster_node_uid` | `text` | 否 | `''::text` | 首次部署冻结的集群节点 UID。 |
+| `policy_revision` | `bigint` | 是 | — | 首次部署冻结的执行策略修订号。 |
+| `runtime_type` | `text` | 否 | `''::text` | 运行类型：`''`（未部署）/ `HTTP` / `WORKER` / `TCP`。 |
+| `default_domain` | `text` | 否 | `''::text` | 默认域名；仅 `HTTP` 类型非空。 |
+| `generation` | `bigint` | 否 | `0` | 当前运行代次，须 ≥ 0。 |
+| `desired_state` | `text` | 否 | `'RUN'::text` | 期望状态：`RUN` / `STOP`。 |
+| `desired_release_id` | `bigint` | 是 | — | 期望发布 ID。 |
+| `serving_release_id` | `bigint` | 是 | — | 当前提供服务版本 ID。 |
+| `active_operation_id` | `bigint` | 是 | — | 在途部署操作 ID。 |
+| `serving_generation` | `bigint` | 否 | `0` | 服务中的代次，不超过 `generation`。 |
+| `observed_generation` | `bigint` | 否 | `0` | 已观察到的代次，不超过 `generation`。 |
+| `observed_state` | `text` | 否 | `'NOT_DEPLOYED'::text` | 观察状态：`NOT_DEPLOYED` / `PENDING` / `RUNNING` / `UNHEALTHY` / `STOPPING` / `STOPPED` / `UNKNOWN`。 |
+| `deployment_uid` | `text` | 否 | `''::text` | 当前 Deployment UID。 |
+| `pod_uid` | `text` | 否 | `''::text` | 当前 Pod UID。 |
+| `last_observed_at` | `timestamptz` | 是 | — | 最近观察时间。 |
+| 五件套 | — | — | — | 按阅读约定。 |
+
+**约束**
+
+| 名称 | 定义 |
+| --- | --- |
+| `application_runtime_states_pkey` | `PRIMARY KEY (id)` |
+| `uk_application_runtime_states_application_id` | `UNIQUE (application_id)` |
+| `application_runtime_states_policy_revision_check` | `CHECK (policy_revision IS NULL OR policy_revision >= 1)` |
+| `application_runtime_states_placement_check` | `CHECK (未部署时 node_id、worker_id、cluster_node_uid、policy_revision、runtime_type、default_domain 全空；部署后 node_id、worker_id、cluster_node_uid、policy_revision 非空，runtime_type 为 `HTTP`/`WORKER`/`TCP` 且仅 `HTTP` 允许 default_domain 非空)` |
+| `application_runtime_states_generation_check` | `CHECK (generation >= 0 且 serving_generation、observed_generation 均介于 0 与 generation 之间)` |
+| `application_runtime_states_desired_state_check` | `CHECK (desired_state IN ('RUN', 'STOP'))` |
+| `application_runtime_states_observed_state_check` | `CHECK (observed_state IN ('NOT_DEPLOYED', 'PENDING', 'RUNNING', 'UNHEALTHY', 'STOPPING', 'STOPPED', 'UNKNOWN'))` |
+
+**索引**
+
+| 名称 | 定义 |
+| --- | --- |
+| `idx_application_runtime_states_node` | `(node_id) WHERE node_id IS NOT NULL` |
+| `idx_application_runtime_states_workspace` | `(workspace_id, application_id)` |
+
+**应用层关联**：`workspace_id` → `workspaces.id`；`application_id` → `applications.id`；`node_id` → `execution_nodes.id`（可空）；`desired_release_id` / `serving_release_id` → `application_releases.id`（可空）；`active_operation_id` → `deployment_operations.id`（可空）。
+
+## 与旧结构的迁移对照
+
+开发期每次结构调整都直接合入 [01_init.sql](../migrations/01_init.sql) 基线重建空库（前向、无增量迁移文件）。相对此前分散的多份迁移，本基线的主要收敛：
+
+- 删除 `invitations`（管理员建号 + `one_time_tokens(USER_ACTIVATE)` 或 OIDC 自动建号替代）、`password_resets` 与 `worker_registration_tokens`（并入 `one_time_tokens`）、`oauth_requests` 与 `oidc_login_requests`（迁 Redis 短时效状态）、`oauth_client_assertions`（删除）、`instance_data_keys`（实例级可搜索加密改由主密钥 HKDF 直接派生，密钥不落库）。
+- 删除 `workspace_allocations` / `workspace_allocation_nodes` / `node_qualifications`（独立托管单实例直接信任 mTLS worker 自报能力）、`registry_credential_versions`（读 `registries` 当前凭据）、`instance_execution_policies`（并入 `instance_settings` 的 `execution_policy` 分组）、`worker_credential_events`（并入 `audit_events.metadata`）。
+- 合并 `source_uploads` 入 `source_snapshots`、删除 `source_build_grants`（改用基于主密钥的无状态 HMAC 签名短期令牌）、合并 `application_build_secret_versions` 入 `application_build_secrets`、删除 `build_secret_references`（读 `builds.config_snapshot`）、合并 `build_artifacts` 入 `builds` 三列。
+- `build_log_chunks` / `build_events` / `runtime_observations` / `runtime_log_chunks` / `runtime_metric_samples` 外迁：日志与事件入 VictoriaLogs，指标入 VictoriaMetrics；数据库只保留 `build_attempts` / `deployment_operations` 的 `event_seq` + `last_event_hash` 去重锚点。
+- 合并 `application_placements` 入 `application_runtime_states`、`deployment_probe_evidence` 入 `application_domain_claims`（探测状态原地更新）；删除旧 demo 表 `workers` / `commands`，`managed_databases` 并入统一 `applications` 模型（`deploy_mode = 'TEMPLATE'`）。
 
 ## 维护方式
 
-1. 修改表、字段、约束或索引时，在同一变更更新本页对应章节和 [ER 图](data-model-er.md)。字段含义随所属业务模型一起复核。
-2. 在临时 PostgreSQL 库运行 `yumme-server migrate`，使用 `pg_catalog` 或 `pg_dump --schema-only --no-owner --no-privileges` 核对最终结构，并更新本页迁移编号。
+1. 修改表、字段、约束或索引时，在同一变更更新本页对应章节和 [ER 图](data-model-er.md)。开发期直接把结构调整合入 [01_init.sql](../migrations/01_init.sql) 基线；字段含义随所属业务模型一起复核。
+2. 在临时 PostgreSQL 库运行 `yumme-server migrate`，使用 `pg_catalog` 或 `pg_dump --schema-only --no-owner --no-privileges` 核对最终结构，并更新本页的表与字段总数。
 3. 涉及敏感字段时，核对实际存储方式、查询范围及日志入口的字段保护。核对索引、约束和应用层关联时保留列序及部分索引谓词。

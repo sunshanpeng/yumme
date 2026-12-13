@@ -5,6 +5,13 @@ import (
 	"gorm.io/gorm/clause"
 )
 
+// Idempotency actions recorded in the unified idempotency_keys table by the
+// build acceptance transactions.
+const (
+	idempotencyActionCreate    = "build.create"
+	idempotencyActionCreateGit = "build.git.create"
+)
+
 // lockIdempotencyKey 对“工作空间+actor+幂等键”的组合键取事务级咨询锁，保证同一
 // 幂等键的并发创建串行化后做指纹比对。【数据库专有】pg_advisory_xact_lock 与
 // hashtextextended（任意长度键映射到 64 位锁空间）均为 PostgreSQL 专有；MySQL
@@ -29,7 +36,6 @@ func lockDispatchableBuildsForNode(tx *gorm.DB, nodeID string, limit int) ([]bui
 // FrozenBuildMaterial 是构建凭据材料化所需的最小冻结事实（调用前已完成授权核验）。
 type FrozenBuildMaterial struct {
 	WorkspaceID, ApplicationID, RegistryID, Repository string
-	CredentialVersion                                  int64
 }
 
 // FrozenBuildMaterialForGrant 读取构建行的冻结投影，供装配层核对派发命令未被伪造。
@@ -37,7 +43,7 @@ type FrozenBuildMaterial struct {
 func FrozenBuildMaterialForGrant(tx *gorm.DB, workspaceID, applicationID, buildID string) (FrozenBuildMaterial, error) {
 	var frozen FrozenBuildMaterial
 	err := tx.Table("builds").
-		Select("workspace_id, application_id, registry_id, credential_version, repository").
+		Select("workspace_id, application_id, registry_id, repository").
 		Where("id = ? AND workspace_id = ? AND application_id = ?", buildID, workspaceID, applicationID).
 		Take(&frozen).Error
 	return frozen, err

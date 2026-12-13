@@ -45,9 +45,53 @@ func runCLI(ctx context.Context, dir, server string, args ...string) (string, st
 	return out.String(), errout.String(), err
 }
 
+// testMemberWorkspace verifies the direct membership commands against the
+// regenerated AddWorkspaceMember RPC (invitation flow replacement).
+type testMemberWorkspace struct {
+	platformv1connect.UnimplementedWorkspaceServiceHandler
+}
+
+func (testMemberWorkspace) AddWorkspaceMember(_ context.Context, r *connect.Request[platformv1.AddWorkspaceMemberRequest]) (*connect.Response[platformv1.AddWorkspaceMemberResponse], error) {
+	if r.Msg.WorkspaceId != "w1" || r.Msg.Username != "alice" || r.Msg.Role != "admin" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("unexpected request"))
+	}
+	member := &platformv1.WorkspaceMember{UserId: "u9", Username: r.Msg.Username, Role: r.Msg.Role}
+	return connect.NewResponse(&platformv1.AddWorkspaceMemberResponse{Member: member}), nil
+}
+
+func (testMemberWorkspace) ListWorkspaceMembers(_ context.Context, _ *connect.Request[platformv1.ListWorkspaceMembersRequest]) (*connect.Response[platformv1.ListWorkspaceMembersResponse], error) {
+	member := &platformv1.WorkspaceMember{UserId: "u9", Username: "alice", Role: "admin"}
+	return connect.NewResponse(&platformv1.ListWorkspaceMembersResponse{Members: []*platformv1.WorkspaceMember{member}}), nil
+}
+
 // testing.TempDir 的子目录受 umask 影响可能为 0755，配置目录须由客户端以 0700 创建。
 func configDir(t *testing.T) string { t.Helper(); return filepath.Join(t.TempDir(), "config") }
 
+// The member commands call the direct membership RPC with the profile's
+// default workspace and print the returned member view.
+func TestWorkspaceMemberCommands(t *testing.T) {
+	t.Setenv("YUMME_TOKEN", "sample-secret")
+	t.Setenv("YUMME_WORKSPACE", "w1")
+	path, h := platformv1connect.NewWorkspaceServiceHandler(testMemberWorkspace{})
+	mux := http.NewServeMux()
+	mux.Handle("/api"+path, http.StripPrefix("/api", h))
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	out, _, err := runCLI(context.Background(), configDir(t), server.URL, "workspace", "member", "add", "alice", "--role", "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, `"username":"alice"`) || !strings.Contains(out, `"role":"admin"`) {
+		t.Fatalf("unexpected add output: %s", out)
+	}
+	out, _, err = runCLI(context.Background(), configDir(t), server.URL, "workspace", "member", "list")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, `"alice"`) {
+		t.Fatalf("unexpected list output: %s", out)
+	}
+}
 func TestWorkspaceConnectAndTokenIsolation(t *testing.T) {
 	t.Setenv("YUMME_TOKEN", "sample-secret")
 	path, h := platformv1connect.NewWorkspaceServiceHandler(testWorkspace{})

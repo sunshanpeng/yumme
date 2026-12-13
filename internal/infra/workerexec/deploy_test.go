@@ -302,12 +302,12 @@ func TestDeployPlainCommandLeavesIngressWithoutTLS(t *testing.T) {
 	waitObservationOrDone(t, 2*time.Second, done, emitter, client)
 }
 
-// 观察恢复命令（Action=RECONCILE）仅携带凭据版本号而不携带明文凭据，且不动集群资源，
-// 即使原发布使用了私有仓库凭据也能指纹对齐并重建观察与运行采集器。
+// 观察恢复命令（Action=RECONCILE）不携带任何仓库凭据也不动集群资源，
+// 凭据版本号已随 30 表基线移除；恢复只重建观察循环与运行采集器。
 func TestDeployReconcileActionResumesObservationWithoutRegistryOrApply(t *testing.T) {
 	executor, client, _, emitter := newExecutorFixture(t)
 	deployCmd := deployCommand("DEPLOY", "operation-1", 1, true)
-	deployCmd.Registry = &platformv1.WorkerRegistryCredential{Origin: "https://registry.example", Username: "u", Password: []byte("p"), Version: 3}
+	deployCmd.Registry = &platformv1.WorkerRegistryCredential{Origin: "https://registry.example", Username: "u", Password: []byte("p")}
 	done := make(chan error, 1)
 	go func() { done <- executor.Deploy(context.Background(), deployCmd, false, emitter) }()
 	deploymentName := kube.AppName(testApplication)
@@ -319,9 +319,8 @@ func TestDeployReconcileActionResumesObservationWithoutRegistryOrApply(t *testin
 	waitObservationOrDone(t, 2*time.Second, done, emitter, client)
 	executor.stopRuntimeCollector(testWorkspace, testApplication)
 
-	// 模拟 worker 重启后控制面合成的 RECONCILE 命令：仅携带非敏感凭据版本号，不含明文凭据。
+	// 模拟 worker 重启后控制面合成的 RECONCILE 命令：不携带任何仓库凭据。
 	reconcileCmd := deployCommand("RECONCILE", "operation-1", 1, true)
-	reconcileCmd.Registry = &platformv1.WorkerRegistryCredential{Version: 3}
 	before := len(emitter.observationsList())
 	client.ClearActions()
 	if err := executor.Deploy(context.Background(), reconcileCmd, true, emitter); err != nil {

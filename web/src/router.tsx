@@ -47,7 +47,6 @@ const login = createRoute({
   }),
   component: () => <AuthPage mode="login" />,
 });
-const invite = createRoute({ getParentRoute: () => root, path: "/accept-invite", component: () => <AuthPage mode="invite" /> });
 const reset = createRoute({ getParentRoute: () => root, path: "/reset-password", component: () => <AuthPage mode="reset" /> });
 const authenticated = createRoute({ getParentRoute: () => root, id: "authenticated", component: AuthenticatedShell });
 const home = createRoute({ getParentRoute: () => authenticated, path: "/", validateSearch: search, component: WorkspaceHome });
@@ -107,10 +106,15 @@ const globalPolicy = createRoute({
   path: "/platform/policy",
   component: lazyRouteComponent(() => import("./pages/platform"), "PlatformPolicyRoute"),
 });
-const globalAllocations = createRoute({
+const globalSettings = createRoute({
   getParentRoute: () => authenticated,
-  path: "/platform/allocations",
-  component: lazyRouteComponent(() => import("./pages/platform"), "PlatformAllocationsRoute"),
+  path: "/platform/settings",
+  component: lazyRouteComponent(() => import("./pages/inventory"), "RuntimeSettingsPage"),
+});
+const globalOIDC = createRoute({
+  getParentRoute: () => authenticated,
+  path: "/platform/oidc",
+  component: lazyRouteComponent(() => import("./pages/inventory"), "OIDCProvidersPage"),
 });
 const globalOAuthClients = createRoute({
   getParentRoute: () => authenticated,
@@ -220,12 +224,10 @@ const manageIndex = createRoute({
 });
 const settings = createRoute({ getParentRoute: () => manage, path: "settings", component: () => <WorkspaceManagement tab="settings" /> });
 const members = createRoute({ getParentRoute: () => manage, path: "members", validateSearch: search, component: () => <WorkspaceManagement tab="members" /> });
-const invitations = createRoute({ getParentRoute: () => manage, path: "invitations", component: () => <WorkspaceManagement tab="invitations" /> });
 const workspaceAudit = createRoute({ getParentRoute: () => manage, path: "audit", validateSearch: search, component: () => <WorkspaceManagement tab="audit" /> });
 
 const routeTree = root.addChildren([
   login,
-  invite,
   reset,
   authenticated.addChildren([
     home,
@@ -240,7 +242,8 @@ const routeTree = root.addChildren([
     globalRegistries,
     globalSystem,
     globalPolicy,
-    globalAllocations,
+    globalSettings,
+    globalOIDC,
     globalOAuthClients,
     globalAudit,
     workspace.addChildren([
@@ -262,7 +265,7 @@ const routeTree = root.addChildren([
         deploymentReleases,
         deploymentDetail,
       ]),
-      manage.addChildren([manageIndex, settings, members, invitations, workspaceAudit]),
+      manage.addChildren([manageIndex, settings, members, workspaceAudit]),
     ]),
   ]),
 ]);

@@ -68,13 +68,14 @@ message WorkerSystemLogResponse {
   bool truncated = 3;
   string error_code = 4;
 }
-// 所有资格由控制面注入的验证器核对管理员登记的qualification_id；自报布尔值不是资格。
+// Workers self-report capability evidence directly over the certificate-
+// authenticated mTLS gateway connection; the control plane verifies the
+// nonce it issued in WorkerWelcome before trusting the report.
 message WorkerQualification {
-  string qualification_id = 1; string nonce = 2; string cluster_node_uid = 3;
-  string os = 4; string arch = 5; bool build = 6; bool runtime = 7; bool ingress = 8; bool metrics = 9;
-  string probe_artifact_digest = 10; string registry_id = 11; int64 credential_version = 12;
+  string nonce = 1; string cluster_node_uid = 2;
+  string os = 3; string arch = 4; bool build = 5; bool runtime = 6; bool ingress = 7; bool metrics = 8;
 }
-message WorkerRegistryCredential { string origin = 1; string username = 2; bytes password = 3; int64 version = 4; }
+message WorkerRegistryCredential { string origin = 1; string username = 2; bytes password = 3; }
 message WorkerBuildSecret { string name = 1; bytes value = 2; }
 message WorkerSourceGrant { string url = 1; string token = 2; string sha256 = 3; int64 expires_unix = 4; }
 // Git repository credential for GIT builds; token travels only on the
@@ -118,7 +119,7 @@ message WorkerDeploymentCommand {
   // relying on worker-local persistent state.
   int64 next_event_seq = 23;
 }
-message WorkerBuildEvent { string attempt_id = 1; int64 seq = 2; string kind = 3; string job_uid = 4; string stage = 5; string digest = 6; string error_code = 7; bool logs_complete = 8; }
+message WorkerBuildEvent { string attempt_id = 1; int64 seq = 2; string kind = 3; string job_uid = 4; string stage = 5; string digest = 6; string error_code = 7; }
 message WorkerBuildLog { string attempt_id = 1; int64 seq = 2; bytes content = 3; bool truncated = 4; }
 message WorkerDeploymentObservation {
   string workspace_id = 1; string application_id = 2; string operation_id = 3; string release_id = 4;

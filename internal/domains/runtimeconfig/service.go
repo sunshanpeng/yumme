@@ -13,6 +13,7 @@ import (
 
 	"github.com/sunshanpeng/yumme/internal/domains/audit"
 	"github.com/sunshanpeng/yumme/internal/domains/authorization"
+	"github.com/sunshanpeng/yumme/internal/infra/store"
 	"github.com/sunshanpeng/yumme/internal/infra/store/model"
 	"github.com/sunshanpeng/yumme/internal/lib/runtimeconfig"
 	"github.com/sunshanpeng/yumme/internal/lib/security"
@@ -210,15 +211,19 @@ func (s *Service) save(ctx context.Context, p authorization.Principal, workspace
 		if sourceRevision != 0 {
 			action = "runtime.config.restore:" + applicationID
 		}
+		// Unified idempotency_keys: the same payload replays the stored
+		// revision, a different payload under the same key is a conflict.
 		if input.IdempotencyKey != "" {
-			var key model.IdempotencyKey
-			err := tx.First(&key, "workspace_id = ? AND actor_id = ? AND action = ? AND key = ?", workspaceID, current.UserID, action, input.IdempotencyKey).Error
-			if err == nil {
-				if key.Fingerprint != fingerprint {
+			resultID, found, err := store.LookupIdempotencyKey(tx, workspaceID, current.UserID, action, input.IdempotencyKey, fingerprint)
+			if err != nil {
+				if errors.Is(err, store.ErrIdempotencyConflict) {
 					return authorization.ErrConflict
 				}
+				return err
+			}
+			if found {
 				var saved record
-				if err := tx.First(&saved, "id = ? AND workspace_id = ? AND application_id = ?", key.ResultID, workspaceID, applicationID).Error; err != nil {
+				if err := tx.First(&saved, "id = ? AND workspace_id = ? AND application_id = ?", resultID, workspaceID, applicationID).Error; err != nil {
 					return err
 				}
 				var savedSpec storedSpec
@@ -227,9 +232,6 @@ func (s *Service) save(ctx context.Context, p authorization.Principal, workspace
 				}
 				result = asView(saved, savedSpec)
 				return nil
-			}
-			if !errors.Is(err, gorm.ErrRecordNotFound) {
-				return err
 			}
 		}
 		previous, oldSpec, err := latest(tx, workspaceID, applicationID)
@@ -283,8 +285,7 @@ func (s *Service) save(ctx context.Context, p authorization.Principal, workspace
 			return err
 		}
 		if input.IdempotencyKey != "" {
-			key := model.IdempotencyKey{WorkspaceID: workspaceID, ActorID: current.UserID, Action: action, Key: input.IdempotencyKey, Fingerprint: fingerprint, ResultID: value.ID}
-			if err := tx.Create(&key).Error; err != nil {
+			if err := store.RecordIdempotencyKey(tx, workspaceID, current.UserID, action, input.IdempotencyKey, fingerprint, value.ID, store.DefaultIdempotencyTTL); err != nil {
 				return err
 			}
 		}

@@ -10,7 +10,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file platform/v1/inventory.proto.
  */
 export const file_platform_v1_inventory: GenFile = /*@__PURE__*/
-  fileDesc("ChtwbGF0Zm9ybS92MS9pbnZlbnRvcnkucHJvdG8SC3BsYXRmb3JtLnYxIsECCg1FeGVjdXRpb25Ob2RlEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSEQoJd29ya2VyX2lkGAMgASgJEg4KBnN0YXR1cxgEIAEoCRIYChBjbHVzdGVyX25vZGVfdWlkGAUgASgJEgoKAm9zGAYgASgJEgwKBGFyY2gYByABKAkSFAoMY29ubmVjdGVkX2F0GAggASgJEhEKCWxhc3Rfc2VlbhgJIAEoCRITCgtidWlsZF9yZWFkeRgKIAEoCBIVCg1ydW50aW1lX3JlYWR5GAsgASgIEhUKDWluZ3Jlc3NfcmVhZHkYDCABKAgSFQoNbWV0cmljc19yZWFkeRgNIAEoCBIYChByZWFkaW5lc3NfcmVhc29uGA4gASgJEhAKCGNhcGFjaXR5GA8gASgFEhAKCHJldmlzaW9uGBAgASgDIsgBChJSZWdpc3RyeUNvbm5lY3Rpb24SCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRILCgN1cmwYAyABKAkSGQoRcmVwb3NpdG9yeV9wcmVmaXgYBCABKAkSDgoGc3RhdHVzGAUgASgJEh0KFWNyZWRlbnRpYWxfY29uZmlndXJlZBgGIAEoCBIaChJjcmVkZW50aWFsX3ZlcnNpb24YByABKAMSEAoIcmV2aXNpb24YCCABKAMSEwoLdmVyaWZpZWRfYXQYCSABKAkiPAoSRXhlY3V0aW9uUmVzb3VyY2VzEhIKCmNwdV9taWxsaXMYASABKAMSEgoKbWVtb3J5X21pYhgCIAEoAyLVAgoPRXhlY3V0aW9uUG9saWN5EhMKC2luc3RhbmNlX2lkGAEgASgJEhAKCHJldmlzaW9uGAIgASgDEhUKDWJ1aWxkX25vZGVfaWQYAyABKAkSFwoPcnVudGltZV9ub2RlX2lkGAQgASgJEhMKC3JlZ2lzdHJ5X2lkGAUgASgJEhkKEXJlcG9zaXRvcnlfcHJlZml4GAYgASgJEhMKC2Jhc2VfZG9tYWluGAcgASgJEjkKEHJlc291cmNlX2RlZmF1bHQYCCABKAsyHy5wbGF0Zm9ybS52MS5FeGVjdXRpb25SZXNvdXJjZXMSOAoPcmVzb3VyY2VfbGltaXRzGAkgASgLMh8ucGxhdGZvcm0udjEuRXhlY3V0aW9uUmVzb3VyY2VzEh0KFWF1dG9fcmVjb3ZlcnlfZW5hYmxlZBgKIAEoCBISCgpjcmVhdGVkX2F0GAsgASgJIrQBChNXb3Jrc3BhY2VBbGxvY2F0aW9uEhQKDHdvcmtzcGFjZV9pZBgBIAEoCRIYChBhbGxvd2VkX25vZGVfaWRzGAIgAygJEhgKEG1heF9hcHBsaWNhdGlvbnMYAyABKAUSGQoRYnVpbGRfY29uY3VycmVuY3kYBCABKAUSEgoKY3B1X21pbGxpcxgFIAEoAxISCgptZW1vcnlfbWliGAYgASgDEhAKCHJldmlzaW9uGAcgASgDIsYCChBFeGVjdXRpb25TdW1tYXJ5EhcKD3BvbGljeV9yZXZpc2lvbhgBIAEoAxIQCghwbGF0Zm9ybRgCIAEoCRIPCgdub2RlX2lkGAMgASgJEhEKCW5vZGVfbmFtZRgEIAEoCRIYChBpbWFnZV9yZXBvc2l0b3J5GAUgASgJEhYKDmRlZmF1bHRfZG9tYWluGAYgASgJEjkKEHJlc291cmNlX2RlZmF1bHQYByABKAsyHy5wbGF0Zm9ybS52MS5FeGVjdXRpb25SZXNvdXJjZXMSOAoPcmVzb3VyY2VfbGltaXRzGAggASgLMh8ucGxhdGZvcm0udjEuRXhlY3V0aW9uUmVzb3VyY2VzEh0KFWF1dG9fcmVjb3ZlcnlfZW5hYmxlZBgJIAEoCBINCgVyZWFkeRgKIAEoCBIOCgZyZWFzb24YCyABKAkiMQoQTGlzdE5vZGVzUmVxdWVzdBINCgVsaW1pdBgBIAEoBRIOCgZjdXJzb3IYAiABKAkiUwoRTGlzdE5vZGVzUmVzcG9uc2USKQoFbm9kZXMYASADKAsyGi5wbGF0Zm9ybS52MS5FeGVjdXRpb25Ob2RlEhMKC25leHRfY3Vyc29yGAIgASgJIiEKDkdldE5vZGVSZXF1ZXN0Eg8KB25vZGVfaWQYASABKAkiOwoPR2V0Tm9kZVJlc3BvbnNlEigKBG5vZGUYASABKAsyGi5wbGF0Zm9ybS52MS5FeGVjdXRpb25Ob2RlIkYKEUNyZWF0ZU5vZGVSZXF1ZXN0EgwKBG5hbWUYASABKAkSEQoJd29ya2VyX2lkGAIgASgJEhAKCGNhcGFjaXR5GAMgASgFIj4KEkNyZWF0ZU5vZGVSZXNwb25zZRIoCgRub2RlGAEgASgLMhoucGxhdGZvcm0udjEuRXhlY3V0aW9uTm9kZSJvChFVcGRhdGVOb2RlUmVxdWVzdBIPCgdub2RlX2lkGAEgASgJEgwKBG5hbWUYAiABKAkSDgoGc3RhdHVzGAMgASgJEhAKCGNhcGFjaXR5GAQgASgFEhkKEWV4cGVjdGVkX3JldmlzaW9uGAUgASgDIj4KElVwZGF0ZU5vZGVSZXNwb25zZRIoCgRub2RlGAEgASgLMhoucGxhdGZvcm0udjEuRXhlY3V0aW9uTm9kZSI2ChVMaXN0UmVnaXN0cmllc1JlcXVlc3QSDQoFbGltaXQYASABKAUSDgoGY3Vyc29yGAIgASgJImIKFkxpc3RSZWdpc3RyaWVzUmVzcG9uc2USMwoKcmVnaXN0cmllcxgBIAMoCzIfLnBsYXRmb3JtLnYxLlJlZ2lzdHJ5Q29ubmVjdGlvbhITCgtuZXh0X2N1cnNvchgCIAEoCSIpChJHZXRSZWdpc3RyeVJlcXVlc3QSEwoLcmVnaXN0cnlfaWQYASABKAkiSAoTR2V0UmVnaXN0cnlSZXNwb25zZRIxCghyZWdpc3RyeRgBIAEoCzIfLnBsYXRmb3JtLnYxLlJlZ2lzdHJ5Q29ubmVjdGlvbiJxChVDcmVhdGVSZWdpc3RyeVJlcXVlc3QSDAoEbmFtZRgBIAEoCRILCgN1cmwYAiABKAkSGQoRcmVwb3NpdG9yeV9wcmVmaXgYAyABKAkSEAoIdXNlcm5hbWUYBCABKAkSEAoIcGFzc3dvcmQYBSABKAkiSwoWQ3JlYXRlUmVnaXN0cnlSZXNwb25zZRIxCghyZWdpc3RyeRgBIAEoCzIfLnBsYXRmb3JtLnYxLlJlZ2lzdHJ5Q29ubmVjdGlvbiLVAQoVVXBkYXRlUmVnaXN0cnlSZXF1ZXN0EhMKC3JlZ2lzdHJ5X2lkGAEgASgJEgwKBG5hbWUYAiABKAkSCwoDdXJsGAMgASgJEhkKEXJlcG9zaXRvcnlfcHJlZml4GAQgASgJEg4KBnN0YXR1cxgFIAEoCRIZChFleHBlY3RlZF9yZXZpc2lvbhgGIAEoAxIVCgh1c2VybmFtZRgHIAEoCUgAiAEBEhUKCHBhc3N3b3JkGAggASgJSAGIAQFCCwoJX3VzZXJuYW1lQgsKCV9wYXNzd29yZCJLChZVcGRhdGVSZWdpc3RyeVJlc3BvbnNlEjEKCHJlZ2lzdHJ5GAEgASgLMh8ucGxhdGZvcm0udjEuUmVnaXN0cnlDb25uZWN0aW9uIi0KGUdldEV4ZWN1dGlvblBvbGljeVJlcXVlc3QSEAoIcmV2aXNpb24YASABKAMiSgoaR2V0RXhlY3V0aW9uUG9saWN5UmVzcG9uc2USLAoGcG9saWN5GAEgASgLMhwucGxhdGZvcm0udjEuRXhlY3V0aW9uUG9saWN5IsACChpTYXZlRXhlY3V0aW9uUG9saWN5UmVxdWVzdBIVCg1idWlsZF9ub2RlX2lkGAEgASgJEhcKD3J1bnRpbWVfbm9kZV9pZBgCIAEoCRITCgtyZWdpc3RyeV9pZBgDIAEoCRIZChFyZXBvc2l0b3J5X3ByZWZpeBgEIAEoCRITCgtiYXNlX2RvbWFpbhgFIAEoCRI5ChByZXNvdXJjZV9kZWZhdWx0GAYgASgLMh8ucGxhdGZvcm0udjEuRXhlY3V0aW9uUmVzb3VyY2VzEjgKD3Jlc291cmNlX2xpbWl0cxgHIAEoCzIfLnBsYXRmb3JtLnYxLkV4ZWN1dGlvblJlc291cmNlcxIdChVhdXRvX3JlY292ZXJ5X2VuYWJsZWQYCCABKAgSGQoRZXhwZWN0ZWRfcmV2aXNpb24YCSABKAMiSwobU2F2ZUV4ZWN1dGlvblBvbGljeVJlc3BvbnNlEiwKBnBvbGljeRgBIAEoCzIcLnBsYXRmb3JtLnYxLkV4ZWN1dGlvblBvbGljeSI1Ch1HZXRXb3Jrc3BhY2VBbGxvY2F0aW9uUmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkiVgoeR2V0V29ya3NwYWNlQWxsb2NhdGlvblJlc3BvbnNlEjQKCmFsbG9jYXRpb24YASABKAsyIC5wbGF0Zm9ybS52MS5Xb3Jrc3BhY2VBbGxvY2F0aW9uIscBCh1TZXRXb3Jrc3BhY2VBbGxvY2F0aW9uUmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkSGAoQYWxsb3dlZF9ub2RlX2lkcxgCIAMoCRIYChBtYXhfYXBwbGljYXRpb25zGAMgASgFEhkKEWJ1aWxkX2NvbmN1cnJlbmN5GAQgASgFEhIKCmNwdV9taWxsaXMYBSABKAMSEgoKbWVtb3J5X21pYhgGIAEoAxIZChFleHBlY3RlZF9yZXZpc2lvbhgHIAEoAyJWCh5TZXRXb3Jrc3BhY2VBbGxvY2F0aW9uUmVzcG9uc2USNAoKYWxsb2NhdGlvbhgBIAEoCzIgLnBsYXRmb3JtLnYxLldvcmtzcGFjZUFsbG9jYXRpb24iegoXUmVzb2x2ZUV4ZWN1dGlvblJlcXVlc3QSFAoMd29ya3NwYWNlX2lkGAEgASgJEhYKDmFwcGxpY2F0aW9uX2lkGAIgASgJEiAKGGV4cGVjdGVkX3BvbGljeV9yZXZpc2lvbhgDIAEoAxIPCgdydW50aW1lGAQgASgIIkoKGFJlc29sdmVFeGVjdXRpb25SZXNwb25zZRIuCgdzdW1tYXJ5GAEgASgLMh0ucGxhdGZvcm0udjEuRXhlY3V0aW9uU3VtbWFyeSK3AgoRTm9kZVF1YWxpZmljYXRpb24SCgoCaWQYASABKAkSDwoHbm9kZV9pZBgCIAEoCRIRCgl3b3JrZXJfaWQYAyABKAkSGAoQY2x1c3Rlcl9ub2RlX3VpZBgEIAEoCRIKCgJvcxgFIAEoCRIMCgRhcmNoGAYgASgJEhMKC2J1aWxkX3JlYWR5GAcgASgIEhUKDXJ1bnRpbWVfcmVhZHkYCCABKAgSFQoNaW5ncmVzc19yZWFkeRgJIAEoCBIVCg1tZXRyaWNzX3JlYWR5GAogASgIEhgKEHF1YWxpZmljYXRpb25faWQYCyABKAkSDgoGc3RhdHVzGAwgASgJEhIKCmNyZWF0ZWRfYnkYDSABKAkSEgoKY3JlYXRlZF9hdBgOIAEoCRISCgpyZXZva2VkX2F0GA8gASgJIu4CCiBSZWdpc3Rlck5vZGVRdWFsaWZpY2F0aW9uUmVxdWVzdBIPCgdub2RlX2lkGAEgASgJEhEKCXdvcmtlcl9pZBgCIAEoCRIYChBjbHVzdGVyX25vZGVfdWlkGAMgASgJEgoKAm9zGAQgASgJEgwKBGFyY2gYBSABKAkSEwoLYnVpbGRfcmVhZHkYBiABKAgSFQoNcnVudGltZV9yZWFkeRgHIAEoCBIVCg1pbmdyZXNzX3JlYWR5GAggASgIEhUKDW1ldHJpY3NfcmVhZHkYCSABKAgSGAoQcXVhbGlmaWNhdGlvbl9pZBgKIAEoCRJNCghldmlkZW5jZRgLIAMoCzI7LnBsYXRmb3JtLnYxLlJlZ2lzdGVyTm9kZVF1YWxpZmljYXRpb25SZXF1ZXN0LkV2aWRlbmNlRW50cnkaLwoNRXZpZGVuY2VFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBIloKIVJlZ2lzdGVyTm9kZVF1YWxpZmljYXRpb25SZXNwb25zZRI1Cg1xdWFsaWZpY2F0aW9uGAEgASgLMh4ucGxhdGZvcm0udjEuTm9kZVF1YWxpZmljYXRpb24iLAoeUmV2b2tlTm9kZVF1YWxpZmljYXRpb25SZXF1ZXN0EgoKAmlkGAEgASgJIlgKH1Jldm9rZU5vZGVRdWFsaWZpY2F0aW9uUmVzcG9uc2USNQoNcXVhbGlmaWNhdGlvbhgBIAEoCzIeLnBsYXRmb3JtLnYxLk5vZGVRdWFsaWZpY2F0aW9uIj4KHUxpc3ROb2RlUXVhbGlmaWNhdGlvbnNSZXF1ZXN0Eg0KBWxpbWl0GAEgASgFEg4KBmN1cnNvchgCIAEoCSJtCh5MaXN0Tm9kZVF1YWxpZmljYXRpb25zUmVzcG9uc2USNgoOcXVhbGlmaWNhdGlvbnMYASADKAsyHi5wbGF0Zm9ybS52MS5Ob2RlUXVhbGlmaWNhdGlvbhITCgtuZXh0X2N1cnNvchgCIAEoCSI2Cg9Eb21haW5UTFNTZWNyZXQSDgoGZG9tYWluGAEgASgJEhMKC3NlY3JldF9uYW1lGAIgASgJIkAKGVNldERvbWFpblRMU1NlY3JldFJlcXVlc3QSDgoGZG9tYWluGAEgASgJEhMKC3NlY3JldF9uYW1lGAIgASgJIksKGlNldERvbWFpblRMU1NlY3JldFJlc3BvbnNlEi0KB2JpbmRpbmcYASABKAsyHC5wbGF0Zm9ybS52MS5Eb21haW5UTFNTZWNyZXQiKwoZR2V0RG9tYWluVExTU2VjcmV0UmVxdWVzdBIOCgZkb21haW4YASABKAkiSwoaR2V0RG9tYWluVExTU2VjcmV0UmVzcG9uc2USLQoHYmluZGluZxgBIAEoCzIcLnBsYXRmb3JtLnYxLkRvbWFpblRMU1NlY3JldCJfChVWZXJpZnlSZWdpc3RyeVJlcXVlc3QSEwoLcmVnaXN0cnlfaWQYASABKAkSGQoRZXhwZWN0ZWRfcmV2aXNpb24YAiABKAMSFgoOcmVhZF9yZWZlcmVuY2UYAyABKAkizwEKFlZlcmlmeVJlZ2lzdHJ5UmVzcG9uc2USMQoIcmVnaXN0cnkYASABKAsyHy5wbGF0Zm9ybS52MS5SZWdpc3RyeUNvbm5lY3Rpb24SCgoCb2sYAiABKAgSEgoKY2hlY2tlZF9hdBgDIAEoCRIPCgdtZXNzYWdlGAQgASgJEhkKEW5ldHdvcmtfcmVhY2hhYmxlGAUgASgIEh8KF2F1dGhlbnRpY2F0aW9uX2FjY2VwdGVkGAYgASgIEhUKDXJlYWRfdmVyaWZpZWQYByABKAgiHAoaR2V0SW5zdGFuY2VTZXR0aW5nc1JlcXVlc3QiWwobR2V0SW5zdGFuY2VTZXR0aW5nc1Jlc3BvbnNlEh0KFXdvcmtzcGFjZV9zZWxmX2NyZWF0ZRgBIAEoCBIdChVzeXN0ZW1fc3RhdHVzX2VuYWJsZWQYAiABKAgiMAodU2V0V29ya3NwYWNlU2VsZkNyZWF0ZVJlcXVlc3QSDwoHZW5hYmxlZBgBIAEoCCI/Ch5TZXRXb3Jrc3BhY2VTZWxmQ3JlYXRlUmVzcG9uc2USHQoVd29ya3NwYWNlX3NlbGZfY3JlYXRlGAEgASgIIqoBCg5DbHVzdGVyTWFjaGluZRILCgN1aWQYASABKAkSDAoEbmFtZRgCIAEoCRIKCgJvcxgDIAEoCRIMCgRhcmNoGAQgASgJEhcKD2t1YmVsZXRfdmVyc2lvbhgFIAEoCRINCgVyZWFkeRgGIAEoCBITCgtzY2hlZHVsYWJsZRgHIAEoCBISCgpjcHVfbWlsbGlzGAggASgDEhIKCm1lbW9yeV9taWIYCSABKAMiHAoaTGlzdENsdXN0ZXJNYWNoaW5lc1JlcXVlc3QihAEKG0xpc3RDbHVzdGVyTWFjaGluZXNSZXNwb25zZRItCghtYWNoaW5lcxgBIAMoCzIbLnBsYXRmb3JtLnYxLkNsdXN0ZXJNYWNoaW5lEhMKC29ic2VydmVkX2F0GAIgASgJEhEKCXRydW5jYXRlZBgDIAEoCBIOCgZyZWFzb24YBCABKAkiygEKD1N5c3RlbUNvbXBvbmVudBILCgN1aWQYASABKAkSEQoJbmFtZXNwYWNlGAIgASgJEgwKBG5hbWUYAyABKAkSEAoIcG9kX25hbWUYBCABKAkSEQoJY29udGFpbmVyGAUgASgJEg0KBWltYWdlGAYgASgJEg0KBXBoYXNlGAcgASgJEg0KBXJlYWR5GAggASgIEhAKCHJlc3RhcnRzGAkgASgFEhEKCW5vZGVfbmFtZRgKIAEoCRISCgpzdGFydGVkX2F0GAsgASgJIh0KG0xpc3RTeXN0ZW1Db21wb25lbnRzUmVxdWVzdCKIAQocTGlzdFN5c3RlbUNvbXBvbmVudHNSZXNwb25zZRIwCgpjb21wb25lbnRzGAEgAygLMhwucGxhdGZvcm0udjEuU3lzdGVtQ29tcG9uZW50EhMKC29ic2VydmVkX2F0GAIgASgJEhEKCXRydW5jYXRlZBgDIAEoCBIOCgZyZWFzb24YBCABKAkifgoeUmVhZFN5c3RlbUNvbXBvbmVudExvZ3NSZXF1ZXN0EhEKCW5hbWVzcGFjZRgBIAEoCRIQCghwb2RfbmFtZRgCIAEoCRIRCgljb250YWluZXIYAyABKAkSEgoKdGFpbF9saW5lcxgEIAEoBRIQCghwcmV2aW91cxgFIAEoCCJVCh9SZWFkU3lzdGVtQ29tcG9uZW50TG9nc1Jlc3BvbnNlEg8KB2NvbnRlbnQYASABKAkSEQoJdHJ1bmNhdGVkGAIgASgIEg4KBnJlYXNvbhgDIAEoCTL1EgoQSW52ZW50b3J5U2VydmljZRJoChNMaXN0Q2x1c3Rlck1hY2hpbmVzEicucGxhdGZvcm0udjEuTGlzdENsdXN0ZXJNYWNoaW5lc1JlcXVlc3QaKC5wbGF0Zm9ybS52MS5MaXN0Q2x1c3Rlck1hY2hpbmVzUmVzcG9uc2USSgoJTGlzdE5vZGVzEh0ucGxhdGZvcm0udjEuTGlzdE5vZGVzUmVxdWVzdBoeLnBsYXRmb3JtLnYxLkxpc3ROb2Rlc1Jlc3BvbnNlEkQKB0dldE5vZGUSGy5wbGF0Zm9ybS52MS5HZXROb2RlUmVxdWVzdBocLnBsYXRmb3JtLnYxLkdldE5vZGVSZXNwb25zZRJNCgpDcmVhdGVOb2RlEh4ucGxhdGZvcm0udjEuQ3JlYXRlTm9kZVJlcXVlc3QaHy5wbGF0Zm9ybS52MS5DcmVhdGVOb2RlUmVzcG9uc2USTQoKVXBkYXRlTm9kZRIeLnBsYXRmb3JtLnYxLlVwZGF0ZU5vZGVSZXF1ZXN0Gh8ucGxhdGZvcm0udjEuVXBkYXRlTm9kZVJlc3BvbnNlElkKDkxpc3RSZWdpc3RyaWVzEiIucGxhdGZvcm0udjEuTGlzdFJlZ2lzdHJpZXNSZXF1ZXN0GiMucGxhdGZvcm0udjEuTGlzdFJlZ2lzdHJpZXNSZXNwb25zZRJQCgtHZXRSZWdpc3RyeRIfLnBsYXRmb3JtLnYxLkdldFJlZ2lzdHJ5UmVxdWVzdBogLnBsYXRmb3JtLnYxLkdldFJlZ2lzdHJ5UmVzcG9uc2USWQoOQ3JlYXRlUmVnaXN0cnkSIi5wbGF0Zm9ybS52MS5DcmVhdGVSZWdpc3RyeVJlcXVlc3QaIy5wbGF0Zm9ybS52MS5DcmVhdGVSZWdpc3RyeVJlc3BvbnNlElkKDlVwZGF0ZVJlZ2lzdHJ5EiIucGxhdGZvcm0udjEuVXBkYXRlUmVnaXN0cnlSZXF1ZXN0GiMucGxhdGZvcm0udjEuVXBkYXRlUmVnaXN0cnlSZXNwb25zZRJlChJHZXRFeGVjdXRpb25Qb2xpY3kSJi5wbGF0Zm9ybS52MS5HZXRFeGVjdXRpb25Qb2xpY3lSZXF1ZXN0GicucGxhdGZvcm0udjEuR2V0RXhlY3V0aW9uUG9saWN5UmVzcG9uc2USaAoTU2F2ZUV4ZWN1dGlvblBvbGljeRInLnBsYXRmb3JtLnYxLlNhdmVFeGVjdXRpb25Qb2xpY3lSZXF1ZXN0GigucGxhdGZvcm0udjEuU2F2ZUV4ZWN1dGlvblBvbGljeVJlc3BvbnNlEnEKFkdldFdvcmtzcGFjZUFsbG9jYXRpb24SKi5wbGF0Zm9ybS52MS5HZXRXb3Jrc3BhY2VBbGxvY2F0aW9uUmVxdWVzdBorLnBsYXRmb3JtLnYxLkdldFdvcmtzcGFjZUFsbG9jYXRpb25SZXNwb25zZRJxChZTZXRXb3Jrc3BhY2VBbGxvY2F0aW9uEioucGxhdGZvcm0udjEuU2V0V29ya3NwYWNlQWxsb2NhdGlvblJlcXVlc3QaKy5wbGF0Zm9ybS52MS5TZXRXb3Jrc3BhY2VBbGxvY2F0aW9uUmVzcG9uc2USXwoQUmVzb2x2ZUV4ZWN1dGlvbhIkLnBsYXRmb3JtLnYxLlJlc29sdmVFeGVjdXRpb25SZXF1ZXN0GiUucGxhdGZvcm0udjEuUmVzb2x2ZUV4ZWN1dGlvblJlc3BvbnNlEnoKGVJlZ2lzdGVyTm9kZVF1YWxpZmljYXRpb24SLS5wbGF0Zm9ybS52MS5SZWdpc3Rlck5vZGVRdWFsaWZpY2F0aW9uUmVxdWVzdBouLnBsYXRmb3JtLnYxLlJlZ2lzdGVyTm9kZVF1YWxpZmljYXRpb25SZXNwb25zZRJ0ChdSZXZva2VOb2RlUXVhbGlmaWNhdGlvbhIrLnBsYXRmb3JtLnYxLlJldm9rZU5vZGVRdWFsaWZpY2F0aW9uUmVxdWVzdBosLnBsYXRmb3JtLnYxLlJldm9rZU5vZGVRdWFsaWZpY2F0aW9uUmVzcG9uc2UScQoWTGlzdE5vZGVRdWFsaWZpY2F0aW9ucxIqLnBsYXRmb3JtLnYxLkxpc3ROb2RlUXVhbGlmaWNhdGlvbnNSZXF1ZXN0GisucGxhdGZvcm0udjEuTGlzdE5vZGVRdWFsaWZpY2F0aW9uc1Jlc3BvbnNlEmUKElNldERvbWFpblRMU1NlY3JldBImLnBsYXRmb3JtLnYxLlNldERvbWFpblRMU1NlY3JldFJlcXVlc3QaJy5wbGF0Zm9ybS52MS5TZXREb21haW5UTFNTZWNyZXRSZXNwb25zZRJlChJHZXREb21haW5UTFNTZWNyZXQSJi5wbGF0Zm9ybS52MS5HZXREb21haW5UTFNTZWNyZXRSZXF1ZXN0GicucGxhdGZvcm0udjEuR2V0RG9tYWluVExTU2VjcmV0UmVzcG9uc2USWQoOVmVyaWZ5UmVnaXN0cnkSIi5wbGF0Zm9ybS52MS5WZXJpZnlSZWdpc3RyeVJlcXVlc3QaIy5wbGF0Zm9ybS52MS5WZXJpZnlSZWdpc3RyeVJlc3BvbnNlEmgKE0dldEluc3RhbmNlU2V0dGluZ3MSJy5wbGF0Zm9ybS52MS5HZXRJbnN0YW5jZVNldHRpbmdzUmVxdWVzdBooLnBsYXRmb3JtLnYxLkdldEluc3RhbmNlU2V0dGluZ3NSZXNwb25zZRJxChZTZXRXb3Jrc3BhY2VTZWxmQ3JlYXRlEioucGxhdGZvcm0udjEuU2V0V29ya3NwYWNlU2VsZkNyZWF0ZVJlcXVlc3QaKy5wbGF0Zm9ybS52MS5TZXRXb3Jrc3BhY2VTZWxmQ3JlYXRlUmVzcG9uc2USawoUTGlzdFN5c3RlbUNvbXBvbmVudHMSKC5wbGF0Zm9ybS52MS5MaXN0U3lzdGVtQ29tcG9uZW50c1JlcXVlc3QaKS5wbGF0Zm9ybS52MS5MaXN0U3lzdGVtQ29tcG9uZW50c1Jlc3BvbnNlEnQKF1JlYWRTeXN0ZW1Db21wb25lbnRMb2dzEisucGxhdGZvcm0udjEuUmVhZFN5c3RlbUNvbXBvbmVudExvZ3NSZXF1ZXN0GiwucGxhdGZvcm0udjEuUmVhZFN5c3RlbUNvbXBvbmVudExvZ3NSZXNwb25zZUI8WjpnaXRodWIuY29tL3N1bnNoYW5wZW5nL3l1bW1lL2dlbi9nby9wbGF0Zm9ybS92MTtwbGF0Zm9ybXYxYgZwcm90bzM");
+  fileDesc("ChtwbGF0Zm9ybS92MS9pbnZlbnRvcnkucHJvdG8SC3BsYXRmb3JtLnYxIsECCg1FeGVjdXRpb25Ob2RlEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSEQoJd29ya2VyX2lkGAMgASgJEg4KBnN0YXR1cxgEIAEoCRIYChBjbHVzdGVyX25vZGVfdWlkGAUgASgJEgoKAm9zGAYgASgJEgwKBGFyY2gYByABKAkSFAoMY29ubmVjdGVkX2F0GAggASgJEhEKCWxhc3Rfc2VlbhgJIAEoCRITCgtidWlsZF9yZWFkeRgKIAEoCBIVCg1ydW50aW1lX3JlYWR5GAsgASgIEhUKDWluZ3Jlc3NfcmVhZHkYDCABKAgSFQoNbWV0cmljc19yZWFkeRgNIAEoCBIYChByZWFkaW5lc3NfcmVhc29uGA4gASgJEhAKCGNhcGFjaXR5GA8gASgFEhAKCHJldmlzaW9uGBAgASgDIqwBChJSZWdpc3RyeUNvbm5lY3Rpb24SCgoCaWQYASABKAkSDAoEbmFtZRgCIAEoCRILCgN1cmwYAyABKAkSGQoRcmVwb3NpdG9yeV9wcmVmaXgYBCABKAkSDgoGc3RhdHVzGAUgASgJEh0KFWNyZWRlbnRpYWxfY29uZmlndXJlZBgGIAEoCBIQCghyZXZpc2lvbhgHIAEoAxITCgt2ZXJpZmllZF9hdBgIIAEoCSI8ChJFeGVjdXRpb25SZXNvdXJjZXMSEgoKY3B1X21pbGxpcxgBIAEoAxISCgptZW1vcnlfbWliGAIgASgDIsACCg9FeGVjdXRpb25Qb2xpY3kSEAoIcmV2aXNpb24YASABKAMSFQoNYnVpbGRfbm9kZV9pZBgCIAEoCRIXCg9ydW50aW1lX25vZGVfaWQYAyABKAkSEwoLcmVnaXN0cnlfaWQYBCABKAkSGQoRcmVwb3NpdG9yeV9wcmVmaXgYBSABKAkSEwoLYmFzZV9kb21haW4YBiABKAkSOQoQcmVzb3VyY2VfZGVmYXVsdBgHIAEoCzIfLnBsYXRmb3JtLnYxLkV4ZWN1dGlvblJlc291cmNlcxI4Cg9yZXNvdXJjZV9saW1pdHMYCCABKAsyHy5wbGF0Zm9ybS52MS5FeGVjdXRpb25SZXNvdXJjZXMSHQoVYXV0b19yZWNvdmVyeV9lbmFibGVkGAkgASgIEhIKCmNyZWF0ZWRfYXQYCiABKAkixgIKEEV4ZWN1dGlvblN1bW1hcnkSFwoPcG9saWN5X3JldmlzaW9uGAEgASgDEhAKCHBsYXRmb3JtGAIgASgJEg8KB25vZGVfaWQYAyABKAkSEQoJbm9kZV9uYW1lGAQgASgJEhgKEGltYWdlX3JlcG9zaXRvcnkYBSABKAkSFgoOZGVmYXVsdF9kb21haW4YBiABKAkSOQoQcmVzb3VyY2VfZGVmYXVsdBgHIAEoCzIfLnBsYXRmb3JtLnYxLkV4ZWN1dGlvblJlc291cmNlcxI4Cg9yZXNvdXJjZV9saW1pdHMYCCABKAsyHy5wbGF0Zm9ybS52MS5FeGVjdXRpb25SZXNvdXJjZXMSHQoVYXV0b19yZWNvdmVyeV9lbmFibGVkGAkgASgIEg0KBXJlYWR5GAogASgIEg4KBnJlYXNvbhgLIAEoCSIxChBMaXN0Tm9kZXNSZXF1ZXN0Eg0KBWxpbWl0GAEgASgFEg4KBmN1cnNvchgCIAEoCSJTChFMaXN0Tm9kZXNSZXNwb25zZRIpCgVub2RlcxgBIAMoCzIaLnBsYXRmb3JtLnYxLkV4ZWN1dGlvbk5vZGUSEwoLbmV4dF9jdXJzb3IYAiABKAkiIQoOR2V0Tm9kZVJlcXVlc3QSDwoHbm9kZV9pZBgBIAEoCSI7Cg9HZXROb2RlUmVzcG9uc2USKAoEbm9kZRgBIAEoCzIaLnBsYXRmb3JtLnYxLkV4ZWN1dGlvbk5vZGUiRgoRQ3JlYXRlTm9kZVJlcXVlc3QSDAoEbmFtZRgBIAEoCRIRCgl3b3JrZXJfaWQYAiABKAkSEAoIY2FwYWNpdHkYAyABKAUiPgoSQ3JlYXRlTm9kZVJlc3BvbnNlEigKBG5vZGUYASABKAsyGi5wbGF0Zm9ybS52MS5FeGVjdXRpb25Ob2RlIm8KEVVwZGF0ZU5vZGVSZXF1ZXN0Eg8KB25vZGVfaWQYASABKAkSDAoEbmFtZRgCIAEoCRIOCgZzdGF0dXMYAyABKAkSEAoIY2FwYWNpdHkYBCABKAUSGQoRZXhwZWN0ZWRfcmV2aXNpb24YBSABKAMiPgoSVXBkYXRlTm9kZVJlc3BvbnNlEigKBG5vZGUYASABKAsyGi5wbGF0Zm9ybS52MS5FeGVjdXRpb25Ob2RlIjYKFUxpc3RSZWdpc3RyaWVzUmVxdWVzdBINCgVsaW1pdBgBIAEoBRIOCgZjdXJzb3IYAiABKAkiYgoWTGlzdFJlZ2lzdHJpZXNSZXNwb25zZRIzCgpyZWdpc3RyaWVzGAEgAygLMh8ucGxhdGZvcm0udjEuUmVnaXN0cnlDb25uZWN0aW9uEhMKC25leHRfY3Vyc29yGAIgASgJIikKEkdldFJlZ2lzdHJ5UmVxdWVzdBITCgtyZWdpc3RyeV9pZBgBIAEoCSJIChNHZXRSZWdpc3RyeVJlc3BvbnNlEjEKCHJlZ2lzdHJ5GAEgASgLMh8ucGxhdGZvcm0udjEuUmVnaXN0cnlDb25uZWN0aW9uInEKFUNyZWF0ZVJlZ2lzdHJ5UmVxdWVzdBIMCgRuYW1lGAEgASgJEgsKA3VybBgCIAEoCRIZChFyZXBvc2l0b3J5X3ByZWZpeBgDIAEoCRIQCgh1c2VybmFtZRgEIAEoCRIQCghwYXNzd29yZBgFIAEoCSJLChZDcmVhdGVSZWdpc3RyeVJlc3BvbnNlEjEKCHJlZ2lzdHJ5GAEgASgLMh8ucGxhdGZvcm0udjEuUmVnaXN0cnlDb25uZWN0aW9uItUBChVVcGRhdGVSZWdpc3RyeVJlcXVlc3QSEwoLcmVnaXN0cnlfaWQYASABKAkSDAoEbmFtZRgCIAEoCRILCgN1cmwYAyABKAkSGQoRcmVwb3NpdG9yeV9wcmVmaXgYBCABKAkSDgoGc3RhdHVzGAUgASgJEhkKEWV4cGVjdGVkX3JldmlzaW9uGAYgASgDEhUKCHVzZXJuYW1lGAcgASgJSACIAQESFQoIcGFzc3dvcmQYCCABKAlIAYgBAUILCglfdXNlcm5hbWVCCwoJX3Bhc3N3b3JkIksKFlVwZGF0ZVJlZ2lzdHJ5UmVzcG9uc2USMQoIcmVnaXN0cnkYASABKAsyHy5wbGF0Zm9ybS52MS5SZWdpc3RyeUNvbm5lY3Rpb24iLQoZR2V0RXhlY3V0aW9uUG9saWN5UmVxdWVzdBIQCghyZXZpc2lvbhgBIAEoAyJKChpHZXRFeGVjdXRpb25Qb2xpY3lSZXNwb25zZRIsCgZwb2xpY3kYASABKAsyHC5wbGF0Zm9ybS52MS5FeGVjdXRpb25Qb2xpY3kiwAIKGlNhdmVFeGVjdXRpb25Qb2xpY3lSZXF1ZXN0EhUKDWJ1aWxkX25vZGVfaWQYASABKAkSFwoPcnVudGltZV9ub2RlX2lkGAIgASgJEhMKC3JlZ2lzdHJ5X2lkGAMgASgJEhkKEXJlcG9zaXRvcnlfcHJlZml4GAQgASgJEhMKC2Jhc2VfZG9tYWluGAUgASgJEjkKEHJlc291cmNlX2RlZmF1bHQYBiABKAsyHy5wbGF0Zm9ybS52MS5FeGVjdXRpb25SZXNvdXJjZXMSOAoPcmVzb3VyY2VfbGltaXRzGAcgASgLMh8ucGxhdGZvcm0udjEuRXhlY3V0aW9uUmVzb3VyY2VzEh0KFWF1dG9fcmVjb3ZlcnlfZW5hYmxlZBgIIAEoCBIZChFleHBlY3RlZF9yZXZpc2lvbhgJIAEoAyJLChtTYXZlRXhlY3V0aW9uUG9saWN5UmVzcG9uc2USLAoGcG9saWN5GAEgASgLMhwucGxhdGZvcm0udjEuRXhlY3V0aW9uUG9saWN5InoKF1Jlc29sdmVFeGVjdXRpb25SZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCRIWCg5hcHBsaWNhdGlvbl9pZBgCIAEoCRIgChhleHBlY3RlZF9wb2xpY3lfcmV2aXNpb24YAyABKAMSDwoHcnVudGltZRgEIAEoCCJKChhSZXNvbHZlRXhlY3V0aW9uUmVzcG9uc2USLgoHc3VtbWFyeRgBIAEoCzIdLnBsYXRmb3JtLnYxLkV4ZWN1dGlvblN1bW1hcnkiNgoPRG9tYWluVExTU2VjcmV0Eg4KBmRvbWFpbhgBIAEoCRITCgtzZWNyZXRfbmFtZRgCIAEoCSJAChlTZXREb21haW5UTFNTZWNyZXRSZXF1ZXN0Eg4KBmRvbWFpbhgBIAEoCRITCgtzZWNyZXRfbmFtZRgCIAEoCSJLChpTZXREb21haW5UTFNTZWNyZXRSZXNwb25zZRItCgdiaW5kaW5nGAEgASgLMhwucGxhdGZvcm0udjEuRG9tYWluVExTU2VjcmV0IisKGUdldERvbWFpblRMU1NlY3JldFJlcXVlc3QSDgoGZG9tYWluGAEgASgJIksKGkdldERvbWFpblRMU1NlY3JldFJlc3BvbnNlEi0KB2JpbmRpbmcYASABKAsyHC5wbGF0Zm9ybS52MS5Eb21haW5UTFNTZWNyZXQiXwoVVmVyaWZ5UmVnaXN0cnlSZXF1ZXN0EhMKC3JlZ2lzdHJ5X2lkGAEgASgJEhkKEWV4cGVjdGVkX3JldmlzaW9uGAIgASgDEhYKDnJlYWRfcmVmZXJlbmNlGAMgASgJIs8BChZWZXJpZnlSZWdpc3RyeVJlc3BvbnNlEjEKCHJlZ2lzdHJ5GAEgASgLMh8ucGxhdGZvcm0udjEuUmVnaXN0cnlDb25uZWN0aW9uEgoKAm9rGAIgASgIEhIKCmNoZWNrZWRfYXQYAyABKAkSDwoHbWVzc2FnZRgEIAEoCRIZChFuZXR3b3JrX3JlYWNoYWJsZRgFIAEoCBIfChdhdXRoZW50aWNhdGlvbl9hY2NlcHRlZBgGIAEoCBIVCg1yZWFkX3ZlcmlmaWVkGAcgASgIInIKDlJ1bnRpbWVTZXR0aW5nEhEKCWdyb3VwX2tleRgBIAEoCRISCgp2YWx1ZV9qc29uGAIgASgJEhMKC2hhc19zZWNyZXRzGAMgASgIEhAKCHJldmlzaW9uGAQgASgDEhIKCnVwZGF0ZWRfYXQYBSABKAkiLQoYR2V0UnVudGltZVNldHRpbmdSZXF1ZXN0EhEKCWdyb3VwX2tleRgBIAEoCSJJChlHZXRSdW50aW1lU2V0dGluZ1Jlc3BvbnNlEiwKB3NldHRpbmcYASABKAsyGy5wbGF0Zm9ybS52MS5SdW50aW1lU2V0dGluZyLuAQobVXBkYXRlUnVudGltZVNldHRpbmdSZXF1ZXN0EhEKCWdyb3VwX2tleRgBIAEoCRISCgp2YWx1ZV9qc29uGAIgASgJEkYKB3NlY3JldHMYAyADKAsyNS5wbGF0Zm9ybS52MS5VcGRhdGVSdW50aW1lU2V0dGluZ1JlcXVlc3QuU2VjcmV0c0VudHJ5EhUKDWNsZWFyX3NlY3JldHMYBCABKAgSGQoRZXhwZWN0ZWRfcmV2aXNpb24YBSABKAMaLgoMU2VjcmV0c0VudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEiTAocVXBkYXRlUnVudGltZVNldHRpbmdSZXNwb25zZRIsCgdzZXR0aW5nGAEgASgLMhsucGxhdGZvcm0udjEuUnVudGltZVNldHRpbmciqgEKDkNsdXN0ZXJNYWNoaW5lEgsKA3VpZBgBIAEoCRIMCgRuYW1lGAIgASgJEgoKAm9zGAMgASgJEgwKBGFyY2gYBCABKAkSFwoPa3ViZWxldF92ZXJzaW9uGAUgASgJEg0KBXJlYWR5GAYgASgIEhMKC3NjaGVkdWxhYmxlGAcgASgIEhIKCmNwdV9taWxsaXMYCCABKAMSEgoKbWVtb3J5X21pYhgJIAEoAyIcChpMaXN0Q2x1c3Rlck1hY2hpbmVzUmVxdWVzdCKEAQobTGlzdENsdXN0ZXJNYWNoaW5lc1Jlc3BvbnNlEi0KCG1hY2hpbmVzGAEgAygLMhsucGxhdGZvcm0udjEuQ2x1c3Rlck1hY2hpbmUSEwoLb2JzZXJ2ZWRfYXQYAiABKAkSEQoJdHJ1bmNhdGVkGAMgASgIEg4KBnJlYXNvbhgEIAEoCSLKAQoPU3lzdGVtQ29tcG9uZW50EgsKA3VpZBgBIAEoCRIRCgluYW1lc3BhY2UYAiABKAkSDAoEbmFtZRgDIAEoCRIQCghwb2RfbmFtZRgEIAEoCRIRCgljb250YWluZXIYBSABKAkSDQoFaW1hZ2UYBiABKAkSDQoFcGhhc2UYByABKAkSDQoFcmVhZHkYCCABKAgSEAoIcmVzdGFydHMYCSABKAUSEQoJbm9kZV9uYW1lGAogASgJEhIKCnN0YXJ0ZWRfYXQYCyABKAkiHQobTGlzdFN5c3RlbUNvbXBvbmVudHNSZXF1ZXN0IogBChxMaXN0U3lzdGVtQ29tcG9uZW50c1Jlc3BvbnNlEjAKCmNvbXBvbmVudHMYASADKAsyHC5wbGF0Zm9ybS52MS5TeXN0ZW1Db21wb25lbnQSEwoLb2JzZXJ2ZWRfYXQYAiABKAkSEQoJdHJ1bmNhdGVkGAMgASgIEg4KBnJlYXNvbhgEIAEoCSJ+Ch5SZWFkU3lzdGVtQ29tcG9uZW50TG9nc1JlcXVlc3QSEQoJbmFtZXNwYWNlGAEgASgJEhAKCHBvZF9uYW1lGAIgASgJEhEKCWNvbnRhaW5lchgDIAEoCRISCgp0YWlsX2xpbmVzGAQgASgFEhAKCHByZXZpb3VzGAUgASgIIlUKH1JlYWRTeXN0ZW1Db21wb25lbnRMb2dzUmVzcG9uc2USDwoHY29udGVudBgBIAEoCRIRCgl0cnVuY2F0ZWQYAiABKAgSDgoGcmVhc29uGAMgASgJMp4OChBJbnZlbnRvcnlTZXJ2aWNlEmgKE0xpc3RDbHVzdGVyTWFjaGluZXMSJy5wbGF0Zm9ybS52MS5MaXN0Q2x1c3Rlck1hY2hpbmVzUmVxdWVzdBooLnBsYXRmb3JtLnYxLkxpc3RDbHVzdGVyTWFjaGluZXNSZXNwb25zZRJKCglMaXN0Tm9kZXMSHS5wbGF0Zm9ybS52MS5MaXN0Tm9kZXNSZXF1ZXN0Gh4ucGxhdGZvcm0udjEuTGlzdE5vZGVzUmVzcG9uc2USRAoHR2V0Tm9kZRIbLnBsYXRmb3JtLnYxLkdldE5vZGVSZXF1ZXN0GhwucGxhdGZvcm0udjEuR2V0Tm9kZVJlc3BvbnNlEk0KCkNyZWF0ZU5vZGUSHi5wbGF0Zm9ybS52MS5DcmVhdGVOb2RlUmVxdWVzdBofLnBsYXRmb3JtLnYxLkNyZWF0ZU5vZGVSZXNwb25zZRJNCgpVcGRhdGVOb2RlEh4ucGxhdGZvcm0udjEuVXBkYXRlTm9kZVJlcXVlc3QaHy5wbGF0Zm9ybS52MS5VcGRhdGVOb2RlUmVzcG9uc2USWQoOTGlzdFJlZ2lzdHJpZXMSIi5wbGF0Zm9ybS52MS5MaXN0UmVnaXN0cmllc1JlcXVlc3QaIy5wbGF0Zm9ybS52MS5MaXN0UmVnaXN0cmllc1Jlc3BvbnNlElAKC0dldFJlZ2lzdHJ5Eh8ucGxhdGZvcm0udjEuR2V0UmVnaXN0cnlSZXF1ZXN0GiAucGxhdGZvcm0udjEuR2V0UmVnaXN0cnlSZXNwb25zZRJZCg5DcmVhdGVSZWdpc3RyeRIiLnBsYXRmb3JtLnYxLkNyZWF0ZVJlZ2lzdHJ5UmVxdWVzdBojLnBsYXRmb3JtLnYxLkNyZWF0ZVJlZ2lzdHJ5UmVzcG9uc2USWQoOVXBkYXRlUmVnaXN0cnkSIi5wbGF0Zm9ybS52MS5VcGRhdGVSZWdpc3RyeVJlcXVlc3QaIy5wbGF0Zm9ybS52MS5VcGRhdGVSZWdpc3RyeVJlc3BvbnNlEmUKEkdldEV4ZWN1dGlvblBvbGljeRImLnBsYXRmb3JtLnYxLkdldEV4ZWN1dGlvblBvbGljeVJlcXVlc3QaJy5wbGF0Zm9ybS52MS5HZXRFeGVjdXRpb25Qb2xpY3lSZXNwb25zZRJoChNTYXZlRXhlY3V0aW9uUG9saWN5EicucGxhdGZvcm0udjEuU2F2ZUV4ZWN1dGlvblBvbGljeVJlcXVlc3QaKC5wbGF0Zm9ybS52MS5TYXZlRXhlY3V0aW9uUG9saWN5UmVzcG9uc2USXwoQUmVzb2x2ZUV4ZWN1dGlvbhIkLnBsYXRmb3JtLnYxLlJlc29sdmVFeGVjdXRpb25SZXF1ZXN0GiUucGxhdGZvcm0udjEuUmVzb2x2ZUV4ZWN1dGlvblJlc3BvbnNlEmUKElNldERvbWFpblRMU1NlY3JldBImLnBsYXRmb3JtLnYxLlNldERvbWFpblRMU1NlY3JldFJlcXVlc3QaJy5wbGF0Zm9ybS52MS5TZXREb21haW5UTFNTZWNyZXRSZXNwb25zZRJlChJHZXREb21haW5UTFNTZWNyZXQSJi5wbGF0Zm9ybS52MS5HZXREb21haW5UTFNTZWNyZXRSZXF1ZXN0GicucGxhdGZvcm0udjEuR2V0RG9tYWluVExTU2VjcmV0UmVzcG9uc2USWQoOVmVyaWZ5UmVnaXN0cnkSIi5wbGF0Zm9ybS52MS5WZXJpZnlSZWdpc3RyeVJlcXVlc3QaIy5wbGF0Zm9ybS52MS5WZXJpZnlSZWdpc3RyeVJlc3BvbnNlEmIKEUdldFJ1bnRpbWVTZXR0aW5nEiUucGxhdGZvcm0udjEuR2V0UnVudGltZVNldHRpbmdSZXF1ZXN0GiYucGxhdGZvcm0udjEuR2V0UnVudGltZVNldHRpbmdSZXNwb25zZRJrChRVcGRhdGVSdW50aW1lU2V0dGluZxIoLnBsYXRmb3JtLnYxLlVwZGF0ZVJ1bnRpbWVTZXR0aW5nUmVxdWVzdBopLnBsYXRmb3JtLnYxLlVwZGF0ZVJ1bnRpbWVTZXR0aW5nUmVzcG9uc2USawoUTGlzdFN5c3RlbUNvbXBvbmVudHMSKC5wbGF0Zm9ybS52MS5MaXN0U3lzdGVtQ29tcG9uZW50c1JlcXVlc3QaKS5wbGF0Zm9ybS52MS5MaXN0U3lzdGVtQ29tcG9uZW50c1Jlc3BvbnNlEnQKF1JlYWRTeXN0ZW1Db21wb25lbnRMb2dzEisucGxhdGZvcm0udjEuUmVhZFN5c3RlbUNvbXBvbmVudExvZ3NSZXF1ZXN0GiwucGxhdGZvcm0udjEuUmVhZFN5c3RlbUNvbXBvbmVudExvZ3NSZXNwb25zZUI8WjpnaXRodWIuY29tL3N1bnNoYW5wZW5nL3l1bW1lL2dlbi9nby9wbGF0Zm9ybS92MTtwbGF0Zm9ybXYxYgZwcm90bzM");
 
 /**
  * @generated from message platform.v1.ExecutionNode
@@ -139,17 +139,12 @@ export type RegistryConnection = Message<"platform.v1.RegistryConnection"> & {
   credentialConfigured: boolean;
 
   /**
-   * @generated from field: int64 credential_version = 7;
-   */
-  credentialVersion: bigint;
-
-  /**
-   * @generated from field: int64 revision = 8;
+   * @generated from field: int64 revision = 7;
    */
   revision: bigint;
 
   /**
-   * @generated from field: string verified_at = 9;
+   * @generated from field: string verified_at = 8;
    */
   verifiedAt: string;
 };
@@ -188,57 +183,52 @@ export const ExecutionResourcesSchema: GenMessage<ExecutionResources> = /*@__PUR
  */
 export type ExecutionPolicy = Message<"platform.v1.ExecutionPolicy"> & {
   /**
-   * @generated from field: string instance_id = 1;
-   */
-  instanceId: string;
-
-  /**
-   * @generated from field: int64 revision = 2;
+   * @generated from field: int64 revision = 1;
    */
   revision: bigint;
 
   /**
-   * @generated from field: string build_node_id = 3;
+   * @generated from field: string build_node_id = 2;
    */
   buildNodeId: string;
 
   /**
-   * @generated from field: string runtime_node_id = 4;
+   * @generated from field: string runtime_node_id = 3;
    */
   runtimeNodeId: string;
 
   /**
-   * @generated from field: string registry_id = 5;
+   * @generated from field: string registry_id = 4;
    */
   registryId: string;
 
   /**
-   * @generated from field: string repository_prefix = 6;
+   * @generated from field: string repository_prefix = 5;
    */
   repositoryPrefix: string;
 
   /**
-   * @generated from field: string base_domain = 7;
+   * @generated from field: string base_domain = 6;
    */
   baseDomain: string;
 
   /**
-   * @generated from field: platform.v1.ExecutionResources resource_default = 8;
+   * @generated from field: platform.v1.ExecutionResources resource_default = 7;
    */
   resourceDefault?: ExecutionResources | undefined;
 
   /**
-   * @generated from field: platform.v1.ExecutionResources resource_limits = 9;
+   * @generated from field: platform.v1.ExecutionResources resource_limits = 8;
    */
   resourceLimits?: ExecutionResources | undefined;
 
   /**
-   * @generated from field: bool auto_recovery_enabled = 10;
+   * @generated from field: bool auto_recovery_enabled = 9;
    */
   autoRecoveryEnabled: boolean;
 
   /**
-   * @generated from field: string created_at = 11;
+   * @generated from field: string created_at = 10;
    */
   createdAt: string;
 };
@@ -249,53 +239,6 @@ export type ExecutionPolicy = Message<"platform.v1.ExecutionPolicy"> & {
  */
 export const ExecutionPolicySchema: GenMessage<ExecutionPolicy> = /*@__PURE__*/
   messageDesc(file_platform_v1_inventory, 3);
-
-/**
- * @generated from message platform.v1.WorkspaceAllocation
- */
-export type WorkspaceAllocation = Message<"platform.v1.WorkspaceAllocation"> & {
-  /**
-   * @generated from field: string workspace_id = 1;
-   */
-  workspaceId: string;
-
-  /**
-   * @generated from field: repeated string allowed_node_ids = 2;
-   */
-  allowedNodeIds: string[];
-
-  /**
-   * @generated from field: int32 max_applications = 3;
-   */
-  maxApplications: number;
-
-  /**
-   * @generated from field: int32 build_concurrency = 4;
-   */
-  buildConcurrency: number;
-
-  /**
-   * @generated from field: int64 cpu_millis = 5;
-   */
-  cpuMillis: bigint;
-
-  /**
-   * @generated from field: int64 memory_mib = 6;
-   */
-  memoryMib: bigint;
-
-  /**
-   * @generated from field: int64 revision = 7;
-   */
-  revision: bigint;
-};
-
-/**
- * Describes the message platform.v1.WorkspaceAllocation.
- * Use `create(WorkspaceAllocationSchema)` to create a new message.
- */
-export const WorkspaceAllocationSchema: GenMessage<WorkspaceAllocation> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 4);
 
 /**
  * @generated from message platform.v1.ExecutionSummary
@@ -362,7 +305,7 @@ export type ExecutionSummary = Message<"platform.v1.ExecutionSummary"> & {
  * Use `create(ExecutionSummarySchema)` to create a new message.
  */
 export const ExecutionSummarySchema: GenMessage<ExecutionSummary> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 5);
+  messageDesc(file_platform_v1_inventory, 4);
 
 /**
  * @generated from message platform.v1.ListNodesRequest
@@ -384,7 +327,7 @@ export type ListNodesRequest = Message<"platform.v1.ListNodesRequest"> & {
  * Use `create(ListNodesRequestSchema)` to create a new message.
  */
 export const ListNodesRequestSchema: GenMessage<ListNodesRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 6);
+  messageDesc(file_platform_v1_inventory, 5);
 
 /**
  * @generated from message platform.v1.ListNodesResponse
@@ -406,7 +349,7 @@ export type ListNodesResponse = Message<"platform.v1.ListNodesResponse"> & {
  * Use `create(ListNodesResponseSchema)` to create a new message.
  */
 export const ListNodesResponseSchema: GenMessage<ListNodesResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 7);
+  messageDesc(file_platform_v1_inventory, 6);
 
 /**
  * @generated from message platform.v1.GetNodeRequest
@@ -423,7 +366,7 @@ export type GetNodeRequest = Message<"platform.v1.GetNodeRequest"> & {
  * Use `create(GetNodeRequestSchema)` to create a new message.
  */
 export const GetNodeRequestSchema: GenMessage<GetNodeRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 8);
+  messageDesc(file_platform_v1_inventory, 7);
 
 /**
  * @generated from message platform.v1.GetNodeResponse
@@ -440,7 +383,7 @@ export type GetNodeResponse = Message<"platform.v1.GetNodeResponse"> & {
  * Use `create(GetNodeResponseSchema)` to create a new message.
  */
 export const GetNodeResponseSchema: GenMessage<GetNodeResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 9);
+  messageDesc(file_platform_v1_inventory, 8);
 
 /**
  * @generated from message platform.v1.CreateNodeRequest
@@ -467,7 +410,7 @@ export type CreateNodeRequest = Message<"platform.v1.CreateNodeRequest"> & {
  * Use `create(CreateNodeRequestSchema)` to create a new message.
  */
 export const CreateNodeRequestSchema: GenMessage<CreateNodeRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 10);
+  messageDesc(file_platform_v1_inventory, 9);
 
 /**
  * @generated from message platform.v1.CreateNodeResponse
@@ -484,7 +427,7 @@ export type CreateNodeResponse = Message<"platform.v1.CreateNodeResponse"> & {
  * Use `create(CreateNodeResponseSchema)` to create a new message.
  */
 export const CreateNodeResponseSchema: GenMessage<CreateNodeResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 11);
+  messageDesc(file_platform_v1_inventory, 10);
 
 /**
  * @generated from message platform.v1.UpdateNodeRequest
@@ -521,7 +464,7 @@ export type UpdateNodeRequest = Message<"platform.v1.UpdateNodeRequest"> & {
  * Use `create(UpdateNodeRequestSchema)` to create a new message.
  */
 export const UpdateNodeRequestSchema: GenMessage<UpdateNodeRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 12);
+  messageDesc(file_platform_v1_inventory, 11);
 
 /**
  * @generated from message platform.v1.UpdateNodeResponse
@@ -538,7 +481,7 @@ export type UpdateNodeResponse = Message<"platform.v1.UpdateNodeResponse"> & {
  * Use `create(UpdateNodeResponseSchema)` to create a new message.
  */
 export const UpdateNodeResponseSchema: GenMessage<UpdateNodeResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 13);
+  messageDesc(file_platform_v1_inventory, 12);
 
 /**
  * @generated from message platform.v1.ListRegistriesRequest
@@ -560,7 +503,7 @@ export type ListRegistriesRequest = Message<"platform.v1.ListRegistriesRequest">
  * Use `create(ListRegistriesRequestSchema)` to create a new message.
  */
 export const ListRegistriesRequestSchema: GenMessage<ListRegistriesRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 14);
+  messageDesc(file_platform_v1_inventory, 13);
 
 /**
  * @generated from message platform.v1.ListRegistriesResponse
@@ -582,7 +525,7 @@ export type ListRegistriesResponse = Message<"platform.v1.ListRegistriesResponse
  * Use `create(ListRegistriesResponseSchema)` to create a new message.
  */
 export const ListRegistriesResponseSchema: GenMessage<ListRegistriesResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 15);
+  messageDesc(file_platform_v1_inventory, 14);
 
 /**
  * @generated from message platform.v1.GetRegistryRequest
@@ -599,7 +542,7 @@ export type GetRegistryRequest = Message<"platform.v1.GetRegistryRequest"> & {
  * Use `create(GetRegistryRequestSchema)` to create a new message.
  */
 export const GetRegistryRequestSchema: GenMessage<GetRegistryRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 16);
+  messageDesc(file_platform_v1_inventory, 15);
 
 /**
  * @generated from message platform.v1.GetRegistryResponse
@@ -616,7 +559,7 @@ export type GetRegistryResponse = Message<"platform.v1.GetRegistryResponse"> & {
  * Use `create(GetRegistryResponseSchema)` to create a new message.
  */
 export const GetRegistryResponseSchema: GenMessage<GetRegistryResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 17);
+  messageDesc(file_platform_v1_inventory, 16);
 
 /**
  * @generated from message platform.v1.CreateRegistryRequest
@@ -653,7 +596,7 @@ export type CreateRegistryRequest = Message<"platform.v1.CreateRegistryRequest">
  * Use `create(CreateRegistryRequestSchema)` to create a new message.
  */
 export const CreateRegistryRequestSchema: GenMessage<CreateRegistryRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 18);
+  messageDesc(file_platform_v1_inventory, 17);
 
 /**
  * @generated from message platform.v1.CreateRegistryResponse
@@ -670,7 +613,7 @@ export type CreateRegistryResponse = Message<"platform.v1.CreateRegistryResponse
  * Use `create(CreateRegistryResponseSchema)` to create a new message.
  */
 export const CreateRegistryResponseSchema: GenMessage<CreateRegistryResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 19);
+  messageDesc(file_platform_v1_inventory, 18);
 
 /**
  * @generated from message platform.v1.UpdateRegistryRequest
@@ -722,7 +665,7 @@ export type UpdateRegistryRequest = Message<"platform.v1.UpdateRegistryRequest">
  * Use `create(UpdateRegistryRequestSchema)` to create a new message.
  */
 export const UpdateRegistryRequestSchema: GenMessage<UpdateRegistryRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 20);
+  messageDesc(file_platform_v1_inventory, 19);
 
 /**
  * @generated from message platform.v1.UpdateRegistryResponse
@@ -739,7 +682,7 @@ export type UpdateRegistryResponse = Message<"platform.v1.UpdateRegistryResponse
  * Use `create(UpdateRegistryResponseSchema)` to create a new message.
  */
 export const UpdateRegistryResponseSchema: GenMessage<UpdateRegistryResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 21);
+  messageDesc(file_platform_v1_inventory, 20);
 
 /**
  * @generated from message platform.v1.GetExecutionPolicyRequest
@@ -756,7 +699,7 @@ export type GetExecutionPolicyRequest = Message<"platform.v1.GetExecutionPolicyR
  * Use `create(GetExecutionPolicyRequestSchema)` to create a new message.
  */
 export const GetExecutionPolicyRequestSchema: GenMessage<GetExecutionPolicyRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 22);
+  messageDesc(file_platform_v1_inventory, 21);
 
 /**
  * @generated from message platform.v1.GetExecutionPolicyResponse
@@ -773,7 +716,7 @@ export type GetExecutionPolicyResponse = Message<"platform.v1.GetExecutionPolicy
  * Use `create(GetExecutionPolicyResponseSchema)` to create a new message.
  */
 export const GetExecutionPolicyResponseSchema: GenMessage<GetExecutionPolicyResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 23);
+  messageDesc(file_platform_v1_inventory, 22);
 
 /**
  * @generated from message platform.v1.SaveExecutionPolicyRequest
@@ -830,7 +773,7 @@ export type SaveExecutionPolicyRequest = Message<"platform.v1.SaveExecutionPolic
  * Use `create(SaveExecutionPolicyRequestSchema)` to create a new message.
  */
 export const SaveExecutionPolicyRequestSchema: GenMessage<SaveExecutionPolicyRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 24);
+  messageDesc(file_platform_v1_inventory, 23);
 
 /**
  * @generated from message platform.v1.SaveExecutionPolicyResponse
@@ -847,105 +790,7 @@ export type SaveExecutionPolicyResponse = Message<"platform.v1.SaveExecutionPoli
  * Use `create(SaveExecutionPolicyResponseSchema)` to create a new message.
  */
 export const SaveExecutionPolicyResponseSchema: GenMessage<SaveExecutionPolicyResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 25);
-
-/**
- * @generated from message platform.v1.GetWorkspaceAllocationRequest
- */
-export type GetWorkspaceAllocationRequest = Message<"platform.v1.GetWorkspaceAllocationRequest"> & {
-  /**
-   * @generated from field: string workspace_id = 1;
-   */
-  workspaceId: string;
-};
-
-/**
- * Describes the message platform.v1.GetWorkspaceAllocationRequest.
- * Use `create(GetWorkspaceAllocationRequestSchema)` to create a new message.
- */
-export const GetWorkspaceAllocationRequestSchema: GenMessage<GetWorkspaceAllocationRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 26);
-
-/**
- * @generated from message platform.v1.GetWorkspaceAllocationResponse
- */
-export type GetWorkspaceAllocationResponse = Message<"platform.v1.GetWorkspaceAllocationResponse"> & {
-  /**
-   * @generated from field: platform.v1.WorkspaceAllocation allocation = 1;
-   */
-  allocation?: WorkspaceAllocation | undefined;
-};
-
-/**
- * Describes the message platform.v1.GetWorkspaceAllocationResponse.
- * Use `create(GetWorkspaceAllocationResponseSchema)` to create a new message.
- */
-export const GetWorkspaceAllocationResponseSchema: GenMessage<GetWorkspaceAllocationResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 27);
-
-/**
- * @generated from message platform.v1.SetWorkspaceAllocationRequest
- */
-export type SetWorkspaceAllocationRequest = Message<"platform.v1.SetWorkspaceAllocationRequest"> & {
-  /**
-   * @generated from field: string workspace_id = 1;
-   */
-  workspaceId: string;
-
-  /**
-   * @generated from field: repeated string allowed_node_ids = 2;
-   */
-  allowedNodeIds: string[];
-
-  /**
-   * @generated from field: int32 max_applications = 3;
-   */
-  maxApplications: number;
-
-  /**
-   * @generated from field: int32 build_concurrency = 4;
-   */
-  buildConcurrency: number;
-
-  /**
-   * @generated from field: int64 cpu_millis = 5;
-   */
-  cpuMillis: bigint;
-
-  /**
-   * @generated from field: int64 memory_mib = 6;
-   */
-  memoryMib: bigint;
-
-  /**
-   * @generated from field: int64 expected_revision = 7;
-   */
-  expectedRevision: bigint;
-};
-
-/**
- * Describes the message platform.v1.SetWorkspaceAllocationRequest.
- * Use `create(SetWorkspaceAllocationRequestSchema)` to create a new message.
- */
-export const SetWorkspaceAllocationRequestSchema: GenMessage<SetWorkspaceAllocationRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 28);
-
-/**
- * @generated from message platform.v1.SetWorkspaceAllocationResponse
- */
-export type SetWorkspaceAllocationResponse = Message<"platform.v1.SetWorkspaceAllocationResponse"> & {
-  /**
-   * @generated from field: platform.v1.WorkspaceAllocation allocation = 1;
-   */
-  allocation?: WorkspaceAllocation | undefined;
-};
-
-/**
- * Describes the message platform.v1.SetWorkspaceAllocationResponse.
- * Use `create(SetWorkspaceAllocationResponseSchema)` to create a new message.
- */
-export const SetWorkspaceAllocationResponseSchema: GenMessage<SetWorkspaceAllocationResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 29);
+  messageDesc(file_platform_v1_inventory, 24);
 
 /**
  * @generated from message platform.v1.ResolveExecutionRequest
@@ -977,7 +822,7 @@ export type ResolveExecutionRequest = Message<"platform.v1.ResolveExecutionReque
  * Use `create(ResolveExecutionRequestSchema)` to create a new message.
  */
 export const ResolveExecutionRequestSchema: GenMessage<ResolveExecutionRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 30);
+  messageDesc(file_platform_v1_inventory, 25);
 
 /**
  * @generated from message platform.v1.ResolveExecutionResponse
@@ -994,258 +839,7 @@ export type ResolveExecutionResponse = Message<"platform.v1.ResolveExecutionResp
  * Use `create(ResolveExecutionResponseSchema)` to create a new message.
  */
 export const ResolveExecutionResponseSchema: GenMessage<ResolveExecutionResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 31);
-
-/**
- * @generated from message platform.v1.NodeQualification
- */
-export type NodeQualification = Message<"platform.v1.NodeQualification"> & {
-  /**
-   * @generated from field: string id = 1;
-   */
-  id: string;
-
-  /**
-   * @generated from field: string node_id = 2;
-   */
-  nodeId: string;
-
-  /**
-   * @generated from field: string worker_id = 3;
-   */
-  workerId: string;
-
-  /**
-   * @generated from field: string cluster_node_uid = 4;
-   */
-  clusterNodeUid: string;
-
-  /**
-   * @generated from field: string os = 5;
-   */
-  os: string;
-
-  /**
-   * @generated from field: string arch = 6;
-   */
-  arch: string;
-
-  /**
-   * @generated from field: bool build_ready = 7;
-   */
-  buildReady: boolean;
-
-  /**
-   * @generated from field: bool runtime_ready = 8;
-   */
-  runtimeReady: boolean;
-
-  /**
-   * @generated from field: bool ingress_ready = 9;
-   */
-  ingressReady: boolean;
-
-  /**
-   * @generated from field: bool metrics_ready = 10;
-   */
-  metricsReady: boolean;
-
-  /**
-   * @generated from field: string qualification_id = 11;
-   */
-  qualificationId: string;
-
-  /**
-   * @generated from field: string status = 12;
-   */
-  status: string;
-
-  /**
-   * @generated from field: string created_by = 13;
-   */
-  createdBy: string;
-
-  /**
-   * @generated from field: string created_at = 14;
-   */
-  createdAt: string;
-
-  /**
-   * @generated from field: string revoked_at = 15;
-   */
-  revokedAt: string;
-};
-
-/**
- * Describes the message platform.v1.NodeQualification.
- * Use `create(NodeQualificationSchema)` to create a new message.
- */
-export const NodeQualificationSchema: GenMessage<NodeQualification> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 32);
-
-/**
- * @generated from message platform.v1.RegisterNodeQualificationRequest
- */
-export type RegisterNodeQualificationRequest = Message<"platform.v1.RegisterNodeQualificationRequest"> & {
-  /**
-   * @generated from field: string node_id = 1;
-   */
-  nodeId: string;
-
-  /**
-   * @generated from field: string worker_id = 2;
-   */
-  workerId: string;
-
-  /**
-   * @generated from field: string cluster_node_uid = 3;
-   */
-  clusterNodeUid: string;
-
-  /**
-   * @generated from field: string os = 4;
-   */
-  os: string;
-
-  /**
-   * @generated from field: string arch = 5;
-   */
-  arch: string;
-
-  /**
-   * @generated from field: bool build_ready = 6;
-   */
-  buildReady: boolean;
-
-  /**
-   * @generated from field: bool runtime_ready = 7;
-   */
-  runtimeReady: boolean;
-
-  /**
-   * @generated from field: bool ingress_ready = 8;
-   */
-  ingressReady: boolean;
-
-  /**
-   * @generated from field: bool metrics_ready = 9;
-   */
-  metricsReady: boolean;
-
-  /**
-   * @generated from field: string qualification_id = 10;
-   */
-  qualificationId: string;
-
-  /**
-   * @generated from field: map<string, string> evidence = 11;
-   */
-  evidence: { [key: string]: string };
-};
-
-/**
- * Describes the message platform.v1.RegisterNodeQualificationRequest.
- * Use `create(RegisterNodeQualificationRequestSchema)` to create a new message.
- */
-export const RegisterNodeQualificationRequestSchema: GenMessage<RegisterNodeQualificationRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 33);
-
-/**
- * @generated from message platform.v1.RegisterNodeQualificationResponse
- */
-export type RegisterNodeQualificationResponse = Message<"platform.v1.RegisterNodeQualificationResponse"> & {
-  /**
-   * @generated from field: platform.v1.NodeQualification qualification = 1;
-   */
-  qualification?: NodeQualification | undefined;
-};
-
-/**
- * Describes the message platform.v1.RegisterNodeQualificationResponse.
- * Use `create(RegisterNodeQualificationResponseSchema)` to create a new message.
- */
-export const RegisterNodeQualificationResponseSchema: GenMessage<RegisterNodeQualificationResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 34);
-
-/**
- * id 为登记记录主键，不是worker上报的 qualification_id。
- *
- * @generated from message platform.v1.RevokeNodeQualificationRequest
- */
-export type RevokeNodeQualificationRequest = Message<"platform.v1.RevokeNodeQualificationRequest"> & {
-  /**
-   * @generated from field: string id = 1;
-   */
-  id: string;
-};
-
-/**
- * Describes the message platform.v1.RevokeNodeQualificationRequest.
- * Use `create(RevokeNodeQualificationRequestSchema)` to create a new message.
- */
-export const RevokeNodeQualificationRequestSchema: GenMessage<RevokeNodeQualificationRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 35);
-
-/**
- * @generated from message platform.v1.RevokeNodeQualificationResponse
- */
-export type RevokeNodeQualificationResponse = Message<"platform.v1.RevokeNodeQualificationResponse"> & {
-  /**
-   * @generated from field: platform.v1.NodeQualification qualification = 1;
-   */
-  qualification?: NodeQualification | undefined;
-};
-
-/**
- * Describes the message platform.v1.RevokeNodeQualificationResponse.
- * Use `create(RevokeNodeQualificationResponseSchema)` to create a new message.
- */
-export const RevokeNodeQualificationResponseSchema: GenMessage<RevokeNodeQualificationResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 36);
-
-/**
- * @generated from message platform.v1.ListNodeQualificationsRequest
- */
-export type ListNodeQualificationsRequest = Message<"platform.v1.ListNodeQualificationsRequest"> & {
-  /**
-   * @generated from field: int32 limit = 1;
-   */
-  limit: number;
-
-  /**
-   * @generated from field: string cursor = 2;
-   */
-  cursor: string;
-};
-
-/**
- * Describes the message platform.v1.ListNodeQualificationsRequest.
- * Use `create(ListNodeQualificationsRequestSchema)` to create a new message.
- */
-export const ListNodeQualificationsRequestSchema: GenMessage<ListNodeQualificationsRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 37);
-
-/**
- * @generated from message platform.v1.ListNodeQualificationsResponse
- */
-export type ListNodeQualificationsResponse = Message<"platform.v1.ListNodeQualificationsResponse"> & {
-  /**
-   * @generated from field: repeated platform.v1.NodeQualification qualifications = 1;
-   */
-  qualifications: NodeQualification[];
-
-  /**
-   * @generated from field: string next_cursor = 2;
-   */
-  nextCursor: string;
-};
-
-/**
- * Describes the message platform.v1.ListNodeQualificationsResponse.
- * Use `create(ListNodeQualificationsResponseSchema)` to create a new message.
- */
-export const ListNodeQualificationsResponseSchema: GenMessage<ListNodeQualificationsResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 38);
+  messageDesc(file_platform_v1_inventory, 26);
 
 /**
  * @generated from message platform.v1.DomainTLSSecret
@@ -1267,7 +861,7 @@ export type DomainTLSSecret = Message<"platform.v1.DomainTLSSecret"> & {
  * Use `create(DomainTLSSecretSchema)` to create a new message.
  */
 export const DomainTLSSecretSchema: GenMessage<DomainTLSSecret> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 39);
+  messageDesc(file_platform_v1_inventory, 27);
 
 /**
  * 域必须已由发布声明占用；secret_name 合法 DNS1123 子域，空串解除绑定。
@@ -1291,7 +885,7 @@ export type SetDomainTLSSecretRequest = Message<"platform.v1.SetDomainTLSSecretR
  * Use `create(SetDomainTLSSecretRequestSchema)` to create a new message.
  */
 export const SetDomainTLSSecretRequestSchema: GenMessage<SetDomainTLSSecretRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 40);
+  messageDesc(file_platform_v1_inventory, 28);
 
 /**
  * @generated from message platform.v1.SetDomainTLSSecretResponse
@@ -1308,7 +902,7 @@ export type SetDomainTLSSecretResponse = Message<"platform.v1.SetDomainTLSSecret
  * Use `create(SetDomainTLSSecretResponseSchema)` to create a new message.
  */
 export const SetDomainTLSSecretResponseSchema: GenMessage<SetDomainTLSSecretResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 41);
+  messageDesc(file_platform_v1_inventory, 29);
 
 /**
  * @generated from message platform.v1.GetDomainTLSSecretRequest
@@ -1325,7 +919,7 @@ export type GetDomainTLSSecretRequest = Message<"platform.v1.GetDomainTLSSecretR
  * Use `create(GetDomainTLSSecretRequestSchema)` to create a new message.
  */
 export const GetDomainTLSSecretRequestSchema: GenMessage<GetDomainTLSSecretRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 42);
+  messageDesc(file_platform_v1_inventory, 30);
 
 /**
  * @generated from message platform.v1.GetDomainTLSSecretResponse
@@ -1342,7 +936,7 @@ export type GetDomainTLSSecretResponse = Message<"platform.v1.GetDomainTLSSecret
  * Use `create(GetDomainTLSSecretResponseSchema)` to create a new message.
  */
 export const GetDomainTLSSecretResponseSchema: GenMessage<GetDomainTLSSecretResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 43);
+  messageDesc(file_platform_v1_inventory, 31);
 
 /**
  * @generated from message platform.v1.VerifyRegistryRequest
@@ -1369,7 +963,7 @@ export type VerifyRegistryRequest = Message<"platform.v1.VerifyRegistryRequest">
  * Use `create(VerifyRegistryRequestSchema)` to create a new message.
  */
 export const VerifyRegistryRequestSchema: GenMessage<VerifyRegistryRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 44);
+  messageDesc(file_platform_v1_inventory, 32);
 
 /**
  * @generated from message platform.v1.VerifyRegistryResponse
@@ -1416,78 +1010,141 @@ export type VerifyRegistryResponse = Message<"platform.v1.VerifyRegistryResponse
  * Use `create(VerifyRegistryResponseSchema)` to create a new message.
  */
 export const VerifyRegistryResponseSchema: GenMessage<VerifyRegistryResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 45);
+  messageDesc(file_platform_v1_inventory, 33);
 
 /**
- * @generated from message platform.v1.GetInstanceSettingsRequest
+ * One grouped runtime settings entry: group_key selects the settings group
+ * (e.g. system status observability), value_json carries the group's fields
+ * as a JSON object. has_secrets reports whether the group stores entries in
+ * the secrets map; secret values are write-only and never returned.
+ *
+ * @generated from message platform.v1.RuntimeSetting
  */
-export type GetInstanceSettingsRequest = Message<"platform.v1.GetInstanceSettingsRequest"> & {
+export type RuntimeSetting = Message<"platform.v1.RuntimeSetting"> & {
+  /**
+   * @generated from field: string group_key = 1;
+   */
+  groupKey: string;
+
+  /**
+   * @generated from field: string value_json = 2;
+   */
+  valueJson: string;
+
+  /**
+   * @generated from field: bool has_secrets = 3;
+   */
+  hasSecrets: boolean;
+
+  /**
+   * @generated from field: int64 revision = 4;
+   */
+  revision: bigint;
+
+  /**
+   * @generated from field: string updated_at = 5;
+   */
+  updatedAt: string;
 };
 
 /**
- * Describes the message platform.v1.GetInstanceSettingsRequest.
- * Use `create(GetInstanceSettingsRequestSchema)` to create a new message.
+ * Describes the message platform.v1.RuntimeSetting.
+ * Use `create(RuntimeSettingSchema)` to create a new message.
  */
-export const GetInstanceSettingsRequestSchema: GenMessage<GetInstanceSettingsRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 46);
+export const RuntimeSettingSchema: GenMessage<RuntimeSetting> = /*@__PURE__*/
+  messageDesc(file_platform_v1_inventory, 34);
 
 /**
- * @generated from message platform.v1.GetInstanceSettingsResponse
+ * @generated from message platform.v1.GetRuntimeSettingRequest
  */
-export type GetInstanceSettingsResponse = Message<"platform.v1.GetInstanceSettingsResponse"> & {
+export type GetRuntimeSettingRequest = Message<"platform.v1.GetRuntimeSettingRequest"> & {
   /**
-   * @generated from field: bool workspace_self_create = 1;
+   * @generated from field: string group_key = 1;
    */
-  workspaceSelfCreate: boolean;
-
-  /**
-   * 控制面是否启用「全局管理 → 系统状态」预设只读观测（自部署默认开启，托管控制面版可关闭）。
-   *
-   * @generated from field: bool system_status_enabled = 2;
-   */
-  systemStatusEnabled: boolean;
+  groupKey: string;
 };
 
 /**
- * Describes the message platform.v1.GetInstanceSettingsResponse.
- * Use `create(GetInstanceSettingsResponseSchema)` to create a new message.
+ * Describes the message platform.v1.GetRuntimeSettingRequest.
+ * Use `create(GetRuntimeSettingRequestSchema)` to create a new message.
  */
-export const GetInstanceSettingsResponseSchema: GenMessage<GetInstanceSettingsResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 47);
+export const GetRuntimeSettingRequestSchema: GenMessage<GetRuntimeSettingRequest> = /*@__PURE__*/
+  messageDesc(file_platform_v1_inventory, 35);
 
 /**
- * @generated from message platform.v1.SetWorkspaceSelfCreateRequest
+ * @generated from message platform.v1.GetRuntimeSettingResponse
  */
-export type SetWorkspaceSelfCreateRequest = Message<"platform.v1.SetWorkspaceSelfCreateRequest"> & {
+export type GetRuntimeSettingResponse = Message<"platform.v1.GetRuntimeSettingResponse"> & {
   /**
-   * @generated from field: bool enabled = 1;
+   * @generated from field: platform.v1.RuntimeSetting setting = 1;
    */
-  enabled: boolean;
+  setting?: RuntimeSetting | undefined;
 };
 
 /**
- * Describes the message platform.v1.SetWorkspaceSelfCreateRequest.
- * Use `create(SetWorkspaceSelfCreateRequestSchema)` to create a new message.
+ * Describes the message platform.v1.GetRuntimeSettingResponse.
+ * Use `create(GetRuntimeSettingResponseSchema)` to create a new message.
  */
-export const SetWorkspaceSelfCreateRequestSchema: GenMessage<SetWorkspaceSelfCreateRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 48);
+export const GetRuntimeSettingResponseSchema: GenMessage<GetRuntimeSettingResponse> = /*@__PURE__*/
+  messageDesc(file_platform_v1_inventory, 36);
 
 /**
- * @generated from message platform.v1.SetWorkspaceSelfCreateResponse
+ * Optimistic concurrency: expected_revision must match the stored revision.
+ * secrets upserts named secret values for the group; clear_secrets removes
+ * all stored secrets for the group.
+ *
+ * @generated from message platform.v1.UpdateRuntimeSettingRequest
  */
-export type SetWorkspaceSelfCreateResponse = Message<"platform.v1.SetWorkspaceSelfCreateResponse"> & {
+export type UpdateRuntimeSettingRequest = Message<"platform.v1.UpdateRuntimeSettingRequest"> & {
   /**
-   * @generated from field: bool workspace_self_create = 1;
+   * @generated from field: string group_key = 1;
    */
-  workspaceSelfCreate: boolean;
+  groupKey: string;
+
+  /**
+   * @generated from field: string value_json = 2;
+   */
+  valueJson: string;
+
+  /**
+   * @generated from field: map<string, string> secrets = 3;
+   */
+  secrets: { [key: string]: string };
+
+  /**
+   * @generated from field: bool clear_secrets = 4;
+   */
+  clearSecrets: boolean;
+
+  /**
+   * @generated from field: int64 expected_revision = 5;
+   */
+  expectedRevision: bigint;
 };
 
 /**
- * Describes the message platform.v1.SetWorkspaceSelfCreateResponse.
- * Use `create(SetWorkspaceSelfCreateResponseSchema)` to create a new message.
+ * Describes the message platform.v1.UpdateRuntimeSettingRequest.
+ * Use `create(UpdateRuntimeSettingRequestSchema)` to create a new message.
  */
-export const SetWorkspaceSelfCreateResponseSchema: GenMessage<SetWorkspaceSelfCreateResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 49);
+export const UpdateRuntimeSettingRequestSchema: GenMessage<UpdateRuntimeSettingRequest> = /*@__PURE__*/
+  messageDesc(file_platform_v1_inventory, 37);
+
+/**
+ * @generated from message platform.v1.UpdateRuntimeSettingResponse
+ */
+export type UpdateRuntimeSettingResponse = Message<"platform.v1.UpdateRuntimeSettingResponse"> & {
+  /**
+   * @generated from field: platform.v1.RuntimeSetting setting = 1;
+   */
+  setting?: RuntimeSetting | undefined;
+};
+
+/**
+ * Describes the message platform.v1.UpdateRuntimeSettingResponse.
+ * Use `create(UpdateRuntimeSettingResponseSchema)` to create a new message.
+ */
+export const UpdateRuntimeSettingResponseSchema: GenMessage<UpdateRuntimeSettingResponse> = /*@__PURE__*/
+  messageDesc(file_platform_v1_inventory, 38);
 
 /**
  * @generated from message platform.v1.ClusterMachine
@@ -1544,7 +1201,7 @@ export type ClusterMachine = Message<"platform.v1.ClusterMachine"> & {
  * Use `create(ClusterMachineSchema)` to create a new message.
  */
 export const ClusterMachineSchema: GenMessage<ClusterMachine> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 50);
+  messageDesc(file_platform_v1_inventory, 39);
 
 /**
  * @generated from message platform.v1.ListClusterMachinesRequest
@@ -1557,7 +1214,7 @@ export type ListClusterMachinesRequest = Message<"platform.v1.ListClusterMachine
  * Use `create(ListClusterMachinesRequestSchema)` to create a new message.
  */
 export const ListClusterMachinesRequestSchema: GenMessage<ListClusterMachinesRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 51);
+  messageDesc(file_platform_v1_inventory, 40);
 
 /**
  * @generated from message platform.v1.ListClusterMachinesResponse
@@ -1589,7 +1246,7 @@ export type ListClusterMachinesResponse = Message<"platform.v1.ListClusterMachin
  * Use `create(ListClusterMachinesResponseSchema)` to create a new message.
  */
 export const ListClusterMachinesResponseSchema: GenMessage<ListClusterMachinesResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 52);
+  messageDesc(file_platform_v1_inventory, 41);
 
 /**
  * @generated from message platform.v1.SystemComponent
@@ -1656,7 +1313,7 @@ export type SystemComponent = Message<"platform.v1.SystemComponent"> & {
  * Use `create(SystemComponentSchema)` to create a new message.
  */
 export const SystemComponentSchema: GenMessage<SystemComponent> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 53);
+  messageDesc(file_platform_v1_inventory, 42);
 
 /**
  * @generated from message platform.v1.ListSystemComponentsRequest
@@ -1669,7 +1326,7 @@ export type ListSystemComponentsRequest = Message<"platform.v1.ListSystemCompone
  * Use `create(ListSystemComponentsRequestSchema)` to create a new message.
  */
 export const ListSystemComponentsRequestSchema: GenMessage<ListSystemComponentsRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 54);
+  messageDesc(file_platform_v1_inventory, 43);
 
 /**
  * @generated from message platform.v1.ListSystemComponentsResponse
@@ -1701,7 +1358,7 @@ export type ListSystemComponentsResponse = Message<"platform.v1.ListSystemCompon
  * Use `create(ListSystemComponentsResponseSchema)` to create a new message.
  */
 export const ListSystemComponentsResponseSchema: GenMessage<ListSystemComponentsResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 55);
+  messageDesc(file_platform_v1_inventory, 44);
 
 /**
  * @generated from message platform.v1.ReadSystemComponentLogsRequest
@@ -1738,7 +1395,7 @@ export type ReadSystemComponentLogsRequest = Message<"platform.v1.ReadSystemComp
  * Use `create(ReadSystemComponentLogsRequestSchema)` to create a new message.
  */
 export const ReadSystemComponentLogsRequestSchema: GenMessage<ReadSystemComponentLogsRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 56);
+  messageDesc(file_platform_v1_inventory, 45);
 
 /**
  * @generated from message platform.v1.ReadSystemComponentLogsResponse
@@ -1765,7 +1422,7 @@ export type ReadSystemComponentLogsResponse = Message<"platform.v1.ReadSystemCom
  * Use `create(ReadSystemComponentLogsResponseSchema)` to create a new message.
  */
 export const ReadSystemComponentLogsResponseSchema: GenMessage<ReadSystemComponentLogsResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_inventory, 57);
+  messageDesc(file_platform_v1_inventory, 46);
 
 /**
  * @generated from service platform.v1.InventoryService
@@ -1862,54 +1519,12 @@ export const InventoryService: GenService<{
     output: typeof SaveExecutionPolicyResponseSchema;
   },
   /**
-   * @generated from rpc platform.v1.InventoryService.GetWorkspaceAllocation
-   */
-  getWorkspaceAllocation: {
-    methodKind: "unary";
-    input: typeof GetWorkspaceAllocationRequestSchema;
-    output: typeof GetWorkspaceAllocationResponseSchema;
-  },
-  /**
-   * @generated from rpc platform.v1.InventoryService.SetWorkspaceAllocation
-   */
-  setWorkspaceAllocation: {
-    methodKind: "unary";
-    input: typeof SetWorkspaceAllocationRequestSchema;
-    output: typeof SetWorkspaceAllocationResponseSchema;
-  },
-  /**
    * @generated from rpc platform.v1.InventoryService.ResolveExecution
    */
   resolveExecution: {
     methodKind: "unary";
     input: typeof ResolveExecutionRequestSchema;
     output: typeof ResolveExecutionResponseSchema;
-  },
-  /**
-   * 登记只记录安装者线下验收事实，不把节点置为就绪；就绪仍由worker连接核验产生。
-   *
-   * @generated from rpc platform.v1.InventoryService.RegisterNodeQualification
-   */
-  registerNodeQualification: {
-    methodKind: "unary";
-    input: typeof RegisterNodeQualificationRequestSchema;
-    output: typeof RegisterNodeQualificationResponseSchema;
-  },
-  /**
-   * @generated from rpc platform.v1.InventoryService.RevokeNodeQualification
-   */
-  revokeNodeQualification: {
-    methodKind: "unary";
-    input: typeof RevokeNodeQualificationRequestSchema;
-    output: typeof RevokeNodeQualificationResponseSchema;
-  },
-  /**
-   * @generated from rpc platform.v1.InventoryService.ListNodeQualifications
-   */
-  listNodeQualifications: {
-    methodKind: "unary";
-    input: typeof ListNodeQualificationsRequestSchema;
-    output: typeof ListNodeQualificationsResponseSchema;
   },
   /**
    * 域名 TLS 绑定属实例级证书管理：secret_name 为空串即解除绑定，不删除 Secret 本身。
@@ -1941,22 +1556,23 @@ export const InventoryService: GenService<{
     output: typeof VerifyRegistryResponseSchema;
   },
   /**
-   * 实例设置：登录身份均可读（控制台据此决定入口展示），写入仅限全局管理员。
+   * Grouped runtime instance settings: values are JSON documents keyed by
+   * group; readable by any logged-in identity, writable by global admins only.
    *
-   * @generated from rpc platform.v1.InventoryService.GetInstanceSettings
+   * @generated from rpc platform.v1.InventoryService.GetRuntimeSetting
    */
-  getInstanceSettings: {
+  getRuntimeSetting: {
     methodKind: "unary";
-    input: typeof GetInstanceSettingsRequestSchema;
-    output: typeof GetInstanceSettingsResponseSchema;
+    input: typeof GetRuntimeSettingRequestSchema;
+    output: typeof GetRuntimeSettingResponseSchema;
   },
   /**
-   * @generated from rpc platform.v1.InventoryService.SetWorkspaceSelfCreate
+   * @generated from rpc platform.v1.InventoryService.UpdateRuntimeSetting
    */
-  setWorkspaceSelfCreate: {
+  updateRuntimeSetting: {
     methodKind: "unary";
-    input: typeof SetWorkspaceSelfCreateRequestSchema;
-    output: typeof SetWorkspaceSelfCreateResponseSchema;
+    input: typeof UpdateRuntimeSettingRequestSchema;
+    output: typeof UpdateRuntimeSettingResponseSchema;
   },
   /**
    * 平台自身系统组件只读状态与容器日志（仅全局管理员可读，托管版可通过启动配置关闭）。

@@ -14,6 +14,7 @@ import (
 	"github.com/sunshanpeng/yumme/internal/domains/authorization"
 	"github.com/sunshanpeng/yumme/internal/domains/build"
 	"github.com/sunshanpeng/yumme/internal/domains/gitsource"
+	"github.com/sunshanpeng/yumme/internal/domains/inventory"
 	"go.uber.org/zap"
 	"golang.org/x/time/rate"
 	"gorm.io/gorm"
@@ -93,8 +94,11 @@ func (h *GitWebhookHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		gitWebhookJSON(w, http.StatusOK, map[string]any{"ignored": true, "reason": "trigger user unavailable"})
 		return
 	}
-	var policyRevision int64
-	if err := h.DB.WithContext(r.Context()).Table("instance_settings").Select("policy_revision").Where("singleton = TRUE").Scan(&policyRevision).Error; err != nil || policyRevision < 1 {
+	// The 30-table baseline stores the execution policy as the
+	// instance_settings execution_policy group; the live row revision is the
+	// same policy revision every other call site reads through inventory.
+	_, policyRevision, err := inventory.LoadExecutionPolicy(h.DB.WithContext(r.Context()))
+	if err != nil || policyRevision < 1 {
 		h.Log.Error("git webhook policy revision lookup failed", zap.Error(err))
 		http.Error(w, "unavailable", http.StatusServiceUnavailable)
 		return

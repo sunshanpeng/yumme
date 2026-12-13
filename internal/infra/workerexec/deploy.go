@@ -100,15 +100,13 @@ func (e *Executor) runtimeChange(command *platformv1.WorkerDeploymentCommand) (k
 	if config.GetWorkspaceId() != command.WorkspaceId || config.GetApplicationId() != command.ApplicationId || config.GetRevision() < 1 {
 		return kube.RuntimeChange{}, runtimeconfig.Materialized{}, errors.New("workerexec: 运行配置与应用身份或版本不一致")
 	}
-	registry, credentialVersion := []byte(nil), int64(0)
+	// Pull credentials travel only while the control plane materializes them
+	// for this dispatch; observation recovery (RECONCILE) carries none at all.
+	registry := []byte(nil)
 	if command.Registry != nil {
-		credentialVersion = command.Registry.GetVersion()
-		// 观察恢复（RECONCILE）仅携带凭据版本号以核对冻结快照指纹，不携带仓库地址与明文凭据。
-		if command.Action != "RECONCILE" || command.Registry.GetOrigin() != "" {
-			var err error
-			if registry, err = dockerConfigJSON(command.Registry); err != nil {
-				return kube.RuntimeChange{}, runtimeconfig.Materialized{}, err
-			}
+		var err error
+		if registry, err = dockerConfigJSON(command.Registry); err != nil {
+			return kube.RuntimeChange{}, runtimeconfig.Materialized{}, err
 		}
 	}
 	// Direct image releases: the control plane sends the full reference (tag or
@@ -129,12 +127,11 @@ func (e *Executor) runtimeChange(command *platformv1.WorkerDeploymentCommand) (k
 			// releases use the full reference sent by the control plane. The kube
 			// adapter relaxes validation for DirectImage and re-verifies the
 			// reference syntax.
-			Image:                     image,
-			DirectImage:               directImage,
-			ConfigRevision:            config.GetRevision(),
-			Placement:                 e.options.Node,
-			RegistryDockerConfig:      registry,
-			RegistryCredentialVersion: credentialVersion,
+			Image:                image,
+			DirectImage:          directImage,
+			ConfigRevision:       config.GetRevision(),
+			Placement:            e.options.Node,
+			RegistryDockerConfig: registry,
 		},
 		OperationID:        command.OperationId,
 		ExpectedGeneration: command.Generation,

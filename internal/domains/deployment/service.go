@@ -16,7 +16,10 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/sunshanpeng/yumme/internal/domains/audit"
 	"github.com/sunshanpeng/yumme/internal/domains/authorization"
+	"github.com/sunshanpeng/yumme/internal/domains/inventory"
+	"github.com/sunshanpeng/yumme/internal/infra/store"
 	"github.com/sunshanpeng/yumme/internal/infra/store/model"
+	"github.com/sunshanpeng/yumme/internal/infra/victoria"
 	"github.com/sunshanpeng/yumme/internal/lib/runtimeconfig"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -28,6 +31,12 @@ type Service struct {
 	configs  RuntimeConfigs
 	builds   BuildFacts
 	verifier Verifier
+	// logs/metrics 是 VictoriaLogs/VictoriaMetrics 门面：运行容器日志与运行
+	// 观察事件走 logs，CPU/内存采样走 metrics。运行观察、日志块、采样不再落
+	// 关系表，旧 runtime_observations/runtime_log_chunks/runtime_metric_samples
+	// 表已从 30 表基线移除。
+	logs    victoria.LogStore
+	metrics victoria.MetricStore
 	// resumeMu/resumeBackoff 保护观察恢复命令的合成退避（进程内状态）：同一
 	// 节点同一发布在退避窗口内只合成一次，恢复窗口内的重复轮询不重复下发。
 	// 进程重启后清零重新合成，幂等无害。
@@ -40,7 +49,23 @@ type Service struct {
 }
 
 func NewService(db *gorm.DB, access *authorization.Access, configs RuntimeConfigs, builds BuildFacts, verifier Verifier) *Service {
-	return &Service{db: db, access: access, configs: configs, builds: builds, verifier: verifier}
+	return &Service{db: db, access: access, configs: configs, builds: builds, verifier: verifier, logs: victoria.NewMemoryStore(0), metrics: victoria.NewMemoryStore(0)}
+}
+
+// WithObservability sets the VictoriaLogs/VictoriaMetrics-backed observability
+// stores for runtime container logs, runtime observation events and CPU/memory
+// samples. Assembly-only: never swap dependencies while requests are in
+// flight. A nil argument keeps the current store; without this call the
+// service falls back to a bounded in-process victoria.MemoryStore so existing
+// callers and tests work out of the box.
+func (s *Service) WithObservability(logs victoria.LogStore, metrics victoria.MetricStore) *Service {
+	if logs != nil {
+		s.logs = logs
+	}
+	if metrics != nil {
+		s.metrics = metrics
+	}
+	return s
 }
 func invalid(message string) error { return fmt.Errorf("%w: %s", authorization.ErrInvalid, message) }
 func missing(err error) error {
@@ -90,29 +115,55 @@ func readRelease(tx *gorm.DB, ws, app, id string) (releaseRecord, error) {
 	err := tx.First(&v, "workspace_id = ? AND application_id = ? AND id = ?", ws, app, id).Error
 	return v, missing(err)
 }
-func existing(tx *gorm.DB, ws, app, actor, key, hash string) (Result, bool, error) {
-	var op operationRecord
-	err := tx.First(&op, "workspace_id = ? AND application_id = ? AND actor_id = ? AND idempotency_key = ?", ws, app, actor, key).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return Result{}, false, nil
-	}
+
+// idempotencyAction scopes the shared idempotency_keys business key
+// (workspace, actor, action, key) to one application and deployment action,
+// mirroring the per-application key columns this domain used before the
+// unified table.
+func idempotencyAction(action, applicationID string) string {
+	return "deployment." + strings.ToLower(action) + ":" + applicationID
+}
+
+// deploymentFingerprint freezes the request payload (action, input, rollback
+// target) into the idempotency fingerprint; the input may be a CreateInput
+// (deploy/rollback/auto-publish) or a ChangeInput (start/stop/restart) because
+// the idempotency action already scopes the key to one action per application.
+// AutoPublish pre-checks reuse it so scan-time lookups match acceptance-time
+// records exactly.
+func deploymentFingerprint(action string, in any, target string) string {
+	return fingerprint([]any{action, in, target})
+}
+
+// existing resolves an idempotency key through the shared idempotency_keys
+// store inside the caller's transaction: the same payload replays the stored
+// operation, a different payload is a conflict.
+func existing(tx *gorm.DB, ws, app, actor, action, key, hash string) (Result, bool, error) {
+	resultID, found, err := store.LookupIdempotencyKey(tx, ws, actor, idempotencyAction(action, app), key, hash)
 	if err != nil {
+		if errors.Is(err, store.ErrIdempotencyConflict) {
+			return Result{}, true, authorization.ErrConflict
+		}
 		return Result{}, false, err
 	}
-	if op.Fingerprint != hash {
-		return Result{}, true, authorization.ErrConflict
+	if !found {
+		return Result{}, false, nil
+	}
+	var op operationRecord
+	if err := tx.First(&op, "workspace_id = ? AND application_id = ? AND id = ?", ws, app, resultID).Error; err != nil {
+		return Result{}, false, missing(err)
 	}
 	release, err := readRelease(tx, ws, app, op.ReleaseID)
 	return Result{Release: releaseView(release), Operation: operationView(op)}, true, err
 }
 
-func resolveIdempotentConflict(tx *gorm.DB, ws, app, actor, key, hash string, conflictErr error) (Result, bool, error) {
+// resolveIdempotentConflict 复查共享幂等键，避免把并发重复提交误判为状态冲突。
+func resolveIdempotentConflict(tx *gorm.DB, ws, app, actor, action, key, hash string, conflictErr error) (Result, bool, error) {
 	if !errors.Is(conflictErr, authorization.ErrConflict) {
 		return Result{}, false, conflictErr
 	}
 	// READ COMMITTED 下同幂等键的并发请求可能在 existing 与状态校验之间提交，
 	// 复查一次幂等记录，避免将并发重复提交误判为状态冲突。
-	if dupResult, found, dupErr := existing(tx, ws, app, actor, key, hash); dupErr != nil {
+	if dupResult, found, dupErr := existing(tx, ws, app, actor, action, key, hash); dupErr != nil {
 		return Result{}, false, dupErr
 	} else if found {
 		return dupResult, true, nil
@@ -145,7 +196,7 @@ func (s *Service) create(ctx context.Context, p authorization.Principal, ws, app
 	if in.ExpectedPolicyRevision < 1 || (action == Deploy && (in.RuntimeConfigRevision < 1 || in.RuntimeConfigRevision != in.Expected.ConfigRevision || (in.ArtifactID == "") == (strings.TrimSpace(in.ImageRef) == ""))) {
 		return Result{}, authorization.ErrInvalid
 	}
-	hash := fingerprint([]any{action, in, target})
+	hash := deploymentFingerprint(action, in, target)
 	var result Result
 	var snapshot ArtifactSnapshot
 	var selected releaseRecord
@@ -155,13 +206,13 @@ func (s *Service) create(ctx context.Context, p authorization.Principal, ws, app
 			return err
 		}
 		var err error
-		result, duplicate, err = existing(tx, ws, app, current.UserID, in.IdempotencyKey, hash)
+		result, duplicate, err = existing(tx, ws, app, current.UserID, action, in.IdempotencyKey, hash)
 		if err != nil || duplicate {
 			return err
 		}
 		selected, snapshot, _, err = s.prepareRelease(tx, ws, app, &in, target)
 		if err != nil {
-			result, duplicate, err = resolveIdempotentConflict(tx, ws, app, current.UserID, in.IdempotencyKey, hash, err)
+			result, duplicate, err = resolveIdempotentConflict(tx, ws, app, current.UserID, action, in.IdempotencyKey, hash, err)
 		}
 		return err
 	}
@@ -182,7 +233,7 @@ func (s *Service) create(ctx context.Context, p authorization.Principal, ws, app
 			return err
 		}
 		var err error
-		result, duplicate, err = existing(tx, ws, app, current.UserID, in.IdempotencyKey, hash)
+		result, duplicate, err = existing(tx, ws, app, current.UserID, action, in.IdempotencyKey, hash)
 		if err != nil || duplicate {
 			return err
 		}
@@ -196,8 +247,8 @@ func (s *Service) create(ctx context.Context, p authorization.Principal, ws, app
 		if state.ActiveOperationID != nil {
 			return authorization.ErrConflict
 		}
-		// 构建产物在锁内重验当前事实；直接镜像重验仓库凭据版本未被轮换
-		// （已轮换的凭据按冲突处理，要求重新受理以冻结新版本）。
+		// 构建产物在锁内重验当前事实；直接镜像重验目标仓库仍可用且已验证
+		// （已停用或未验证的仓库按不可受理处理）。
 		if snapshot.ImageRef == "" {
 			artifact, err := s.builds.VerifiedArtifact(tx, ws, app, snapshot.ID)
 			if err != nil {
@@ -207,35 +258,36 @@ func (s *Service) create(ctx context.Context, p authorization.Principal, ws, app
 				return authorization.ErrConflict
 			}
 		} else if snapshot.RegistryID != "" {
-			registry, err := resolveDirectImageRegistry(tx, snapshot.RegistryID, snapshot.Repository)
-			if err != nil {
+			if _, err := resolveDirectImageRegistry(tx, snapshot.RegistryID, snapshot.Repository); err != nil {
 				return err
-			}
-			if registry.CredentialVersion != snapshot.CredentialVersion {
-				return authorization.ErrConflict
 			}
 		}
 		material, err := s.materialize(tx, ws, app, in.RuntimeConfigRevision)
 		if err != nil {
 			return err
 		}
-		placement, policy, err := s.placement(tx, ws, app, in.ExpectedPolicyRevision, material.View)
+		placement, policy, fresh, err := s.placement(tx, ws, app, state, in.ExpectedPolicyRevision, material.View)
 		if err != nil {
 			return err
 		}
 		if action == Rollback && !samePlacement(selected.PlacementSnapshot, placement) {
 			return invalid("历史发布运行位置与已固定位置不一致")
 		}
-		if placement.ID == "" {
-			if err := tx.Create(&placement).Error; err != nil {
-				return err
-			}
+		if fresh {
+			// 首次发布：六个冻结位置列原子写入运行状态行（连同下面的 Save
+			// 一起落库），满足 application_runtime_states_placement_check。
+			state.NodeID = optional(placement.NodeID)
+			state.WorkerID = placement.WorkerID
+			state.ClusterNodeUID = placement.ClusterNodeUID
+			state.PolicyRevision = &placement.PolicyRevision
+			state.RuntimeType = placement.RuntimeType
+			state.DefaultDomain = placement.DefaultDomain
 		}
 		domains := releaseDomains(material.View, placement)
 		if err = claimDomains(tx, ws, app, placement.DefaultDomain, domains); err != nil {
 			return err
 		}
-		release := releaseRecord{WorkspaceID: ws, ApplicationID: app, ArtifactID: optional(snapshot.ID), RuntimeConfigRevision: in.RuntimeConfigRevision, RegistryID: optional(snapshot.RegistryID), CredentialVersion: optionalInt64(snapshot.CredentialVersion), Repository: snapshot.Repository, Digest: snapshot.Digest, Platform: snapshot.Platform, ImageRef: snapshot.ImageRef, PlacementSnapshot: placement, Domains: domains, PreviousServingID: state.ServingReleaseID, RollbackOf: optional(target), Source: action, AutoRecoveryEnabled: policy.AutoRecoveryEnabled, ActorID: current.UserID}
+		release := releaseRecord{WorkspaceID: ws, ApplicationID: app, BuildID: optional(snapshot.ID), RuntimeConfigRevision: in.RuntimeConfigRevision, RegistryID: optional(snapshot.RegistryID), Repository: snapshot.Repository, Digest: snapshot.Digest, Platform: snapshot.Platform, ImageRef: snapshot.ImageRef, PlacementSnapshot: placement, Domains: domains, PreviousServingID: state.ServingReleaseID, RollbackOf: optional(target), Source: action, AutoRecoveryEnabled: policy.AutoRecoveryEnabled, CreatedBy: current.UserID}
 		if err = tx.Create(&release).Error; err != nil {
 			return err
 		}
@@ -252,69 +304,58 @@ func (s *Service) create(ctx context.Context, p authorization.Principal, ws, app
 	return result, err
 }
 
-func (s *Service) placement(tx *gorm.DB, ws, app string, expectedPolicy int64, config runtimeconfig.View) (Placement, policyRecord, error) {
+func (s *Service) placement(tx *gorm.DB, ws, app string, state stateRecord, expectedPolicy int64, config runtimeconfig.View) (Placement, inventory.ExecutionPolicySpec, bool, error) {
 	var out Placement
-	var settings settingsRecord
-	var policy policyRecord
-	fail := func(err error) (Placement, policyRecord, error) { return out, policy, err }
-	if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).First(&settings, "singleton = TRUE").Error; err != nil {
-		return fail(missing(err))
+	fail := func(err error) (Placement, inventory.ExecutionPolicySpec, bool, error) {
+		return out, inventory.ExecutionPolicySpec{}, false, err
 	}
-	if settings.PolicyRevision != expectedPolicy {
+	// 执行策略统一经 inventory.LoadExecutionPolicy 读取（instance_settings
+	// execution_policy 组）；期望版本不匹配按冲突处理，绝不静默回退。
+	spec, revision, err := inventory.LoadExecutionPolicy(tx)
+	if err != nil {
+		return fail(err)
+	}
+	if revision != expectedPolicy {
 		return fail(authorization.ErrConflict)
 	}
-	if err := tx.First(&policy, "instance_id = ? AND revision = ?", settings.ID, expectedPolicy).Error; err != nil {
-		return fail(err)
-	}
-	err := tx.First(&out, "workspace_id = ? AND application_id = ?", ws, app).Error
-	fresh := errors.Is(err, gorm.ErrRecordNotFound)
-	if err != nil && !fresh {
-		return fail(err)
-	}
-	nodeID := out.NodeID
-	if fresh {
-		nodeID = policy.RuntimeNodeID
-	}
-	var allocation allocationRecord
-	if err = tx.Clauses(clause.Locking{Strength: "SHARE"}).First(&allocation, "workspace_id = ? AND instance_id = ?", ws, settings.ID).Error; err != nil {
-		return fail(ErrNotReady)
-	}
-	var links int64
-	if err = tx.Table("workspace_allocation_nodes").Where("workspace_id = ? AND instance_id = ? AND node_id = ?", ws, settings.ID, nodeID).Count(&links).Error; err != nil {
-		return fail(err)
-	}
-	if links != 1 {
-		return fail(ErrNotReady)
+	frozen := placementFrozen(state)
+	nodeID := spec.RuntimeNodeID
+	if frozen {
+		// 位置已冻结：资格校验针对冻结节点，策略换节点不迁移既有应用。
+		nodeID = text(state.NodeID)
 	}
 	var node nodeRecord
-	if err = tx.Clauses(clause.Locking{Strength: "SHARE"}).First(&node, "id = ? AND instance_id = ?", nodeID, settings.ID).Error; err != nil {
+	if err = tx.Clauses(clause.Locking{Strength: "SHARE"}).First(&node, "id = ?", nodeID).Error; err != nil {
 		return fail(err)
 	}
 	if !runtimeNodeReady(node, config.Type == runtimeconfig.TypeHTTP) {
 		return fail(ErrNotReady)
 	}
-	if config.Resources.CPULimitMilli > min(policy.ResourceLimits.CPUMillis, allocation.CPUMillis) || config.Resources.MemoryLimitMiB > min(policy.ResourceLimits.MemoryMiB, allocation.MemoryMiB) {
-		return fail(invalid("运行资源超过实例或空间配额"))
+	if config.Resources.CPULimitMilli > spec.ResourceLimits.CPUMillis || config.Resources.MemoryLimitMiB > spec.ResourceLimits.MemoryMiB {
+		return fail(invalid("运行资源超过实例配额"))
 	}
-	if fresh {
-		out = Placement{WorkspaceID: ws, ApplicationID: app, InstanceID: settings.ID, NodeID: node.ID, WorkerID: node.WorkerID, ClusterNodeUID: node.ClusterNodeUID, PolicyRevision: policy.Revision, RuntimeType: config.Type}
-		if config.Type == runtimeconfig.TypeHTTP {
-			// 默认地址统一为 <应用名>-<地址后缀>.<应用根域名>（与 inventory
-			// ResolveExecution 同一规则）；地址后缀创建时生成且不可变。
-			var appRow struct{ Name, AddressSuffix string }
-			if err := tx.Model(&model.Application{}).Select("name", "address_suffix").Where("id = ?", app).Take(&appRow).Error; err != nil {
-				return fail(err)
-			}
-			domain, err := runtimeconfig.CanonicalDomain(appRow.Name + "-" + appRow.AddressSuffix + "." + policy.BaseDomain)
-			if err != nil {
-				return fail(ErrNotReady)
-			}
-			out.DefaultDomain = domain
+	if frozen {
+		if state.WorkerID != node.WorkerID || state.ClusterNodeUID != node.ClusterNodeUID || state.RuntimeType != config.Type {
+			return fail(invalid("运行位置和类型已固定，不能隐式迁移"))
 		}
-	} else if out.InstanceID != settings.ID || out.WorkerID != node.WorkerID || out.ClusterNodeUID != node.ClusterNodeUID || out.RuntimeType != config.Type {
-		return fail(invalid("运行位置和类型已固定，不能隐式迁移"))
+		out = Placement{WorkspaceID: ws, ApplicationID: app, NodeID: node.ID, WorkerID: state.WorkerID, ClusterNodeUID: state.ClusterNodeUID, PolicyRevision: *state.PolicyRevision, RuntimeType: state.RuntimeType, DefaultDomain: state.DefaultDomain}
+		return out, spec, false, nil
 	}
-	return out, policy, nil
+	out = Placement{WorkspaceID: ws, ApplicationID: app, NodeID: node.ID, WorkerID: node.WorkerID, ClusterNodeUID: node.ClusterNodeUID, PolicyRevision: revision, RuntimeType: config.Type}
+	if config.Type == runtimeconfig.TypeHTTP {
+		// 默认地址统一为 <应用名>-<地址后缀>.<应用根域名>（与 inventory
+		// ResolveExecution 同一规则）；地址后缀创建时生成且不可变。
+		var appRow struct{ Name, AddressSuffix string }
+		if err := tx.Model(&model.Application{}).Select("name", "address_suffix").Where("id = ?", app).Take(&appRow).Error; err != nil {
+			return fail(err)
+		}
+		domain, err := runtimeconfig.CanonicalDomain(appRow.Name + "-" + appRow.AddressSuffix + "." + spec.BaseDomain)
+		if err != nil {
+			return fail(ErrNotReady)
+		}
+		out.DefaultDomain = domain
+	}
+	return out, spec, true, nil
 }
 func runtimeNodeReady(v nodeRecord, http bool) bool {
 	now := time.Now()
@@ -355,12 +396,16 @@ func claimDomains(tx *gorm.DB, ws, app, defaultDomain string, domains []string) 
 func newOperation(tx *gorm.DB, state *stateRecord, release releaseRecord, actor, action, key, hash string, recoveryOf *string) (operationRecord, error) {
 	// next_dispatch_at 用数据库时钟写入：领取侧以 NOW() 比较，混合宿主机时钟会在
 	// 时钟偏差（如 Docker Desktop 虚拟机漂移）下让到期任务永远不可领取。
-	op := operationRecord{WorkspaceID: release.WorkspaceID, ApplicationID: release.ApplicationID, ReleaseID: release.ID, Generation: state.Generation + 1, Action: action, State: Queued, Active: true, ActorID: actor, IdempotencyKey: key, Fingerprint: hash, RecoveryOf: recoveryOf}
+	op := operationRecord{WorkspaceID: release.WorkspaceID, ApplicationID: release.ApplicationID, ReleaseID: release.ID, Generation: state.Generation + 1, Action: action, State: Queued, Active: true, RecoveryOf: recoveryOf, CreatedBy: actor}
 	if err := tx.Create(&op).Error; err != nil {
 		var pg *pgconn.PgError
 		if errors.As(err, &pg) && pg.Code == "23505" {
 			return op, authorization.ErrConflict
 		}
+		return op, err
+	}
+	// 幂等键与业务变更同事务落库：键在 DefaultIdempotencyTTL 内重放存储结果。
+	if err := store.RecordIdempotencyKey(tx, release.WorkspaceID, actor, idempotencyAction(action, release.ApplicationID), key, hash, op.ID, store.DefaultIdempotencyTTL); err != nil {
 		return op, err
 	}
 	if err := tx.Model(&op).Updates(map[string]any{"next_dispatch_at": gorm.Expr("NOW()"), "next_observation_at": gorm.Expr("NOW()")}).Error; err != nil {

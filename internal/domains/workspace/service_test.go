@@ -120,10 +120,10 @@ func TestWorkspaceListsFilterMembershipBearerScopeAndPagination(t *testing.T) {
 	if err := db.Create(&model.WorkspaceMember{WorkspaceID: first.ID, UserID: alice.UserID, Role: "member"}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Create(&model.Application{ID: firstAppID, WorkspaceID: first.ID, Name: "gateway"}).Error; err != nil {
+	if err := db.Create(&model.Application{ID: firstAppID, WorkspaceID: first.ID, Name: "gateway", AddressSuffix: "gw1002"}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Create(&model.Application{ID: secondAppID, WorkspaceID: second.ID, Name: "gateway"}).Error; err != nil {
+	if err := db.Create(&model.Application{ID: secondAppID, WorkspaceID: second.ID, Name: "gateway", AddressSuffix: "gw1003"}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Create(&model.ApplicationMember{WorkspaceID: first.ID, ApplicationID: firstAppID, UserID: alice.UserID, Role: "viewer"}).Error; err != nil {
@@ -144,7 +144,7 @@ func TestWorkspaceListsFilterMembershipBearerScopeAndPagination(t *testing.T) {
 	if _, err := service.List(ctx, alice, 1, page.NextCursor); !errors.Is(err, authorization.ErrInvalid) {
 		t.Fatalf("跨用户游标=%v", err)
 	}
-	token := model.AccessToken{UserID: root.UserID, Name: "管理员令牌", TokenHash: "digest", AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
+	token := model.AccessToken{UserID: root.UserID, Name: "管理员令牌", TokenHash: strings.Repeat("a", 64), AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
 	if err := db.Create(&token).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +159,7 @@ func TestWorkspaceListsFilterMembershipBearerScopeAndPagination(t *testing.T) {
 	if _, err := service.ListMembers(ctx, bearer, first.ID, 20, ""); err != nil {
 		t.Fatalf("管理员 PAT 空间成员管理=%v", err)
 	}
-	aliceToken := model.AccessToken{UserID: alice.UserID, Name: "普通成员令牌", TokenHash: "alice-digest", AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
+	aliceToken := model.AccessToken{UserID: alice.UserID, Name: "普通成员令牌", TokenHash: strings.Repeat("b", 64), AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
 	if err := db.Create(&aliceToken).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +176,7 @@ func TestMemberRemovalDropsApplicationGrantAndProtectsLastAdmin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, value := range []any{&model.WorkspaceMember{WorkspaceID: space.ID, UserID: aliceUserID, Role: "member"}, &model.Application{ID: firstAppID, WorkspaceID: space.ID, Name: "gateway"}, &model.ApplicationMember{WorkspaceID: space.ID, ApplicationID: firstAppID, UserID: aliceUserID, Role: "viewer"}} {
+	for _, value := range []any{&model.WorkspaceMember{WorkspaceID: space.ID, UserID: aliceUserID, Role: "member"}, &model.Application{ID: firstAppID, WorkspaceID: space.ID, Name: "gateway", AddressSuffix: "gw1001"}, &model.ApplicationMember{WorkspaceID: space.ID, ApplicationID: firstAppID, UserID: aliceUserID, Role: "viewer"}} {
 		if err := db.Create(value).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -275,35 +275,78 @@ func TestConcurrentDemotionsCannotRemoveBothAdmins(t *testing.T) {
 	}
 }
 
-// 自由建空间（2026-10-26 设计对齐）：开关关→非全局管理员拒绝；开关开→登录身份
-// 可建并自动成为空间管理员；保留名单（kube-system 等集群/平台命名空间派生源）一律拒绝。
-func TestWorkspaceSelfCreateToggleAndReservedNames(t *testing.T) {
-	db, service, root, alice := fixture(t)
+// TestWorkspaceCreateRestrictedToInstanceAdminsAndReservedNames 验证：自由建
+// 空间已随 SaaS 形态移除，只有全局管理员能创建工作空间；保留名单（kube-system
+// 等集群/平台命名空间派生源）对全局管理员同样生效。
+func TestWorkspaceCreateRestrictedToInstanceAdminsAndReservedNames(t *testing.T) {
+	_, service, root, alice := fixture(t)
 	ctx := context.Background()
-
-	// 默认关：非全局管理员创建被拒。
 	if _, err := service.Create(ctx, alice, workspace.CreateInput{Name: "演示空间", Slug: "self-create-1"}); !errors.Is(err, authorization.ErrDenied) {
-		t.Fatalf("默认关闭时应拒绝: %v", err)
+		t.Fatalf("非全局管理员创建应被拒绝: %v", err)
 	}
-	// 开启开关：instance_settings 单例行由迁移建表后插入（fixture 无实例行）。
-	if err := db.Exec("INSERT INTO instance_settings (singleton, policy_revision, created_at, workspace_self_create) VALUES (TRUE, 0, NOW(), TRUE)").Error; err != nil {
-		t.Fatal(err)
-	}
-	created, err := service.Create(ctx, alice, workspace.CreateInput{Name: "演示空间", Slug: "self-create-2"})
+	created, err := service.Create(ctx, root, workspace.CreateInput{Name: "管理员空间", Slug: "admin-ws"})
 	if err != nil {
-		t.Fatalf("开关开启后应允许: %v", err)
+		t.Fatalf("全局管理员创建应可用: %v", err)
 	}
-	if created.Role != "workspace_admin" {
-		t.Fatalf("创建者应成为空间管理员: %s", created.Role)
+	if created.Role != "instance_admin" {
+		t.Fatalf("创建者应保留全局管理员角色: %s", created.Role)
 	}
-	if _, err := service.Create(ctx, root, workspace.CreateInput{Name: "管理员空间", Slug: "admin-ws"}); err != nil {
-		t.Fatalf("全局管理员创建应继续可用: %v", err)
-	}
-	// 保留名单：集群/平台命名空间派生源一律拒绝（全局管理员亦不豁免）。
 	for _, slug := range []string{"kube-system", "default", "yumme-system"} {
 		if _, err := service.Create(ctx, root, workspace.CreateInput{Name: "保留测试", Slug: slug}); !errors.Is(err, authorization.ErrInvalid) {
 			t.Fatalf("保留名 %s 应被拒绝: %v", slug, err)
 		}
+	}
+}
+
+// TestAddMemberDirectlyGrantsExistingActiveUsers 验证空间管理员直接把既有活跃
+// 用户加入空间（替代邀请流程）：按用户名或用户 ID 均可；停用/不存在用户返回
+// 未找到；重复添加返回冲突；加成员与角色变更审计均带角色元数据。
+func TestAddMemberDirectlyGrantsExistingActiveUsers(t *testing.T) {
+	db, service, root, alice := fixture(t)
+	ctx := context.Background()
+	space, err := service.Create(ctx, root, workspace.CreateInput{Name: "甲", Slug: "one"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.AddMember(ctx, alice, space.ID, "bob", "member"); !errors.Is(err, authorization.ErrNotFound) {
+		t.Fatalf("非空间管理员加成员=%v", err)
+	}
+	if _, err := service.AddMember(ctx, root, space.ID, "bob", "owner"); !errors.Is(err, authorization.ErrInvalid) {
+		t.Fatalf("非法角色=%v", err)
+	}
+	if _, err := service.AddMember(ctx, root, space.ID, "missing-user", "member"); !errors.Is(err, authorization.ErrNotFound) {
+		t.Fatalf("不存在用户=%v", err)
+	}
+	if _, err := service.AddMember(ctx, root, space.ID, "999999", "member"); !errors.Is(err, authorization.ErrNotFound) {
+		t.Fatalf("不存在用户 ID=%v", err)
+	}
+	member, err := service.AddMember(ctx, root, space.ID, "bob", "member")
+	if err != nil || member.UserID != bobUserID || member.Username != "bob" || member.Role != "member" {
+		t.Fatalf("按用户名加入=%#v %v", member, err)
+	}
+	if _, err := service.AddMember(ctx, root, space.ID, "bob", "admin"); !errors.Is(err, authorization.ErrConflict) {
+		t.Fatalf("已是成员=%v", err)
+	}
+	// 按用户 ID 也应能加入；停用用户一律返回未找到。
+	if _, err := service.AddMember(ctx, root, space.ID, aliceUserID, "admin"); err != nil {
+		t.Fatalf("按用户 ID 加入=%v", err)
+	}
+	if err := db.Model(&model.User{}).Where("id = ?", aliceUserID).Update("status", model.UserDisabled).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.AddMember(ctx, root, space.ID, aliceUserID, "member"); !errors.Is(err, authorization.ErrNotFound) {
+		t.Fatalf("停用用户=%v", err)
+	}
+	var addAudits int64
+	if err := db.Model(&model.AuditEvent{}).Where("action = ? AND metadata->>'role' = 'member'", "workspace.member.add").Count(&addAudits).Error; err != nil || addAudits != 1 {
+		t.Fatalf("加成员审计=%d %v", addAudits, err)
+	}
+	if err := service.ChangeMemberRole(ctx, root, space.ID, bobUserID, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	var roleAudits int64
+	if err := db.Model(&model.AuditEvent{}).Where("action = ? AND metadata->>'from_role' = 'member' AND metadata->>'to_role' = 'admin'", "workspace.member.role").Count(&roleAudits).Error; err != nil || roleAudits != 1 {
+		t.Fatalf("角色变更审计=%d %v", roleAudits, err)
 	}
 }
 

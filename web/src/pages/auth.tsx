@@ -1,16 +1,15 @@
 import { useId, useState } from "react";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ArrowRight, ArrowUpRight, Eye, EyeOff, Hammer, LoaderCircle, Rocket, UploadCloud } from "lucide-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { ArrowLeft, ArrowRight, ArrowUpRight, Eye, EyeOff, Hammer, KeyRound, LoaderCircle, Rocket, UploadCloud } from "lucide-react";
 import { DataForm, Notice, passwordSchema, required } from "../components/console-kit";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
 import { errorMessage, platform } from "../lib/platform";
-import { useExternalLogin } from "../lib/queries";
-import { sessionOptions } from "../session";
+import { publicOIDCProvidersOptions, sessionOptions } from "../session";
 
-export function AuthPage({ mode }: { mode: "login" | "invite" | "reset" }) {
+export function AuthPage({ mode }: { mode: "login" | "reset" }) {
   const navigate = useNavigate();
   const client = useQueryClient();
   const search = useSearch({ strict: false }) as {
@@ -20,11 +19,8 @@ export function AuthPage({ mode }: { mode: "login" | "invite" | "reset" }) {
     oidc_failed?: boolean;
   };
   const [completed, setCompleted] = useState(false);
-  const externalLogin = useExternalLogin(mode === "login");
-  const [openingExternal, setOpeningExternal] = useState(false);
-  const [externalError, setExternalError] = useState("");
   const initialToken = new URLSearchParams(window.location.hash.slice(1)).get("token") ?? search.token ?? "";
-  const title = mode === "login" ? "登录 Yumme" : mode === "invite" ? "加入工作空间" : "重置密码";
+  const title = mode === "login" ? "登录 Yumme" : "设置 / 重置密码";
 
   return (
     <main
@@ -72,9 +68,7 @@ export function AuthPage({ mode }: { mode: "login" | "invite" | "reset" }) {
         <p className="mb-6 mt-1.5 text-sm text-muted-foreground">
           {mode === "login"
             ? "使用全局管理员或团队提供的本地账户。"
-            : mode === "invite"
-              ? "新账户请设置密码；已有账户请输入当前密码，以确认本人接受邀请。"
-              : "使用管理员提供的一次性重置令牌，设置新密码。"}
+            : "首次激活或重置密码都使用管理员提供的一次性令牌，设置新密码后即可登录。"}
         </p>
 
         {mode === "login" && search.oidc_failed && (
@@ -85,9 +79,7 @@ export function AuthPage({ mode }: { mode: "login" | "invite" | "reset" }) {
 
         {completed ? (
           <div className="space-y-4">
-            <Notice tone="success">
-              {mode === "invite" ? "邀请已接受。请登录后进入工作空间。" : "密码已重置。请使用新密码登录。"}
-            </Notice>
+            <Notice tone="success">密码已保存。请使用新密码登录。</Notice>
             <Button asChild className="w-full">
               <Link to="/login">
                 前往登录
@@ -119,81 +111,44 @@ export function AuthPage({ mode }: { mode: "login" | "invite" | "reset" }) {
           <DataForm
             key={mode}
             submitFullWidth
-            submitLabel={mode === "invite" ? "接受邀请" : "重置密码"}
+            submitLabel="设置新密码"
             fields={[
               {
                 name: "token",
-                label: mode === "invite" ? "邀请令牌" : "重置令牌",
+                label: "激活 / 重置令牌",
                 value: initialToken,
                 schema: required,
                 autoComplete: "off",
               },
               {
                 name: "password",
-                label: mode === "invite" ? "账户密码" : "新密码",
+                label: "新密码",
                 type: "password",
                 schema: passwordSchema,
                 hint: "新密码必须为 12～128 个字节。",
-                autoComplete: mode === "invite" ? "current-password" : "new-password",
+                autoComplete: "new-password",
               },
-              ...(mode === "reset"
-                ? [
-                    {
-                      name: "confirm",
-                      label: "确认新密码",
-                      type: "password",
-                      schema: required,
-                      autoComplete: "new-password",
-                    },
-                  ]
-                : []),
+              {
+                name: "confirm",
+                label: "确认新密码",
+                type: "password",
+                schema: required,
+                autoComplete: "new-password",
+              },
             ]}
             onSubmit={async (value) => {
-              if (mode === "invite") {
-                await platform.identity.acceptInvitation({ token: value.token, password: value.password });
-              } else {
-                await platform.identity.completePasswordReset({ token: value.token, newPassword: value.password });
-              }
+              await platform.identity.completePasswordReset({ token: value.token, newPassword: value.password });
               setCompleted(true);
-              await navigate({ to: mode === "invite" ? "/accept-invite" : "/reset-password", replace: true });
+              await navigate({ to: "/reset-password", replace: true });
             }}
           />
         )}
 
-        {mode === "login" && externalLogin.data && (
-          <div className="mt-5 space-y-3">
-            <div className="relative flex items-center">
-              <div className="h-px flex-1 bg-border" />
-              <span className="px-3 text-xs text-muted-foreground">或</span>
-              <div className="h-px flex-1 bg-border" />
-            </div>
-            <Button
-              variant="outline"
-              className="w-full"
-              disabled={openingExternal}
-              onClick={async () => {
-                setOpeningExternal(true);
-                setExternalError("");
-                try {
-                  await platform.startExternalLogin({
-                    returnRequest: search.return_request,
-                    redirect: search.redirect,
-                  });
-                } catch (error) {
-                  setExternalError(error instanceof Error ? error.message : "外部登录暂不可用，请重试。");
-                  setOpeningExternal(false);
-                }
-              }}
-            >
-              {openingExternal ? "正在打开登录…" : "使用团队身份登录"}
-            </Button>
-            {externalError && <Notice tone="error">{externalError}</Notice>}
-          </div>
-        )}
+        {mode === "login" && <OIDCProvidersSection returnRequest={search.return_request} redirect={search.redirect} />}
 
         {mode === "login" ? (
           <div className="mt-6 border-t pt-4 text-xs text-muted-foreground">
-            没有账户或忘记密码？请联系实例或工作空间管理员。
+            没有账户或忘记密码？请联系全局管理员。
           </div>
         ) : (
           <Link
@@ -206,6 +161,49 @@ export function AuthPage({ mode }: { mode: "login" | "invite" | "reset" }) {
         )}
       </section>
     </main>
+  );
+}
+
+// 已启用的 OIDC 身份源按钮：无会话即可读取；按提供方分别发起外部登录。
+function OIDCProvidersSection({ returnRequest, redirect }: { returnRequest?: string; redirect?: string }) {
+  const providers = useQuery(publicOIDCProvidersOptions);
+  const [openingProvider, setOpeningProvider] = useState("");
+  const [externalError, setExternalError] = useState("");
+  if (!providers.data?.providers.length) return null;
+  return (
+    <div className="mt-5 space-y-3">
+      <div className="relative flex items-center">
+        <div className="h-px flex-1 bg-border" />
+        <span className="px-3 text-xs text-muted-foreground">或</span>
+        <div className="h-px flex-1 bg-border" />
+      </div>
+      {providers.data.providers.map((provider) => (
+        <Button
+          key={provider.name}
+          variant="outline"
+          className="w-full"
+          disabled={openingProvider !== ""}
+          onClick={async () => {
+            setOpeningProvider(provider.name);
+            setExternalError("");
+            try {
+              await platform.startExternalLogin({
+                provider: provider.name,
+                returnRequest,
+                redirect,
+              });
+            } catch (error) {
+              setExternalError(error instanceof Error ? error.message : "外部登录暂不可用，请重试。");
+              setOpeningProvider("");
+            }
+          }}
+        >
+          <KeyRound className="size-4 text-muted-foreground" aria-hidden="true" />
+          {openingProvider === provider.name ? "正在打开登录…" : `使用 ${provider.displayName || provider.name} 登录`}
+        </Button>
+      ))}
+      {externalError && <Notice tone="error">{externalError}</Notice>}
+    </div>
   );
 }
 

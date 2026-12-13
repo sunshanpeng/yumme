@@ -197,31 +197,35 @@ func TestContactRejectsInvalidInputAndBearerPrincipals(t *testing.T) {
 	}
 }
 
-func TestContactWriteFailsClosedWithoutInstanceKey(t *testing.T) {
+// TestContactReadFailsClosedWithForeignMasterKey 验证实例数据密钥改为 HKDF
+// 派生（不落库）后的失败关闭语义：主密钥不匹配的密钥环读取已加密联系方式必须
+// 报错，不能返回空值或明文，也不能改动已存密文。
+func TestContactReadFailsClosedWithForeignMasterKey(t *testing.T) {
 	f := setup(t)
+	foreignBox, err := security.NewSecretBox(base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32)))
+	if err != nil {
+		t.Fatal(err)
+	}
 	enableContacts(t, f)
 	ctx := context.Background()
 	if err := f.service.SetContact(ctx, f.viewer, ContactInput{Email: text("viewer@example.invalid")}); err != nil {
 		t.Fatal(err)
 	}
 	before, _ := rawContact(t, f, f.viewer.UserID)
-	// 模拟库里的实例数据密钥丢失，并换一个没有缓存的密钥环：读写都必须报错，不能静默覆盖或写明文。
-	if err := f.db.Exec("DELETE FROM instance_data_keys").Error; err != nil {
-		t.Fatal(err)
+	if before == nil {
+		t.Fatal("写入后应存在密文")
 	}
-	box, err := security.NewSecretBox(base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{9}, 32)))
-	if err != nil {
-		t.Fatal(err)
+	// 换用不同主密钥的密钥环：实例数据密钥由主密钥 HKDF 派生，密钥不匹配时
+	// 解密必须失败，不能静默返回空值或明文。
+	f.service.EnableContacts(store.NewWorkspaceKeyring(f.db, foreignBox))
+	view, err := f.service.GetContact(ctx, f.viewer)
+	if err == nil {
+		t.Fatalf("主密钥不匹配时读取必须失败: %+v", view)
 	}
-	f.service.EnableContacts(store.NewWorkspaceKeyring(f.db, box))
-	err = f.service.SetContact(ctx, f.viewer, ContactInput{Email: text("other@example.invalid")})
-	if err == nil || strings.Contains(err.Error(), "other@example.invalid") {
-		t.Fatalf("缺少实例数据密钥的写入必须失败且不带明文: %v", err)
+	if view.Email != "" || view.Phone != "" {
+		t.Fatalf("失败的读取不能返回内容: %+v", view)
 	}
-	if _, err := f.service.GetContact(ctx, f.viewer); err == nil {
-		t.Fatal("缺少实例数据密钥时读取已加密的联系方式必须失败")
-	}
-	if after, _ := rawContact(t, f, f.viewer.UserID); after == nil || before == nil || *after != *before {
-		t.Fatal("被拒绝的写入不能改动已有密文")
+	if after, _ := rawContact(t, f, f.viewer.UserID); after == nil || *after != *before {
+		t.Fatal("失败的读取不能改动已有密文")
 	}
 }

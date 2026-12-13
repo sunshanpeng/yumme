@@ -2,7 +2,6 @@ package inventory
 
 import (
 	"context"
-	"errors"
 
 	"github.com/sunshanpeng/yumme/internal/domains/audit"
 	"github.com/sunshanpeng/yumme/internal/domains/authorization"
@@ -12,7 +11,7 @@ import (
 )
 
 func registryView(value registryRecord) RegistryView {
-	return RegistryView{ID: value.ID, Name: value.Name, URL: value.URL, RepositoryPrefix: value.RepositoryPrefix, Status: value.Status, CredentialConfigured: value.Username != "", CredentialVersion: value.CredentialVersion, Revision: value.Revision, VerifiedAt: value.VerifiedAt}
+	return RegistryView{ID: value.ID, Name: value.Name, URL: value.URL, RepositoryPrefix: value.RepositoryPrefix, Status: value.Status, CredentialConfigured: value.Username != "", Revision: value.Revision, VerifiedAt: value.VerifiedAt}
 }
 func (s *Service) CreateRegistry(ctx context.Context, p authorization.Principal, input RegistryInput) (RegistryView, error) {
 	input, err := validateRegistry(input)
@@ -24,23 +23,21 @@ func (s *Service) CreateRegistry(ctx context.Context, p authorization.Principal,
 		if err := s.access.RequireInstance(current); err != nil {
 			return err
 		}
-		settings, err := instance(tx)
-		if err != nil {
-			return err
-		}
 		id, err := store.NextID(tx, "registries")
 		if err != nil {
 			return err
 		}
-		encrypted, err := s.box.Encrypt([]byte(input.Password), credentialIdentity(settings.ID, id, 1))
-		if err != nil {
-			return err
+		value := registryRecord{ID: id, Name: input.Name, URL: input.URL, RepositoryPrefix: input.RepositoryPrefix, Username: input.Username, Status: "ACTIVE", Revision: 1}
+		// An empty password stays as the zero value so the default:null tag
+		// stores SQL NULL for registries without credentials.
+		if input.Password != "" {
+			encrypted, err := s.box.EncryptField([]byte(input.Password), registryCredentialIdentity(id))
+			if err != nil {
+				return err
+			}
+			value.EncryptedPassword = encrypted
 		}
-		value := registryRecord{ID: id, InstanceID: settings.ID, Name: input.Name, URL: input.URL, RepositoryPrefix: input.RepositoryPrefix, Username: input.Username, EncryptedPassword: encrypted, CredentialVersion: 1, Status: "ACTIVE", Revision: 1}
 		if err := tx.Create(&value).Error; err != nil {
-			return err
-		}
-		if err := tx.Create(&credentialRecord{RegistryID: id, Version: 1, Username: input.Username, EncryptedPassword: encrypted, RegistryURL: input.URL, RepositoryPrefix: input.RepositoryPrefix}).Error; err != nil {
 			return err
 		}
 		if err := audit.Record(tx, current.UserID, "instance.registry.create", "registry", id, nil, nil); err != nil {
@@ -76,22 +73,25 @@ func (s *Service) UpdateRegistry(ctx context.Context, p authorization.Principal,
 		if value.Revision != input.ExpectedRevision {
 			return authorization.ErrConflict
 		}
+		// Changing the target must never silently send an old password to a
+		// new origin: credentials must be replaced explicitly in the same call.
 		if input.Password == nil && (base.URL != value.URL || base.RepositoryPrefix != value.RepositoryPrefix) {
 			return invalid("修改仓库目标时必须显式替换凭据，不能将旧凭据自动发送到新目标")
 		}
 		updates := map[string]any{"name": base.Name, "url": base.URL, "repository_prefix": base.RepositoryPrefix, "status": input.Status, "revision": gorm.Expr("revision + 1"), "verified_at": nil, "verified_revision": nil}
 		if input.Password != nil {
-			version := value.CredentialVersion + 1
-			encrypted, err := s.box.Encrypt([]byte(base.Password), credentialIdentity(value.InstanceID, id, version))
-			if err != nil {
-				return err
-			}
-			if err := tx.Create(&credentialRecord{RegistryID: id, Version: version, Username: base.Username, EncryptedPassword: encrypted, RegistryURL: base.URL, RepositoryPrefix: base.RepositoryPrefix}).Error; err != nil {
-				return err
+			// A replacement always overwrites the single password column; the
+			// empty string maps back to SQL NULL.
+			encrypted := ""
+			if base.Password != "" {
+				var err error
+				encrypted, err = s.box.EncryptField([]byte(base.Password), registryCredentialIdentity(id))
+				if err != nil {
+					return err
+				}
 			}
 			updates["username"] = base.Username
 			updates["encrypted_password"] = encrypted
-			updates["credential_version"] = version
 		}
 		updated := tx.Model(&registryRecord{}).Where("id = ? AND revision = ?", id, input.ExpectedRevision).Updates(updates)
 		if updated.Error != nil {
@@ -155,45 +155,4 @@ func (s *Service) ListRegistries(ctx context.Context, p authorization.Principal,
 		return nil
 	})
 	return result, err
-}
-
-// GetInstanceSettings 读取实例设置（当前仅含"自由建空间"开关）。登录身份均可读：
-// 该开关只决定控制台是否展示创建工作空间入口，不含敏感配置；授权仍由
-// CreateWorkspace 服务端判定。
-func (s *Service) GetInstanceSettings(ctx context.Context, p authorization.Principal) (bool, error) {
-	var value bool
-	err := s.access.Do(ctx, p, false, func(tx *gorm.DB, current authorization.Principal) error {
-		var row instanceRecord
-		if err := tx.First(&row, "singleton = TRUE").Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return nil
-			}
-			return err
-		}
-		value = row.WorkspaceSelfCreate
-		return nil
-	})
-	return value, err
-}
-
-// SetWorkspaceSelfCreate 设置"自由建空间"开关：仅限全局管理员。开启后所有登录
-// 身份（会话）可在控制台自助创建工作空间并成为空间管理员；关闭恢复为仅实例
-// 管理员可创建。
-func (s *Service) SetWorkspaceSelfCreate(ctx context.Context, p authorization.Principal, enabled bool) (bool, error) {
-	var value bool
-	err := s.access.Do(ctx, p, true, func(tx *gorm.DB, current authorization.Principal) error {
-		if err := s.access.RequireInstance(current); err != nil {
-			return err
-		}
-		settings, err := instance(tx)
-		if err != nil {
-			return err
-		}
-		if err := tx.Model(&instanceRecord{}).Where("singleton = TRUE").Update("workspace_self_create", enabled).Error; err != nil {
-			return err
-		}
-		value = enabled
-		return audit.Record(tx, current.UserID, "instance.settings.self_create", "instance", settings.ID, nil, nil)
-	})
-	return value, err
 }

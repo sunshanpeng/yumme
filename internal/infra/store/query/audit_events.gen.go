@@ -36,6 +36,7 @@ func newAuditEvent(db *gorm.DB, opts ...gen.DOOption) auditEvent {
 	_auditEvent.ObjectType = field.NewString(tableName, "object_type")
 	_auditEvent.ObjectID = field.NewString(tableName, "object_id")
 	_auditEvent.Result = field.NewString(tableName, "result")
+	_auditEvent.Metadata = field.NewField(tableName, "metadata")
 	_auditEvent.TraceID = field.NewString(tableName, "trace_id")
 	_auditEvent.CreatedAt = field.NewTime(tableName, "created_at")
 
@@ -56,6 +57,7 @@ type auditEvent struct {
 	ObjectType    field.String
 	ObjectID      field.String
 	Result        field.String
+	Metadata      field.Field
 	TraceID       field.String
 	CreatedAt     field.Time
 
@@ -82,6 +84,7 @@ func (a *auditEvent) updateTableName(table string) *auditEvent {
 	a.ObjectType = field.NewString(table, "object_type")
 	a.ObjectID = field.NewString(table, "object_id")
 	a.Result = field.NewString(table, "result")
+	a.Metadata = field.NewField(table, "metadata")
 	a.TraceID = field.NewString(table, "trace_id")
 	a.CreatedAt = field.NewTime(table, "created_at")
 
@@ -110,7 +113,7 @@ func (a *auditEvent) GetFieldByName(fieldName string) (field.OrderExpr, bool) {
 }
 
 func (a *auditEvent) fillFieldMap() {
-	a.fieldMap = make(map[string]field.Expr, 10)
+	a.fieldMap = make(map[string]field.Expr, 11)
 	a.fieldMap["id"] = a.ID
 	a.fieldMap["workspace_id"] = a.WorkspaceID
 	a.fieldMap["application_id"] = a.ApplicationID
@@ -119,6 +122,7 @@ func (a *auditEvent) fillFieldMap() {
 	a.fieldMap["object_type"] = a.ObjectType
 	a.fieldMap["object_id"] = a.ObjectID
 	a.fieldMap["result"] = a.Result
+	a.fieldMap["metadata"] = a.Metadata
 	a.fieldMap["trace_id"] = a.TraceID
 	a.fieldMap["created_at"] = a.CreatedAt
 }

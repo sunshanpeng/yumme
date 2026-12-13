@@ -12,6 +12,72 @@ import (
 	"github.com/sunshanpeng/yumme/internal/infra/testkit"
 )
 
+func TestRecordWithMetadataSystemEventsAndPruneExpired(t *testing.T) {
+	db := testkit.OpenDatabase(t)
+	ctx := context.Background()
+	space := "201"
+
+	// RecordWithMetadata with metadata; legacy Record keeps empty-object metadata.
+	if err := audit.RecordWithMetadata(db, "101", "workspace.update", "workspace", space, &space, nil, map[string]any{"slug": "space-a"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := audit.Record(db, "102", "account.token.create", "token", "501", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	// System event: empty actor and nil metadata must both pass the helper.
+	if err := audit.RecordWithMetadata(db, "", "system.prune", "system", "job-1", nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	var systemRow struct {
+		ActorID  *string
+		Metadata string
+	}
+	if err := db.Raw("SELECT actor_id, metadata::text FROM audit_events WHERE action = ?", "system.prune").Row().Scan(&systemRow.ActorID, &systemRow.Metadata); err != nil {
+		t.Fatal(err)
+	}
+	if systemRow.ActorID != nil {
+		t.Fatalf("system event actor_id must be NULL: %v", *systemRow.ActorID)
+	}
+	if systemRow.Metadata != "{}" {
+		t.Fatalf("nil metadata must store the '{}' object: %s", systemRow.Metadata)
+	}
+
+	var withMeta model.AuditEvent
+	if err := db.First(&withMeta, "action = ?", "workspace.update").Error; err != nil {
+		t.Fatal(err)
+	}
+	if withMeta.ActorID != "101" || withMeta.Metadata["slug"] != "space-a" {
+		t.Fatalf("metadata round trip mismatch: actor=%q metadata=%#v", withMeta.ActorID, withMeta.Metadata)
+	}
+	var legacy model.AuditEvent
+	if err := db.First(&legacy, "action = ?", "account.token.create").Error; err != nil {
+		t.Fatal(err)
+	}
+	if legacy.Metadata == nil || len(legacy.Metadata) != 0 {
+		t.Fatalf("Record must default to an empty metadata object: %#v", legacy.Metadata)
+	}
+
+	// PruneExpired only removes rows created strictly before the cutoff.
+	removed, err := audit.PruneExpired(ctx, db, time.Now().UTC().Add(time.Hour))
+	if err != nil || removed != 3 {
+		t.Fatalf("prune must remove all 3 rows: removed=%d err=%v", removed, err)
+	}
+	var count int64
+	if err := db.Model(&model.AuditEvent{}).Count(&count).Error; err != nil || count != 0 {
+		t.Fatalf("no rows must remain after prune: count=%d err=%v", count, err)
+	}
+
+	// A cutoff in the past keeps rows created after it.
+	if err := audit.Record(db, "101", "workspace.update", "workspace", space, &space, nil); err != nil {
+		t.Fatal(err)
+	}
+	removed, err = audit.PruneExpired(ctx, db, time.Now().UTC().Add(-time.Hour))
+	if err != nil || removed != 0 {
+		t.Fatalf("prune must keep rows newer than the cutoff: removed=%d err=%v", removed, err)
+	}
+}
+
 func TestListAuditEventsScopeAndPagination(t *testing.T) {
 	db := testkit.OpenDatabase(t)
 	at := time.Now().UTC().Truncate(time.Second)
@@ -24,11 +90,11 @@ func TestListAuditEventsScopeAndPagination(t *testing.T) {
 		&model.Workspace{ID: other, Slug: "space-b", Name: "space-b"},
 		&model.WorkspaceMember{WorkspaceID: space, UserID: "102", Role: model.WorkspaceAdmin},
 		&model.WorkspaceMember{WorkspaceID: space, UserID: "103", Role: "member"},
-		&model.AuditEvent{ID: "601", WorkspaceID: &space, Action: "workspace.update", ActorID: "101", CreatedAt: at},
-		&model.AuditEvent{ID: "602", WorkspaceID: &space, Action: "workspace.update", ActorID: "101", CreatedAt: at},
-		&model.AuditEvent{ID: "603", WorkspaceID: &other, Action: "workspace.update", ActorID: "101", CreatedAt: at},
-		&model.AuditEvent{ID: "604", Action: "instance.registry.verify", ActorID: "101", CreatedAt: at},
-		&model.AuditEvent{ID: "605", WorkspaceID: &space, Action: "instance.allocation.set", ActorID: "101", CreatedAt: at},
+		&model.AuditEvent{ID: "601", WorkspaceID: &space, Action: "workspace.update", ObjectType: "workspace", ObjectID: space, ActorID: "101", Result: "SUCCESS", CreatedAt: at},
+		&model.AuditEvent{ID: "602", WorkspaceID: &space, Action: "workspace.update", ObjectType: "workspace", ObjectID: space, ActorID: "101", Result: "SUCCESS", CreatedAt: at},
+		&model.AuditEvent{ID: "603", WorkspaceID: &other, Action: "workspace.update", ObjectType: "workspace", ObjectID: other, ActorID: "101", Result: "SUCCESS", CreatedAt: at},
+		&model.AuditEvent{ID: "604", Action: "instance.registry.verify", ObjectType: "registry", ObjectID: "1", ActorID: "101", Result: "SUCCESS", CreatedAt: at},
+		&model.AuditEvent{ID: "605", WorkspaceID: &space, Action: "instance.allocation.set", ObjectType: "allocation", ObjectID: "1", ActorID: "101", Result: "SUCCESS", CreatedAt: at},
 	}
 	for _, row := range fixtures {
 		if err := db.Create(row).Error; err != nil {

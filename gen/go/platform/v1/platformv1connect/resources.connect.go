@@ -53,6 +53,9 @@ const (
 	// WorkspaceServiceListWorkspaceMembersProcedure is the fully-qualified name of the
 	// WorkspaceService's ListWorkspaceMembers RPC.
 	WorkspaceServiceListWorkspaceMembersProcedure = "/platform.v1.WorkspaceService/ListWorkspaceMembers"
+	// WorkspaceServiceAddWorkspaceMemberProcedure is the fully-qualified name of the WorkspaceService's
+	// AddWorkspaceMember RPC.
+	WorkspaceServiceAddWorkspaceMemberProcedure = "/platform.v1.WorkspaceService/AddWorkspaceMember"
 	// WorkspaceServiceChangeWorkspaceMemberRoleProcedure is the fully-qualified name of the
 	// WorkspaceService's ChangeWorkspaceMemberRole RPC.
 	WorkspaceServiceChangeWorkspaceMemberRoleProcedure = "/platform.v1.WorkspaceService/ChangeWorkspaceMemberRole"
@@ -99,6 +102,9 @@ type WorkspaceServiceClient interface {
 	UpdateWorkspace(context.Context, *connect.Request[v1.UpdateWorkspaceRequest]) (*connect.Response[v1.UpdateWorkspaceResponse], error)
 	ArchiveWorkspace(context.Context, *connect.Request[v1.ArchiveWorkspaceRequest]) (*connect.Response[v1.ArchiveWorkspaceResponse], error)
 	ListWorkspaceMembers(context.Context, *connect.Request[v1.ListWorkspaceMembersRequest]) (*connect.Response[v1.ListWorkspaceMembersResponse], error)
+	// Adds an existing instance user to the workspace directly by username,
+	// replacing the removed invitation flow.
+	AddWorkspaceMember(context.Context, *connect.Request[v1.AddWorkspaceMemberRequest]) (*connect.Response[v1.AddWorkspaceMemberResponse], error)
 	ChangeWorkspaceMemberRole(context.Context, *connect.Request[v1.ChangeWorkspaceMemberRoleRequest]) (*connect.Response[v1.ChangeWorkspaceMemberRoleResponse], error)
 	RemoveWorkspaceMember(context.Context, *connect.Request[v1.RemoveWorkspaceMemberRequest]) (*connect.Response[v1.RemoveWorkspaceMemberResponse], error)
 }
@@ -150,6 +156,12 @@ func NewWorkspaceServiceClient(httpClient connect.HTTPClient, baseURL string, op
 			connect.WithSchema(workspaceServiceMethods.ByName("ListWorkspaceMembers")),
 			connect.WithClientOptions(opts...),
 		),
+		addWorkspaceMember: connect.NewClient[v1.AddWorkspaceMemberRequest, v1.AddWorkspaceMemberResponse](
+			httpClient,
+			baseURL+WorkspaceServiceAddWorkspaceMemberProcedure,
+			connect.WithSchema(workspaceServiceMethods.ByName("AddWorkspaceMember")),
+			connect.WithClientOptions(opts...),
+		),
 		changeWorkspaceMemberRole: connect.NewClient[v1.ChangeWorkspaceMemberRoleRequest, v1.ChangeWorkspaceMemberRoleResponse](
 			httpClient,
 			baseURL+WorkspaceServiceChangeWorkspaceMemberRoleProcedure,
@@ -173,6 +185,7 @@ type workspaceServiceClient struct {
 	updateWorkspace           *connect.Client[v1.UpdateWorkspaceRequest, v1.UpdateWorkspaceResponse]
 	archiveWorkspace          *connect.Client[v1.ArchiveWorkspaceRequest, v1.ArchiveWorkspaceResponse]
 	listWorkspaceMembers      *connect.Client[v1.ListWorkspaceMembersRequest, v1.ListWorkspaceMembersResponse]
+	addWorkspaceMember        *connect.Client[v1.AddWorkspaceMemberRequest, v1.AddWorkspaceMemberResponse]
 	changeWorkspaceMemberRole *connect.Client[v1.ChangeWorkspaceMemberRoleRequest, v1.ChangeWorkspaceMemberRoleResponse]
 	removeWorkspaceMember     *connect.Client[v1.RemoveWorkspaceMemberRequest, v1.RemoveWorkspaceMemberResponse]
 }
@@ -207,6 +220,11 @@ func (c *workspaceServiceClient) ListWorkspaceMembers(ctx context.Context, req *
 	return c.listWorkspaceMembers.CallUnary(ctx, req)
 }
 
+// AddWorkspaceMember calls platform.v1.WorkspaceService.AddWorkspaceMember.
+func (c *workspaceServiceClient) AddWorkspaceMember(ctx context.Context, req *connect.Request[v1.AddWorkspaceMemberRequest]) (*connect.Response[v1.AddWorkspaceMemberResponse], error) {
+	return c.addWorkspaceMember.CallUnary(ctx, req)
+}
+
 // ChangeWorkspaceMemberRole calls platform.v1.WorkspaceService.ChangeWorkspaceMemberRole.
 func (c *workspaceServiceClient) ChangeWorkspaceMemberRole(ctx context.Context, req *connect.Request[v1.ChangeWorkspaceMemberRoleRequest]) (*connect.Response[v1.ChangeWorkspaceMemberRoleResponse], error) {
 	return c.changeWorkspaceMemberRole.CallUnary(ctx, req)
@@ -225,6 +243,9 @@ type WorkspaceServiceHandler interface {
 	UpdateWorkspace(context.Context, *connect.Request[v1.UpdateWorkspaceRequest]) (*connect.Response[v1.UpdateWorkspaceResponse], error)
 	ArchiveWorkspace(context.Context, *connect.Request[v1.ArchiveWorkspaceRequest]) (*connect.Response[v1.ArchiveWorkspaceResponse], error)
 	ListWorkspaceMembers(context.Context, *connect.Request[v1.ListWorkspaceMembersRequest]) (*connect.Response[v1.ListWorkspaceMembersResponse], error)
+	// Adds an existing instance user to the workspace directly by username,
+	// replacing the removed invitation flow.
+	AddWorkspaceMember(context.Context, *connect.Request[v1.AddWorkspaceMemberRequest]) (*connect.Response[v1.AddWorkspaceMemberResponse], error)
 	ChangeWorkspaceMemberRole(context.Context, *connect.Request[v1.ChangeWorkspaceMemberRoleRequest]) (*connect.Response[v1.ChangeWorkspaceMemberRoleResponse], error)
 	RemoveWorkspaceMember(context.Context, *connect.Request[v1.RemoveWorkspaceMemberRequest]) (*connect.Response[v1.RemoveWorkspaceMemberResponse], error)
 }
@@ -272,6 +293,12 @@ func NewWorkspaceServiceHandler(svc WorkspaceServiceHandler, opts ...connect.Han
 		connect.WithSchema(workspaceServiceMethods.ByName("ListWorkspaceMembers")),
 		connect.WithHandlerOptions(opts...),
 	)
+	workspaceServiceAddWorkspaceMemberHandler := connect.NewUnaryHandler(
+		WorkspaceServiceAddWorkspaceMemberProcedure,
+		svc.AddWorkspaceMember,
+		connect.WithSchema(workspaceServiceMethods.ByName("AddWorkspaceMember")),
+		connect.WithHandlerOptions(opts...),
+	)
 	workspaceServiceChangeWorkspaceMemberRoleHandler := connect.NewUnaryHandler(
 		WorkspaceServiceChangeWorkspaceMemberRoleProcedure,
 		svc.ChangeWorkspaceMemberRole,
@@ -298,6 +325,8 @@ func NewWorkspaceServiceHandler(svc WorkspaceServiceHandler, opts ...connect.Han
 			workspaceServiceArchiveWorkspaceHandler.ServeHTTP(w, r)
 		case WorkspaceServiceListWorkspaceMembersProcedure:
 			workspaceServiceListWorkspaceMembersHandler.ServeHTTP(w, r)
+		case WorkspaceServiceAddWorkspaceMemberProcedure:
+			workspaceServiceAddWorkspaceMemberHandler.ServeHTTP(w, r)
 		case WorkspaceServiceChangeWorkspaceMemberRoleProcedure:
 			workspaceServiceChangeWorkspaceMemberRoleHandler.ServeHTTP(w, r)
 		case WorkspaceServiceRemoveWorkspaceMemberProcedure:
@@ -333,6 +362,10 @@ func (UnimplementedWorkspaceServiceHandler) ArchiveWorkspace(context.Context, *c
 
 func (UnimplementedWorkspaceServiceHandler) ListWorkspaceMembers(context.Context, *connect.Request[v1.ListWorkspaceMembersRequest]) (*connect.Response[v1.ListWorkspaceMembersResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("platform.v1.WorkspaceService.ListWorkspaceMembers is not implemented"))
+}
+
+func (UnimplementedWorkspaceServiceHandler) AddWorkspaceMember(context.Context, *connect.Request[v1.AddWorkspaceMemberRequest]) (*connect.Response[v1.AddWorkspaceMemberResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("platform.v1.WorkspaceService.AddWorkspaceMember is not implemented"))
 }
 
 func (UnimplementedWorkspaceServiceHandler) ChangeWorkspaceMemberRole(context.Context, *connect.Request[v1.ChangeWorkspaceMemberRoleRequest]) (*connect.Response[v1.ChangeWorkspaceMemberRoleResponse], error) {

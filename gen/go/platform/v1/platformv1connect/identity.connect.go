@@ -43,9 +43,6 @@ const (
 	// IdentityServiceChangePasswordProcedure is the fully-qualified name of the IdentityService's
 	// ChangePassword RPC.
 	IdentityServiceChangePasswordProcedure = "/platform.v1.IdentityService/ChangePassword"
-	// IdentityServiceAcceptInvitationProcedure is the fully-qualified name of the IdentityService's
-	// AcceptInvitation RPC.
-	IdentityServiceAcceptInvitationProcedure = "/platform.v1.IdentityService/AcceptInvitation"
 	// IdentityServiceCompletePasswordResetProcedure is the fully-qualified name of the
 	// IdentityService's CompletePasswordReset RPC.
 	IdentityServiceCompletePasswordResetProcedure = "/platform.v1.IdentityService/CompletePasswordReset"
@@ -61,6 +58,9 @@ const (
 	// IdentityServiceListUsersProcedure is the fully-qualified name of the IdentityService's ListUsers
 	// RPC.
 	IdentityServiceListUsersProcedure = "/platform.v1.IdentityService/ListUsers"
+	// IdentityServiceCreateUserProcedure is the fully-qualified name of the IdentityService's
+	// CreateUser RPC.
+	IdentityServiceCreateUserProcedure = "/platform.v1.IdentityService/CreateUser"
 	// IdentityServiceSetUserStatusProcedure is the fully-qualified name of the IdentityService's
 	// SetUserStatus RPC.
 	IdentityServiceSetUserStatusProcedure = "/platform.v1.IdentityService/SetUserStatus"
@@ -70,15 +70,6 @@ const (
 	// IdentityServiceCreatePasswordResetProcedure is the fully-qualified name of the IdentityService's
 	// CreatePasswordReset RPC.
 	IdentityServiceCreatePasswordResetProcedure = "/platform.v1.IdentityService/CreatePasswordReset"
-	// IdentityServiceCreateInvitationProcedure is the fully-qualified name of the IdentityService's
-	// CreateInvitation RPC.
-	IdentityServiceCreateInvitationProcedure = "/platform.v1.IdentityService/CreateInvitation"
-	// IdentityServiceListInvitationsProcedure is the fully-qualified name of the IdentityService's
-	// ListInvitations RPC.
-	IdentityServiceListInvitationsProcedure = "/platform.v1.IdentityService/ListInvitations"
-	// IdentityServiceRevokeInvitationProcedure is the fully-qualified name of the IdentityService's
-	// RevokeInvitation RPC.
-	IdentityServiceRevokeInvitationProcedure = "/platform.v1.IdentityService/RevokeInvitation"
 )
 
 // IdentityServiceClient is a client for the platform.v1.IdentityService service.
@@ -87,18 +78,15 @@ type IdentityServiceClient interface {
 	Login(context.Context, *connect.Request[v1.LoginRequest]) (*connect.Response[v1.LoginResponse], error)
 	Logout(context.Context, *connect.Request[v1.LogoutRequest]) (*connect.Response[v1.LogoutResponse], error)
 	ChangePassword(context.Context, *connect.Request[v1.ChangePasswordRequest]) (*connect.Response[v1.ChangePasswordResponse], error)
-	AcceptInvitation(context.Context, *connect.Request[v1.AcceptInvitationRequest]) (*connect.Response[v1.AcceptInvitationResponse], error)
 	CompletePasswordReset(context.Context, *connect.Request[v1.CompletePasswordResetRequest]) (*connect.Response[v1.CompletePasswordResetResponse], error)
 	ListAccessTokens(context.Context, *connect.Request[v1.ListAccessTokensRequest]) (*connect.Response[v1.ListAccessTokensResponse], error)
 	CreateAccessToken(context.Context, *connect.Request[v1.CreateAccessTokenRequest]) (*connect.Response[v1.CreateAccessTokenResponse], error)
 	RevokeAccessToken(context.Context, *connect.Request[v1.RevokeAccessTokenRequest]) (*connect.Response[v1.RevokeAccessTokenResponse], error)
 	ListUsers(context.Context, *connect.Request[v1.ListUsersRequest]) (*connect.Response[v1.ListUsersResponse], error)
+	CreateUser(context.Context, *connect.Request[v1.CreateUserRequest]) (*connect.Response[v1.CreateUserResponse], error)
 	SetUserStatus(context.Context, *connect.Request[v1.SetUserStatusRequest]) (*connect.Response[v1.SetUserStatusResponse], error)
 	SetUserInstanceAdmin(context.Context, *connect.Request[v1.SetUserInstanceAdminRequest]) (*connect.Response[v1.SetUserInstanceAdminResponse], error)
 	CreatePasswordReset(context.Context, *connect.Request[v1.CreatePasswordResetRequest]) (*connect.Response[v1.CreatePasswordResetResponse], error)
-	CreateInvitation(context.Context, *connect.Request[v1.CreateInvitationRequest]) (*connect.Response[v1.CreateInvitationResponse], error)
-	ListInvitations(context.Context, *connect.Request[v1.ListInvitationsRequest]) (*connect.Response[v1.ListInvitationsResponse], error)
-	RevokeInvitation(context.Context, *connect.Request[v1.RevokeInvitationRequest]) (*connect.Response[v1.RevokeInvitationResponse], error)
 }
 
 // NewIdentityServiceClient constructs a client for the platform.v1.IdentityService service. By
@@ -136,12 +124,6 @@ func NewIdentityServiceClient(httpClient connect.HTTPClient, baseURL string, opt
 			connect.WithSchema(identityServiceMethods.ByName("ChangePassword")),
 			connect.WithClientOptions(opts...),
 		),
-		acceptInvitation: connect.NewClient[v1.AcceptInvitationRequest, v1.AcceptInvitationResponse](
-			httpClient,
-			baseURL+IdentityServiceAcceptInvitationProcedure,
-			connect.WithSchema(identityServiceMethods.ByName("AcceptInvitation")),
-			connect.WithClientOptions(opts...),
-		),
 		completePasswordReset: connect.NewClient[v1.CompletePasswordResetRequest, v1.CompletePasswordResetResponse](
 			httpClient,
 			baseURL+IdentityServiceCompletePasswordResetProcedure,
@@ -172,6 +154,12 @@ func NewIdentityServiceClient(httpClient connect.HTTPClient, baseURL string, opt
 			connect.WithSchema(identityServiceMethods.ByName("ListUsers")),
 			connect.WithClientOptions(opts...),
 		),
+		createUser: connect.NewClient[v1.CreateUserRequest, v1.CreateUserResponse](
+			httpClient,
+			baseURL+IdentityServiceCreateUserProcedure,
+			connect.WithSchema(identityServiceMethods.ByName("CreateUser")),
+			connect.WithClientOptions(opts...),
+		),
 		setUserStatus: connect.NewClient[v1.SetUserStatusRequest, v1.SetUserStatusResponse](
 			httpClient,
 			baseURL+IdentityServiceSetUserStatusProcedure,
@@ -190,24 +178,6 @@ func NewIdentityServiceClient(httpClient connect.HTTPClient, baseURL string, opt
 			connect.WithSchema(identityServiceMethods.ByName("CreatePasswordReset")),
 			connect.WithClientOptions(opts...),
 		),
-		createInvitation: connect.NewClient[v1.CreateInvitationRequest, v1.CreateInvitationResponse](
-			httpClient,
-			baseURL+IdentityServiceCreateInvitationProcedure,
-			connect.WithSchema(identityServiceMethods.ByName("CreateInvitation")),
-			connect.WithClientOptions(opts...),
-		),
-		listInvitations: connect.NewClient[v1.ListInvitationsRequest, v1.ListInvitationsResponse](
-			httpClient,
-			baseURL+IdentityServiceListInvitationsProcedure,
-			connect.WithSchema(identityServiceMethods.ByName("ListInvitations")),
-			connect.WithClientOptions(opts...),
-		),
-		revokeInvitation: connect.NewClient[v1.RevokeInvitationRequest, v1.RevokeInvitationResponse](
-			httpClient,
-			baseURL+IdentityServiceRevokeInvitationProcedure,
-			connect.WithSchema(identityServiceMethods.ByName("RevokeInvitation")),
-			connect.WithClientOptions(opts...),
-		),
 	}
 }
 
@@ -217,18 +187,15 @@ type identityServiceClient struct {
 	login                 *connect.Client[v1.LoginRequest, v1.LoginResponse]
 	logout                *connect.Client[v1.LogoutRequest, v1.LogoutResponse]
 	changePassword        *connect.Client[v1.ChangePasswordRequest, v1.ChangePasswordResponse]
-	acceptInvitation      *connect.Client[v1.AcceptInvitationRequest, v1.AcceptInvitationResponse]
 	completePasswordReset *connect.Client[v1.CompletePasswordResetRequest, v1.CompletePasswordResetResponse]
 	listAccessTokens      *connect.Client[v1.ListAccessTokensRequest, v1.ListAccessTokensResponse]
 	createAccessToken     *connect.Client[v1.CreateAccessTokenRequest, v1.CreateAccessTokenResponse]
 	revokeAccessToken     *connect.Client[v1.RevokeAccessTokenRequest, v1.RevokeAccessTokenResponse]
 	listUsers             *connect.Client[v1.ListUsersRequest, v1.ListUsersResponse]
+	createUser            *connect.Client[v1.CreateUserRequest, v1.CreateUserResponse]
 	setUserStatus         *connect.Client[v1.SetUserStatusRequest, v1.SetUserStatusResponse]
 	setUserInstanceAdmin  *connect.Client[v1.SetUserInstanceAdminRequest, v1.SetUserInstanceAdminResponse]
 	createPasswordReset   *connect.Client[v1.CreatePasswordResetRequest, v1.CreatePasswordResetResponse]
-	createInvitation      *connect.Client[v1.CreateInvitationRequest, v1.CreateInvitationResponse]
-	listInvitations       *connect.Client[v1.ListInvitationsRequest, v1.ListInvitationsResponse]
-	revokeInvitation      *connect.Client[v1.RevokeInvitationRequest, v1.RevokeInvitationResponse]
 }
 
 // GetSession calls platform.v1.IdentityService.GetSession.
@@ -249,11 +216,6 @@ func (c *identityServiceClient) Logout(ctx context.Context, req *connect.Request
 // ChangePassword calls platform.v1.IdentityService.ChangePassword.
 func (c *identityServiceClient) ChangePassword(ctx context.Context, req *connect.Request[v1.ChangePasswordRequest]) (*connect.Response[v1.ChangePasswordResponse], error) {
 	return c.changePassword.CallUnary(ctx, req)
-}
-
-// AcceptInvitation calls platform.v1.IdentityService.AcceptInvitation.
-func (c *identityServiceClient) AcceptInvitation(ctx context.Context, req *connect.Request[v1.AcceptInvitationRequest]) (*connect.Response[v1.AcceptInvitationResponse], error) {
-	return c.acceptInvitation.CallUnary(ctx, req)
 }
 
 // CompletePasswordReset calls platform.v1.IdentityService.CompletePasswordReset.
@@ -281,6 +243,11 @@ func (c *identityServiceClient) ListUsers(ctx context.Context, req *connect.Requ
 	return c.listUsers.CallUnary(ctx, req)
 }
 
+// CreateUser calls platform.v1.IdentityService.CreateUser.
+func (c *identityServiceClient) CreateUser(ctx context.Context, req *connect.Request[v1.CreateUserRequest]) (*connect.Response[v1.CreateUserResponse], error) {
+	return c.createUser.CallUnary(ctx, req)
+}
+
 // SetUserStatus calls platform.v1.IdentityService.SetUserStatus.
 func (c *identityServiceClient) SetUserStatus(ctx context.Context, req *connect.Request[v1.SetUserStatusRequest]) (*connect.Response[v1.SetUserStatusResponse], error) {
 	return c.setUserStatus.CallUnary(ctx, req)
@@ -296,39 +263,21 @@ func (c *identityServiceClient) CreatePasswordReset(ctx context.Context, req *co
 	return c.createPasswordReset.CallUnary(ctx, req)
 }
 
-// CreateInvitation calls platform.v1.IdentityService.CreateInvitation.
-func (c *identityServiceClient) CreateInvitation(ctx context.Context, req *connect.Request[v1.CreateInvitationRequest]) (*connect.Response[v1.CreateInvitationResponse], error) {
-	return c.createInvitation.CallUnary(ctx, req)
-}
-
-// ListInvitations calls platform.v1.IdentityService.ListInvitations.
-func (c *identityServiceClient) ListInvitations(ctx context.Context, req *connect.Request[v1.ListInvitationsRequest]) (*connect.Response[v1.ListInvitationsResponse], error) {
-	return c.listInvitations.CallUnary(ctx, req)
-}
-
-// RevokeInvitation calls platform.v1.IdentityService.RevokeInvitation.
-func (c *identityServiceClient) RevokeInvitation(ctx context.Context, req *connect.Request[v1.RevokeInvitationRequest]) (*connect.Response[v1.RevokeInvitationResponse], error) {
-	return c.revokeInvitation.CallUnary(ctx, req)
-}
-
 // IdentityServiceHandler is an implementation of the platform.v1.IdentityService service.
 type IdentityServiceHandler interface {
 	GetSession(context.Context, *connect.Request[v1.GetSessionRequest]) (*connect.Response[v1.GetSessionResponse], error)
 	Login(context.Context, *connect.Request[v1.LoginRequest]) (*connect.Response[v1.LoginResponse], error)
 	Logout(context.Context, *connect.Request[v1.LogoutRequest]) (*connect.Response[v1.LogoutResponse], error)
 	ChangePassword(context.Context, *connect.Request[v1.ChangePasswordRequest]) (*connect.Response[v1.ChangePasswordResponse], error)
-	AcceptInvitation(context.Context, *connect.Request[v1.AcceptInvitationRequest]) (*connect.Response[v1.AcceptInvitationResponse], error)
 	CompletePasswordReset(context.Context, *connect.Request[v1.CompletePasswordResetRequest]) (*connect.Response[v1.CompletePasswordResetResponse], error)
 	ListAccessTokens(context.Context, *connect.Request[v1.ListAccessTokensRequest]) (*connect.Response[v1.ListAccessTokensResponse], error)
 	CreateAccessToken(context.Context, *connect.Request[v1.CreateAccessTokenRequest]) (*connect.Response[v1.CreateAccessTokenResponse], error)
 	RevokeAccessToken(context.Context, *connect.Request[v1.RevokeAccessTokenRequest]) (*connect.Response[v1.RevokeAccessTokenResponse], error)
 	ListUsers(context.Context, *connect.Request[v1.ListUsersRequest]) (*connect.Response[v1.ListUsersResponse], error)
+	CreateUser(context.Context, *connect.Request[v1.CreateUserRequest]) (*connect.Response[v1.CreateUserResponse], error)
 	SetUserStatus(context.Context, *connect.Request[v1.SetUserStatusRequest]) (*connect.Response[v1.SetUserStatusResponse], error)
 	SetUserInstanceAdmin(context.Context, *connect.Request[v1.SetUserInstanceAdminRequest]) (*connect.Response[v1.SetUserInstanceAdminResponse], error)
 	CreatePasswordReset(context.Context, *connect.Request[v1.CreatePasswordResetRequest]) (*connect.Response[v1.CreatePasswordResetResponse], error)
-	CreateInvitation(context.Context, *connect.Request[v1.CreateInvitationRequest]) (*connect.Response[v1.CreateInvitationResponse], error)
-	ListInvitations(context.Context, *connect.Request[v1.ListInvitationsRequest]) (*connect.Response[v1.ListInvitationsResponse], error)
-	RevokeInvitation(context.Context, *connect.Request[v1.RevokeInvitationRequest]) (*connect.Response[v1.RevokeInvitationResponse], error)
 }
 
 // NewIdentityServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -362,12 +311,6 @@ func NewIdentityServiceHandler(svc IdentityServiceHandler, opts ...connect.Handl
 		connect.WithSchema(identityServiceMethods.ByName("ChangePassword")),
 		connect.WithHandlerOptions(opts...),
 	)
-	identityServiceAcceptInvitationHandler := connect.NewUnaryHandler(
-		IdentityServiceAcceptInvitationProcedure,
-		svc.AcceptInvitation,
-		connect.WithSchema(identityServiceMethods.ByName("AcceptInvitation")),
-		connect.WithHandlerOptions(opts...),
-	)
 	identityServiceCompletePasswordResetHandler := connect.NewUnaryHandler(
 		IdentityServiceCompletePasswordResetProcedure,
 		svc.CompletePasswordReset,
@@ -398,6 +341,12 @@ func NewIdentityServiceHandler(svc IdentityServiceHandler, opts ...connect.Handl
 		connect.WithSchema(identityServiceMethods.ByName("ListUsers")),
 		connect.WithHandlerOptions(opts...),
 	)
+	identityServiceCreateUserHandler := connect.NewUnaryHandler(
+		IdentityServiceCreateUserProcedure,
+		svc.CreateUser,
+		connect.WithSchema(identityServiceMethods.ByName("CreateUser")),
+		connect.WithHandlerOptions(opts...),
+	)
 	identityServiceSetUserStatusHandler := connect.NewUnaryHandler(
 		IdentityServiceSetUserStatusProcedure,
 		svc.SetUserStatus,
@@ -416,24 +365,6 @@ func NewIdentityServiceHandler(svc IdentityServiceHandler, opts ...connect.Handl
 		connect.WithSchema(identityServiceMethods.ByName("CreatePasswordReset")),
 		connect.WithHandlerOptions(opts...),
 	)
-	identityServiceCreateInvitationHandler := connect.NewUnaryHandler(
-		IdentityServiceCreateInvitationProcedure,
-		svc.CreateInvitation,
-		connect.WithSchema(identityServiceMethods.ByName("CreateInvitation")),
-		connect.WithHandlerOptions(opts...),
-	)
-	identityServiceListInvitationsHandler := connect.NewUnaryHandler(
-		IdentityServiceListInvitationsProcedure,
-		svc.ListInvitations,
-		connect.WithSchema(identityServiceMethods.ByName("ListInvitations")),
-		connect.WithHandlerOptions(opts...),
-	)
-	identityServiceRevokeInvitationHandler := connect.NewUnaryHandler(
-		IdentityServiceRevokeInvitationProcedure,
-		svc.RevokeInvitation,
-		connect.WithSchema(identityServiceMethods.ByName("RevokeInvitation")),
-		connect.WithHandlerOptions(opts...),
-	)
 	return "/platform.v1.IdentityService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case IdentityServiceGetSessionProcedure:
@@ -444,8 +375,6 @@ func NewIdentityServiceHandler(svc IdentityServiceHandler, opts ...connect.Handl
 			identityServiceLogoutHandler.ServeHTTP(w, r)
 		case IdentityServiceChangePasswordProcedure:
 			identityServiceChangePasswordHandler.ServeHTTP(w, r)
-		case IdentityServiceAcceptInvitationProcedure:
-			identityServiceAcceptInvitationHandler.ServeHTTP(w, r)
 		case IdentityServiceCompletePasswordResetProcedure:
 			identityServiceCompletePasswordResetHandler.ServeHTTP(w, r)
 		case IdentityServiceListAccessTokensProcedure:
@@ -456,18 +385,14 @@ func NewIdentityServiceHandler(svc IdentityServiceHandler, opts ...connect.Handl
 			identityServiceRevokeAccessTokenHandler.ServeHTTP(w, r)
 		case IdentityServiceListUsersProcedure:
 			identityServiceListUsersHandler.ServeHTTP(w, r)
+		case IdentityServiceCreateUserProcedure:
+			identityServiceCreateUserHandler.ServeHTTP(w, r)
 		case IdentityServiceSetUserStatusProcedure:
 			identityServiceSetUserStatusHandler.ServeHTTP(w, r)
 		case IdentityServiceSetUserInstanceAdminProcedure:
 			identityServiceSetUserInstanceAdminHandler.ServeHTTP(w, r)
 		case IdentityServiceCreatePasswordResetProcedure:
 			identityServiceCreatePasswordResetHandler.ServeHTTP(w, r)
-		case IdentityServiceCreateInvitationProcedure:
-			identityServiceCreateInvitationHandler.ServeHTTP(w, r)
-		case IdentityServiceListInvitationsProcedure:
-			identityServiceListInvitationsHandler.ServeHTTP(w, r)
-		case IdentityServiceRevokeInvitationProcedure:
-			identityServiceRevokeInvitationHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -493,10 +418,6 @@ func (UnimplementedIdentityServiceHandler) ChangePassword(context.Context, *conn
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("platform.v1.IdentityService.ChangePassword is not implemented"))
 }
 
-func (UnimplementedIdentityServiceHandler) AcceptInvitation(context.Context, *connect.Request[v1.AcceptInvitationRequest]) (*connect.Response[v1.AcceptInvitationResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("platform.v1.IdentityService.AcceptInvitation is not implemented"))
-}
-
 func (UnimplementedIdentityServiceHandler) CompletePasswordReset(context.Context, *connect.Request[v1.CompletePasswordResetRequest]) (*connect.Response[v1.CompletePasswordResetResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("platform.v1.IdentityService.CompletePasswordReset is not implemented"))
 }
@@ -517,6 +438,10 @@ func (UnimplementedIdentityServiceHandler) ListUsers(context.Context, *connect.R
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("platform.v1.IdentityService.ListUsers is not implemented"))
 }
 
+func (UnimplementedIdentityServiceHandler) CreateUser(context.Context, *connect.Request[v1.CreateUserRequest]) (*connect.Response[v1.CreateUserResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("platform.v1.IdentityService.CreateUser is not implemented"))
+}
+
 func (UnimplementedIdentityServiceHandler) SetUserStatus(context.Context, *connect.Request[v1.SetUserStatusRequest]) (*connect.Response[v1.SetUserStatusResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("platform.v1.IdentityService.SetUserStatus is not implemented"))
 }
@@ -527,16 +452,4 @@ func (UnimplementedIdentityServiceHandler) SetUserInstanceAdmin(context.Context,
 
 func (UnimplementedIdentityServiceHandler) CreatePasswordReset(context.Context, *connect.Request[v1.CreatePasswordResetRequest]) (*connect.Response[v1.CreatePasswordResetResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("platform.v1.IdentityService.CreatePasswordReset is not implemented"))
-}
-
-func (UnimplementedIdentityServiceHandler) CreateInvitation(context.Context, *connect.Request[v1.CreateInvitationRequest]) (*connect.Response[v1.CreateInvitationResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("platform.v1.IdentityService.CreateInvitation is not implemented"))
-}
-
-func (UnimplementedIdentityServiceHandler) ListInvitations(context.Context, *connect.Request[v1.ListInvitationsRequest]) (*connect.Response[v1.ListInvitationsResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("platform.v1.IdentityService.ListInvitations is not implemented"))
-}
-
-func (UnimplementedIdentityServiceHandler) RevokeInvitation(context.Context, *connect.Request[v1.RevokeInvitationRequest]) (*connect.Response[v1.RevokeInvitationResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("platform.v1.IdentityService.RevokeInvitation is not implemented"))
 }

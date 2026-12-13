@@ -28,7 +28,7 @@ func setup(t *testing.T) (*Service, *gorm.DB, authorization.Principal) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, v := range []any{&model.User{ID: "101", Username: "admin", PasswordHash: "hash", InstanceAdmin: true, AuthVersion: 1}, &model.Workspace{ID: "201", Name: "空间", Slug: "space"}, &model.Application{ID: "301", WorkspaceID: "201", Name: "gateway"}} {
+	for _, v := range []any{&model.User{ID: "101", Username: "admin", PasswordHash: "hash", InstanceAdmin: true, AuthVersion: 1}, &model.Workspace{ID: "201", Name: "空间", Slug: "space"}, &model.Application{ID: "301", WorkspaceID: "201", Name: "gateway", AddressSuffix: "gw301x"}} {
 		if err := db.Create(v).Error; err != nil {
 			t.Fatal(err)
 		}

@@ -1,6 +1,7 @@
 package security
 
 import (
+	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/hkdf"
@@ -48,8 +49,12 @@ func GenerateKey() (string, error) {
 }
 
 type SecretBox struct {
-	aead cipher.AEAD
-	siv  *subtle.AESSIV
+	// masterKey is a private defensive copy of the configured master key.
+	// It backs deterministic HKDF derivations (instance data keys, build
+	// source grant MACs); callers can never mutate the box's key material.
+	masterKey []byte
+	aead      cipher.AEAD
+	siv       *subtle.AESSIV
 }
 
 // NewSecretBox 接收独立配置的 32 字节主密钥，不从数据库口令或开发证书派生。
@@ -75,7 +80,7 @@ func NewSecretBox(encodedKey string) (*SecretBox, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &SecretBox{aead: aead, siv: siv}, nil
+	return &SecretBox{masterKey: bytes.Clone(key), aead: aead, siv: siv}, nil
 }
 
 // Encrypt 用资源身份和版本作为附加认证数据，防止密文跨应用或版本替换。

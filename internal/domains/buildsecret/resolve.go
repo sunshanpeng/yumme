@@ -4,14 +4,14 @@ import (
 	"sort"
 
 	"github.com/sunshanpeng/yumme/internal/domains/authorization"
-	"github.com/sunshanpeng/yumme/internal/infra/store"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
 // Resolve 由新构建受理事务调用，先完成用户BuildWrite与所有资源归属授权。
-// SHARE 行锁与停用/轮换的UPDATE锁串行，禁用先提交时不得冻结为新构建输入。
-// Version=0表示冻结当前版本；显式旧版本必须仍存在且密钥整体未禁用。
+// SHARE 行锁与停用/替换的UPDATE锁串行，禁用先提交时不得冻结为新构建输入。
+// The single-table baseline keeps one current value per secret, so every
+// resolved Ref freezes that row; refs must be unique and belong to (ws, app).
 func (s *Service) Resolve(tx *gorm.DB, space, app string, requested []Ref) ([]Ref, error) {
 	if len(requested) > 32 {
 		return nil, authorization.ErrInvalid
@@ -21,7 +21,7 @@ func (s *Service) Resolve(tx *gorm.DB, space, app string, requested []Ref) ([]Re
 	result := make([]Ref, 0, len(ordered))
 	seen := make(map[string]bool, len(ordered))
 	for _, ref := range ordered {
-		if ref.SecretID == "" || ref.Version < 0 || seen[ref.SecretID] {
+		if ref.SecretID == "" || seen[ref.SecretID] {
 			return nil, authorization.ErrInvalid
 		}
 		seen[ref.SecretID] = true
@@ -29,43 +29,10 @@ func (s *Service) Resolve(tx *gorm.DB, space, app string, requested []Ref) ([]Re
 		if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).First(&secret, "workspace_id = ? AND application_id = ? AND id = ? AND status = 'ACTIVE'", space, app, ref.SecretID).Error; err != nil {
 			return nil, mapError(err)
 		}
-		version := ref.Version
-		if version == 0 {
-			version = secret.CurrentVersion
-		}
-		var exists int64
-		if err := tx.Model(&versionRecord{}).Where("workspace_id = ? AND application_id = ? AND secret_id = ? AND version = ?", space, app, secret.ID, version).Count(&exists).Error; err != nil {
-			return nil, err
-		}
-		if exists != 1 {
-			return nil, authorization.ErrNotFound
-		}
 		if ref.Name != "" && ref.Name != secret.Name {
 			return nil, authorization.ErrInvalid
 		}
-		result = append(result, Ref{SecretID: secret.ID, Version: version, Name: secret.Name})
+		result = append(result, Ref{SecretID: secret.ID, Name: secret.Name})
 	}
 	return result, nil
-}
-
-// ReadVersion 只用于已授权且已冻结的任务输入，不是普通用户读取接口。
-// 不检查当前ACTIVE：轮换或禁用不抹除已开始构建的历史引用；取消由构建状态机决定。
-func (s *Service) ReadVersion(tx *gorm.DB, space, app string, ref Ref) (Material, error) {
-	if ref.SecretID == "" || ref.Version < 1 {
-		return Material{}, authorization.ErrInvalid
-	}
-	var secret secretRecord
-	if err := tx.First(&secret, "workspace_id = ? AND application_id = ? AND id = ?", space, app, ref.SecretID).Error; err != nil {
-		return Material{}, mapError(err)
-	}
-	if ref.Name != "" && ref.Name != secret.Name {
-		return Material{}, authorization.ErrInvalid
-	}
-	var value versionRecord
-	if err := store.WithFieldEncryption(tx, s.box).
-		Select("workspace_id", "application_id", "secret_id", "version", "encrypted_value").
-		First(&value, "workspace_id = ? AND application_id = ? AND secret_id = ? AND version = ?", space, app, ref.SecretID, ref.Version).Error; err != nil {
-		return Material{}, mapError(err)
-	}
-	return Material{Name: secret.Name, Value: value.Value}, nil
 }

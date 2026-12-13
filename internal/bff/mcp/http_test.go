@@ -20,7 +20,9 @@ import (
 	"github.com/sunshanpeng/yumme/internal/domains/audit"
 	"github.com/sunshanpeng/yumme/internal/domains/authorization"
 	"github.com/sunshanpeng/yumme/internal/domains/build"
+	"github.com/sunshanpeng/yumme/internal/domains/identity"
 	"github.com/sunshanpeng/yumme/internal/domains/inventory"
+	"github.com/sunshanpeng/yumme/internal/domains/oauth"
 	runtimeconfigdomain "github.com/sunshanpeng/yumme/internal/domains/runtimeconfig"
 	"github.com/sunshanpeng/yumme/internal/domains/source"
 	"github.com/sunshanpeng/yumme/internal/domains/workspace"
@@ -47,6 +49,15 @@ func (*fakeWorkspaces) Archive(context.Context, authorization.Principal, string,
 }
 func (*fakeWorkspaces) ListMembers(context.Context, authorization.Principal, string, int, string) (workspace.MemberPage, error) {
 	return workspace.MemberPage{}, nil
+}
+func (*fakeWorkspaces) AddMember(_ context.Context, p authorization.Principal, _, username, role string) (workspace.MemberView, error) {
+	if !p.InstanceAdmin && username != "self-user" {
+		return workspace.MemberView{}, authorization.ErrDenied
+	}
+	if username == "ghost" {
+		return workspace.MemberView{}, authorization.ErrNotFound
+	}
+	return workspace.MemberView{UserID: "user_1", Username: username, Role: role}, nil
 }
 func (*fakeWorkspaces) ChangeMemberRole(context.Context, authorization.Principal, string, string, string) error {
 	return nil
@@ -187,12 +198,6 @@ func (*fakeInventory) ResolveRuntime(context.Context, authorization.Principal, s
 func (*fakeInventory) CurrentBaseDomain(context.Context) (string, error) {
 	return "apps.example.com", nil
 }
-func (*fakeInventory) GetInstanceSettings(context.Context, authorization.Principal) (bool, error) {
-	return true, nil
-}
-func (*fakeInventory) SetWorkspaceSelfCreate(context.Context, authorization.Principal, bool) (bool, error) {
-	return true, nil
-}
 func (*fakeInventory) ListNodes(_ context.Context, p authorization.Principal, _ int, _ string) (inventory.NodePage, error) {
 	if !p.InstanceAdmin {
 		return inventory.NodePage{}, authorization.ErrDenied
@@ -207,15 +212,6 @@ func (*fakeInventory) CreateNode(context.Context, authorization.Principal, inven
 }
 func (*fakeInventory) UpdateNode(context.Context, authorization.Principal, string, inventory.UpdateNodeInput) (inventory.NodeView, error) {
 	return inventory.NodeView{}, nil
-}
-func (*fakeInventory) ListQualifications(context.Context, authorization.Principal, int, string) (inventory.QualificationPage, error) {
-	return inventory.QualificationPage{}, nil
-}
-func (*fakeInventory) RegisterQualification(context.Context, authorization.Principal, inventory.QualificationInput) (inventory.QualificationView, error) {
-	return inventory.QualificationView{}, nil
-}
-func (*fakeInventory) RevokeQualification(context.Context, authorization.Principal, string) (inventory.QualificationView, error) {
-	return inventory.QualificationView{}, nil
 }
 func (*fakeInventory) ListRegistries(context.Context, authorization.Principal, int, string) (inventory.RegistryPage, error) {
 	return inventory.RegistryPage{}, nil
@@ -238,11 +234,33 @@ func (*fakeInventory) GetPolicy(context.Context, authorization.Principal, int64)
 func (*fakeInventory) SavePolicy(context.Context, authorization.Principal, inventory.PolicyInput) (inventory.PolicyView, error) {
 	return inventory.PolicyView{Revision: 6}, nil
 }
-func (*fakeInventory) GetAllocation(context.Context, authorization.Principal, string) (inventory.AllocationView, error) {
-	return inventory.AllocationView{}, nil
+func (*fakeInventory) GetSetting(_ context.Context, p authorization.Principal, groupKey string) (inventory.SettingView, error) {
+	if !p.InstanceAdmin {
+		return inventory.SettingView{}, authorization.ErrDenied
+	}
+	switch groupKey {
+	case "general", "security", "retention", "object_store", "notifications", "execution_policy":
+		return inventory.SettingView{GroupKey: groupKey, Value: map[string]any{"workspaceSelfCreate": true}, Revision: 3}, nil
+	default:
+		return inventory.SettingView{}, authorization.ErrInvalid
+	}
 }
-func (*fakeInventory) SetAllocation(context.Context, authorization.Principal, string, inventory.AllocationInput) (inventory.AllocationView, error) {
-	return inventory.AllocationView{}, nil
+func (*fakeInventory) UpdateSetting(_ context.Context, p authorization.Principal, groupKey string, value map[string]any, _ map[string]string, clearSecrets bool, expectedRevision int64) (inventory.SettingView, error) {
+	if !p.InstanceAdmin {
+		return inventory.SettingView{}, authorization.ErrDenied
+	}
+	if clearSecrets && expectedRevision > 100 {
+		return inventory.SettingView{}, authorization.ErrInvalid
+	}
+	switch groupKey {
+	case "general", "security", "retention", "object_store", "notifications":
+		if value == nil {
+			value = map[string]any{}
+		}
+		return inventory.SettingView{GroupKey: groupKey, Value: value, Revision: expectedRevision + 1}, nil
+	default:
+		return inventory.SettingView{}, authorization.ErrInvalid
+	}
 }
 func (*fakeInventory) GetDomainTLSSecret(context.Context, authorization.Principal, string) (inventory.DomainTLSView, error) {
 	return inventory.DomainTLSView{}, nil
@@ -255,6 +273,83 @@ type fakeAudit struct{}
 
 func (*fakeAudit) List(context.Context, authorization.Principal, string, int, string) (audit.Page, error) {
 	return audit.Page{}, nil
+}
+
+// fakeIdentity backs the instance user-management tools; the denied flag
+// simulates real-time RBAC: non-admin principals are rejected by the domain.
+type fakeIdentity struct{ created int }
+
+func (*fakeIdentity) Current(context.Context, authorization.Principal) (identity.UserView, error) {
+	return identity.UserView{ID: "self", Username: "self", Status: "ACTIVE"}, nil
+}
+func (*fakeIdentity) ListUsers(context.Context, authorization.Principal) ([]identity.UserView, error) {
+	return []identity.UserView{{ID: "user_1", Username: "alice", Status: "ACTIVE"}}, nil
+}
+func (*fakeIdentity) SetUserStatus(context.Context, authorization.Principal, string, string) error {
+	return nil
+}
+func (*fakeIdentity) SetUserInstanceAdmin(context.Context, authorization.Principal, string, bool) error {
+	return nil
+}
+func (*fakeIdentity) CreatePasswordReset(context.Context, authorization.Principal, string) (string, error) {
+	return "ym_otp_reset", nil
+}
+func (f *fakeIdentity) CreateUser(_ context.Context, p authorization.Principal, username string, _ bool) (identity.CreatedUser, error) {
+	if !p.InstanceAdmin {
+		return identity.CreatedUser{}, authorization.ErrDenied
+	}
+	if username == "taken" {
+		return identity.CreatedUser{}, authorization.ErrConflict
+	}
+	f.created++
+	return identity.CreatedUser{
+		User:            identity.UserView{ID: fmt.Sprintf("user_new_%d", f.created), Username: username, Status: "ACTIVE", AuthVersion: 1},
+		ActivationToken: "ym_act_token" + fmt.Sprint(f.created),
+		ExpiresAt:       time.Now().Add(24 * time.Hour),
+	}, nil
+}
+
+// fakeOIDCProviders backs the OIDC provider management tools.
+type fakeOIDCProviders struct{ names []string }
+
+func (f *fakeOIDCProviders) List(context.Context, authorization.Principal) ([]oauth.OIDCProviderView, error) {
+	out := make([]oauth.OIDCProviderView, 0, len(f.names))
+	for i, name := range f.names {
+		out = append(out, oauth.OIDCProviderView{ID: int64(i + 1), Name: name, Issuer: "https://idp.example", ClientID: "client_1", Enabled: true})
+	}
+	return out, nil
+}
+func (f *fakeOIDCProviders) Create(_ context.Context, p authorization.Principal, in oauth.OIDCProviderInput) (oauth.OIDCProviderView, error) {
+	if !p.InstanceAdmin {
+		return oauth.OIDCProviderView{}, authorization.ErrDenied
+	}
+	if in.Name == "" {
+		return oauth.OIDCProviderView{}, authorization.ErrInvalid
+	}
+	f.names = append(f.names, in.Name)
+	return oauth.OIDCProviderView{ID: int64(len(f.names)), Name: in.Name, DisplayName: in.DisplayName, Issuer: in.Issuer, ClientID: in.ClientID, Scopes: in.Scopes, Enabled: in.Enabled, AutoProvision: in.AutoProvision}, nil
+}
+func (f *fakeOIDCProviders) Update(_ context.Context, p authorization.Principal, id string, in oauth.OIDCProviderUpdateInput) (oauth.OIDCProviderView, error) {
+	if !p.InstanceAdmin {
+		return oauth.OIDCProviderView{}, authorization.ErrDenied
+	}
+	if id == "missing" {
+		return oauth.OIDCProviderView{}, authorization.ErrNotFound
+	}
+	display := ""
+	if in.DisplayName != nil {
+		display = *in.DisplayName
+	}
+	return oauth.OIDCProviderView{ID: 1, Name: "corp", DisplayName: display, Enabled: in.Enabled != nil && *in.Enabled}, nil
+}
+func (*fakeOIDCProviders) Delete(_ context.Context, p authorization.Principal, id string) error {
+	if !p.InstanceAdmin {
+		return authorization.ErrDenied
+	}
+	if id == "missing" {
+		return authorization.ErrNotFound
+	}
+	return nil
 }
 
 type fakeSources struct {
@@ -283,7 +378,7 @@ func (f *fakeSources) CreateUpload(_ context.Context, _ authorization.Principal,
 	return u, nil
 }
 
-func (f *fakeSources) Upload(_ context.Context, _ authorization.Principal, _, _, uploadID string, r io.Reader) (source.Upload, error) {
+func (f *fakeSources) PutUpload(_ context.Context, _ authorization.Principal, _, _, uploadID string, r io.Reader) (source.Upload, error) {
 	data, err := io.ReadAll(r)
 	if err != nil {
 		return source.Upload{}, err
@@ -300,7 +395,7 @@ func (f *fakeSources) Upload(_ context.Context, _ authorization.Principal, _, _,
 	return u, nil
 }
 
-func (f *fakeSources) Complete(ctx context.Context, _ authorization.Principal, ws, app, uploadID string) (source.Snapshot, error) {
+func (f *fakeSources) CompleteUpload(ctx context.Context, _ authorization.Principal, ws, app, uploadID string) (source.Snapshot, error) {
 	f.mu.Lock()
 	u, ok := f.uploads[uploadID]
 	blob := f.blobs[uploadID]
@@ -383,6 +478,7 @@ func fixture(t *testing.T, enableOAuth bool) (*httptest.Server, *fakeApplication
 		}
 	}
 	h, err := NewHTTPHandler(Config{PublicBaseURL: "https://public.example", AuthenticatePAT: patAuth, AuthenticateOAuth: oauthAuth}, Services{
+		Identity:       &fakeIdentity{},
 		Workspaces:     &fakeWorkspaces{},
 		Applications:   apps,
 		RuntimeConfigs: configs,
@@ -390,6 +486,7 @@ func fixture(t *testing.T, enableOAuth bool) (*httptest.Server, *fakeApplication
 		Builds:         builds,
 		Inventory:      &fakeInventory{},
 		Audit:          &fakeAudit{},
+		OIDCProviders:  &fakeOIDCProviders{},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -499,13 +596,15 @@ func TestSDKModularToolsSecurityAndParity(t *testing.T) {
 		for _, tool := range list.Tools {
 			seen[tool.Name] = tool
 		}
-		for _, name := range []string{"workspace_list", "workspace_create", "app_get", "app_create", "runtime_config_get", "runtime_config_save", "runtime_config_compare", "runtime_config_restore", "source_snapshot_get", "source_upload_create", "source_upload_complete", "source_upload_files", "build_config_save", "build_create", "build_cancel", "build_retry", "build_logs", "execution_resolve", "audit_list", "platform_node_list"} {
+		for _, name := range []string{"me_get", "workspace_list", "workspace_create", "workspace_member_add", "user_create", "app_get", "app_create", "runtime_config_get", "runtime_config_save", "runtime_config_compare", "runtime_config_restore", "source_snapshot_get", "source_upload_create", "source_upload_complete", "source_upload_files", "build_config_save", "build_create", "build_cancel", "build_retry", "build_logs", "execution_resolve", "audit_list", "platform_node_list", "runtime_setting_get", "runtime_setting_update", "oidc_provider_list", "oidc_provider_create", "oidc_provider_update", "oidc_provider_delete"} {
 			if seen[name] == nil {
 				t.Errorf("缺少工具 %s", name)
 			}
 		}
-		if seen["source_preview"] != nil {
-			t.Fatal("远程不允许读取本地文件")
+		for _, name := range []string{"workspace_invitation_list", "workspace_invitation_create", "workspace_invitation_revoke", "platform_allocation_get", "platform_allocation_set", "platform_node_qualification_list", "platform_node_qualification_register", "platform_node_qualification_revoke", "platform_settings_get", "platform_workspace_self_create_set", "source_preview"} {
+			if seen[name] != nil {
+				t.Errorf("已删除概念的工具不应再注册: %s", name)
+			}
 		}
 		got := call(t, s, "app_get", map[string]any{"workspaceId": "ws_a", "applicationId": "app_a"})
 		if got.IsError || !strings.Contains(contentJSON(t, got), "app_a") {
@@ -545,6 +644,78 @@ func TestSDKModularToolsSecurityAndParity(t *testing.T) {
 	denied := call(t, memberSession, "platform_node_list", map[string]any{})
 	if !denied.IsError || !strings.Contains(contentJSON(t, denied), "PERMISSION_DENIED") {
 		t.Fatalf("普通成员越权访问平台节点未拒绝: %s", contentJSON(t, denied))
+	}
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+	}{
+		{"user_create", map[string]any{"username": "eve"}},
+		{"runtime_setting_update", map[string]any{"groupKey": "general", "expectedRevision": 3}},
+		{"oidc_provider_create", map[string]any{"name": "corp", "issuer": "https://idp.example", "clientId": "c1"}},
+		{"oidc_provider_delete", map[string]any{"providerId": "1"}},
+		{"workspace_member_add", map[string]any{"workspaceId": "ws_a", "username": "alice", "role": "member"}},
+	} {
+		denied = call(t, memberSession, tc.name, tc.args)
+		if !denied.IsError || !strings.Contains(contentJSON(t, denied), "PERMISSION_DENIED") {
+			t.Fatalf("普通成员调用 %s 未拒绝: %s", tc.name, contentJSON(t, denied))
+		}
+	}
+}
+
+func TestMCPNewDomainCapabilities(t *testing.T) {
+	ts, _, _, _ := fixture(t, true)
+	defer ts.Close()
+	s := connectClient(t, ts.URL+ResourcePath, "ym_pat_admin")
+
+	// 1. user_create：全局管理员建号并拿到一次性激活令牌。
+	created := call(t, s, "user_create", map[string]any{"username": "bob", "instanceAdmin": false})
+	createdJSON := contentJSON(t, created)
+	if created.IsError || !strings.Contains(createdJSON, `"activationToken":"ym_act_token`) || !strings.Contains(createdJSON, `"username":"bob"`) || !strings.Contains(createdJSON, `"expiresAt"`) {
+		t.Fatalf("user_create 异常: %s", createdJSON)
+	}
+	if conflict := call(t, s, "user_create", map[string]any{"username": "taken"}); !conflict.IsError || !strings.Contains(contentJSON(t, conflict), "CONFLICT") {
+		t.Fatalf("user_create 重复用户名未返回冲突: %s", contentJSON(t, conflict))
+	}
+
+	// 2. workspace_member_add：直加现有用户；未知用户返回 NOT_FOUND。
+	added := call(t, s, "workspace_member_add", map[string]any{"workspaceId": "ws_a", "username": "alice", "role": "member"})
+	if added.IsError || !strings.Contains(contentJSON(t, added), `"username":"alice"`) || !strings.Contains(contentJSON(t, added), `"role":"member"`) {
+		t.Fatalf("workspace_member_add 异常: %s", contentJSON(t, added))
+	}
+	if missing := call(t, s, "workspace_member_add", map[string]any{"workspaceId": "ws_a", "username": "ghost", "role": "member"}); !missing.IsError || !strings.Contains(contentJSON(t, missing), "NOT_FOUND") {
+		t.Fatalf("workspace_member_add 未知用户未拒绝: %s", contentJSON(t, missing))
+	}
+
+	// 3. OIDC 提供商 CRUD：create 后 list 可见，update/delete 生效。
+	if got := call(t, s, "oidc_provider_create", map[string]any{"name": "corp", "displayName": "企业 SSO", "issuer": "https://idp.example", "clientId": "client_1", "clientSecret": "never-return", "enabled": true}); got.IsError || !strings.Contains(contentJSON(t, got), `"name":"corp"`) {
+		t.Fatalf("oidc_provider_create 异常: %s", contentJSON(t, got))
+	}
+	listed := call(t, s, "oidc_provider_list", map[string]any{})
+	if listed.IsError || !strings.Contains(contentJSON(t, listed), `"name":"corp"`) || strings.Contains(contentJSON(t, listed), "never-return") {
+		t.Fatalf("oidc_provider_list 异常或泄漏密钥: %s", contentJSON(t, listed))
+	}
+	updated := call(t, s, "oidc_provider_update", map[string]any{"providerId": "1", "displayName": "新展示名", "enabled": false})
+	if updated.IsError || !strings.Contains(contentJSON(t, updated), `"displayName":"新展示名"`) {
+		t.Fatalf("oidc_provider_update 异常: %s", contentJSON(t, updated))
+	}
+	if missing := call(t, s, "oidc_provider_delete", map[string]any{"providerId": "missing"}); !missing.IsError || !strings.Contains(contentJSON(t, missing), "NOT_FOUND") {
+		t.Fatalf("oidc_provider_delete 未知 ID 未拒绝: %s", contentJSON(t, missing))
+	}
+
+	// 4. runtime_setting_get/update：分组读取与乐观锁写入；execution_policy 只读。
+	setting := call(t, s, "runtime_setting_get", map[string]any{"groupKey": "general"})
+	if setting.IsError || !strings.Contains(contentJSON(t, setting), `"workspaceSelfCreate":true`) {
+		t.Fatalf("runtime_setting_get 异常: %s", contentJSON(t, setting))
+	}
+	updatedSetting := call(t, s, "runtime_setting_update", map[string]any{"groupKey": "general", "value": map[string]any{"workspaceSelfCreate": false}, "expectedRevision": 3})
+	if updatedSetting.IsError || !strings.Contains(contentJSON(t, updatedSetting), `"revision":4`) {
+		t.Fatalf("runtime_setting_update 异常: %s", contentJSON(t, updatedSetting))
+	}
+	if bad := call(t, s, "runtime_setting_update", map[string]any{"groupKey": "execution_policy", "expectedRevision": 0}); !bad.IsError || !strings.Contains(contentJSON(t, bad), "INVALID_ARGUMENT") {
+		t.Fatalf("execution_policy 应只读: %s", contentJSON(t, bad))
+	}
+	if bad := call(t, s, "runtime_setting_get", map[string]any{"groupKey": "unknown_group"}); !bad.IsError || !strings.Contains(contentJSON(t, bad), "INVALID_ARGUMENT") {
+		t.Fatalf("未知分组未拒绝: %s", contentJSON(t, bad))
 	}
 }
 

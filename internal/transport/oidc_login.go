@@ -15,12 +15,21 @@ import (
 )
 
 const (
+	// ExternalOIDCProvider is the legacy single-provider name used before
+	// runtime-editable oidc_providers rows existed; new installs register
+	// providers through OAuthAdminService instead.
 	ExternalOIDCProvider = "team"
 	OIDCCallbackPath     = "/auth/oidc/callback"
 )
 
 var oidcReturnRequest = regexp.MustCompile(`^req_[A-Za-z0-9_-]{20,100}$`)
 
+// OIDCLogin serves the browser half of external OIDC login for every enabled
+// provider. Start picks the provider from the ?provider= query parameter
+// (falling back to the first enabled provider) and binds it into a short-
+// lived cookie; Callback recovers the provider from that cookie so the IdP's
+// fixed redirect URI stays provider-independent and the state comparison in
+// oauth.Service.CompleteOIDC always matches the initiating provider.
 type OIDCLogin struct {
 	service  *oauth.Service
 	sessions *session.Manager
@@ -37,6 +46,23 @@ func (h *OIDCLogin) Status(w http.ResponseWriter, _ *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]bool{"enabled": h.enabled})
 }
 
+// resolveProvider returns the provider to log in with: an explicit name from
+// the query parameter or JSON body, or the first enabled provider when
+// omitted.
+func (h *OIDCLogin) resolveProvider(r *http.Request, bodyProvider string) string {
+	if name := r.URL.Query().Get("provider"); name != "" {
+		return name
+	}
+	if name := bodyProvider; name != "" {
+		return name
+	}
+	public, err := h.service.ListPublicOIDCProviders(r.Context())
+	if err != nil || len(public) == 0 {
+		return ""
+	}
+	return public[0].Name
+}
+
 func (h *OIDCLogin) Start(w http.ResponseWriter, r *http.Request) {
 	if !h.enabled {
 		w.WriteHeader(http.StatusNotFound)
@@ -49,6 +75,10 @@ func (h *OIDCLogin) Start(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		ReturnRequest string `json:"returnRequest"`
 		Redirect      string `json:"redirect"`
+		// Provider selects the external OIDC provider; empty resolves to the
+		// first enabled provider. The ?provider= query parameter wins when
+		// both are present.
+		Provider string `json:"provider"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&input); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
@@ -62,6 +92,11 @@ func (h *OIDCLogin) Start(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	provider := h.resolveProvider(r, input.Provider)
+	if provider == "" {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
 	destination := oidcLocalPath(input.Redirect)
 	if oidcReturnRequest.MatchString(input.ReturnRequest) {
 		destination = "/authorize?request_id=" + input.ReturnRequest
@@ -71,12 +106,12 @@ func (h *OIDCLogin) Start(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}
-	started, err := h.service.StartOIDC(r.Context(), ExternalOIDCProvider, binding)
+	started, err := h.service.StartOIDC(r.Context(), provider, binding)
 	if err != nil {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
-	value := binding + "." + base64.RawURLEncoding.EncodeToString([]byte(destination))
+	value := binding + "." + base64.RawURLEncoding.EncodeToString([]byte(destination)) + "." + provider
 	http.SetCookie(w, h.cookie(value, 300))
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]string{"url": started.URL})
@@ -100,18 +135,28 @@ func (h *OIDCLogin) Callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.SetCookie(w, h.cookie("", -1))
-	binding, encoded, ok := strings.Cut(cookie.Value, ".")
-	if !ok || len(encoded) > 2048 {
+	binding, rest, ok := strings.Cut(cookie.Value, ".")
+	if !ok || len(rest) > 2048 {
 		failure("")
 		return
 	}
+	encoded, provider, _ := strings.Cut(rest, ".")
 	destination, err := base64.RawURLEncoding.DecodeString(encoded)
 	if err != nil {
 		failure("")
 		return
 	}
+	// Older cookies (single-provider era) carry no provider segment; resolve
+	// the first enabled provider so an in-flight login still completes.
+	if provider == "" {
+		provider = h.resolveProvider(r, "")
+	}
+	if provider == "" || len(provider) > 64 {
+		failure(string(destination))
+		return
+	}
 	query := r.URL.Query()
-	principal, err := h.service.CompleteOIDC(r.Context(), ExternalOIDCProvider, query.Get("state"), query.Get("code"), binding)
+	principal, err := h.service.CompleteOIDC(r.Context(), provider, query.Get("state"), query.Get("code"), binding)
 	if err != nil || h.sessions.Establish(r.Context(), principal) != nil {
 		failure(string(destination))
 		return

@@ -94,9 +94,6 @@ func optionalTimestamp(value *time.Time) string {
 func tokenMessage(value identity.TokenView) *platformv1.AccessToken {
 	return &platformv1.AccessToken{Id: value.ID, Name: value.Name, ExpiresAt: timestamp(value.ExpiresAt), CreatedAt: timestamp(value.CreatedAt), RevokedAt: optionalTimestamp(value.RevokedAt), LastUsedAt: optionalTimestamp(value.LastUsedAt)}
 }
-func invitationMessage(value identity.InvitationView) *platformv1.Invitation {
-	return &platformv1.Invitation{Id: value.ID, WorkspaceId: value.WorkspaceID, Username: value.Username, Role: value.Role, ExpiresAt: timestamp(value.ExpiresAt), ConsumedAt: optionalTimestamp(value.ConsumedAt), RevokedAt: optionalTimestamp(value.RevokedAt)}
-}
 
 func RPCError(log *zap.Logger, err error) error {
 	if err == nil {
@@ -154,9 +151,6 @@ func (h *IdentityHandler) GetSession(ctx context.Context, _ *connect.Request[pla
 	if err != nil {
 		return nil, RPCError(h.Log, err)
 	}
-	// 自由建空间能力位：全局管理员恒真；非全局管理员取决于实例开关（前端据此
-	// 展示入口，授权仍由 CreateWorkspace 服务端判定）。以数据库最新身份为准。
-	response.WorkspaceSelfCreate = user.InstanceAdmin || h.Service.WorkspaceSelfCreateEnabled(ctx)
 	response.SystemStatusDisabled = h.DisableSystemStatus
 	response.User = userMessage(user)
 	return connect.NewResponse(response), nil
@@ -193,18 +187,12 @@ func (h *IdentityHandler) ChangePassword(ctx context.Context, req *connect.Reque
 	}
 	return connect.NewResponse(&platformv1.ChangePasswordResponse{}), nil
 }
-func (h *IdentityHandler) AcceptInvitation(ctx context.Context, req *connect.Request[platformv1.AcceptInvitationRequest]) (*connect.Response[platformv1.AcceptInvitationResponse], error) {
-	if err := h.Sessions.AllowLogin(ctx, "invitation:"+security.Digest(req.Msg.Token)); err != nil {
-		return nil, RPCError(h.Log, err)
-	}
-	user, err := h.Service.AcceptInvitation(ctx, req.Msg.Token, req.Msg.Password)
-	if err != nil {
-		return nil, RPCError(h.Log, err)
-	}
-	return connect.NewResponse(&platformv1.AcceptInvitationResponse{User: userMessage(user)}), nil
-}
+
+// CompletePasswordReset accepts both unified one-time token purposes:
+// USER_ACTIVATE for newly provisioned accounts and PASSWORD_RESET for
+// resets; the identity domain resolves the purpose from the token row.
 func (h *IdentityHandler) CompletePasswordReset(ctx context.Context, req *connect.Request[platformv1.CompletePasswordResetRequest]) (*connect.Response[platformv1.CompletePasswordResetResponse], error) {
-	if err := h.Sessions.AllowLogin(ctx, "password-reset:"+security.Digest(req.Msg.Token)); err != nil {
+	if err := h.Sessions.AllowLogin(ctx, "one-time-token:"+security.Digest(req.Msg.Token)); err != nil {
 		return nil, RPCError(h.Log, err)
 	}
 	if err := h.Service.CompletePasswordReset(ctx, req.Msg.Token, req.Msg.NewPassword); err != nil {
@@ -270,6 +258,21 @@ func (h *IdentityHandler) ListUsers(ctx context.Context, _ *connect.Request[plat
 	}
 	return connect.NewResponse(response), nil
 }
+
+// CreateUser provisions an account without a password and returns the
+// one-time activation token exactly once; the invitee completes activation
+// via CompletePasswordReset before the token expires.
+func (h *IdentityHandler) CreateUser(ctx context.Context, req *connect.Request[platformv1.CreateUserRequest]) (*connect.Response[platformv1.CreateUserResponse], error) {
+	p, err := authorization.FromContext(ctx)
+	if err != nil {
+		return nil, RPCError(h.Log, err)
+	}
+	value, err := h.Service.CreateUser(ctx, p, req.Msg.Username, req.Msg.InstanceAdmin)
+	if err != nil {
+		return nil, RPCError(h.Log, err)
+	}
+	return connect.NewResponse(&platformv1.CreateUserResponse{User: userMessage(value.User), ActivationToken: value.ActivationToken, ExpiresAt: timestamp(value.ExpiresAt)}), nil
+}
 func (h *IdentityHandler) SetUserStatus(ctx context.Context, req *connect.Request[platformv1.SetUserStatusRequest]) (*connect.Response[platformv1.SetUserStatusResponse], error) {
 	p, err := authorization.FromContext(ctx)
 	if err != nil {
@@ -300,40 +303,4 @@ func (h *IdentityHandler) CreatePasswordReset(ctx context.Context, req *connect.
 		return nil, RPCError(h.Log, err)
 	}
 	return connect.NewResponse(&platformv1.CreatePasswordResetResponse{Token: plain}), nil
-}
-func (h *IdentityHandler) CreateInvitation(ctx context.Context, req *connect.Request[platformv1.CreateInvitationRequest]) (*connect.Response[platformv1.CreateInvitationResponse], error) {
-	p, err := authorization.FromContext(ctx)
-	if err != nil {
-		return nil, RPCError(h.Log, err)
-	}
-	value, err := h.Service.CreateInvitation(ctx, p, req.Msg.WorkspaceId, req.Msg.Username, req.Msg.Role)
-	if err != nil {
-		return nil, RPCError(h.Log, err)
-	}
-	return connect.NewResponse(&platformv1.CreateInvitationResponse{Invitation: invitationMessage(value.Invitation), Token: value.Plaintext}), nil
-}
-func (h *IdentityHandler) ListInvitations(ctx context.Context, req *connect.Request[platformv1.ListInvitationsRequest]) (*connect.Response[platformv1.ListInvitationsResponse], error) {
-	p, err := authorization.FromContext(ctx)
-	if err != nil {
-		return nil, RPCError(h.Log, err)
-	}
-	values, err := h.Service.ListInvitations(ctx, p, req.Msg.WorkspaceId)
-	if err != nil {
-		return nil, RPCError(h.Log, err)
-	}
-	response := &platformv1.ListInvitationsResponse{}
-	for _, value := range values {
-		response.Invitations = append(response.Invitations, invitationMessage(value))
-	}
-	return connect.NewResponse(response), nil
-}
-func (h *IdentityHandler) RevokeInvitation(ctx context.Context, req *connect.Request[platformv1.RevokeInvitationRequest]) (*connect.Response[platformv1.RevokeInvitationResponse], error) {
-	p, err := authorization.FromContext(ctx)
-	if err != nil {
-		return nil, RPCError(h.Log, err)
-	}
-	if err := h.Service.RevokeInvitation(ctx, p, req.Msg.WorkspaceId, req.Msg.InvitationId); err != nil {
-		return nil, RPCError(h.Log, err)
-	}
-	return connect.NewResponse(&platformv1.RevokeInvitationResponse{}), nil
 }

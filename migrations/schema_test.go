@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -14,6 +15,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/stdlib"
+	"gorm.io/gorm"
+
 	"github.com/sunshanpeng/yumme/internal/infra/testkit"
 	"github.com/sunshanpeng/yumme/migrations"
 )
@@ -43,7 +46,7 @@ func TestSchemaUsesBigintIdentityAndNoForeignKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(invalid) > 0 {
-		t.Errorf("缺少自增 BIGINT 单列主键的表：%v", invalid)
+		t.Errorf("tables without a single-column BIGINT identity primary key: %v", invalid)
 	}
 
 	var foreignKeys int
@@ -52,344 +55,647 @@ func TestSchemaUsesBigintIdentityAndNoForeignKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	if foreignKeys != 0 {
-		t.Errorf("数据库外键数 = %d，期望为 0", foreignKeys)
+		t.Errorf("database foreign key count = %d, want 0", foreignKeys)
 	}
 
+	// Smoke test: the database must assign increasing BIGINT ids on insert.
 	var ids []int64
-	if err := db.Raw(`INSERT INTO workers (version) VALUES ('one'), ('two') RETURNING id`).Scan(&ids).Error; err != nil {
+	if err := db.Raw(`INSERT INTO workspaces (name, slug) VALUES ('Smoke Check', 'smoke-check'), ('Smoke Check Two', 'smoke-check-two') RETURNING id`).Scan(&ids).Error; err != nil {
 		t.Fatal(err)
 	}
 	if len(ids) != 2 || ids[0] < 1 || ids[1] <= ids[0] {
-		t.Errorf("数据库分配的 ID = %v，期望两个递增的正整数", ids)
+		t.Errorf("database-assigned ids = %v, want two increasing positive integers", ids)
 	}
 }
 
-func TestMigrationVersionIsThree(t *testing.T) {
+func TestMigrationVersionIsOne(t *testing.T) {
 	db := testkit.OpenDatabase(t)
 	var maxVersion int64
 	if err := db.Raw(`SELECT COALESCE(MAX(version_id), 0) FROM goose_db_version WHERE is_applied`).Scan(&maxVersion).Error; err != nil {
 		t.Fatal(err)
 	}
-	if maxVersion != 3 {
-		t.Errorf("goose max applied version = %d, want 3: 01_init.sql (v0.1.0 baseline, version 1) plus 02_v0_2_0_core_features.sql (v0.2.0, version 2) plus 03_v0_2_0_unified_apps.sql (v0.2.0 unified apps, version 3)", maxVersion)
+	if maxVersion != 1 {
+		t.Errorf("goose max applied version = %d, want 1 (01_init.sql is the single consolidated dev baseline)", maxVersion)
 	}
 }
 
-// TestV020CoreFeaturesSchema verifies the schema delivered by
-// 02_v0_2_0_core_features.sql: the application_git_sources table, the
-// direct-image-deployment shape of application_releases, and the Git-source
-// columns and constraints on builds.
-func TestV020CoreFeaturesSchema(t *testing.T) {
+// TestNewBaselineTableSet asserts that the migrated schema contains exactly the
+// 30 business tables of the new baseline (excluding goose_db_version) and none
+// of the legacy or removed tables.
+func TestNewBaselineTableSet(t *testing.T) {
 	db := testkit.OpenDatabase(t)
 
-	// Column presence and nullability after the migration.
-	columns := []struct {
-		table    string
-		column   string
-		nullable bool
-	}{
-		{"application_git_sources", "workspace_id", false},
-		{"application_git_sources", "application_id", false},
-		{"application_git_sources", "repo_url", false},
-		{"application_git_sources", "branch", false},
-		{"application_git_sources", "webhook_token", false},
-		{"application_git_sources", "encrypted_webhook_secret", false},
-		{"application_git_sources", "encrypted_token", true},
-		{"application_git_sources", "last_triggered_at", true},
-		{"application_git_sources", "created_by", true},
-		{"application_releases", "artifact_id", true},
-		{"application_releases", "registry_id", true},
-		{"application_releases", "credential_version", true},
-		{"application_releases", "image_ref", false},
-		{"builds", "source_snapshot_id", true},
-		{"builds", "source_type", false},
-		{"builds", "git_repo_url", false},
-		{"builds", "git_branch", false},
-		{"builds", "git_commit_sha", false},
+	want := []string{
+		// Identity & Auth (9).
+		"users", "access_tokens", "one_time_tokens", "idempotency_keys",
+		"oauth_clients", "oauth_grants", "oauth_sessions", "oidc_providers", "oidc_identity_bindings",
+		// Audit & Instance Settings (2).
+		"audit_events", "instance_settings",
+		// Workspaces & Applications (5).
+		"workspaces", "workspace_members", "applications", "application_members", "application_cleanup_jobs",
+		// Nodes & Registries (3).
+		"execution_nodes", "registries", "worker_certificates",
+		// Source, Git & Builds (6).
+		"source_snapshots", "application_git_sources", "build_config_revisions",
+		"application_build_secrets", "builds", "build_attempts",
+		// Runtime Config, Releases & Operations (5).
+		"runtime_config_revisions", "application_releases", "application_domain_claims",
+		"deployment_operations", "application_runtime_states",
 	}
-	for _, c := range columns {
-		var nullable string
-		if err := db.Raw(`SELECT is_nullable FROM information_schema.columns
-			WHERE table_schema = current_schema() AND table_name = ? AND column_name = ?`,
-			c.table, c.column).Scan(&nullable).Error; err != nil {
-			t.Fatal(err)
-		}
-		if nullable == "" {
-			t.Errorf("column %s.%s is missing after migration", c.table, c.column)
-			continue
-		}
-		if (nullable == "YES") != c.nullable {
-			t.Errorf("column %s.%s is_nullable = %s, want nullable = %v", c.table, c.column, nullable, c.nullable)
-		}
-	}
+	slices.Sort(want)
 
-	// CHECK constraints swapped or added by the migration must reference the new columns.
-	constraints := []struct {
-		table    string
-		name     string
-		contains string
-	}{
-		{"application_releases", "application_releases_digest_check", "image_ref"},
-		{"application_releases", "application_releases_repository_check", "image_ref"},
-		{"application_releases", "application_releases_image_ref_check", "char_length(image_ref) <= 512"},
-		{"builds", "builds_source_type_check", "'GIT'::text"},
-		{"builds", "builds_source_origin_check", "'GIT'::text"},
-	}
-	for _, c := range constraints {
-		var definition string
-		if err := db.Raw(`SELECT pg_get_constraintdef(oid) FROM pg_constraint
-			WHERE conname = ? AND conrelid = to_regclass(?)`, c.name, c.table).Scan(&definition).Error; err != nil {
-			t.Fatal(err)
-		}
-		if definition == "" {
-			t.Errorf("constraint %s is missing on %s", c.name, c.table)
-			continue
-		}
-		if !strings.Contains(definition, c.contains) {
-			t.Errorf("constraint %s definition = %s, want it to reference %q", c.name, definition, c.contains)
-		}
-	}
-
-	// The v0.1.0 snapshot-only digest check on builds must be replaced.
-	var legacy int64
-	if err := db.Raw(`SELECT count(*) FROM pg_constraint
-		WHERE conname = 'builds_source_sha256_check' AND conrelid = to_regclass(?)`, "builds").Scan(&legacy).Error; err != nil {
+	var got []string
+	if err := db.Raw(`SELECT table_name FROM information_schema.tables
+		WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' AND table_name <> 'goose_db_version'
+		ORDER BY table_name`).Scan(&got).Error; err != nil {
 		t.Fatal(err)
 	}
-	if legacy != 0 {
-		t.Error("legacy constraint builds_source_sha256_check still exists, want it replaced by builds_source_origin_check")
+	if !slices.Equal(got, want) {
+		t.Errorf("baseline table set = %v, want exactly %d tables: %v", got, len(want), want)
 	}
 
-	// Business-key uniqueness on the new tables.
-	uniqueDefs := map[string][]string{
-		"application_git_sources": {"UNIQUE (application_id)", "UNIQUE (workspace_id, application_id)", "UNIQUE (webhook_token)"},
+	removed := []string{
+		"invitations", "managed_databases", "workers", "commands", "instance_data_keys",
+		"workspace_allocations", "node_qualifications", "registry_credential_versions",
+		"instance_execution_policies", "worker_credential_events", "source_uploads",
+		"source_build_grants", "build_artifacts", "build_events", "build_log_chunks",
+		"application_placements", "deployment_probe_evidence", "runtime_observations",
+		"runtime_log_chunks", "runtime_metric_samples", "oauth_requests", "oidc_login_requests",
+		"oauth_client_assertions", "password_resets", "worker_registration_tokens",
+		"application_build_secret_versions", "build_secret_references",
 	}
-	for table, wanted := range uniqueDefs {
-		var defs []string
-		if err := db.Raw(`SELECT pg_get_constraintdef(oid) FROM pg_constraint
-			WHERE contype = 'u' AND conrelid = to_regclass(?)`, table).Scan(&defs).Error; err != nil {
+	for _, table := range removed {
+		var exists bool
+		if err := db.Raw(`SELECT to_regclass(?) IS NOT NULL`, table).Scan(&exists).Error; err != nil {
 			t.Fatal(err)
 		}
-		for _, want := range wanted {
-			found := false
-			for _, got := range defs {
-				if strings.Contains(got, want) {
-					found = true
-					break
-				}
-			}
-			if !found {
-				t.Errorf("table %s is missing unique constraint %s; existing unique constraints: %v", table, want, defs)
-			}
+		if exists {
+			t.Errorf("legacy table %s still exists, want it removed from the baseline", table)
 		}
 	}
-
-	// Image-only releases are accepted without a build artifact.
-	if err := db.Exec(`INSERT INTO application_releases
-		(workspace_id, application_id, runtime_config_revision, repository, digest, platform,
-		 placement_snapshot, domains, source, actor_id, image_ref)
-		VALUES (1, 1, 1, '', 'not-a-digest', 'linux/amd64', '{}', '[]', 'DEPLOY', 1, 'nginx:alpine')`).Error; err != nil {
-		t.Errorf("image-only release must be accepted: %v", err)
-	}
-	// Snapshot releases keep working with an empty image_ref.
-	if err := db.Exec(`INSERT INTO application_releases
-		(workspace_id, application_id, artifact_id, registry_id, credential_version,
-		 runtime_config_revision, repository, digest, platform, placement_snapshot, domains,
-		 source, actor_id, image_ref)
-		VALUES (1, 1, 11, 11, 1, 1, 'registry.example/app', ?, 'linux/amd64', '{}', '[]',
-		 'DEPLOY', 1, '')`, "sha256:"+strings.Repeat("a", 64)).Error; err != nil {
-		t.Errorf("snapshot release must stay accepted: %v", err)
-	}
-	// A release backed by a build artifact with an invalid digest stays rejected.
-	err := db.Exec(`INSERT INTO application_releases
-		(workspace_id, application_id, artifact_id, runtime_config_revision, repository, digest,
-		 platform, placement_snapshot, domains, source, actor_id, image_ref)
-		VALUES (1, 1, 12, 1, 'registry.example/app', 'not-a-digest', 'linux/amd64', '{}', '[]',
-		 'DEPLOY', 1, '')`).Error
-	requirePgCode(t, err, "23514", "artifact-backed release with invalid digest")
-	// An image_ref longer than 512 characters is rejected.
-	err = db.Exec(`INSERT INTO application_releases
-		(workspace_id, application_id, runtime_config_revision, repository, digest, platform,
-		 placement_snapshot, domains, source, actor_id, image_ref)
-		VALUES (1, 1, 1, '', 'not-a-digest', 'linux/amd64', '{}', '[]', 'DEPLOY', 1, ?)`,
-		strings.Repeat("i", 513)).Error
-	requirePgCode(t, err, "23514", "overlong image_ref")
-
-	// Git-sourced builds and snapshot builds coexist.
-	if err := db.Exec(`INSERT INTO builds
-		(id, workspace_id, application_id, actor_id, actor_auth_version, idempotency_key, fingerprint,
-		 source_snapshot_id, source_sha256, config_revision, config_snapshot, instance_id, policy_revision,
-		 node_id, registry_id, credential_version, repository, tag, platform, execution_snapshot, deadline_at,
-		 source_type, git_repo_url, git_branch, git_commit_sha)
-		VALUES (9001, 1, 1, 1, 1, 'git-build', ?, NULL, '', 0, '{}', 1, 1, 1, 1, 1, 'registry.example/app',
-		 '9001', 'linux/amd64', '{}', now() + interval '1 hour', 'GIT', 'https://example.com/org/repo.git',
-		 'main', 'abc1234')`, strings.Repeat("b", 64)).Error; err != nil {
-		t.Errorf("Git-sourced build must be accepted: %v", err)
-	}
-	if err := db.Exec(`INSERT INTO builds
-		(id, workspace_id, application_id, actor_id, actor_auth_version, idempotency_key, fingerprint,
-		 source_snapshot_id, source_sha256, config_revision, config_snapshot, instance_id, policy_revision,
-		 node_id, registry_id, credential_version, repository, tag, platform, execution_snapshot, deadline_at)
-		VALUES (9002, 1, 1, 1, 1, 'snapshot-build', ?, 1, ?, 0, '{}', 1, 1, 1, 1, 1, 'registry.example/app',
-		 '9002', 'linux/amd64', '{}', now() + interval '1 hour')`,
-		strings.Repeat("b", 64), strings.Repeat("c", 64)).Error; err != nil {
-		t.Errorf("snapshot build must stay accepted: %v", err)
-	}
-	// A Git build without a repo URL is rejected by builds_source_origin_check.
-	err = db.Exec(`INSERT INTO builds
-		(id, workspace_id, application_id, actor_id, actor_auth_version, idempotency_key, fingerprint,
-		 source_snapshot_id, source_sha256, config_revision, config_snapshot, instance_id, policy_revision,
-		 node_id, registry_id, credential_version, repository, tag, platform, execution_snapshot, deadline_at,
-		 source_type)
-		VALUES (9003, 1, 1, 1, 1, 'git-no-repo', ?, NULL, '', 0, '{}', 1, 1, 1, 1, 1, 'registry.example/app',
-		 '9003', 'linux/amd64', '{}', now() + interval '1 hour', 'GIT')`,
-		strings.Repeat("b", 64)).Error
-	requirePgCode(t, err, "23514", "Git build without repo URL")
-
-	// application_git_sources accepts a valid row and rejects a malformed webhook token.
-	if err := db.Exec(`INSERT INTO application_git_sources
-		(workspace_id, application_id, repo_url, webhook_token, encrypted_webhook_secret)
-		VALUES (1, 1, 'https://example.com/org/repo.git', ?, ?)`,
-		"webhook-token-0123456789abcd", encV1Fixture()).Error; err != nil {
-		t.Errorf("application_git_sources row must be accepted: %v", err)
-	}
-	err = db.Exec(`INSERT INTO application_git_sources
-		(workspace_id, application_id, repo_url, webhook_token, encrypted_webhook_secret)
-		VALUES (1, 2, 'https://example.com/org/repo.git', 'too-short', ?)`, encV1Fixture()).Error
-	requirePgCode(t, err, "23514", "webhook token below the minimum length")
 }
 
-// TestV020UnifiedAppsSchema verifies the schema delivered by
-// 03_v0_2_0_unified_apps.sql: the standalone managed_databases table is gone,
-// applications carries deploy_mode/template_id with the unified-model CHECKs,
-// and application_placements accepts TCP runtime placements.
-func TestV020UnifiedAppsSchema(t *testing.T) {
+// TestIndexAndUniqueNamingConventions validates the idx_/uk_ naming contract in
+// current_schema(): unique constraints and unique indexes start with uk_,
+// non-unique indexes start with idx_, primary keys keep <table>_pkey, and no
+// redundant composite unique constraint ends with ", id)".
+func TestIndexAndUniqueNamingConventions(t *testing.T) {
 	db := testkit.OpenDatabase(t)
 
-	// The standalone managed databases table is fully removed.
-	var managedDBs bool
-	if err := db.Raw(`SELECT to_regclass('managed_databases') IS NOT NULL`).Scan(&managedDBs).Error; err != nil {
+	var badUniqueConstraints []string
+	if err := db.Raw(`SELECT c.conname
+		FROM pg_constraint c
+		JOIN pg_class r ON r.oid = c.conrelid
+		JOIN pg_namespace n ON n.oid = r.relnamespace
+		WHERE n.nspname = current_schema() AND c.contype = 'u' AND c.conname NOT LIKE 'uk\_%'
+		ORDER BY c.conname`).Scan(&badUniqueConstraints).Error; err != nil {
 		t.Fatal(err)
 	}
-	if managedDBs {
-		t.Error("table managed_databases still exists, want it dropped by migration 3")
+	if len(badUniqueConstraints) > 0 {
+		t.Errorf("unique constraints not starting with uk_: %v", badUniqueConstraints)
 	}
 
-	// deploy_mode and template_id are NOT NULL TEXT columns with unified-model defaults.
-	columns := []struct {
-		column      string
-		nullable    bool
-		wantDefault string
-	}{
-		{"deploy_mode", false, "'SOURCE'::text"},
-		{"template_id", false, "''::text"},
-	}
-	for _, c := range columns {
-		var nullable, columnDefault string
-		if err := db.Raw(`SELECT is_nullable, COALESCE(column_default, '') FROM information_schema.columns
-			WHERE table_schema = current_schema() AND table_name = 'applications' AND column_name = ?`,
-			c.column).Row().Scan(&nullable, &columnDefault); err != nil {
-			t.Fatal(err)
-		}
-		if (nullable == "YES") != c.nullable {
-			t.Errorf("column applications.%s is_nullable = %s, want nullable = %v", c.column, nullable, c.nullable)
-		}
-		if columnDefault != c.wantDefault {
-			t.Errorf("column applications.%s default = %s, want %s", c.column, columnDefault, c.wantDefault)
-		}
-	}
-
-	// Migration 3 CHECK constraints: deploy-mode allowlist, the template_id
-	// pairing rule and the widened TCP runtime type.
-	constraints := []struct {
-		table    string
-		name     string
-		contains string
-	}{
-		{"applications", "applications_deploy_mode_check", "'TEMPLATE'::text"},
-		{"applications", "applications_template_id_check", "template_id"},
-		{"application_placements", "application_placements_runtime_type_check", "'TCP'::text"},
-	}
-	for _, c := range constraints {
-		var definition string
-		if err := db.Raw(`SELECT pg_get_constraintdef(oid) FROM pg_constraint
-			WHERE conname = ? AND conrelid = to_regclass(?)`, c.name, c.table).Scan(&definition).Error; err != nil {
-			t.Fatal(err)
-		}
-		if definition == "" {
-			t.Errorf("constraint %s is missing on %s", c.name, c.table)
-			continue
-		}
-		if !strings.Contains(definition, c.contains) {
-			t.Errorf("constraint %s definition = %s, want it to reference %q", c.name, definition, c.contains)
-		}
-	}
-
-	// Rows without explicit values default to a SOURCE application with an empty template_id.
-	var deployMode, templateID string
-	if err := db.Raw(`INSERT INTO applications (workspace_id, name, address_suffix)
-		VALUES (1, 'mode-default', 'abc123') RETURNING deploy_mode, template_id`).Row().Scan(&deployMode, &templateID); err != nil {
+	var badUniqueIndexes []string
+	if err := db.Raw(`SELECT i.relname
+		FROM pg_index x
+		JOIN pg_class i ON i.oid = x.indexrelid
+		JOIN pg_class r ON r.oid = x.indrelid
+		JOIN pg_namespace n ON n.oid = r.relnamespace
+		WHERE n.nspname = current_schema() AND x.indisunique AND NOT x.indisprimary AND i.relname NOT LIKE 'uk\_%'
+		ORDER BY i.relname`).Scan(&badUniqueIndexes).Error; err != nil {
 		t.Fatal(err)
 	}
-	if deployMode != "SOURCE" || templateID != "" {
-		t.Errorf("default deploy_mode/template_id = %q/%q, want SOURCE/empty", deployMode, templateID)
+	if len(badUniqueIndexes) > 0 {
+		t.Errorf("unique indexes not starting with uk_: %v", badUniqueIndexes)
 	}
 
-	// IMAGE keeps an empty template_id; TEMPLATE requires a catalog template id.
-	if err := db.Exec(`INSERT INTO applications (workspace_id, name, address_suffix, deploy_mode, template_id)
-		VALUES (1, 'mode-image', 'abc124', 'IMAGE', '')`).Error; err != nil {
-		t.Errorf("IMAGE application with empty template_id must be accepted: %v", err)
+	var badIndexes []string
+	if err := db.Raw(`SELECT i.relname
+		FROM pg_index x
+		JOIN pg_class i ON i.oid = x.indexrelid
+		JOIN pg_class r ON r.oid = x.indrelid
+		JOIN pg_namespace n ON n.oid = r.relnamespace
+		WHERE n.nspname = current_schema() AND NOT x.indisunique AND i.relname NOT LIKE 'idx\_%'
+		ORDER BY i.relname`).Scan(&badIndexes).Error; err != nil {
+		t.Fatal(err)
 	}
-	if err := db.Exec(`INSERT INTO applications (workspace_id, name, address_suffix, deploy_mode, template_id)
-		VALUES (1, 'mode-template', 'abc125', 'TEMPLATE', 'postgres')`).Error; err != nil {
-		t.Errorf("TEMPLATE application with a template id must be accepted: %v", err)
+	if len(badIndexes) > 0 {
+		t.Errorf("non-unique indexes not starting with idx_: %v", badIndexes)
 	}
-	err := db.Exec(`INSERT INTO applications (workspace_id, name, address_suffix, deploy_mode, template_id)
-		VALUES (1, 'mode-template-empty', 'abc126', 'TEMPLATE', '')`).Error
-	requirePgCode(t, err, "23514", "TEMPLATE application without a template id")
-	err = db.Exec(`INSERT INTO applications (workspace_id, name, address_suffix, deploy_mode, template_id)
-		VALUES (1, 'mode-source-template', 'abc127', 'SOURCE', 'postgres')`).Error
-	requirePgCode(t, err, "23514", "SOURCE application with a template id")
-	err = db.Exec(`INSERT INTO applications (workspace_id, name, address_suffix, deploy_mode, template_id)
-		VALUES (1, 'mode-image-template', 'abc128', 'IMAGE', 'postgres')`).Error
-	requirePgCode(t, err, "23514", "IMAGE application with a template id")
 
-	// TCP placements are accepted with no public default domain and rejected with one
-	// (application_placements_check forces default_domain = '' for non-HTTP types).
-	if err := db.Exec(`INSERT INTO application_placements
-		(application_id, workspace_id, instance_id, node_id, worker_id, cluster_node_uid, policy_revision, runtime_type, default_domain)
-		VALUES (1, 1, 1, 1, 'worker-tcp', 'node-uid-tcp', 1, 'TCP', '')`).Error; err != nil {
-		t.Errorf("TCP placement without a default domain must be accepted: %v", err)
+	var redundantComposites []string
+	if err := db.Raw(`SELECT c.conname
+		FROM pg_constraint c
+		JOIN pg_class r ON r.oid = c.conrelid
+		JOIN pg_namespace n ON n.oid = r.relnamespace
+		WHERE n.nspname = current_schema() AND c.contype = 'u'
+		AND pg_get_constraintdef(c.oid) LIKE '%, id)'
+		ORDER BY c.conname`).Scan(&redundantComposites).Error; err != nil {
+		t.Fatal(err)
 	}
-	err = db.Exec(`INSERT INTO application_placements
-		(application_id, workspace_id, instance_id, node_id, worker_id, cluster_node_uid, policy_revision, runtime_type, default_domain)
-		VALUES (2, 1, 1, 1, 'worker-tcp-domain', 'node-uid-tcp-domain', 1, 'TCP', 'tcp.example.com')`).Error
-	requirePgCode(t, err, "23514", "TCP placement with a non-empty default domain")
+	if len(redundantComposites) > 0 {
+		t.Errorf("redundant composite unique constraints ending in ', id)': %v", redundantComposites)
+	}
+
+	// Shared-contract names that must exist in the baseline.
+	contractNames := []string{
+		// Unique constraints and partial unique indexes (uk_).
+		"uk_users_username", "uk_users_email", "uk_applications_reserved_name",
+		"uk_worker_certificates_one_live_per_node", "uk_deployment_operations_one_active",
+		"uk_deployment_operations_one_recovery", "uk_application_domain_claims_default",
+		"uk_one_time_tokens_token_hash", "uk_idempotency_keys_business_key",
+		"uk_instance_settings_group_key",
+		// Non-unique indexes (idx_).
+		"idx_access_tokens_user_created", "idx_one_time_tokens_target",
+		"idx_one_time_tokens_expiry", "idx_builds_queue",
+	}
+	for _, name := range contractNames {
+		var exists bool
+		if err := db.Raw(`SELECT EXISTS (
+			SELECT 1 FROM pg_indexes WHERE schemaname = current_schema() AND indexname = ?)`, name).Scan(&exists).Error; err != nil {
+			t.Fatal(err)
+		}
+		if !exists {
+			t.Errorf("contract-mandated index %s is missing", name)
+		}
+	}
 }
 
-// encV1Fixture returns a placeholder ciphertext that satisfies the ENC(v1.…)
-// CHECK format shared by the v0.2.0 encrypted columns.
-func encV1Fixture() string {
-	return "ENC(v1." + strings.Repeat("A", 42) + ")"
+// TestEncryptedColumnsUseTextNotBytea verifies that every encrypted_* column is
+// stored as TEXT (ENC(v1.…)/ENC(v2.…)) with no BYTEA leftovers.
+func TestEncryptedColumnsUseTextNotBytea(t *testing.T) {
+	db := testkit.OpenDatabase(t)
+
+	var bad []string
+	if err := db.Raw(`SELECT table_name || '.' || column_name
+		FROM information_schema.columns
+		WHERE table_schema = current_schema() AND column_name LIKE 'encrypted%'
+		AND data_type <> 'text'`).Scan(&bad).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(bad) > 0 {
+		t.Errorf("encrypted columns not stored as TEXT: %v", bad)
+	}
+
+	var total int64
+	if err := db.Raw(`SELECT count(*) FROM information_schema.columns
+		WHERE table_schema = current_schema() AND column_name LIKE 'encrypted%'`).Scan(&total).Error; err != nil {
+		t.Fatal(err)
+	}
+	// oidc_providers, instance_settings, workspaces, registries,
+	// application_git_sources (x2), application_build_secrets.
+	if total < 7 {
+		t.Errorf("encrypted_* column count = %d, want at least 7", total)
+	}
 }
 
-// requirePgCode asserts that err is a PostgreSQL error with the given SQLSTATE.
-func requirePgCode(t *testing.T, err error, code, scenario string) {
-	t.Helper()
-	if err == nil {
-		t.Errorf("%s: expected PostgreSQL %s violation, got success", scenario, code)
-		return
+func TestCheckConstraintsUsers(t *testing.T) {
+	db := testkit.OpenDatabase(t)
+
+	// A normal user is accepted and defaults to ACTIVE with a NULL password hash.
+	var status string
+	var passwordHash sql.NullString
+	if err := db.Raw(`INSERT INTO users (username) VALUES ('alice') RETURNING status, password_hash`).Row().Scan(&status, &passwordHash); err != nil {
+		t.Fatalf("default user must be accepted: %v", err)
 	}
-	var pgError *pgconn.PgError
-	if !errors.As(err, &pgError) || pgError.Code != code {
-		t.Errorf("%s: error = %v, want PostgreSQL %s", scenario, err, code)
+	if status != "ACTIVE" || passwordHash.Valid {
+		t.Errorf("default status/password_hash = %q/%v, want ACTIVE/NULL", status, passwordHash)
 	}
+	// Provisioned accounts may carry an Argon2id hash; activation-pending or
+	// OIDC-only accounts keep NULL.
+	expectAccepted(t, db, "user with a password hash",
+		`INSERT INTO users (username, password_hash) VALUES ('bob', 'argon2id$example')`)
+	expectAccepted(t, db, "user with a NULL password hash",
+		`INSERT INTO users (username, password_hash) VALUES ('carol', NULL)`)
+
+	// Username normalization and non-empty rules.
+	expectRejected(t, db, codeCheckViolation, "empty username",
+		`INSERT INTO users (username) VALUES ('')`)
+	expectRejected(t, db, codeCheckViolation, "uppercase username",
+		`INSERT INTO users (username) VALUES ('Alice')`)
+	expectRejected(t, db, codeCheckViolation, "empty password hash",
+		`INSERT INTO users (username, password_hash) VALUES ('dave', '')`)
+
+	// Contact fields must be ENC(v2.…)-formatted ciphertext of bounded length.
+	expectAccepted(t, db, "user with encrypted email and phone",
+		`INSERT INTO users (username, email, phone) VALUES ('erin', ?, ?)`, encV2Fixture(), encV2Fixture())
+	expectRejected(t, db, codeCheckViolation, "plaintext email",
+		`INSERT INTO users (username, email) VALUES ('frank', 'frank@example.com')`)
+	expectRejected(t, db, codeCheckViolation, "v1-format email",
+		`INSERT INTO users (username, email) VALUES ('grace', ?)`, encV1Fixture())
+
+	// Deterministic SIV ciphertext keeps emails searchable; duplicates are
+	// rejected by uk_users_email.
+	expectRejected(t, db, codeUniqueViolation, "duplicate encrypted email",
+		`INSERT INTO users (username, email) VALUES ('heidi', ?)`, encV2Fixture())
+
+	// Status and auth_version allowlists.
+	expectRejected(t, db, codeCheckViolation, "unknown status",
+		`INSERT INTO users (username, status) VALUES ('ivan', 'BROKEN')`)
+	expectRejected(t, db, codeCheckViolation, "auth_version below one",
+		`INSERT INTO users (username, auth_version) VALUES ('judy', 0)`)
+}
+
+func TestCheckConstraintsOneTimeTokens(t *testing.T) {
+	db := testkit.OpenDatabase(t)
+
+	// All three purposes are accepted with a future expiry.
+	for i, purpose := range []string{"USER_ACTIVATE", "PASSWORD_RESET", "WORKER_REGISTER"} {
+		expectAccepted(t, db, "purpose "+purpose,
+			`INSERT INTO one_time_tokens (purpose, target_id, token_hash, expires_at)
+			 VALUES (?, ?, ?, now() + interval '1 hour')`, purpose, i+1, hexOf(i+1, 64))
+	}
+
+	expectRejected(t, db, codeCheckViolation, "unknown purpose",
+		`INSERT INTO one_time_tokens (purpose, target_id, token_hash, expires_at)
+		 VALUES ('LOGIN', 1, ?, now() + interval '1 hour')`, hexOf(100, 64))
+	expectRejected(t, db, codeCheckViolation, "non-hex token hash",
+		`INSERT INTO one_time_tokens (purpose, target_id, token_hash, expires_at)
+		 VALUES ('USER_ACTIVATE', 1, ?, now() + interval '1 hour')`, strings.Repeat("g", 64))
+	expectRejected(t, db, codeCheckViolation, "non-positive target",
+		`INSERT INTO one_time_tokens (purpose, target_id, token_hash, expires_at)
+		 VALUES ('USER_ACTIVATE', 0, ?, now() + interval '1 hour')`, hexOf(101, 64))
+	expectRejected(t, db, codeCheckViolation, "expiry in the past",
+		`INSERT INTO one_time_tokens (purpose, target_id, token_hash, expires_at)
+		 VALUES ('USER_ACTIVATE', 1, ?, now() - interval '1 hour')`, hexOf(102, 64))
+
+	// Consumed and revoked are individually fine, but never both at once.
+	expectAccepted(t, db, "consumed token",
+		`INSERT INTO one_time_tokens (purpose, target_id, token_hash, expires_at, consumed_at)
+		 VALUES ('USER_ACTIVATE', 9, ?, now() + interval '1 hour', now())`, hexOf(103, 64))
+	expectAccepted(t, db, "revoked token",
+		`INSERT INTO one_time_tokens (purpose, target_id, token_hash, expires_at, revoked_at)
+		 VALUES ('PASSWORD_RESET', 9, ?, now() + interval '1 hour', now())`, hexOf(104, 64))
+	expectRejected(t, db, codeCheckViolation, "token both consumed and revoked",
+		`INSERT INTO one_time_tokens (purpose, target_id, token_hash, expires_at, consumed_at, revoked_at)
+		 VALUES ('WORKER_REGISTER', 9, ?, now() + interval '1 hour', now(), now())`, hexOf(105, 64))
+}
+
+func TestCheckConstraintsIdempotencyKeys(t *testing.T) {
+	db := testkit.OpenDatabase(t)
+
+	// Instance-level keys default workspace_id to 0 so the business key stays deterministic.
+	var workspaceID int64
+	if err := db.Raw(`INSERT INTO idempotency_keys (actor_id, action, key, fingerprint, result_id, expires_at)
+		VALUES (1, 'deploy.create', 'order-1', ?, 42, now() + interval '1 hour')
+		RETURNING workspace_id`, hexOf(1, 64)).Row().Scan(&workspaceID); err != nil {
+		t.Fatalf("instance-level idempotency key must be accepted: %v", err)
+	}
+	if workspaceID != 0 {
+		t.Errorf("default workspace_id = %d, want 0", workspaceID)
+	}
+	// Replaying the same business key is rejected by the deterministic UNIQUE.
+	expectRejected(t, db, codeUniqueViolation, "duplicate instance-level business key",
+		`INSERT INTO idempotency_keys (workspace_id, actor_id, action, key, fingerprint, result_id, expires_at)
+		 VALUES (0, 1, 'deploy.create', 'order-1', ?, 43, now() + interval '1 hour')`, hexOf(1, 64))
+	// The same key in another workspace does not collide.
+	expectAccepted(t, db, "same key in another workspace",
+		`INSERT INTO idempotency_keys (workspace_id, actor_id, action, key, fingerprint, result_id, expires_at)
+		 VALUES (1, 1, 'deploy.create', 'order-1', ?, 44, now() + interval '1 hour')`, hexOf(2, 64))
+
+	expectRejected(t, db, codeCheckViolation, "negative workspace id",
+		`INSERT INTO idempotency_keys (workspace_id, actor_id, action, key, fingerprint, result_id, expires_at)
+		 VALUES (-1, 1, 'deploy.create', 'order-2', ?, 45, now() + interval '1 hour')`, hexOf(3, 64))
+	expectRejected(t, db, codeCheckViolation, "empty action",
+		`INSERT INTO idempotency_keys (workspace_id, actor_id, action, key, fingerprint, result_id, expires_at)
+		 VALUES (1, 1, '', 'order-3', ?, 46, now() + interval '1 hour')`, hexOf(4, 64))
+	expectRejected(t, db, codeCheckViolation, "blank key",
+		`INSERT INTO idempotency_keys (workspace_id, actor_id, action, key, fingerprint, result_id, expires_at)
+		 VALUES (1, 1, 'deploy.create', '   ', ?, 47, now() + interval '1 hour')`, hexOf(5, 64))
+	expectRejected(t, db, codeCheckViolation, "non-hex fingerprint",
+		`INSERT INTO idempotency_keys (workspace_id, actor_id, action, key, fingerprint, result_id, expires_at)
+		 VALUES (1, 1, 'deploy.create', 'order-4', ?, 48, now() + interval '1 hour')`, strings.Repeat("z", 64))
+	expectRejected(t, db, codeCheckViolation, "non-positive result id",
+		`INSERT INTO idempotency_keys (workspace_id, actor_id, action, key, fingerprint, result_id, expires_at)
+		 VALUES (1, 1, 'deploy.create', 'order-5', ?, 0, now() + interval '1 hour')`, hexOf(6, 64))
+	expectRejected(t, db, codeCheckViolation, "expiry before creation",
+		`INSERT INTO idempotency_keys (workspace_id, actor_id, action, key, fingerprint, result_id, expires_at)
+		 VALUES (1, 1, 'deploy.create', 'order-6', ?, 49, now() - interval '1 hour')`, hexOf(7, 64))
+}
+
+func TestCheckConstraintsOidcProvidersAndInstanceSettings(t *testing.T) {
+	db := testkit.OpenDatabase(t)
+
+	// OIDC providers accept both schemes for private clusters, reject the rest.
+	expectAccepted(t, db, "https OIDC provider",
+		`INSERT INTO oidc_providers (name, display_name, issuer, client_id, encrypted_client_secret)
+		 VALUES ('corp', 'Corp SSO', 'https://idp.example.com', 'client-123', ?)`, encV1Fixture())
+	expectAccepted(t, db, "http OIDC provider for private clusters",
+		`INSERT INTO oidc_providers (name, display_name, issuer, client_id, encrypted_client_secret)
+		 VALUES ('local', 'Local SSO', 'http://idp.internal:8080', 'client-456', ?)`, encV1Fixture())
+	expectRejected(t, db, codeCheckViolation, "issuer without a supported scheme",
+		`INSERT INTO oidc_providers (name, display_name, issuer, client_id, encrypted_client_secret)
+		 VALUES ('bad', 'Bad SSO', 'idp.example.com', 'client-789', ?)`, encV1Fixture())
+	expectRejected(t, db, codeCheckViolation, "uppercase provider name",
+		`INSERT INTO oidc_providers (name, display_name, issuer, client_id, encrypted_client_secret)
+		 VALUES ('Corp', 'Corp SSO', 'https://corp.example.com', 'client-abc', ?)`, encV1Fixture())
+	expectRejected(t, db, codeCheckViolation, "plaintext client secret",
+		`INSERT INTO oidc_providers (name, display_name, issuer, client_id, encrypted_client_secret)
+		 VALUES ('plain', 'Plain SSO', 'https://plain.example.com', 'client-plain', 's3cret')`)
+	expectRejected(t, db, codeUniqueViolation, "duplicate issuer",
+		`INSERT INTO oidc_providers (name, display_name, issuer, client_id, encrypted_client_secret)
+		 VALUES ('corp-two', 'Corp SSO Two', 'https://idp.example.com', 'client-dup', ?)`, encV1Fixture())
+
+	// Grouped instance settings: object JSONB by default, optional ENC(v1) secret map.
+	expectAccepted(t, db, "instance setting without secrets",
+		`INSERT INTO instance_settings (group_key, value) VALUES ('execution_policy', '{"max_builds": 3}'::jsonb)`)
+	expectAccepted(t, db, "instance setting with an encrypted secret map",
+		`INSERT INTO instance_settings (group_key, value, encrypted_secrets) VALUES ('object_store', '{}'::jsonb, ?)`, encV1Fixture())
+	expectRejected(t, db, codeCheckViolation, "array-valued instance setting",
+		`INSERT INTO instance_settings (group_key, value) VALUES ('retention', '[]'::jsonb)`)
+	expectRejected(t, db, codeCheckViolation, "invalid group key",
+		`INSERT INTO instance_settings (group_key) VALUES ('Execution Policy')`)
+	expectRejected(t, db, codeCheckViolation, "plaintext encrypted secrets",
+		`INSERT INTO instance_settings (group_key, encrypted_secrets) VALUES ('security', 'password123')`)
+	expectRejected(t, db, codeUniqueViolation, "duplicate group key",
+		`INSERT INTO instance_settings (group_key) VALUES ('execution_policy')`)
+}
+
+func TestCheckConstraintsApplicationsAndRegistries(t *testing.T) {
+	db := testkit.OpenDatabase(t)
+
+	// deploy_mode / template_id pairing.
+	expectAccepted(t, db, "SOURCE application without a template id",
+		`INSERT INTO applications (workspace_id, name, address_suffix) VALUES (1, 'svc-source', 'aaa001')`)
+	expectAccepted(t, db, "IMAGE application without a template id",
+		`INSERT INTO applications (workspace_id, name, address_suffix, deploy_mode) VALUES (1, 'svc-image', 'aaa002', 'IMAGE')`)
+	expectAccepted(t, db, "TEMPLATE application with a template id",
+		`INSERT INTO applications (workspace_id, name, address_suffix, deploy_mode, template_id)
+		 VALUES (1, 'svc-template', 'aaa003', 'TEMPLATE', 'postgres')`)
+	expectRejected(t, db, codeCheckViolation, "TEMPLATE application without a template id",
+		`INSERT INTO applications (workspace_id, name, address_suffix, deploy_mode)
+		 VALUES (1, 'svc-no-template', 'aaa004', 'TEMPLATE')`)
+	expectRejected(t, db, codeCheckViolation, "SOURCE application with a template id",
+		`INSERT INTO applications (workspace_id, name, address_suffix, deploy_mode, template_id)
+		 VALUES (1, 'svc-bad-source', 'aaa005', 'SOURCE', 'postgres')`)
+	expectRejected(t, db, codeCheckViolation, "IMAGE application with a template id",
+		`INSERT INTO applications (workspace_id, name, address_suffix, deploy_mode, template_id)
+		 VALUES (1, 'svc-bad-image', 'aaa006', 'IMAGE', 'postgres')`)
+	expectRejected(t, db, codeCheckViolation, "application name with uppercase characters",
+		`INSERT INTO applications (workspace_id, name, address_suffix) VALUES (1, 'WebApp', 'aaa007')`)
+	expectRejected(t, db, codeCheckViolation, "application name with a trailing dash",
+		`INSERT INTO applications (workspace_id, name, address_suffix) VALUES (1, 'svc-', 'aaa008')`)
+	expectRejected(t, db, codeCheckViolation, "address suffix not six lowercase alphanumerics",
+		`INSERT INTO applications (workspace_id, name, address_suffix) VALUES (1, 'svc-suffix', 'ABC123')`)
+
+	// The reserved-name unique index covers ACTIVE and ARCHIVED, is scoped per
+	// workspace, and frees DELETED names.
+	expectRejected(t, db, codeUniqueViolation, "archived name still reserved in the same workspace",
+		`INSERT INTO applications (workspace_id, name, address_suffix, status) VALUES (1, 'svc-source', 'aaa009', 'ARCHIVED')`)
+	expectAccepted(t, db, "same name in another workspace",
+		`INSERT INTO applications (workspace_id, name, address_suffix) VALUES (2, 'svc-source', 'aaa010')`)
+	expectAccepted(t, db, "deleted name freed for reuse",
+		`INSERT INTO applications (workspace_id, name, address_suffix, status) VALUES (1, 'svc-source', 'aaa011', 'DELETED')`)
+
+	// Registries: http(s) URLs, optional ENC(v1) password, verified pair consistency.
+	expectAccepted(t, db, "registry without credentials",
+		`INSERT INTO registries (name, url) VALUES ('public', 'https://registry.example.com')`)
+	expectAccepted(t, db, "registry with an encrypted password",
+		`INSERT INTO registries (name, url, username, encrypted_password)
+		 VALUES ('private', 'http://registry.internal:5000', 'builder', ?)`, encV1Fixture())
+	expectAccepted(t, db, "registry verified at the current revision",
+		`INSERT INTO registries (name, url, revision, verified_at, verified_revision)
+		 VALUES ('verified', 'https://verified.example.com', 2, now(), 2)`)
+	expectRejected(t, db, codeCheckViolation, "registry with an unsupported scheme",
+		`INSERT INTO registries (name, url) VALUES ('ftp', 'ftp://registry.example.com')`)
+	expectRejected(t, db, codeCheckViolation, "registry with a plaintext password",
+		`INSERT INTO registries (name, url, encrypted_password) VALUES ('leaky', 'https://leaky.example.com', 'hunter2')`)
+	expectRejected(t, db, codeCheckViolation, "verified_at without verified_revision",
+		`INSERT INTO registries (name, url, verified_at) VALUES ('half', 'https://half.example.com', now())`)
+	expectRejected(t, db, codeCheckViolation, "verified_revision ahead of the row revision",
+		`INSERT INTO registries (name, url, revision, verified_at, verified_revision)
+		 VALUES ('ahead', 'https://ahead.example.com', 1, now(), 2)`)
+}
+
+func TestCheckConstraintsSourceSnapshots(t *testing.T) {
+	db := testkit.OpenDatabase(t)
+
+	// PENDING upload session.
+	expectAccepted(t, db, "pending snapshot",
+		`INSERT INTO source_snapshots (workspace_id, application_id, storage_key, sha256, compressed_bytes, expires_at)
+		 VALUES (1, 1, ?, ?, 1024, now() + interval '24 hours')`,
+		"upload_"+hexOf(1, 32)+".tar.gz", hexOf(1, 64))
+	// READY verified snapshot with full statistics.
+	expectAccepted(t, db, "ready snapshot",
+		`INSERT INTO source_snapshots (workspace_id, application_id, state, storage_key, sha256, compressed_bytes, expanded_bytes, file_bytes, entry_count, expires_at, completed_at)
+		 VALUES (1, 1, 'READY', ?, ?, 1024, 4096, 4096, 12, now() + interval '24 hours', now())`,
+		"snapshot_"+hexOf(2, 32)+".tar.gz", hexOf(2, 64))
+
+	// State machine allowlist.
+	expectRejected(t, db, codeCheckViolation, "unknown snapshot state",
+		`INSERT INTO source_snapshots (workspace_id, application_id, storage_key, sha256, compressed_bytes, expires_at, state)
+		 VALUES (1, 1, ?, ?, 1024, now() + interval '24 hours', 'FINISHED')`,
+		"upload_"+hexOf(3, 32)+".tar.gz", hexOf(3, 64))
+	// READY requires completed_at and a positive entry count.
+	expectRejected(t, db, codeCheckViolation, "ready snapshot without a completion timestamp",
+		`INSERT INTO source_snapshots (workspace_id, application_id, state, storage_key, sha256, compressed_bytes, expires_at)
+		 VALUES (1, 1, 'READY', ?, ?, 1024, now() + interval '24 hours')`,
+		"upload_"+hexOf(4, 32)+".tar.gz", hexOf(4, 64))
+	expectRejected(t, db, codeCheckViolation, "completed_at on a pending snapshot",
+		`INSERT INTO source_snapshots (workspace_id, application_id, storage_key, sha256, compressed_bytes, expires_at, completed_at)
+		 VALUES (1, 1, ?, ?, 1024, now() + interval '24 hours', now())`,
+		"upload_"+hexOf(5, 32)+".tar.gz", hexOf(5, 64))
+	expectRejected(t, db, codeCheckViolation, "ready snapshot without entries",
+		`INSERT INTO source_snapshots (workspace_id, application_id, state, storage_key, sha256, compressed_bytes, expires_at, completed_at)
+		 VALUES (1, 1, 'READY', ?, ?, 1024, now() + interval '24 hours', now())`,
+		"upload_"+hexOf(6, 32)+".tar.gz", hexOf(6, 64))
+
+	// storage_key and sha256 formats.
+	expectRejected(t, db, codeCheckViolation, "malformed storage key",
+		`INSERT INTO source_snapshots (workspace_id, application_id, storage_key, sha256, compressed_bytes, expires_at)
+		 VALUES (1, 1, 'malformed.tar.gz', ?, 1024, now() + interval '24 hours')`, hexOf(7, 64))
+	expectRejected(t, db, codeCheckViolation, "short sha256 digest",
+		`INSERT INTO source_snapshots (workspace_id, application_id, storage_key, sha256, compressed_bytes, expires_at)
+		 VALUES (1, 1, ?, 'deadbeef', 1024, now() + interval '24 hours')`,
+		"upload_"+hexOf(8, 32)+".tar.gz")
+
+	// Byte accounting: file_bytes cannot exceed expanded_bytes.
+	expectRejected(t, db, codeCheckViolation, "file bytes beyond expanded size",
+		`INSERT INTO source_snapshots (workspace_id, application_id, storage_key, sha256, compressed_bytes, expanded_bytes, file_bytes, expires_at)
+		 VALUES (1, 1, ?, ?, 1024, 100, 9999, now() + interval '24 hours')`,
+		"upload_"+hexOf(9, 32)+".tar.gz", hexOf(9, 64))
+	// Expiry must be in the future.
+	expectRejected(t, db, codeCheckViolation, "snapshot expiry in the past",
+		`INSERT INTO source_snapshots (workspace_id, application_id, storage_key, sha256, compressed_bytes, expires_at)
+		 VALUES (1, 1, ?, ?, 1024, now() - interval '1 hour')`,
+		"upload_"+hexOf(10, 32)+".tar.gz", hexOf(10, 64))
+}
+
+func TestCheckConstraintsBuilds(t *testing.T) {
+	db := testkit.OpenDatabase(t)
+
+	snapshotBuild := func(id int, extra string) string {
+		return fmt.Sprintf(`INSERT INTO builds (id, workspace_id, application_id, actor_id, actor_auth_version,
+			source_snapshot_id, source_sha256, config_revision, config_snapshot, policy_revision,
+			node_id, registry_id, repository, tag, platform, execution_snapshot, deadline_at%s)
+			VALUES (%d, 1, 1, 1, 1, 5, '%s', 0, '{}', 1, 1, 1, 'registry.example/app', '%d', 'linux/amd64', '{}', now() + interval '1 hour'%s)`,
+			extra, id, hexOf(id, 64), id, extra)
+	}
+	gitBuild := func(id int, extra string) string {
+		return fmt.Sprintf(`INSERT INTO builds (id, workspace_id, application_id, actor_id, actor_auth_version,
+			source_type, source_snapshot_id, git_repo_url, git_branch, git_commit_sha, config_revision, config_snapshot,
+			policy_revision, node_id, registry_id, repository, tag, platform, execution_snapshot, deadline_at%s)
+			VALUES (%d, 1, 1, 1, 1, 'GIT', NULL, 'https://example.com/org/repo.git', 'main', '1a2b3c4', 0, '{}', 1, 1, 1,
+			'registry.example/app', '%d', 'linux/amd64', '{}', now() + interval '1 hour'%s)`,
+			extra, id, id, extra)
+	}
+
+	// Snapshot and Git origins are both accepted.
+	expectAccepted(t, db, "snapshot build", snapshotBuild(101, ""))
+	expectAccepted(t, db, "git build", gitBuild(102, ""))
+
+	// Origin pairing rules.
+	expectRejected(t, db, codeCheckViolation, "snapshot build without a snapshot id",
+		`INSERT INTO builds (id, workspace_id, application_id, actor_id, actor_auth_version,
+			source_snapshot_id, source_sha256, config_revision, config_snapshot, policy_revision,
+			node_id, registry_id, repository, tag, platform, execution_snapshot, deadline_at)
+		 VALUES (103, 1, 1, 1, 1, NULL, ?, 0, '{}', 1, 1, 1, 'registry.example/app', '103', 'linux/amd64', '{}', now() + interval '1 hour')`,
+		hexOf(103, 64))
+	expectRejected(t, db, codeCheckViolation, "git build without a repo url",
+		`INSERT INTO builds (id, workspace_id, application_id, actor_id, actor_auth_version,
+			source_type, source_snapshot_id, git_repo_url, config_revision, config_snapshot, policy_revision,
+			node_id, registry_id, repository, tag, platform, execution_snapshot, deadline_at)
+		 VALUES (104, 1, 1, 1, 1, 'GIT', NULL, '', 0, '{}', 1, 1, 1, 'registry.example/app', '104', 'linux/amd64', '{}', now() + interval '1 hour')`)
+
+	// tag must equal the database-assigned id; platform must be non-empty and bounded.
+	expectRejected(t, db, codeCheckViolation, "tag not matching the id",
+		`INSERT INTO builds (id, workspace_id, application_id, actor_id, actor_auth_version,
+			source_snapshot_id, source_sha256, config_revision, config_snapshot, policy_revision,
+			node_id, registry_id, repository, tag, platform, execution_snapshot, deadline_at)
+		 VALUES (105, 1, 1, 1, 1, 5, ?, 0, '{}', 1, 1, 1, 'registry.example/app', '999', 'linux/amd64', '{}', now() + interval '1 hour')`,
+		hexOf(105, 64))
+	expectRejected(t, db, codeCheckViolation, "empty platform",
+		`INSERT INTO builds (id, workspace_id, application_id, actor_id, actor_auth_version,
+			source_snapshot_id, source_sha256, config_revision, config_snapshot, policy_revision,
+			node_id, registry_id, repository, tag, platform, execution_snapshot, deadline_at)
+		 VALUES (106, 1, 1, 1, 1, 5, ?, 0, '{}', 1, 1, 1, 'registry.example/app', '106', '', '{}', now() + interval '1 hour')`,
+		hexOf(106, 64))
+	expectRejected(t, db, codeCheckViolation, "overlong platform",
+		`INSERT INTO builds (id, workspace_id, application_id, actor_id, actor_auth_version,
+			source_snapshot_id, source_sha256, config_revision, config_snapshot, policy_revision,
+			node_id, registry_id, repository, tag, platform, execution_snapshot, deadline_at)
+		 VALUES (107, 1, 1, 1, 1, 5, ?, 0, '{}', 1, 1, 1, 'registry.example/app', '107', ?, '{}', now() + interval '1 hour')`,
+		hexOf(107, 64), strings.Repeat("a", 65))
+	// The widened platform rule accepts multi-segment forms.
+	expectAccepted(t, db, "multi-segment platform",
+		`INSERT INTO builds (id, workspace_id, application_id, actor_id, actor_auth_version,
+			source_snapshot_id, source_sha256, config_revision, config_snapshot, policy_revision,
+			node_id, registry_id, repository, tag, platform, execution_snapshot, deadline_at)
+		 VALUES (108, 1, 1, 1, 1, 5, ?, 0, '{}', 1, 1, 1, 'registry.example/app', '108', 'linux/arm64/v8', '{}', now() + interval '1 hour')`,
+		hexOf(108, 64))
+
+	// Artifact metadata pairing.
+	expectAccepted(t, db, "verified build artifact",
+		`INSERT INTO builds (id, workspace_id, application_id, actor_id, actor_auth_version,
+			source_snapshot_id, source_sha256, config_revision, config_snapshot, policy_revision,
+			node_id, registry_id, repository, tag, platform, execution_snapshot, deadline_at,
+			artifact_digest, artifact_state, artifact_verified_at)
+		 VALUES (109, 1, 1, 1, 1, 5, ?, 0, '{}', 1, 1, 1, 'registry.example/app', '109', 'linux/amd64', '{}', now() + interval '1 hour',
+			?, 'VERIFIED', now())`,
+		hexOf(109, 64), "sha256:"+hexOf(109, 64))
+	expectRejected(t, db, codeCheckViolation, "malformed artifact digest",
+		`INSERT INTO builds (id, workspace_id, application_id, actor_id, actor_auth_version,
+			source_snapshot_id, source_sha256, config_revision, config_snapshot, policy_revision,
+			node_id, registry_id, repository, tag, platform, execution_snapshot, deadline_at, artifact_digest)
+		 VALUES (110, 1, 1, 1, 1, 5, ?, 0, '{}', 1, 1, 1, 'registry.example/app', '110', 'linux/amd64', '{}', now() + interval '1 hour', 'deadbeef')`,
+		hexOf(110, 64))
+	expectRejected(t, db, codeCheckViolation, "unknown artifact state",
+		`INSERT INTO builds (id, workspace_id, application_id, actor_id, actor_auth_version,
+			source_snapshot_id, source_sha256, config_revision, config_snapshot, policy_revision,
+			node_id, registry_id, repository, tag, platform, execution_snapshot, deadline_at, artifact_state)
+		 VALUES (111, 1, 1, 1, 1, 5, ?, 0, '{}', 1, 1, 1, 'registry.example/app', '111', 'linux/amd64', '{}', now() + interval '1 hour', 'GOLDEN')`,
+		hexOf(111, 64))
+
+	// auto_deploy requires a runtime config revision.
+	expectRejected(t, db, codeCheckViolation, "auto deploy without a runtime config revision",
+		`INSERT INTO builds (id, workspace_id, application_id, actor_id, actor_auth_version,
+			source_snapshot_id, source_sha256, config_revision, config_snapshot, policy_revision,
+			node_id, registry_id, repository, tag, platform, execution_snapshot, deadline_at, auto_deploy)
+		 VALUES (112, 1, 1, 1, 1, 5, ?, 0, '{}', 1, 1, 1, 'registry.example/app', '112', 'linux/amd64', '{}', now() + interval '1 hour', true)`,
+		hexOf(112, 64))
+
+	// State allowlist.
+	expectRejected(t, db, codeCheckViolation, "unknown build state",
+		`INSERT INTO builds (id, workspace_id, application_id, actor_id, actor_auth_version,
+			source_snapshot_id, source_sha256, config_revision, config_snapshot, policy_revision,
+			node_id, registry_id, repository, tag, platform, execution_snapshot, deadline_at, state)
+		 VALUES (113, 1, 1, 1, 1, 5, ?, 0, '{}', 1, 1, 1, 'registry.example/app', '113', 'linux/amd64', '{}', now() + interval '1 hour', 'BROKEN')`,
+		hexOf(113, 64))
+}
+
+func TestCheckConstraintsReleasesAndRuntimeStates(t *testing.T) {
+	db := testkit.OpenDatabase(t)
+
+	// Build-backed release with a verified digest.
+	expectAccepted(t, db, "build-backed release",
+		`INSERT INTO application_releases (workspace_id, application_id, build_id, runtime_config_revision,
+			registry_id, repository, digest, platform, placement_snapshot, domains, source)
+		 VALUES (1, 1, 11, 1, 1, 'registry.example/app', ?, 'linux/amd64', '{}', '[]', 'DEPLOY')`,
+		"sha256:"+hexOf(1, 64))
+	// Direct image release without a build.
+	expectAccepted(t, db, "direct image release",
+		`INSERT INTO application_releases (workspace_id, application_id, runtime_config_revision,
+			image_ref, platform, placement_snapshot, domains, source)
+		 VALUES (1, 2, 1, 'nginx:1.27', 'linux/amd64', '{}', '[]', 'DEPLOY')`)
+
+	expectRejected(t, db, codeCheckViolation, "release with neither a build artifact nor an image ref",
+		`INSERT INTO application_releases (workspace_id, application_id, runtime_config_revision,
+			platform, placement_snapshot, domains, source)
+		 VALUES (1, 3, 1, 'linux/amd64', '{}', '[]', 'DEPLOY')`)
+	expectRejected(t, db, codeCheckViolation, "build-backed release with a malformed digest",
+		`INSERT INTO application_releases (workspace_id, application_id, build_id, runtime_config_revision,
+			repository, digest, platform, placement_snapshot, domains, source)
+		 VALUES (1, 3, 12, 1, 'registry.example/app', 'deadbeef', 'linux/amd64', '{}', '[]', 'DEPLOY')`)
+	expectRejected(t, db, codeCheckViolation, "overlong image ref",
+		`INSERT INTO application_releases (workspace_id, application_id, runtime_config_revision,
+			image_ref, platform, placement_snapshot, domains, source)
+		 VALUES (1, 3, 1, ?, 'linux/amd64', '{}', '[]', 'DEPLOY')`, strings.Repeat("i", 513))
+	expectRejected(t, db, codeCheckViolation, "unknown release source",
+		`INSERT INTO application_releases (workspace_id, application_id, runtime_config_revision,
+			image_ref, platform, placement_snapshot, domains, source)
+		 VALUES (1, 3, 1, 'nginx:1.27', 'linux/amd64', '{}', '[]', 'MIGRATE')`)
+	expectRejected(t, db, codeCheckViolation, "array placement snapshot",
+		`INSERT INTO application_releases (workspace_id, application_id, runtime_config_revision,
+			image_ref, platform, placement_snapshot, domains, source)
+		 VALUES (1, 3, 1, 'nginx:1.27', 'linux/amd64', '[]', '[]', 'DEPLOY')`)
+
+	// Runtime states: all-empty placement before the first deployment.
+	expectAccepted(t, db, "not-deployed runtime state",
+		`INSERT INTO application_runtime_states (workspace_id, application_id) VALUES (1, 1)`)
+	// HTTP placement freezes the default domain.
+	expectAccepted(t, db, "http placement with a default domain",
+		`INSERT INTO application_runtime_states (workspace_id, application_id, node_id, worker_id, cluster_node_uid,
+			policy_revision, runtime_type, default_domain, generation, serving_generation, observed_generation, observed_state)
+		 VALUES (1, 2, 7, 'worker-a', 'node-uid-a', 1, 'HTTP', 'app.example.com', 3, 3, 2, 'RUNNING')`)
+	// TCP placement must not carry a default domain.
+	expectAccepted(t, db, "tcp placement without a default domain",
+		`INSERT INTO application_runtime_states (workspace_id, application_id, node_id, worker_id, cluster_node_uid,
+			policy_revision, runtime_type, default_domain)
+		 VALUES (1, 3, 7, 'worker-b', 'node-uid-b', 1, 'TCP', '')`)
+	expectRejected(t, db, codeCheckViolation, "tcp placement with a default domain",
+		`INSERT INTO application_runtime_states (workspace_id, application_id, node_id, worker_id, cluster_node_uid,
+			policy_revision, runtime_type, default_domain)
+		 VALUES (1, 4, 7, 'worker-c', 'node-uid-c', 1, 'TCP', 'tcp.example.com')`)
+	// Partial placement is rejected.
+	expectRejected(t, db, codeCheckViolation, "placement missing the worker id",
+		`INSERT INTO application_runtime_states (workspace_id, application_id, node_id, worker_id, cluster_node_uid,
+			policy_revision, runtime_type, default_domain)
+		 VALUES (1, 5, 7, '', 'node-uid-d', 1, 'HTTP', 'd.example.com')`)
+	// Generation monotonicity.
+	expectRejected(t, db, codeCheckViolation, "serving generation ahead of the desired generation",
+		`INSERT INTO application_runtime_states (workspace_id, application_id, node_id, worker_id, cluster_node_uid,
+			policy_revision, runtime_type, default_domain, generation, serving_generation)
+		 VALUES (1, 6, 7, 'worker-e', 'node-uid-e', 1, 'HTTP', 'e.example.com', 2, 3)`)
+	expectRejected(t, db, codeCheckViolation, "unknown desired state",
+		`INSERT INTO application_runtime_states (workspace_id, application_id, desired_state) VALUES (1, 7, 'PAUSE')`)
+	expectRejected(t, db, codeCheckViolation, "unknown observed state",
+		`INSERT INTO application_runtime_states (workspace_id, application_id, observed_state) VALUES (1, 8, 'FLYING')`)
 }
 
 func TestIsolatedSchemasMigrateConcurrently(t *testing.T) {
 	databaseURL := os.Getenv("TEST_DATABASE_URL")
 	if databaseURL == "" {
-		t.Skip("未设置 TEST_DATABASE_URL")
+		t.Skip("TEST_DATABASE_URL is not set")
 	}
 	baseCfg, err := pgx.ParseConfig(databaseURL)
 	if err != nil {
@@ -420,23 +726,81 @@ func TestIsolatedSchemasMigrateConcurrently(t *testing.T) {
 
 	var wg sync.WaitGroup
 	errs := make(chan error, workers)
-	for _, schema := range schemas {
+	// Prepare one connection per schema up front; each goroutine only touches
+	// its own connection, so there is no shared mutable state after spawn.
+	conns := make([]*sql.DB, workers)
+	for i, schema := range schemas {
+		cfg := baseCfg.Copy()
+		cfg.RuntimeParams["search_path"] = schema
+		conns[i] = sql.OpenDB(stdlib.GetConnector(*cfg))
+		conns[i].SetMaxOpenConns(2)
+	}
+	for _, conn := range conns {
 		wg.Add(1)
-		go func() {
+		go func(conn *sql.DB) {
 			defer wg.Done()
-			cfg := baseCfg.Copy()
-			cfg.RuntimeParams["search_path"] = schema
-			db := sql.OpenDB(stdlib.GetConnector(*cfg))
-			db.SetMaxOpenConns(2)
-			defer func() { _ = db.Close() }()
-			errs <- migrations.ApplySQL(ctx, db)
-		}()
+			defer func() { _ = conn.Close() }()
+			errs <- migrations.ApplySQL(ctx, conn)
+		}(conn)
 	}
 	wg.Wait()
 	close(errs)
 	for err := range errs {
 		if err != nil {
-			t.Fatalf("并发隔离 schema 迁移失败: %v", err)
+			t.Fatalf("concurrent isolated-schema migration failed: %v", err)
 		}
+	}
+}
+
+// SQLSTATE codes used by the acceptance/rejection assertions below.
+const (
+	codeCheckViolation  = "23514"
+	codeUniqueViolation = "23505"
+)
+
+// hexOf returns a zero-padded lowercase hex string of the given width seeded by
+// n, usable as a fixture for digest-shaped columns (sha256, token hashes).
+func hexOf(n, width int) string {
+	return fmt.Sprintf("%0*x", width, n)
+}
+
+// encV1Fixture returns a placeholder ciphertext that satisfies the ENC(v1.…)
+// CHECK format shared by all reversible-encrypted columns.
+func encV1Fixture() string {
+	return "ENC(v1." + strings.Repeat("A", 42) + ")"
+}
+
+// encV2Fixture returns a placeholder ciphertext that satisfies the ENC(v2.…)
+// deterministic-searchable CHECK format (users.email / users.phone).
+func encV2Fixture() string {
+	return "ENC(v2." + strings.Repeat("B", 40) + ")"
+}
+
+// expectAccepted runs the statement and fails the test when the database rejects it.
+func expectAccepted(t *testing.T, db *gorm.DB, scenario, query string, args ...interface{}) {
+	t.Helper()
+	if err := db.Exec(query, args...).Error; err != nil {
+		t.Errorf("%s: expected success, got %v", scenario, err)
+	}
+}
+
+// expectRejected runs the statement and fails the test unless PostgreSQL rejects
+// it with the given SQLSTATE code.
+func expectRejected(t *testing.T, db *gorm.DB, code, scenario, query string, args ...interface{}) {
+	t.Helper()
+	err := db.Exec(query, args...).Error
+	requirePgCode(t, err, code, scenario)
+}
+
+// requirePgCode asserts that err is a PostgreSQL error with the given SQLSTATE.
+func requirePgCode(t *testing.T, err error, code, scenario string) {
+	t.Helper()
+	if err == nil {
+		t.Errorf("%s: expected PostgreSQL %s violation, got success", scenario, code)
+		return
+	}
+	var pgError *pgconn.PgError
+	if !errors.As(err, &pgError) || pgError.Code != code {
+		t.Errorf("%s: error = %v, want PostgreSQL %s", scenario, err, code)
 	}
 }

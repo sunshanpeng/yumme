@@ -40,7 +40,9 @@ worker-addr: "127.0.0.1:8443"        # worker mTLS 网关
 # ---- OAuth（留空关闭 OAuth 与远端 MCP） ----
 # oauth-key: ""
 
-# ---- 外部团队登录（可选，依赖 oauth-key） ----
+# ---- 外部 OIDC 登录（可选引导种子，依赖 oauth-key） ----
+# 运行期的 OIDC 身份源由全局管理员在控制台增删改：多身份源、存数据库 oidc_providers 表，免重启即时生效。
+# 这组启动参数仅作为首组身份源的引导种子：三者必须同时提供（只配其一会启动失败），供首次部署免进控制台直接启用团队登录。
 # 供应方回调须使用公开站点根地址加 /auth/oidc/callback。
 # oidc-issuer: "https://identity.example.com"
 # oidc-client-id: ""
@@ -55,7 +57,18 @@ worker-addr: "127.0.0.1:8443"        # worker mTLS 网关
 # ---- 可观测性 ----
 # otel-endpoint: "http://127.0.0.1:4318"   # 也兼容标准环境变量 OTEL_EXPORTER_OTLP_ENDPOINT
 # log-level: "info"                         # debug / info / warn / error
-# metrics-pull: false                       # 在公共端口暴露 /metrics 供 Prometheus 抓取
+# metrics-pull: false                       # 在管理监听（admin-addr）暴露
+#                                           # /metrics 供 Prometheus 抓取（pull 通道）
+
+# ---- 观测后端（VictoriaLogs / VictoriaMetrics，可选） ----
+# 构建/运行日志与 worker 事件写入 VictoriaLogs（HTTP 9428），
+# 运行时指标写入 VictoriaMetrics（HTTP 8428）。
+# 两者位于客户集群侧（数据不出客户基础设施），控制面经 worker mTLS 隧道代理查询；本地开发可用
+# docker compose --profile observability 启动配套容器。留空时使用进程内内存存储，重启即失。
+# victoria-logs-url: "http://127.0.0.1:9428"
+# victoria-metrics-url: "http://127.0.0.1:8428"
+# victoria-token: ""                        # 两者可选共享 Bearer 令牌；
+#                                           # 推荐用环境变量 VICTORIA_TOKEN
 
 # ---- 开发开关（生产禁止开启） ----
 # allow-local-http: false

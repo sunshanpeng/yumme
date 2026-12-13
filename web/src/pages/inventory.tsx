@@ -1,22 +1,21 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Code, ConnectError } from "@connectrpc/connect";
-import { Container, Plus, Server } from "lucide-react";
+import { Container, KeyRound, Plus, Server } from "lucide-react";
 import { z } from "zod";
 import {
   InventoryService,
   type ExecutionNode,
   type RegistryConnection,
   type ExecutionPolicy,
-  type WorkspaceAllocation,
   type VerifyRegistryResponse,
+  type RuntimeSetting,
 } from "../gen/platform/v1/inventory_pb";
-import { WorkspaceService } from "../gen/platform/v1/resources_pb";
+import { OAuthAdminService, type OIDCProvider } from "../gen/platform/v1/oauth_admin_pb";
 import { platform } from "../lib/platform";
 import { invalidateMethods, useRPC } from "../lib/queries";
 import { activeStatusMeta, nodeStatusMeta } from "../lib/status";
 import { Button } from "../components/ui/button";
-import { Checkbox } from "../components/ui/checkbox";
 import { Label } from "../components/ui/label";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select";
@@ -467,7 +466,7 @@ export function RegistriesPage() {
                   title: "凭据 / 验证",
                   cell: (registry) => (
                     <div className="space-y-1 text-xs">
-                      <p>{registry.credentialConfigured ? `凭据已配置 v${registry.credentialVersion}` : "未配置认证凭据"}</p>
+                      <p>{registry.credentialConfigured ? "已配置认证凭据" : "未配置认证凭据"}</p>
                       {registry.verifiedAt ? (
                         <StatusBadge label="已验证" tone="success" />
                       ) : (
@@ -696,7 +695,7 @@ function PolicyEditor({ policy }: { policy?: ExecutionPolicy }) {
               autoRecoveryEnabled: autoRecovery,
               expectedRevision: policy?.revision ?? 0n,
             });
-            await invalidateMethods(client, ["GetExecutionPolicy", "GetWorkspaceAllocation", "ResolveExecution"]);
+            await invalidateMethods(client, ["GetExecutionPolicy", "ResolveExecution"]);
           }}
         >
           <div className="flex items-center justify-between gap-4 rounded-lg border bg-surface-subtle/60 p-3.5 text-sm">
@@ -716,127 +715,433 @@ function PolicyEditor({ policy }: { policy?: ExecutionPolicy }) {
   );
 }
 
-export function AllocationsPage() {
-  const [workspaceId, setWorkspaceId] = useState("");
-  const spaces = useRPC(WorkspaceService.method.listWorkspaces, { limit: 100, cursor: "" });
-  const allocation = useRPC(InventoryService.method.getWorkspaceAllocation, { workspaceId }, { enabled: !!workspaceId });
+const issuerURL = required.refine((value) => {
+  try {
+    const url = new URL(value);
+    return (
+      (url.protocol === "https:" || url.protocol === "http:") && !url.username && !url.password && !url.search && !url.hash
+    );
+  } catch {
+    return false;
+  }
+}, "请填写可访问的 OIDC issuer 根地址（http/https，不含账号、查询或片段）");
+const oidcScopes = (value: string) =>
+  value
+    .split(/[\s,]+/)
+    .map((scope) => scope.trim())
+    .filter(Boolean);
+const splitScopes = (value: string) => oidcScopes(value).join(" ");
+const providerFields = (provider?: OIDCProvider): FieldDefinition[] => [
+  { name: "displayName", label: "显示名称", value: provider?.displayName, required: true, schema: required.max(100) },
+  {
+    name: "issuer",
+    label: "Issuer 根地址",
+    value: provider?.issuer,
+    required: true,
+    placeholder: "https://idp.example.com",
+    schema: issuerURL.max(1024),
+    hint: "发现端点按 {issuer}/.well-known/openid-configuration 访问。",
+  },
+  {
+    name: "clientId",
+    label: "客户端 ID（client_id）",
+    value: provider?.clientId,
+    required: true,
+    schema: required.max(512),
+  },
+  {
+    name: "scopes",
+    label: "授权范围（空格或逗号分隔）",
+    value: provider?.scopes.length ? provider.scopes.join(" ") : "openid profile email",
+    schema: z.string().max(1024),
+    hint: "至少包含 openid；常用组合：openid profile email。",
+  },
+];
+
+// OIDC 身份源管理：提供商保存在数据库并热加载，登录页按启用状态展示对应按钮。
+export function OIDCProvidersPage() {
+  const client = useQueryClient();
+  const query = useRPC(OAuthAdminService.method.listOIDCProviders, {});
+  const [editing, setEditing] = useState<OIDCProvider | "new">();
+  const [autoProvision, setAutoProvision] = useState(false);
+  const [enabled, setEnabled] = useState(true);
+  const openNew = () => {
+    setAutoProvision(false);
+    setEnabled(true);
+    setEditing("new");
+  };
+  const openEdit = (provider: OIDCProvider) => {
+    setAutoProvision(provider.autoProvision);
+    setEnabled(provider.enabled);
+    setEditing(provider);
+  };
+  const refresh = () => invalidateMethods(client, ["ListOIDCProviders", "ListPublicOIDCProviders", "ListAuditEvents"]);
 
   return (
-    <div className="stack max-w-3xl">
-      <div>
-        <h2 className="text-lg font-semibold">工作空间资源分配</h2>
-        <p className="mt-1 text-sm text-muted-foreground">
-          限定每个工作空间可用的执行节点与配额上限；空间管理员不可修改基础设施分配。
-        </p>
+    <div className="stack">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h2 className="text-lg font-semibold">OIDC 身份源</h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            配置外部 OIDC 提供方供登录页与账户绑定使用；保存后立即生效，无需重启控制面。
+          </p>
+        </div>
+        <Button size="sm" onClick={openNew}>
+          <Plus />
+          添加身份源
+        </Button>
       </div>
-      <section className="section space-y-2">
-        <Label htmlFor="alloc-workspace">选择工作空间</Label>
-        <QueryState query={spaces}>
-          <Select value={workspaceId} onValueChange={setWorkspaceId}>
-            <SelectTrigger id="alloc-workspace">
-              <SelectValue placeholder="选择一个工作空间以配置配额" />
-            </SelectTrigger>
-            <SelectContent>
-              {(spaces.data?.workspaces ?? []).map((space) => (
-                <SelectItem key={space.id} value={space.id}>
-                  {space.name}（{space.slug}）
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </QueryState>
-      </section>
-      {workspaceId &&
-        (allocation.isPending ? (
-          <Loading />
-        ) : allocation.error && !isNotFound(allocation.error) ? (
-          <QueryState query={allocation}>{null}</QueryState>
-        ) : (
-          <AllocationEditor
-            key={`${workspaceId}:${allocation.data?.allocation?.revision ?? 0n}`}
-            workspaceId={workspaceId}
-            allocation={allocation.data?.allocation}
+
+      <Dialog open={!!editing} onOpenChange={(open) => !open && setEditing(undefined)}>
+        <DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>{editing === "new" ? "添加 OIDC 身份源" : `编辑身份源 · ${editing?.name}`}</DialogTitle>
+            <DialogDescription>
+              {editing === "new"
+                ? "客户端密钥只写不回显；名称是稳定标识，创建后不可修改。"
+                : "客户端密钥留空表示保留原密钥；填写任意值（含清空）都会替换。"}
+            </DialogDescription>
+          </DialogHeader>
+          {editing && (
+            <div className="space-y-4">
+              <DataForm
+                key={editing === "new" ? "new" : `${editing.id}:${editing.updatedAt}`}
+                toastSuccess={editing === "new" ? "已添加 OIDC 身份源" : "已保存 OIDC 身份源"}
+                fields={[
+                  ...(editing === "new"
+                    ? [
+                        {
+                          name: "name",
+                          label: "标识名称",
+                          required: true,
+                          value: "",
+                          schema: required.regex(
+                            /^[a-z][a-z0-9_-]{0,62}$/,
+                            "使用小写字母开头的 1～63 位小写字母、数字、中划线或下划线",
+                          ),
+                          hint: "用于登录地址与身份绑定，创建后不可修改。",
+                        },
+                      ]
+                    : []),
+                  ...providerFields(editing === "new" ? undefined : editing),
+                  ...(editing === "new"
+                    ? [
+                        {
+                          name: "clientSecret",
+                          label: "客户端密钥（client_secret）",
+                          type: "password",
+                          required: true,
+                          schema: required.max(2048),
+                          hint: "只写不回显；保存后不再展示。",
+                        },
+                      ]
+                    : [
+                        {
+                          name: "clientSecret",
+                          label: "替换客户端密钥（留空保留原密钥）",
+                          type: "password",
+                          schema: z.string().max(2048),
+                          hint: "留空保留已存密钥；填写任意值（含空字符串）都会替换原密钥。",
+                        },
+                      ]),
+                ]}
+                submitLabel={editing === "new" ? "添加身份源" : "保存身份源"}
+                onSubmit={async (value) => {
+                  if (editing === "new") {
+                    await platform.oauthAdmin.createOIDCProvider({
+                      name: value.name,
+                      displayName: value.displayName,
+                      issuer: value.issuer,
+                      clientId: value.clientId,
+                      clientSecret: value.clientSecret,
+                      scopes: oidcScopes(value.scopes),
+                      enabled,
+                      autoProvision,
+                    });
+                  } else {
+                    await platform.oauthAdmin.updateOIDCProvider({
+                      id: editing.id,
+                      displayName: value.displayName,
+                      issuer: value.issuer,
+                      clientId: value.clientId,
+                      ...(value.clientSecret === "" ? {} : { clientSecret: value.clientSecret }),
+                      scopes: oidcScopes(value.scopes),
+                      enabled,
+                      autoProvision,
+                    });
+                  }
+                  setEditing(undefined);
+                  await refresh();
+                }}
+              />
+              <div className="flex items-start justify-between gap-4 rounded-lg border p-3.5">
+                <div className="space-y-1">
+                  <Label htmlFor="oidc-enabled" className="font-medium">
+                    启用该身份源
+                  </Label>
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    启用后登录页展示对应登录按钮；停用不影响已建立的身份绑定。
+                  </p>
+                </div>
+                <Switch id="oidc-enabled" aria-label="启用该身份源" checked={enabled} onCheckedChange={setEnabled} />
+              </div>
+              <div className="flex items-start justify-between gap-4 rounded-lg border p-3.5">
+                <div className="space-y-1">
+                  <Label htmlFor="oidc-auto-provision" className="font-medium">
+                    首次登录自动建户
+                  </Label>
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    未绑定本地账户的外部身份首次登录时按 subject 自动创建普通用户；关闭则仅允许已绑定账户登录。
+                  </p>
+                </div>
+                <Switch
+                  id="oidc-auto-provision"
+                  aria-label="首次登录自动建户"
+                  checked={autoProvision}
+                  onCheckedChange={setAutoProvision}
+                />
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      <QueryState query={query} fallback={<TableSkeleton rows={3} cols={5} />}>
+        {query.data?.providers.length ? (
+          <DataTable
+            label="OIDC 身份源"
+            rows={query.data.providers}
+            columns={[
+              {
+                id: "provider",
+                title: "身份源",
+                cell: (provider) => (
+                  <div className="space-y-0.5">
+                    <p className="font-medium">{provider.displayName || provider.name}</p>
+                    <code className="text-xs text-muted-foreground">{provider.name}</code>
+                  </div>
+                ),
+              },
+              {
+                id: "issuer",
+                title: "Issuer / 客户端",
+                cell: (provider) => (
+                  <div className="space-y-0.5 text-xs">
+                    <code className="block max-w-xs truncate text-muted-foreground">{provider.issuer}</code>
+                    <CopyableValue value={provider.clientId} label="客户端 ID" head={12} tail={4} />
+                  </div>
+                ),
+              },
+              {
+                id: "scopes",
+                title: "授权范围",
+                cell: (provider) => (
+                  <div className="flex flex-wrap gap-1">
+                    {provider.scopes.length ? (
+                      provider.scopes.map((scope) => (
+                        <code key={scope} className="inline-code text-[11px]">
+                          {scope}
+                        </code>
+                      ))
+                    ) : (
+                      <span className="text-xs text-muted-foreground">—</span>
+                    )}
+                  </div>
+                ),
+              },
+              {
+                id: "status",
+                title: "状态",
+                cell: (provider) => (
+                  <div className="space-y-1 text-xs">
+                    <StatusBadge label={provider.enabled ? "已启用" : "已停用"} tone={provider.enabled ? "success" : "neutral"} />
+                    {provider.secretConfigured && <StatusBadge label="密钥已配置" tone="info" />}
+                    {provider.autoProvision && <StatusBadge label="自动建户" tone="info" />}
+                  </div>
+                ),
+              },
+              {
+                id: "updatedAt",
+                title: "更新时间",
+                cell: (provider) => <RelativeTime value={provider.updatedAt} className="text-xs text-muted-foreground" />,
+              },
+              {
+                id: "actions",
+                title: "管理",
+                cell: (provider) => (
+                  <div className="flex flex-wrap gap-2">
+                    <Button variant="outline" size="sm" onClick={() => openEdit(provider)}>
+                      编辑
+                    </Button>
+                    <ConfirmAction
+                      label="删除"
+                      destructive
+                      successToast={`已删除身份源「${provider.name}」`}
+                      description={`删除「${provider.displayName || provider.name}」后登录页立即移除对应按钮，已绑定的外部身份保留但无法再经此身份源登录。`}
+                      onConfirm={async () => {
+                        await platform.oauthAdmin.deleteOIDCProvider({ id: provider.id });
+                        await refresh();
+                      }}
+                    />
+                  </div>
+                ),
+              },
+            ]}
           />
-        ))}
+        ) : (
+          <Empty
+            icon={<KeyRound className="size-5" />}
+            title="尚未配置 OIDC 身份源"
+            description="接入企业或团队 OIDC 提供方后，成员可在登录页使用对应身份一键登录。"
+          >
+            <Button size="sm" onClick={openNew}>
+              <Plus />
+              添加身份源
+            </Button>
+          </Empty>
+        )}
+      </QueryState>
     </div>
   );
 }
 
-function AllocationEditor({ workspaceId, allocation }: { workspaceId: string; allocation?: WorkspaceAllocation }) {
-  const [selected, setSelected] = useState(allocation?.allowedNodeIds ?? []);
+// 防御式 JSON 解析：输入非法时返回原文，保证渲染与提交路径不会因格式异常抛错。
+function safePrettyJson(raw: string | undefined): string {
+  if (!raw) return "";
+  try {
+    return JSON.stringify(JSON.parse(raw), null, 2);
+  } catch {
+    return raw;
+  }
+}
+function safeCompactJson(raw: string): string {
+  try {
+    return JSON.stringify(JSON.parse(raw));
+  } catch {
+    return raw;
+  }
+}
+
+// 运行时设置分组定义：value_json 均为 JSON 对象；security 分组额外支持只写密钥。
+const settingGroups: { key: string; title: string; description: string }[] = [
+  {
+    key: "general",
+    title: "常规设置",
+    description: "实例级常规开关（JSON 对象），保存后立即生效。",
+  },
+  {
+    key: "security",
+    title: "安全设置",
+    description: "实例级安全配置（JSON 对象）；敏感值应存入分组密钥，密钥只写不回显。",
+  },
+  {
+    key: "retention",
+    title: "保留策略",
+    description: "审计、日志与快照等数据的保留时长（JSON 对象，例如 {\"days\": 30}）。",
+  },
+];
+
+function SettingEditor({ group, setting }: { group: (typeof settingGroups)[number]; setting?: RuntimeSetting }) {
   const client = useQueryClient();
-  const nodes = useRPC(InventoryService.method.listNodes, { limit: 100, cursor: "" });
+  const [clearSecrets, setClearSecrets] = useState(false);
+  // 服务端保证 value_json 是 JSON 对象；仍按防御式解析，异常时回退展示原文。
+  const draft = safePrettyJson(setting?.valueJson);
+  const jsonField = z
+    .string()
+    .refine((value) => {
+      if (!value.trim()) return true;
+      try {
+        const parsed: unknown = JSON.parse(value);
+        return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed);
+      } catch {
+        return false;
+      }
+    }, "请填写合法的 JSON 对象，或留空保持现有值");
 
   return (
-    <section className="section space-y-5">
-      <div>
-        <h3 className="section-title">{allocation ? `资源分配 v${allocation.revision}` : "首次配置资源分配"}</h3>
-        <p className="mt-1 text-xs text-muted-foreground">所有配额均为明确上限，不自动使用前端默认值模拟已有配置。</p>
+    <section className="section space-y-4" aria-label={group.title}>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h3 className="section-title">{group.title}</h3>
+          <p className="mt-1 text-xs text-muted-foreground">{group.description}</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {setting && <StatusBadge label={`修订 v${setting.revision.toString()}`} tone="neutral" />}
+          {setting?.hasSecrets && <StatusBadge label="已存密钥" tone="info" />}
+          {setting?.updatedAt && <RelativeTime value={setting.updatedAt} prefix="更新于 " className="text-xs text-muted-foreground" />}
+        </div>
       </div>
       <DataForm
-        toastSuccess="工作空间资源分配已保存"
+        key={`${group.key}:${setting?.revision.toString() ?? "empty"}`}
+        toastSuccess={`${group.title}已保存`}
         fields={[
-          { name: "maxApplications", label: "最大应用数量", type: "number", required: true, value: allocation?.maxApplications.toString(), schema: integer() },
-          { name: "buildConcurrency", label: "构建并发数", type: "number", required: true, value: allocation?.buildConcurrency.toString(), schema: integer() },
-          { name: "cpu", label: "CPU 配额（毫核）", type: "number", required: true, value: allocation?.cpuMillis.toString(), schema: integer() },
-          { name: "memory", label: "内存配额（MiB）", type: "number", required: true, value: allocation?.memoryMib.toString(), schema: integer(1, 1_048_576) },
+          {
+            name: "valueJson",
+            label: "设置内容（JSON 对象）",
+            type: "textarea",
+            value: draft,
+            schema: jsonField,
+            hint: setting ? "留空表示保持现有值不变。" : "留空表示创建空对象配置。",
+          },
         ]}
-        submitLabel="保存资源分配"
+        submitLabel={`保存${group.title}`}
         onSubmit={async (value) => {
-          if (!selected.length || selected.length > 100) throw new Error("请选择 1～100 个允许节点。");
-          await platform.inventory.setWorkspaceAllocation({
-            workspaceId,
-            allowedNodeIds: selected,
-            maxApplications: Number(value.maxApplications),
-            buildConcurrency: Number(value.buildConcurrency),
-            cpuMillis: BigInt(value.cpu),
-            memoryMib: BigInt(value.memory),
-            expectedRevision: allocation?.revision ?? 0n,
+          const trimmed = value.valueJson.trim();
+          await platform.inventory.updateRuntimeSetting({
+            groupKey: group.key,
+            valueJson: trimmed ? safeCompactJson(trimmed) : "",
+            secrets: {},
+            clearSecrets,
+            expectedRevision: setting?.revision ?? 0n,
           });
-          await invalidateMethods(client, ["GetExecutionPolicy", "GetWorkspaceAllocation", "ResolveExecution"]);
+          setClearSecrets(false);
+          await invalidateMethods(client, ["GetRuntimeSetting", "ListAuditEvents"]);
         }}
       >
-        <fieldset className="space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <legend className="text-sm font-medium">允许使用的执行节点（已选 {selected.length} 个）</legend>
-            {selected.length > 0 && (
-              <Button type="button" size="sm" variant="ghost" onClick={() => setSelected([])}>
-                清空选择
-              </Button>
-            )}
-          </div>
-          <QueryState query={nodes}>
-            <div className="grid gap-2 sm:grid-cols-2">
-              {nodes.data?.nodes.map((node) => {
-                const isSelected = selected.includes(node.id);
-                return (
-                  <label
-                    key={node.id}
-                    className={`flex cursor-pointer items-center justify-between gap-3 rounded-md border px-3.5 py-2.5 transition-colors ${
-                      isSelected
-                        ? "border-primary/40 bg-accent/50"
-                        : "border-border bg-card hover:border-border-strong hover:bg-surface-subtle/60"
-                    }`}
-                  >
-                    <span className="flex min-w-0 items-center gap-2.5">
-                      <Checkbox
-                        checked={isSelected}
-                        onChange={(event) =>
-                          setSelected((items) =>
-                            event.target.checked ? [...items, node.id] : items.filter((id) => id !== node.id),
-                          )
-                        }
-                      />
-                      <span className="truncate text-sm font-medium">{node.name}</span>
-                    </span>
-                    <StatusFromMeta meta={nodeStatusMeta(node.status)} />
-                  </label>
-                );
-              })}
+        {group.key === "security" && setting?.hasSecrets && (
+          <div className="flex items-start justify-between gap-4 rounded-lg border p-3.5">
+            <div className="space-y-1">
+              <Label htmlFor={`clear-secrets-${group.key}`} className="font-medium">
+                同时清除已存密钥
+              </Label>
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                该分组存有加密密钥值；勾选后保存会一并清除全部已存密钥，密钥内容不可恢复。
+              </p>
             </div>
-          </QueryState>
-        </fieldset>
+            <Switch id={`clear-secrets-${group.key}`} aria-label="同时清除已存密钥" checked={clearSecrets} onCheckedChange={setClearSecrets} />
+          </div>
+        )}
       </DataForm>
     </section>
+  );
+}
+
+// 运行时设置编辑器：三个固定分组各自读取与 CAS 保存，保存后控制面热加载生效。
+export function RuntimeSettingsPage() {
+  const general = useRPC(InventoryService.method.getRuntimeSetting, { groupKey: "general" });
+  const security = useRPC(InventoryService.method.getRuntimeSetting, { groupKey: "security" });
+  const retention = useRPC(InventoryService.method.getRuntimeSetting, { groupKey: "retention" });
+  const queries = [general, security, retention];
+
+  return (
+    <div className="stack max-w-3xl">
+      <div>
+        <h2 className="text-lg font-semibold">运行时设置</h2>
+        <p className="mt-1 text-sm text-muted-foreground">
+          按分组维护实例运行时热配置；保存立即生效，无需重启控制面。各分组以修订号做并发保护。
+        </p>
+      </div>
+      {queries.map((query, index) =>
+        query.isPending && !query.data ? (
+          <Loading key={settingGroups[index].key} label={`正在读取${settingGroups[index].title}…`} />
+        ) : query.error ? (
+          <QueryState key={settingGroups[index].key} query={query}>
+            {null}
+          </QueryState>
+        ) : (
+          <SettingEditor key={settingGroups[index].key} group={settingGroups[index]} setting={query.data?.setting} />
+        ),
+      )}
+    </div>
   );
 }

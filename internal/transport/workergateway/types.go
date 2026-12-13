@@ -11,7 +11,6 @@ import (
 	"github.com/sunshanpeng/yumme/internal/domains/build"
 	"github.com/sunshanpeng/yumme/internal/domains/deployment"
 	"github.com/sunshanpeng/yumme/internal/domains/enrollment"
-	"github.com/sunshanpeng/yumme/internal/domains/qualification"
 	"gorm.io/gorm"
 )
 
@@ -22,7 +21,7 @@ type BuildBackend interface {
 	Claim(context.Context, build.WorkerIdentity) (build.Dispatch, error)
 	PendingDispatch(context.Context, build.WorkerIdentity, int) ([]build.Dispatch, error)
 	ApplyEvent(context.Context, build.WorkerIdentity, build.Event) (build.Ack, error)
-	AppendLogs(context.Context, build.WorkerIdentity, build.LogInput) (build.Ack, error)
+	ApplyLog(context.Context, build.WorkerIdentity, build.LogInput) (build.Ack, error)
 }
 type DeploymentBackend interface {
 	ClaimPending(context.Context, deployment.WorkerIdentity) (deployment.Dispatch, error)
@@ -65,7 +64,6 @@ type Config struct {
 	Deployments        DeploymentBackend
 	Guard              GenerationChecker
 	ApplicationCleanup ApplicationCleanupBackend
-	Capabilities       qualification.CapabilityVerifier
 	BuildMaterial      BuildMaterializer
 	DeploymentMaterial DeploymentMaterializer
 	// OnExecOutput routes container web terminal output frames from the

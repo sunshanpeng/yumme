@@ -2,7 +2,8 @@ package enrollment
 
 import "time"
 
-// nodeRecord 是 inventory 的只读身份投影；本模块唯一写入是明确的停用/资格撤销动作。
+// nodeRecord is a read-only identity projection of inventory's execution
+// nodes; this module's only writes are the explicit disable/enable actions.
 type nodeRecord struct {
 	ID       string `gorm:"column:id"`
 	WorkerID string
@@ -12,19 +13,10 @@ type nodeRecord struct {
 
 func (nodeRecord) TableName() string { return "execution_nodes" }
 
-type registrationRecord struct {
-	ID         string `gorm:"column:id;primaryKey;autoIncrement"`
-	NodeID     string
-	TokenHash  string
-	CreatedBy  string `gorm:"column:created_by;default:null"`
-	CreatedAt  time.Time
-	ExpiresAt  time.Time
-	ConsumedAt *time.Time
-	RevokedAt  *time.Time
-}
-
-func (registrationRecord) TableName() string { return "worker_registration_tokens" }
-
+// Worker registration tokens live in the unified one_time_tokens store
+// (purpose WORKER_REGISTER, target = node id); consumed/revoked/expired rows
+// are cleaned up by the shared background TTL loop and history stays in
+// audit_events.
 type certificateRecord struct {
 	ID                string `gorm:"column:id;primaryKey;autoIncrement"`
 	Serial            string `gorm:"column:serial"`
@@ -34,7 +26,6 @@ type certificateRecord struct {
 	PublicKeySHA256   string
 	NotBefore         time.Time
 	NotAfter          time.Time
-	IssuedAt          time.Time
 	RevokedAt         *time.Time
 	RotatedFrom       *string
 	CreatedAt         time.Time `gorm:"column:created_at"`
@@ -44,18 +35,6 @@ type certificateRecord struct {
 }
 
 func (certificateRecord) TableName() string { return "worker_certificates" }
-
-type credentialEvent struct {
-	ID        string `gorm:"column:id;primaryKey;autoIncrement"`
-	NodeID    string
-	WorkerID  string
-	Serial    string
-	Action    string
-	TraceID   string
-	CreatedAt time.Time
-}
-
-func (credentialEvent) TableName() string { return "worker_credential_events" }
 
 func identity(value certificateRecord) Identity {
 	return Identity{NodeID: value.NodeID, WorkerID: value.WorkerID, Serial: value.Serial, NotAfter: value.NotAfter}

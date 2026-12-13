@@ -43,9 +43,6 @@ func cleanupSetup(t *testing.T) *cleanupEnv {
 	if _, err := inv.SavePolicy(ctx, base.admin, inventory.PolicyInput{BuildNodeID: node.ID, RuntimeNodeID: node.ID, RegistryID: registry.ID, RepositoryPrefix: "apps", ResourceDefault: inventory.Resources{CPUMillis: 500, MemoryMiB: 512}, ResourceLimits: inventory.Resources{CPUMillis: 1000, MemoryMiB: 1024}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := inv.SetAllocation(ctx, base.admin, sourceSpaceID, inventory.AllocationInput{AllowedNodeIDs: []string{node.ID}, MaxApplications: 10, BuildConcurrency: 2, CPUMillis: 2000, MemoryMiB: 2048}); err != nil {
-		t.Fatal(err)
-	}
 	// 只有测试显式写入节点与仓库就绪事实；不声称本机执行过真实构建。
 	for _, item := range []struct {
 		query string
@@ -87,7 +84,8 @@ func expireSnapshot(t *testing.T, e *environment, snapshotID string) {
 
 func expireUpload(t *testing.T, e *environment, uploadID string) {
 	t.Helper()
-	if err := e.db.Model(&uploadRecord{}).Where("id = ?", uploadID).Updates(map[string]any{"created_at": time.Now().Add(-time.Hour), "expires_at": time.Now().Add(-time.Minute)}).Error; err != nil {
+	// PENDING/UPLOADED 会话与快照共用同一张表，过期方式一致。
+	if err := e.db.Model(&snapshotRecord{}).Where("id = ?", uploadID).Updates(map[string]any{"created_at": time.Now().Add(-time.Hour), "expires_at": time.Now().Add(-time.Minute)}).Error; err != nil {
 		t.Fatal(err)
 	}
 }
@@ -107,11 +105,11 @@ func storedFileExists(e *environment, key string) bool {
 	return ok
 }
 
-func mustGetUpload(t *testing.T, e *environment, uploadID string) uploadRecord {
+func mustGetSession(t *testing.T, e *environment, uploadID string) snapshotRecord {
 	t.Helper()
-	var stored uploadRecord
+	var stored snapshotRecord
 	if err := e.db.First(&stored, "id = ?", uploadID).Error; err != nil {
-		t.Fatalf("上传行应存在: %v", err)
+		t.Fatalf("会话/快照行应存在: %v", err)
 	}
 	return stored
 }
@@ -122,15 +120,15 @@ func writeStoredFile(t *testing.T, e *environment, key string) {
 	e.objects.PutRaw(objectKey(key), e.data, time.Now())
 }
 
-func TestCleanupExpiredUploadsRemoveFileAndRow(t *testing.T) {
+func TestCleanupExpiredSessionsMarkExpiredAndRemoveFile(t *testing.T) {
 	e := cleanupSetup(t)
-	// PENDING 会话通常尚无最终对象；手写一份模拟 Upload 中断后的残留。
+	// PENDING 会话通常尚无最终对象；手写一份模拟收包中断后的残留。
 	pending := e.create(t)
-	pendingRow := mustGetUpload(t, e.environment, pending.ID)
+	pendingRow := mustGetSession(t, e.environment, pending.ID)
 	writeStoredFile(t, e.environment, pendingRow.StorageKey)
 	// UPLOADED 会话持有接收时复制到最终键的真实对象。
 	received := e.received(t)
-	uploadedRow := mustGetUpload(t, e.environment, received.ID)
+	uploadedRow := mustGetSession(t, e.environment, received.ID)
 	if !storedFileExists(e.environment, uploadedRow.StorageKey) {
 		t.Fatal("UPLOADED 文件应存在")
 	}
@@ -138,12 +136,12 @@ func TestCleanupExpiredUploadsRemoveFileAndRow(t *testing.T) {
 	expireUpload(t, e.environment, received.ID)
 	removed, err := e.service.Cleanup(context.Background(), time.Now(), 10)
 	if err != nil || removed != 2 {
-		t.Fatalf("过期上传回收: removed=%d err=%v", removed, err)
+		t.Fatalf("过期会话回收: removed=%d err=%v", removed, err)
 	}
-	for _, row := range []uploadRecord{pendingRow, uploadedRow} {
-		var count int64
-		if err := e.db.Model(&uploadRecord{}).Where("id = ?", row.ID).Count(&count).Error; err != nil || count != 0 {
-			t.Fatalf("上传行未删除: %s %d %v", row.ID, count, err)
+	for _, row := range []snapshotRecord{pendingRow, uploadedRow} {
+		after := mustGetSession(t, e.environment, row.ID)
+		if after.State != StateExpired {
+			t.Fatalf("会话行应置 EXPIRED 保留历史: %s -> %s", row.ID, after.State)
 		}
 		if storedFileExists(e.environment, row.StorageKey) {
 			t.Fatalf("存储文件未删除: %s", row.StorageKey)
@@ -170,9 +168,6 @@ func TestCleanupSnapshotReferencedByActiveBuildIsSkipped(t *testing.T) {
 	}
 	if !storedFileExists(e.environment, snapshot.StorageKey) {
 		t.Fatal("在途构建的快照文件不可删除")
-	}
-	if row := mustGetUpload(t, e.environment, snapshot.UploadID); row.State != StateComplete {
-		t.Fatalf("上传行不应变化: %+v", row)
 	}
 	var builds int64
 	if err := e.db.Table("builds").Where("id = ?", buildID).Count(&builds).Error; err != nil || builds != 1 {
@@ -227,9 +222,6 @@ func TestCleanupSnapshotReferencedByFinishedBuildExpiresRow(t *testing.T) {
 	if storedFileExists(e.environment, snapshot.StorageKey) {
 		t.Fatal("快照文件未删除")
 	}
-	if row := mustGetUpload(t, e.environment, snapshot.UploadID); row.State != StateComplete {
-		t.Fatalf("被引用上传行应保留: %+v", row)
-	}
 	var builds int64
 	if err := e.db.Table("builds").Where("id = ?", buildID).Count(&builds).Error; err != nil || builds != 1 {
 		t.Fatalf("构建行应保留: %d %v", builds, err)
@@ -241,7 +233,7 @@ func TestCleanupSnapshotReferencedByFinishedBuildExpiresRow(t *testing.T) {
 	}
 }
 
-func TestCleanupUnreferencedSnapshotRemovesRowsAndFile(t *testing.T) {
+func TestCleanupUnreferencedSnapshotMarksExpired(t *testing.T) {
 	e := cleanupSetup(t)
 	ready := e.ready(t)
 	var snapshot snapshotRecord
@@ -253,13 +245,10 @@ func TestCleanupUnreferencedSnapshotRemovesRowsAndFile(t *testing.T) {
 	if err != nil || removed != 1 {
 		t.Fatalf("无引用快照应回收: removed=%d err=%v", removed, err)
 	}
-	var snapshots int64
-	if err := e.db.Model(&snapshotRecord{}).Where("id = ?", ready.ID).Count(&snapshots).Error; err != nil || snapshots != 0 {
-		t.Fatalf("快照行未删除: %d %v", snapshots, err)
-	}
-	var uploads int64
-	if err := e.db.Model(&uploadRecord{}).Where("id = ?", snapshot.UploadID).Count(&uploads).Error; err != nil || uploads != 0 {
-		t.Fatalf("成对上传行未删除: %d %v", uploads, err)
+	// 行保留（置 EXPIRED 供构建历史引用），文件删除。
+	after := mustGetSession(t, e.environment, ready.ID)
+	if after.State != StateExpired {
+		t.Fatalf("快照行应置 EXPIRED: %s", after.State)
 	}
 	if storedFileExists(e.environment, snapshot.StorageKey) {
 		t.Fatal("快照文件未删除")
@@ -273,7 +262,7 @@ func TestCleanupLimitBoundsEachClass(t *testing.T) {
 		keys := make([]string, 0, 3)
 		for range 3 {
 			upload := e.create(t)
-			row := mustGetUpload(t, e.environment, upload.ID)
+			row := mustGetSession(t, e.environment, upload.ID)
 			writeStoredFile(t, e.environment, row.StorageKey)
 			expireUpload(t, e.environment, upload.ID)
 			ids = append(ids, upload.ID)
@@ -284,11 +273,15 @@ func TestCleanupLimitBoundsEachClass(t *testing.T) {
 			t.Fatalf("limit 应限制每轮处理量: removed=%d err=%v", removed, err)
 		}
 		var remaining int64
-		if err := e.db.Model(&uploadRecord{}).Where("id IN ?", ids).Count(&remaining).Error; err != nil || remaining != 1 {
-			t.Fatalf("应剩一行: %d %v", remaining, err)
+		if err := e.db.Model(&snapshotRecord{}).Where("id IN ? AND state <> ?", ids, StateExpired).Count(&remaining).Error; err != nil || remaining != 1 {
+			t.Fatalf("应剩一行未回收: %d %v", remaining, err)
 		}
 		if removed, err = e.service.Cleanup(context.Background(), time.Now(), 10); err != nil || removed != 1 {
 			t.Fatalf("次轮应清空: removed=%d err=%v", removed, err)
+		}
+		var expired int64
+		if err := e.db.Model(&snapshotRecord{}).Where("id IN ? AND state = ?", ids, StateExpired).Count(&expired).Error; err != nil || expired != 3 {
+			t.Fatalf("三轮后应全部置 EXPIRED: %d %v", expired, err)
 		}
 		for _, key := range keys {
 			if storedFileExists(e.environment, key) {
@@ -306,25 +299,25 @@ func TestCleanupLimitBoundsEachClass(t *testing.T) {
 			t.Fatalf("limit 应限制每轮处理量: removed=%d err=%v", removed, err)
 		}
 		var remaining int64
-		if err := e.db.Model(&snapshotRecord{}).Count(&remaining).Error; err != nil || remaining != 1 {
-			t.Fatalf("应剩一个快照: %d %v", remaining, err)
+		if err := e.db.Model(&snapshotRecord{}).Where("state = ?", StateReady).Count(&remaining).Error; err != nil || remaining != 1 {
+			t.Fatalf("应剩一个 READY 快照: %d %v", remaining, err)
 		}
 		if removed, err = e.service.Cleanup(context.Background(), time.Now(), 10); err != nil || removed != 1 {
 			t.Fatalf("次轮应清空: removed=%d err=%v", removed, err)
 		}
-		var uploads int64
-		if err := e.db.Model(&uploadRecord{}).Count(&uploads).Error; err != nil || uploads != 0 {
-			t.Fatalf("成对上传行应全部回收: %d %v", uploads, err)
+		var readyLeft int64
+		if err := e.db.Model(&snapshotRecord{}).Where("state = ?", StateReady).Count(&readyLeft).Error; err != nil || readyLeft != 0 {
+			t.Fatalf("两轮后不应再有 READY 快照: %d %v", readyLeft, err)
 		}
 	})
 }
 
-func TestCleanupMissingFileStillRemovesRow(t *testing.T) {
+func TestCleanupMissingFileStillExpiresRows(t *testing.T) {
 	e := cleanupSetup(t)
-	// PENDING 会话从未写入最终对象：对象缺失应视为已删除并照常删行。
+	// PENDING 会话从未写入最终对象：对象缺失应视为已删除并照常置 EXPIRED。
 	pending := e.create(t)
 	expireUpload(t, e.environment, pending.ID)
-	// 快照文件被外部删除：同样照常删行删成对上传行。
+	// 快照文件被外部删除：同样照常回收。
 	ready := e.ready(t)
 	var snapshot snapshotRecord
 	if err := e.db.First(&snapshot, "id = ?", ready.ID).Error; err != nil {
@@ -339,11 +332,8 @@ func TestCleanupMissingFileStillRemovesRow(t *testing.T) {
 		t.Fatalf("文件缺失不应阻塞回收: removed=%d err=%v", removed, err)
 	}
 	var rows int64
-	if err := e.db.Model(&uploadRecord{}).Count(&rows).Error; err != nil || rows != 0 {
-		t.Fatalf("上传行应删除: %d %v", rows, err)
-	}
-	if err := e.db.Model(&snapshotRecord{}).Count(&rows).Error; err != nil || rows != 0 {
-		t.Fatalf("快照行应删除: %d %v", rows, err)
+	if err := e.db.Model(&snapshotRecord{}).Where("state <> ?", StateExpired).Count(&rows).Error; err != nil || rows != 0 {
+		t.Fatalf("所有过期行应置 EXPIRED: %d %v", rows, err)
 	}
 }
 
@@ -352,7 +342,7 @@ func TestCleanupFreshItemsUntouched(t *testing.T) {
 	pending := e.create(t)
 	received := e.received(t)
 	ready := e.ready(t)
-	uploadedRow := mustGetUpload(t, e.environment, received.ID)
+	uploadedRow := mustGetSession(t, e.environment, received.ID)
 	var snapshot snapshotRecord
 	if err := e.db.First(&snapshot, "id = ?", ready.ID).Error; err != nil {
 		t.Fatal(err)
@@ -362,14 +352,14 @@ func TestCleanupFreshItemsUntouched(t *testing.T) {
 		t.Fatalf("未过期不应回收: removed=%d err=%v", removed, err)
 	}
 	var rows int64
-	if err := e.db.Model(&uploadRecord{}).Count(&rows).Error; err != nil || rows != 3 {
-		t.Fatalf("上传行应保留: %d %v", rows, err)
+	if err := e.db.Model(&snapshotRecord{}).Count(&rows).Error; err != nil || rows != 3 {
+		t.Fatalf("会话与快照行应全部保留: %d %v", rows, err)
 	}
-	if row := mustGetUpload(t, e.environment, pending.ID); row.State != StatePending {
+	if row := mustGetSession(t, e.environment, pending.ID); row.State != StatePending {
 		t.Fatalf("未过期上传行应原样保留: %+v", row)
 	}
-	if err := e.db.Model(&snapshotRecord{}).Count(&rows).Error; err != nil || rows != 1 {
-		t.Fatalf("快照行应保留: %d %v", rows, err)
+	if row := mustGetSession(t, e.environment, ready.ID); row.State != StateReady {
+		t.Fatalf("未过期快照行应原样保留: %+v", row)
 	}
 	for _, key := range []string{uploadedRow.StorageKey, snapshot.StorageKey} {
 		if !storedFileExists(e.environment, key) {
@@ -390,12 +380,12 @@ func TestCleanupFreshItemsUntouched(t *testing.T) {
 func TestCleanupContinuesAfterIndividualFailure(t *testing.T) {
 	e := cleanupSetup(t)
 	blocked := e.create(t)
-	blockedRow := mustGetUpload(t, e.environment, blocked.ID)
+	blockedRow := mustGetSession(t, e.environment, blocked.ID)
 	// 只让这一个对象的删除失败，其它对象照常，验证单条失败不中断整轮。
 	writeStoredFile(t, e.environment, blockedRow.StorageKey)
 	e.objects.FailKey("delete", objectKey(blockedRow.StorageKey), errors.New("对象存储拒绝删除"))
 	good := e.create(t)
-	goodRow := mustGetUpload(t, e.environment, good.ID)
+	goodRow := mustGetSession(t, e.environment, good.ID)
 	writeStoredFile(t, e.environment, goodRow.StorageKey)
 	expireUpload(t, e.environment, blocked.ID)
 	expireUpload(t, e.environment, good.ID)
@@ -403,8 +393,8 @@ func TestCleanupContinuesAfterIndividualFailure(t *testing.T) {
 	if err == nil || removed != 1 {
 		t.Fatalf("单条失败应记录并继续: removed=%d err=%v", removed, err)
 	}
-	if row := mustGetUpload(t, e.environment, blocked.ID); row.ID != blocked.ID {
-		t.Fatalf("失败条目行应保留: %+v", row)
+	if row := mustGetSession(t, e.environment, blocked.ID); row.State != StatePending {
+		t.Fatalf("删除失败的条目行应保持原状态: %+v", row)
 	}
 	if !storedFileExists(e.environment, blockedRow.StorageKey) {
 		t.Fatal("删除失败的对象应保留供排查")

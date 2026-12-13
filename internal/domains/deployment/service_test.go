@@ -78,10 +78,6 @@ func setup(t *testing.T) environment {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = e.inventory.SetAllocation(ctx, e.root, "201", inventory.AllocationInput{AllowedNodeIDs: []string{e.node.ID}, MaxApplications: 10, BuildConcurrency: 2, CPUMillis: 4000, MemoryMiB: 4096})
-	if err != nil {
-		t.Fatal(err)
-	}
 	// 资格与产物均由测试显式注入，fake verifier 不构成任何真实 AMD64/k3s/仓库验收。
 	mustExec(t, db, "UPDATE execution_nodes SET cluster_node_uid='node-uid',os='linux',arch='amd64',last_seen=NOW(),build_ready=TRUE,runtime_ready=TRUE,ingress_ready=TRUE,metrics_ready=TRUE WHERE id=?", e.node.ID)
 	mustExec(t, db, "UPDATE registries SET verified_at=NOW(),verified_revision=revision WHERE id=?", e.registry.ID)
@@ -95,15 +91,16 @@ func setup(t *testing.T) environment {
 			t.Fatal(err)
 		}
 		digest := strings.Repeat("a", 64)
-		mustExec(t, db, `INSERT INTO source_uploads(id,workspace_id,application_id,created_by,expected_size,expected_sha256,dockerfile,storage_key,expires_at) VALUES (?,'201',?,'101',1,?,'Dockerfile',?,NOW()+INTERVAL '1 hour')`, app, app, digest, "upload_"+fingerprint(app)[:32]+".tar.gz")
-		mustExec(t, db, `INSERT INTO source_snapshots(id,workspace_id,application_id,upload_id,created_by,state,storage_key,sha256,compressed_bytes,expanded_bytes,file_bytes,entry_count,dockerfile,entries,expires_at) VALUES (?,'201',?,?,'101','READY',?,?,1,1024,1,1,'Dockerfile','[{"Path":"Dockerfile","Size":1,"Directory":false}]',NOW()+INTERVAL '1 hour')`, app, app, app, "snapshot_"+fingerprint(app)[:32]+".tar.gz", digest)
-		b, err := e.builds.CreateBuild(ctx, e.root, "201", app, build.CreateInput{SourceSnapshotID: app, ExpectedPolicyRevision: 1, IdempotencyKey: "build-" + app})
-		if err != nil {
-			t.Fatal(err)
-		}
-		mustExec(t, db, "UPDATE builds SET state='SUCCEEDED',finished_at=NOW() WHERE id=?", b.ID)
-		mustExec(t, db, "INSERT INTO build_attempts(id,workspace_id,application_id,build_id,node_id,worker_id,job_name,occupied,stopped_at) VALUES (?,'201',?,?,?,?,?,FALSE,NOW())", app, app, b.ID, e.node.ID, e.node.WorkerID, "job-"+app)
-		mustExec(t, db, "INSERT INTO build_artifacts(id,workspace_id,application_id,build_id,attempt_id,registry_id,credential_version,repository,tag,digest,platform,state,verified_at) VALUES (?,'201',?,?,?,?,1,?,?,?,'linux/amd64','VERIFIED',NOW())", app, app, b.ID, app, e.registry.ID, "registry.example.com/tenant/"+app, b.ID, "sha256:"+strings.Repeat("b", 64))
+		// 30-table baseline: uploads and snapshots share source_snapshots; a
+		// READY row freezes its facts and carries the snapshot_ storage key.
+		mustExec(t, db, `INSERT INTO source_snapshots(id,workspace_id,application_id,created_by,state,storage_key,sha256,compressed_bytes,expanded_bytes,file_bytes,entry_count,dockerfile,entries,completed_at,created_at,expires_at) VALUES (?,'201',?,'101','READY',?,?,1,1024,1,1,'Dockerfile','[{"Path":"Dockerfile","Size":1,"Directory":false}]',?,?,?)`, app, app, "snapshot_"+fingerprint(app)[:32]+".tar.gz", digest, time.Now().Add(-30*time.Minute), time.Now().Add(-30*time.Minute), time.Now().Add(time.Hour))
+		// Artifact facts live on the builds row in the 30-table baseline. Tests
+		// inject a succeeded, verified build whose id equals the application id
+		// so deployment inputs can reference it directly; the registry
+		// verification sweep is not exercised here (the fake verifier proves
+		// nothing about a real registry).
+		mustExec(t, db, `INSERT INTO builds(id,workspace_id,application_id,actor_id,actor_auth_version,source_snapshot_id,source_sha256,config_revision,config_snapshot,policy_revision,node_id,registry_id,repository,tag,platform,execution_snapshot,auto_deploy,state,artifact_state,artifact_verified_at,artifact_digest,desired_state,deadline_at) VALUES (?,'201',?,'101',1,?,?,0,'{}'::jsonb,1,?,?,?,?,'linux/amd64','{}'::jsonb,FALSE,'SUCCEEDED','VERIFIED',NOW(),?,'RUN',NOW()+INTERVAL '1 hour')`,
+			app, app, app, digest, e.node.ID, e.registry.ID, "registry.example.com/tenant/"+app, app, "sha256:"+strings.Repeat("b", 64))
 	}
 	e.artifact = "301"
 	return e
@@ -343,24 +340,24 @@ func TestRollbackFrozenConfigAndDraftPreserved(t *testing.T) {
 }
 
 func TestSamePlacementIgnoresTimestampPrecisionAndTimezone(t *testing.T) {
-	shanghai := time.FixedZone("CST", 8*3600)
 	base := Placement{
-		ID: "1", WorkspaceID: "1", ApplicationID: "2", InstanceID: "1",
+		WorkspaceID: "1", ApplicationID: "2",
 		NodeID: "1", WorkerID: "worker-1", ClusterNodeUID: "node-uid-1",
 		PolicyRevision: 1, RuntimeType: runtimeconfig.TypeHTTP, DefaultDomain: "app-abc123.example.com",
-		CreatedAt: time.Date(2026, 12, 5, 13, 47, 17, 775586304, shanghai),
-		UpdatedAt: time.Date(2026, 12, 5, 13, 47, 17, 775586304, shanghai),
 	}
 	fromPG := base
-	fromPG.CreatedAt = base.CreatedAt.UTC().Truncate(time.Microsecond)
-	fromPG.UpdatedAt = base.UpdatedAt.UTC().Truncate(time.Microsecond)
 	if !samePlacement(base, fromPG) {
-		t.Fatal("时间戳纳秒截断与时区差异不应判定为运行位置不一致")
+		t.Fatal("相同的冻结事实必须判定为运行位置一致")
 	}
 	moved := fromPG
 	moved.NodeID = "2"
 	if samePlacement(base, moved) {
 		t.Fatal("节点变化必须判定为运行位置不一致")
+	}
+	drifted := fromPG
+	drifted.RuntimeType = runtimeconfig.TypeWorker
+	if samePlacement(base, drifted) {
+		t.Fatal("运行类型漂移必须判定为运行位置不一致")
 	}
 }
 func TestCredentialVerificationFailureLeavesCurrentServiceUntouched(t *testing.T) {
@@ -462,7 +459,7 @@ func TestAutomaticRecoveryIsOptInOnceAndKeepsServingHistory(t *testing.T) {
 			ctx := context.Background()
 			one := create(t, e, "one")
 			finishHTTP(t, e, one)
-			mustExec(t, e.db, "UPDATE instance_execution_policies SET auto_recovery_enabled=? WHERE revision=1", enabled)
+			mustExec(t, e.db, "UPDATE instance_settings SET value = jsonb_set(value, '{autoRecoveryEnabled}', to_jsonb(?::boolean)) WHERE group_key = 'execution_policy'", enabled)
 			in := createInput("two")
 			in.Expected = expected(status(t, e), 1)
 			two, err := e.service.CreateDeployment(ctx, e.root, "201", "301", in)
@@ -604,7 +601,7 @@ func TestDeploymentPreviewChecksArtifactWithoutCreatingRuntimeResources(t *testi
 	if err != nil || !checked || preview.Artifact.Digest == "" || preview.RuntimeConfigRevision != 1 || preview.TLSStatus != "PENDING" {
 		t.Fatalf("预检结果 = %#v, %v", preview, err)
 	}
-	for _, table := range []string{(Placement{}).TableName(), (releaseRecord{}).TableName(), (operationRecord{}).TableName(), (domainRecord{}).TableName()} {
+	for _, table := range []string{(stateRecord{}).TableName(), (releaseRecord{}).TableName(), (operationRecord{}).TableName(), (domainRecord{}).TableName()} {
 		var count int64
 		if err := e.db.Table(table).Count(&count).Error; err != nil || count != 0 {
 			t.Fatalf("预检写入 %s：%d, %v", table, count, err)

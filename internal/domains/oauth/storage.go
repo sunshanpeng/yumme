@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/ory/fosite"
-	"github.com/sunshanpeng/yumme/internal/lib/security"
+	"github.com/sunshanpeng/yumme/internal/domains/authorization"
 	"gorm.io/gorm"
 )
 
@@ -19,7 +19,10 @@ type transaction struct {
 	owned            bool
 	securityMutation bool
 }
-type storage struct{ db *gorm.DB }
+type storage struct {
+	db        *gorm.DB
+	ephemeral *ephemeralStore
+}
 
 func (s *storage) database(ctx context.Context) *gorm.DB {
 	if tx, ok := ctx.Value(txKey{}).(*transaction); ok {
@@ -61,18 +64,33 @@ func (s *storage) GetClient(ctx context.Context, id string) (fosite.Client, erro
 	}
 	return client.fositeClient(), nil
 }
+
+// ClientAssertionJWTValid and SetClientAssertionJWT keep JTI replay detection
+// entirely in the ephemeral store: every OAuth client is public (token_endpoint
+// auth "none"), so there is no client assertion table anymore.
 func (s *storage) ClientAssertionJWTValid(ctx context.Context, jti string) error {
-	var count int64
-	if err := s.database(ctx).Model(&assertionRecord{}).Where("jti_hash = ? AND expires_at > ?", security.Digest(jti), time.Now()).Count(&count).Error; err != nil {
+	known, err := s.ephemeral.get(ctx, assertionKey(jti))
+	if err != nil {
 		return err
 	}
-	if count != 0 {
+	if known != "" {
 		return fosite.ErrJTIKnown
 	}
 	return nil
 }
 func (s *storage) SetClientAssertionJWT(ctx context.Context, jti string, exp time.Time) error {
-	return s.database(ctx).Create(&assertionRecord{JTIHash: security.Digest(jti), ExpiresAt: exp}).Error
+	ttl := time.Until(exp)
+	if ttl <= 0 {
+		return nil
+	}
+	claimed, err := s.ephemeral.setIfNotExists(ctx, assertionKey(jti), "1", ttl)
+	if err != nil {
+		return err
+	}
+	if !claimed {
+		return fosite.ErrJTIKnown
+	}
+	return nil
 }
 
 type storedRequest struct {
@@ -115,6 +133,34 @@ func (s *storage) decode(ctx context.Context, raw []byte) (fosite.Requester, err
 	}
 	return &fosite.Request{ID: strconv.FormatInt(value.ID, 10), RequestedAt: value.RequestedAt, Client: client, RequestedScope: value.RequestedScopes, GrantedScope: value.GrantedScopes, RequestedAudience: value.RequestedAudience, GrantedAudience: value.GrantedAudience, Form: value.Form, Session: value.Session}, nil
 }
+
+// sessionExpiryFallbacks mirror the fosite lifespans configured in
+// NewService; they only apply when the protocol session carries no explicit
+// expiry for the given kind (currently the PKCE request session).
+var sessionExpiryFallbacks = map[string]time.Duration{
+	"code": 5 * time.Minute, "pkce": 5 * time.Minute, "access": time.Hour, "refresh": 30 * 24 * time.Hour,
+}
+
+func sessionKindToTokenType(kind string) fosite.TokenType {
+	switch kind {
+	case "access":
+		return fosite.AccessToken
+	case "refresh":
+		return fosite.RefreshToken
+	default:
+		return fosite.AuthorizeCode
+	}
+}
+
+// sessionExpiresAt resolves the row expiry from the protocol session, falling
+// back per storage kind when fosite did not set an explicit expiry.
+func sessionExpiresAt(kind string, req fosite.Requester, now time.Time) time.Time {
+	if expiry := req.GetSession().GetExpiresAt(sessionKindToTokenType(kind)); !expiry.IsZero() {
+		return expiry
+	}
+	return now.Add(sessionExpiryFallbacks[kind])
+}
+
 func (s *storage) create(ctx context.Context, kind, signature string, req fosite.Requester) error {
 	grantID := parseResourceID(req.GetID())
 	payload, err := encodeRequest(req, grantID)
@@ -135,7 +181,8 @@ func (s *storage) create(ctx context.Context, kind, signature string, req fosite
 	if err != nil {
 		return err
 	}
-	return db.Create(&protocolRecord{Kind: kind, Signature: signature, RequestID: grantID, Payload: payload, Active: true}).Error
+	now := time.Now().UTC()
+	return db.Create(&protocolRecord{Kind: kind, Signature: signature, GrantID: grantID, Payload: payload, Active: true, ExpiresAt: sessionExpiresAt(kind, req, now), CreatedAt: now}).Error
 }
 func (s *storage) get(ctx context.Context, kind, signature string) (fosite.Requester, error) {
 	var record protocolRecord
@@ -218,5 +265,19 @@ func (s *storage) revoke(ctx context.Context, id string) error {
 	if err := db.Model(&grantRecord{}).Where("id = ? AND revoked_at IS NULL", id).Update("revoked_at", now).Error; err != nil {
 		return err
 	}
-	return db.Model(&protocolRecord{}).Where("request_id = ?", id).Update("active", false).Error
+	return db.Model(&protocolRecord{}).Where("grant_id = ?", id).Update("active", false).Error
+}
+
+// PruneExpiredSessions deletes expired oauth_sessions rows plus consumed
+// code/pkce rows (their replay protection only matters while the code window
+// is live; a deleted row replays as an ordinary invalid grant). Consumed
+// access/refresh rows are kept until expiry: refresh reuse detection relies
+// on the inactive row to revoke the whole refresh family. Called by the
+// control plane background cleanup loop.
+func (s *Service) PruneExpiredSessions(ctx context.Context, now time.Time) (int64, error) {
+	if now.IsZero() {
+		return 0, authorization.ErrInvalid
+	}
+	result := s.db.WithContext(ctx).Where("expires_at <= ? OR (kind IN ('code','pkce') AND active = FALSE)", now).Delete(&protocolRecord{})
+	return result.RowsAffected, result.Error
 }

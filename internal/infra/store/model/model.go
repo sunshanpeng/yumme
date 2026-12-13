@@ -27,9 +27,12 @@ const (
 )
 
 type User struct {
-	ID            string    `gorm:"column:id;primaryKey;autoIncrement"`
-	Username      string    `gorm:"column:username"`
-	PasswordHash  string    `gorm:"column:password_hash" json:"-"`
+	ID       string `gorm:"column:id;primaryKey;autoIncrement"`
+	Username string `gorm:"column:username"`
+	// PasswordHash stores an Argon2id hash; the empty string inserts SQL NULL so
+	// accounts awaiting activation and OIDC-only accounts stay valid while the
+	// Go field keeps plain string ergonomics.
+	PasswordHash  string    `gorm:"column:password_hash;default:null" json:"-"`
 	Status        string    `gorm:"column:status;default:ACTIVE"`
 	AuthVersion   int64     `gorm:"column:auth_version;default:1"`
 	InstanceAdmin bool      `gorm:"column:instance_admin"`
@@ -61,18 +64,62 @@ func (UserContact) TableName() string { return "users" }
 // EncryptedFieldInstance 声明联系方式字段使用实例数据密钥，而不是某个工作空间的密钥。
 func (UserContact) EncryptedFieldInstance() string { return InstanceKeyAccounts }
 
-// InstanceDataKey 保存实例级数据密钥的主密钥封装密文（ENC(v1.…)），每个用途一行，创建后不再修改。
-type InstanceDataKey struct {
-	ID               string    `gorm:"column:id;primaryKey;autoIncrement"`
-	Purpose          string    `gorm:"column:purpose"`
-	EncryptedDataKey string    `gorm:"column:encrypted_data_key" json:"-"`
-	CreatedAt        time.Time `gorm:"column:created_at"`
-	UpdatedAt        time.Time `gorm:"column:updated_at"`
-	CreatedBy        string    `gorm:"column:created_by;default:null"`
-	UpdatedBy        string    `gorm:"column:updated_by;default:null"`
+// OneTimeToken is the unified single-use token store for user activation,
+// password reset, and worker enrollment (one_time_tokens). Consumed, revoked,
+// and expired rows are deleted by periodic background cleanup; history lives in
+// audit_events instead.
+const (
+	TokenPurposeUserActivate   = "USER_ACTIVATE"
+	TokenPurposePasswordReset  = "PASSWORD_RESET"
+	TokenPurposeWorkerRegister = "WORKER_REGISTER"
+)
+
+type OneTimeToken struct {
+	ID      string `gorm:"column:id;primaryKey;autoIncrement"`
+	Purpose string `gorm:"column:purpose"`
+	// TargetID references users.id (USER_ACTIVATE / PASSWORD_RESET) or
+	// execution_nodes.id (WORKER_REGISTER); association checks belong to the
+	// owning domain's write path, there are no database foreign keys.
+	TargetID   string     `gorm:"column:target_id"`
+	TokenHash  string     `gorm:"column:token_hash" json:"-"`
+	ExpiresAt  time.Time  `gorm:"column:expires_at"`
+	ConsumedAt *time.Time `gorm:"column:consumed_at"`
+	RevokedAt  *time.Time `gorm:"column:revoked_at"`
+	CreatedAt  time.Time  `gorm:"column:created_at"`
+	UpdatedAt  time.Time  `gorm:"column:updated_at"`
+	CreatedBy  string     `gorm:"column:created_by;default:null"`
+	UpdatedBy  string     `gorm:"column:updated_by;default:null"`
 }
 
-func (InstanceDataKey) TableName() string { return "instance_data_keys" }
+func (OneTimeToken) TableName() string { return "one_time_tokens" }
+
+// InstanceSetting is one runtime-editable instance configuration group
+// (instance_settings), hot-reloaded without a server restart. Plaintext
+// secrets are forbidden inside Value; secret maps go into EncryptedSecrets as
+// ENC(v1.…) ciphertext.
+const (
+	SettingGroupExecutionPolicy = "execution_policy"
+	SettingGroupSecurity        = "security"
+	SettingGroupRetention       = "retention"
+	SettingGroupGeneral         = "general"
+)
+
+type InstanceSetting struct {
+	ID       string `gorm:"column:id;primaryKey;autoIncrement"`
+	GroupKey string `gorm:"column:group_key"`
+	// Value holds the group's plaintext configuration object. The nil map
+	// omits the column on insert so the database default '{}' applies; the
+	// JSONB CHECK requires an object and rejects JSON null.
+	Value            map[string]any `gorm:"column:value;type:jsonb;serializer:json;default:'{}'"`
+	EncryptedSecrets string         `gorm:"column:encrypted_secrets;default:null" json:"-"`
+	Revision         int64          `gorm:"column:revision;default:1"`
+	CreatedAt        time.Time      `gorm:"column:created_at"`
+	UpdatedAt        time.Time      `gorm:"column:updated_at"`
+	CreatedBy        string         `gorm:"column:created_by;default:null"`
+	UpdatedBy        string         `gorm:"column:updated_by;default:null"`
+}
+
+func (InstanceSetting) TableName() string { return "instance_settings" }
 
 type Workspace struct {
 	ID          string `gorm:"column:id;primaryKey;autoIncrement"`
@@ -143,24 +190,6 @@ type ApplicationMember struct {
 
 func (ApplicationMember) TableName() string { return "application_members" }
 
-type Invitation struct {
-	ID          string     `gorm:"column:id;primaryKey;autoIncrement"`
-	WorkspaceID string     `gorm:"column:workspace_id"`
-	Username    string     `gorm:"column:username"`
-	Role        string     `gorm:"column:role"`
-	TokenHash   string     `gorm:"column:token_hash" json:"-"`
-	CreatedBy   string     `gorm:"column:created_by;default:null"`
-	ExpiresAt   time.Time  `gorm:"column:expires_at"`
-	ConsumedAt  *time.Time `gorm:"column:consumed_at"`
-	ConsumedBy  *string    `gorm:"column:consumed_by"`
-	RevokedAt   *time.Time `gorm:"column:revoked_at"`
-	CreatedAt   time.Time  `gorm:"column:created_at"`
-	UpdatedAt   time.Time  `gorm:"column:updated_at"`
-	UpdatedBy   string     `gorm:"column:updated_by;default:null"`
-}
-
-func (Invitation) TableName() string { return "invitations" }
-
 type AccessToken struct {
 	ID          string     `gorm:"column:id;primaryKey;autoIncrement"`
 	UserID      string     `gorm:"column:user_id"`
@@ -180,47 +209,45 @@ func (AccessToken) TableName() string { return "access_tokens" }
 
 // AuditEvent 只记录可公开的操作事实，禁止放入密码、凭证明文或请求正文。
 type AuditEvent struct {
-	ID            string    `gorm:"column:id;primaryKey;autoIncrement"`
-	WorkspaceID   *string   `gorm:"column:workspace_id"`
-	ApplicationID *string   `gorm:"column:application_id"`
-	ActorID       string    `gorm:"column:actor_id"`
-	Action        string    `gorm:"column:action"`
-	ObjectType    string    `gorm:"column:object_type"`
-	ObjectID      string    `gorm:"column:object_id"`
-	Result        string    `gorm:"column:result"`
-	TraceID       string    `gorm:"column:trace_id"`
-	CreatedAt     time.Time `gorm:"column:created_at"`
+	ID            string  `gorm:"column:id;primaryKey;autoIncrement"`
+	WorkspaceID   *string `gorm:"column:workspace_id"`
+	ApplicationID *string `gorm:"column:application_id"`
+	// ActorID is NULL for background system tasks and autonomous worker
+	// actions; the empty string inserts SQL NULL via the default tag.
+	ActorID    string `gorm:"column:actor_id;default:null"`
+	Action     string `gorm:"column:action"`
+	ObjectType string `gorm:"column:object_type"`
+	ObjectID   string `gorm:"column:object_id"`
+	Result     string `gorm:"column:result"`
+	// Metadata carries public operation facts only. A nil map omits the
+	// column so the database default '{}' applies; the JSONB CHECK requires
+	// an object and rejects JSON null.
+	Metadata  map[string]any `gorm:"column:metadata;type:jsonb;serializer:json;default:'{}'"`
+	TraceID   string         `gorm:"column:trace_id"`
+	CreatedAt time.Time      `gorm:"column:created_at"`
 }
 
 func (AuditEvent) TableName() string { return "audit_events" }
 
-type PasswordReset struct {
-	ID         string     `gorm:"column:id;primaryKey;autoIncrement"`
-	UserID     string     `gorm:"column:user_id"`
-	TokenHash  string     `gorm:"column:token_hash" json:"-"`
-	ExpiresAt  time.Time  `gorm:"column:expires_at"`
-	ConsumedAt *time.Time `gorm:"column:consumed_at"`
-	CreatedAt  time.Time  `gorm:"column:created_at"`
-	UpdatedAt  time.Time  `gorm:"column:updated_at"`
-	CreatedBy  string     `gorm:"column:created_by;default:null"`
-	UpdatedBy  string     `gorm:"column:updated_by;default:null"`
-}
-
-func (PasswordReset) TableName() string { return "password_resets" }
-
 // IdempotencyKey 与创建的业务资源在同一事务提交，禁止登记没有对应结果的占位行。
 type IdempotencyKey struct {
-	ID          string    `gorm:"column:id;primaryKey;autoIncrement"`
-	WorkspaceID string    `gorm:"column:workspace_id"`
-	ActorID     string    `gorm:"column:actor_id"`
-	Action      string    `gorm:"column:action"`
-	Key         string    `gorm:"column:key"`
-	Fingerprint string    `gorm:"column:fingerprint"`
-	ResultID    string    `gorm:"column:result_id"`
-	CreatedAt   time.Time `gorm:"column:created_at"`
-	UpdatedAt   time.Time `gorm:"column:updated_at"`
-	CreatedBy   string    `gorm:"column:created_by;default:null"`
-	UpdatedBy   string    `gorm:"column:updated_by;default:null"`
+	ID string `gorm:"column:id;primaryKey;autoIncrement"`
+	// WorkspaceID is "0" for instance-level mutations; the default tag turns
+	// the empty string into the database default 0 so the unique business key
+	// stays deterministic without NULL ambiguity.
+	WorkspaceID string `gorm:"column:workspace_id;default:0"`
+	ActorID     string `gorm:"column:actor_id"`
+	Action      string `gorm:"column:action"`
+	Key         string `gorm:"column:key"`
+	Fingerprint string `gorm:"column:fingerprint"`
+	ResultID    string `gorm:"column:result_id"`
+	// ExpiresAt bounds how long the key answers lookups; expired rows are
+	// pruned by background cleanup and treated as absent by the helper.
+	ExpiresAt time.Time `gorm:"column:expires_at"`
+	CreatedAt time.Time `gorm:"column:created_at"`
+	UpdatedAt time.Time `gorm:"column:updated_at"`
+	CreatedBy string    `gorm:"column:created_by;default:null"`
+	UpdatedBy string    `gorm:"column:updated_by;default:null"`
 }
 
 func (IdempotencyKey) TableName() string { return "idempotency_keys" }

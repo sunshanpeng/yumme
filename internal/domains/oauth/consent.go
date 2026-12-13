@@ -28,7 +28,7 @@ func (s *Service) Authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(r.URL.RawQuery) > 16<<10 {
-		http.Error(w, "请求过大", 400)
+		http.Error(w, "request too large", 400)
 		return
 	}
 	values := r.URL.Query()
@@ -40,7 +40,8 @@ func (s *Service) Authorize(w http.ResponseWriter, r *http.Request) {
 		writeAuthorizeFailure(w, err)
 		return
 	}
-	// scope 缺省为统一访问范围 access；离线刷新须客户端显式请求并由用户同意。
+	// scope defaults to the unified access scope; offline refresh must be
+	// explicitly requested by the client and consented by the user.
 	if values.Get("scope") == "" {
 		values.Set("scope", authorization.OAuthAccessScope)
 	}
@@ -62,12 +63,13 @@ func (s *Service) Authorize(w http.ResponseWriter, r *http.Request) {
 	}
 	token, err := security.NewToken("req_")
 	if err != nil {
-		http.Error(w, "授权服务不可用", 500)
+		http.Error(w, "authorization service unavailable", 500)
 		return
 	}
-	record := consentRecord{Token: token, Parameters: values, ExpiresAt: time.Now().Add(5 * time.Minute)}
-	if err := s.db.WithContext(r.Context()).Create(&record).Error; err != nil {
-		http.Error(w, "授权服务不可用", 500)
+	now := time.Now().UTC()
+	payload, err := encodeEphemeral(consentRequest{Parameters: values, ExpiresAt: now.Add(consentTTL)})
+	if err != nil || s.ephemeral.set(r.Context(), consentKey(token), payload, consentTTL) != nil {
+		http.Error(w, "authorization service unavailable", 500)
 		return
 	}
 	if _, err := browserPrincipal(r.Context()); err != nil {
@@ -78,9 +80,11 @@ func (s *Service) Authorize(w http.ResponseWriter, r *http.Request) {
 }
 func cloneURL(value *url.URL) *url.URL { copy := *value; return &copy }
 
-// writeAuthorizeFailure 处理无法安全构造 fosite 授权请求的失败：此时 client_id 或
-// redirect_uri 尚未核实，绝不能向未信任的回调重定向，也不得以 nil 请求调用 fosite
-// 写错误（其内部解引用会 panic 变成 500）。直接返回标准 OAuth 错误形态的 400。
+// writeAuthorizeFailure handles failures that cannot safely construct a fosite
+// authorize request: client_id or redirect_uri is not verified yet, so we must
+// never redirect to the untrusted callback, and must not call fosite's error
+// writer with a nil request (it panics into a bare 500). Return a standard
+// OAuth error shape with 400 instead.
 func writeAuthorizeFailure(w http.ResponseWriter, err error) {
 	code := "invalid_request"
 	if errors.Is(err, fosite.ErrInvalidClient) {
@@ -112,18 +116,26 @@ type ConsentView struct {
 	OfflineAccess bool     `json:"offlineAccess"`
 }
 
-// Consent GET 返回审查DTO供正式前端渲染；POST 只接受 requestID/CSRF/decision/offlineAccess，
-// client/resource/redirect/scopes 均从服务端保存的已验证请求恢复。
+// Consent GET returns the review DTO for the real frontend; POST only accepts
+// requestID/CSRF/decision/offlineAccess, client/resource/redirect/scopes are
+// restored from the verified request kept in the ephemeral store.
+//
+// The consent record lives in Redis (10m TTL) instead of a PG table. The
+// single-use property comes from an atomic consume: we validate first (so a
+// wrong CSRF token does not burn the request), then atomically consume before
+// issuing any grant. A transient failure after consumption burns the request;
+// the user restarts the authorize flow, which mirrors the OIDC login contract.
 func (s *Service) Consent(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	// fetch 默认会跟随 OAuth 成功后的跨站回调；返回地址前先确认客户端已明确请求手动跳转。
+	// fetch follows the cross-site OAuth callback by default; only return to
+	// the client after it explicitly requested the manual redirect mode.
 	if r.Method == http.MethodPost && r.Header.Get("X-Yumme-Response-Mode") != "manual" {
-		http.Error(w, "必须显式使用手动重定向", http.StatusBadRequest)
+		http.Error(w, "manual redirect must be explicitly requested", http.StatusBadRequest)
 		return
 	}
 	p, err := browserPrincipal(r.Context())
 	if err != nil {
-		http.Error(w, "请先登录", 401)
+		http.Error(w, "login required", 401)
 		return
 	}
 	if r.Method == "GET" {
@@ -135,37 +147,40 @@ func (s *Service) Consent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
-	// 同意表单由浏览器 FormData 以 multipart 提交，也兼容传统 urlencoded；
-	// 只用 ParseForm 会读不到 multipart 的 csrf_token，导致真实浏览器同意流全部 403。
+	// The consent form is submitted as multipart FormData by browsers; ParseForm
+	// alone misses the multipart csrf_token, which would 403 the whole real
+	// browser consent flow.
 	if err := r.ParseMultipartForm(16 << 10); err != nil && !errors.Is(err, http.ErrNotMultipart) {
-		http.Error(w, "请求无效", 400)
+		http.Error(w, "invalid request", 400)
 		return
 	}
 	if r.Header.Get("Origin") != s.base {
-		http.Error(w, "请求来源不匹配", 403)
+		http.Error(w, "request origin mismatch", 403)
 		return
 	}
 	var authorize fosite.AuthorizeRequester
 	var response fosite.AuthorizeResponder
 	err = s.access.Do(r.Context(), p, false, func(tx *gorm.DB, current authorization.Principal) error {
-		var stored consentRecord
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&stored, "request_token = ?", r.Form.Get("request_id")).Error; err != nil {
+		var stored consentRequest
+		raw, err := s.ephemeral.get(r.Context(), consentKey(r.Form.Get("request_id")))
+		if err != nil {
+			return err
+		}
+		if raw == "" || json.Unmarshal([]byte(raw), &stored) != nil {
 			return authorization.ErrNotFound
 		}
 		userID := parseResourceID(current.UserID)
-		if userID == 0 || stored.UserID == nil || *stored.UserID != userID || stored.ConsumedAt != nil || !stored.ExpiresAt.After(time.Now()) || subtle.ConstantTimeCompare([]byte(stored.CSRFHash), []byte(security.Digest(r.Form.Get("csrf_token")))) != 1 {
+		if userID == 0 || stored.UserID == nil || *stored.UserID != userID || !stored.ExpiresAt.After(time.Now()) || subtle.ConstantTimeCompare([]byte(stored.CSRFHash), []byte(security.Digest(r.Form.Get("csrf_token")))) != 1 {
 			return authorization.ErrDenied
 		}
 		ctx := context.WithValue(tx.Statement.Context, txKey{}, &transaction{db: tx})
 		req := &http.Request{Method: "GET", URL: &url.URL{Scheme: "https", Host: "placeholder", Path: "/oauth/authorize", RawQuery: stored.Parameters.Encode()}, Header: http.Header{}}
-		var err error
 		authorize, err = s.provider.NewAuthorizeRequest(ctx, req)
 		if err != nil {
 			return err
 		}
-		now := time.Now().UTC()
 		if r.Form.Get("decision") != "allow" {
-			if err := tx.Model(&stored).Update("consumed_at", now).Error; err != nil {
+			if _, err := s.ephemeral.consume(r.Context(), consentKey(r.Form.Get("request_id"))); err != nil {
 				return err
 			}
 			return nil
@@ -181,6 +196,16 @@ func (s *Service) Consent(w http.ResponseWriter, r *http.Request) {
 		if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).First(&client, "client_id = ? AND active = TRUE", authorize.GetClient().GetID()).Error; err != nil {
 			return err
 		}
+		// Atomic single-use consumption: with two concurrent valid consents
+		// only the first sees the value; the loser must restart the flow.
+		consumed, err := s.ephemeral.consume(r.Context(), consentKey(r.Form.Get("request_id")))
+		if err != nil {
+			return err
+		}
+		if consumed == "" {
+			return authorization.ErrDenied
+		}
+		now := time.Now().UTC()
 		grant := grantRecord{UserID: userID, ClientID: client.ID, Resource: stored.Parameters.Get("resource"), Scopes: scopes, AuthVersion: current.AuthVersion, CreatedAt: now, ExpiresAt: now.Add(30 * 24 * time.Hour)}
 		if err := tx.Create(&grant).Error; err != nil {
 			return err
@@ -196,16 +221,13 @@ func (s *Service) Consent(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		if err := tx.Model(&stored).Update("consumed_at", now).Error; err != nil {
-			return err
-		}
 		return audit.Record(tx, current.UserID, "account.oauth.authorize", "oauth_grant", id, nil, nil)
 	})
 	if err != nil {
 		if authorize != nil {
 			s.provider.WriteAuthorizeError(r.Context(), w, authorize, fosite.ErrAccessDenied)
 		} else {
-			http.Error(w, "授权请求无效或已过期", 403)
+			http.Error(w, "authorization request invalid or expired", 403)
 		}
 		return
 	}
@@ -213,27 +235,44 @@ func (s *Service) Consent(w http.ResponseWriter, r *http.Request) {
 		s.provider.WriteAuthorizeError(r.Context(), w, authorize, fosite.ErrAccessDenied)
 		return
 	}
-	// RFC9207 返回显式 issuer，CLI 必须同时核对 state 和 issuer。
+	// RFC9207 returns an explicit issuer; the CLI must check both state and issuer.
 	response.GetParameters().Set("iss", s.base)
 	s.provider.WriteAuthorizeResponse(r.Context(), w, authorize, response)
 }
 func (s *Service) consentView(w http.ResponseWriter, r *http.Request, p authorization.Principal) {
 	var view ConsentView
 	err := s.access.Do(r.Context(), p, false, func(tx *gorm.DB, current authorization.Principal) error {
-		var stored consentRecord
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&stored, "request_token = ?", r.URL.Query().Get("request_id")).Error; err != nil {
+		token := r.URL.Query().Get("request_id")
+		var stored consentRequest
+		raw, err := s.ephemeral.get(r.Context(), consentKey(token))
+		if err != nil {
+			return err
+		}
+		if raw == "" || json.Unmarshal([]byte(raw), &stored) != nil {
 			return authorization.ErrNotFound
 		}
 		userID := parseResourceID(current.UserID)
-		if userID == 0 || stored.ConsumedAt != nil || !stored.ExpiresAt.After(time.Now()) || stored.UserID != nil && *stored.UserID != userID {
+		if userID == 0 || !stored.ExpiresAt.After(time.Now()) || stored.UserID != nil && *stored.UserID != userID {
 			return authorization.ErrDenied
 		}
 		csrf, err := security.NewToken("csrf_")
 		if err != nil {
 			return err
 		}
-		if err := tx.Model(&stored).Updates(map[string]any{"user_id": userID, "csrf_hash": security.Digest(csrf)}).Error; err != nil {
+		stored.UserID = &userID
+		stored.CSRFHash = security.Digest(csrf)
+		payload, err := encodeEphemeral(stored)
+		if err != nil {
 			return err
+		}
+		// update keeps the surviving TTL and fails atomically when the record
+		// expired in between.
+		updated, err := s.ephemeral.update(r.Context(), consentKey(token), payload)
+		if err != nil {
+			return err
+		}
+		if !updated {
+			return authorization.ErrNotFound
 		}
 		var client clientRecord
 		if err := tx.First(&client, "client_id = ? AND active = TRUE", stored.Parameters.Get("client_id")).Error; err != nil {
@@ -243,11 +282,11 @@ func (s *Service) consentView(w http.ResponseWriter, r *http.Request, p authoriz
 			return authorization.ErrDenied
 		}
 		scopes := splitScopes(stored.Parameters.Get("scope"))
-		view = ConsentView{RequestID: stored.Token, CSRFToken: csrf, ClientID: client.ClientID, ClientName: client.Name, ClientSource: client.Source, Resource: stored.Parameters.Get("resource"), Scopes: scopes, OfflineAccess: slices.Contains(scopes, OfflineAccess), FormCSRFToken: platformsession.CSRFToken(r.Context())}
+		view = ConsentView{RequestID: token, CSRFToken: csrf, ClientID: client.ClientID, ClientName: client.Name, ClientSource: client.Source, Resource: stored.Parameters.Get("resource"), Scopes: scopes, OfflineAccess: slices.Contains(scopes, OfflineAccess), FormCSRFToken: platformsession.CSRFToken(r.Context())}
 		return nil
 	})
 	if err != nil {
-		http.Error(w, "授权请求无效或已过期", 403)
+		http.Error(w, "authorization request invalid or expired", 403)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")

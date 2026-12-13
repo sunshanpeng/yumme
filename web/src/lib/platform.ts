@@ -67,8 +67,9 @@ export function createPlatformConnection(fetcher: typeof fetch = (...args) => fe
       const data = await response.json() as { enabled?: boolean };
       return data.enabled === true;
     },
-    async startExternalLogin(input: { returnRequest?: string; redirect?: string }) {
-      const response = await fetcher("/auth/oidc/start", {
+    async startExternalLogin(input: { returnRequest?: string; redirect?: string; provider?: string }) {
+      const search = input.provider ? `?provider=${encodeURIComponent(input.provider)}` : "";
+      const response = await fetcher(`/auth/oidc/start${search}`, {
         method: "POST", credentials: "same-origin",
         headers: { "Content-Type": "application/json", "X-CSRF-Token": await csrf() }, body: JSON.stringify(input),
       });

@@ -9,6 +9,8 @@ import (
 	"github.com/sunshanpeng/yumme/internal/domains/audit"
 	"github.com/sunshanpeng/yumme/internal/domains/authorization"
 	"github.com/sunshanpeng/yumme/internal/domains/build"
+	"github.com/sunshanpeng/yumme/internal/domains/inventory"
+	"github.com/sunshanpeng/yumme/internal/infra/store"
 	"github.com/sunshanpeng/yumme/internal/infra/store/model"
 	"gorm.io/gorm"
 )
@@ -72,14 +74,14 @@ func (s *Service) autoPublishCandidates(ctx context.Context, limit int) ([]build
 		artifacts = append(artifacts, candidate.Artifact.ID)
 	}
 	var released []struct {
-		ArtifactID string `gorm:"column:artifact_id"`
+		BuildID string `gorm:"column:build_id"`
 	}
-	if err := s.db.WithContext(ctx).Table("application_releases").Select("DISTINCT artifact_id").Where("artifact_id IN ?", artifacts).Scan(&released).Error; err != nil {
+	if err := s.db.WithContext(ctx).Table("application_releases").Select("DISTINCT build_id").Where("build_id IN ?", artifacts).Scan(&released).Error; err != nil {
 		return nil, err
 	}
 	publishedArtifacts := make(map[string]bool, len(released))
 	for _, row := range released {
-		publishedArtifacts[row.ArtifactID] = true
+		publishedArtifacts[row.BuildID] = true
 	}
 	out := make([]build.AutoDeployCandidate, 0, limit)
 	for _, candidate := range fetched {
@@ -101,14 +103,6 @@ func (s *Service) autoPublishBuild(ctx context.Context, candidate build.AutoDepl
 		return false, s.auditAutoDeploySkip(ctx, candidate, "missing_runtime_config")
 	}
 	key := "autodeploy:" + candidate.BuildID
-	// 幂等预检：该构建已受理过自动发布操作时本轮直接跳过，不重复计数。
-	var done int64
-	if err := s.db.WithContext(ctx).Model(&operationRecord{}).Where("workspace_id = ? AND application_id = ? AND actor_id = ? AND idempotency_key = ?", candidate.WorkspaceID, candidate.ApplicationID, candidate.ActorID, key).Count(&done).Error; err != nil {
-		return false, err
-	}
-	if done > 0 {
-		return false, nil
-	}
 	// 以下预读只用于构造期望条件和具体跳过原因；create 会在自己的事务内重验全部条件。
 	state, err := readState(s.db.WithContext(ctx), candidate.WorkspaceID, candidate.ApplicationID)
 	if err != nil {
@@ -129,13 +123,29 @@ func (s *Service) autoPublishBuild(ctx context.Context, candidate build.AutoDepl
 	if revision != candidate.RuntimeConfigRevision {
 		return false, s.auditAutoDeploySkip(ctx, candidate, "stale_config")
 	}
-	var settings settingsRecord
-	if err := s.db.WithContext(ctx).First(&settings, "singleton = TRUE").Error; err != nil {
+	// The execution policy is read uniformly through inventory.LoadExecutionPolicy;
+	// an unconfigured instance policy is an environment fact and, like the old
+	// settings read, surfaces as an error that aborts the scan round.
+	_, policyRevision, err := inventory.LoadExecutionPolicy(s.db.WithContext(ctx))
+	if err != nil {
 		return false, err
 	}
 	// actor 使用构建提交者身份（含构建时冻结的 AuthVersion）；权限、状态机与凭据校验全部复用 create 路径。
 	principal := authorization.Principal{UserID: candidate.ActorID, AuthVersion: candidate.ActorAuthVersion}
-	input := CreateInput{ArtifactID: candidate.Artifact.ID, RuntimeConfigRevision: candidate.RuntimeConfigRevision, ExpectedPolicyRevision: settings.PolicyRevision, Expected: Expected{Generation: state.Generation, ServingReleaseID: text(state.ServingReleaseID), ConfigRevision: candidate.RuntimeConfigRevision}, IdempotencyKey: key}
+	input := CreateInput{ArtifactID: candidate.Artifact.ID, RuntimeConfigRevision: candidate.RuntimeConfigRevision, ExpectedPolicyRevision: policyRevision, Expected: Expected{Generation: state.Generation, ServingReleaseID: text(state.ServingReleaseID), ConfigRevision: candidate.RuntimeConfigRevision}, IdempotencyKey: key}
+	// Idempotency pre-check through the shared idempotency_keys store with the
+	// exact acceptance-time fingerprint: an existing key (same-fingerprint
+	// replay or fingerprint-drift conflict) means this build already recorded
+	// an auto deploy, so the scan skips it without double counting.
+	hash := deploymentFingerprint(Deploy, input, "")
+	if _, found, err := store.LookupIdempotencyKey(s.db.WithContext(ctx), candidate.WorkspaceID, candidate.ActorID, idempotencyAction(Deploy, candidate.ApplicationID), key, hash); err != nil {
+		if errors.Is(err, store.ErrIdempotencyConflict) {
+			return false, nil
+		}
+		return false, err
+	} else if found {
+		return false, nil
+	}
 	if _, err = s.create(ctx, principal, candidate.WorkspaceID, candidate.ApplicationID, input, "", Deploy); err != nil {
 		reason, expected := autoDeploySkipReason(err)
 		if !expected {

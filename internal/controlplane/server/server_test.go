@@ -8,6 +8,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
@@ -29,6 +30,8 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/types"
 	"github.com/gorilla/websocket"
 	platformv1 "github.com/sunshanpeng/yumme/gen/go/platform/v1"
 	"github.com/sunshanpeng/yumme/gen/go/platform/v1/platformv1connect"
@@ -44,6 +47,52 @@ import (
 
 // 使用正式装配与真实 PG/Redis；源码归档用内存对象存储，S3 适配由 objectstore 的契约测试单独验证。
 // 只有节点资格门禁的单独分支显式置测试事实。
+
+// ociImageFixture builds a valid minimal linux/amd64 OCI image whose manifest
+// digest is returned so the deployment fixture can freeze the very artifact a
+// local mock registry serves back to the real verifier.
+type ociImageFixture struct {
+	manifest, config             []byte
+	manifestDigest, configDigest string
+}
+
+func newOCIImageFixture(t *testing.T) ociImageFixture {
+	t.Helper()
+	config, err := json.Marshal(v1.ConfigFile{OS: "linux", Architecture: "amd64", RootFS: v1.RootFS{Type: "layers"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	configHash, err := v1.NewHash("sha256:" + hex.EncodeToString(func(b []byte) []byte { sum := sha256.Sum256(b); return sum[:] }(config)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := json.Marshal(v1.Manifest{SchemaVersion: 2, MediaType: types.OCIManifestSchema1, Config: v1.Descriptor{MediaType: types.OCIConfigJSON, Size: int64(len(config)), Digest: configHash}, Layers: []v1.Descriptor{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestSum := sha256.Sum256(manifest)
+	return ociImageFixture{manifest: manifest, config: config, manifestDigest: "sha256:" + hex.EncodeToString(manifestSum[:]), configDigest: "sha256:" + configHash.Hex}
+}
+
+// ociRegistryHandler answers just enough of the OCI distribution API for the
+// control-plane verifier: /v2/ ping, one manifest by digest, and its config blob.
+func ociRegistryHandler(image ociImageFixture) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/v2/":
+			w.WriteHeader(http.StatusOK)
+		case strings.Contains(r.URL.Path, "/manifests/"):
+			w.Header().Set("Content-Type", string(types.OCIManifestSchema1))
+			_, _ = w.Write(image.manifest)
+		case strings.HasSuffix(r.URL.Path, "/blobs/"+image.configDigest):
+			w.Header().Set("Content-Type", string(types.OCIConfigJSON))
+			_, _ = w.Write(image.config)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+}
+
 // 本测试没有执行 BuildKit 或 Kubernetes，不证明真实构建、发布与HTTPS资格。
 func TestProductHTTPSourceConfigurationBuildAndDeploymentBoundaries(t *testing.T) {
 	redis := os.Getenv("TEST_REDIS_ADDR")
@@ -219,18 +268,24 @@ func TestProductHTTPSourceConfigurationBuildAndDeploymentBoundaries(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	registry, err := inventory.CreateRegistry(context.Background(), connect.NewRequest(&platformv1.CreateRegistryRequest{Name: "测试仓库", Url: "https://registry.example.com", Username: "robot", Password: "registry-password"}))
+	registryImage := newOCIImageFixture(t)
+	registryServer := httptest.NewTLSServer(ociRegistryHandler(registryImage))
+	t.Cleanup(registryServer.Close)
+	// 白盒接缝：真实核验器访问本地自签仓库时信任其证书，生产保持系统证书池。
+	// httptest 客户端传输层的 InsecureSkipVerify 会被 registryclient.New 拒绝，
+	// 因此这里显式信任服务器证书。
+	registryTrust := x509.NewCertPool()
+	registryTrust.AddCert(registryServer.Certificate())
+	testRegistryTLS = &tls.Config{RootCAs: registryTrust, MinVersion: tls.VersionTLS12}
+	t.Cleanup(func() { testRegistryTLS = nil })
+	registry, err := inventory.CreateRegistry(context.Background(), connect.NewRequest(&platformv1.CreateRegistryRequest{Name: "测试仓库", Url: registryServer.URL, Username: "robot", Password: "registry-password"}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if node.Msg.Node.BuildReady || registry.Msg.Registry.VerifiedAt != "" {
 		t.Fatal("新建节点/仓库伪造资格")
 	}
-	_, err = inventory.SaveExecutionPolicy(context.Background(), connect.NewRequest(&platformv1.SaveExecutionPolicyRequest{BuildNodeId: node.Msg.Node.Id, RuntimeNodeId: node.Msg.Node.Id, RegistryId: registry.Msg.Registry.Id, ResourceDefault: &platformv1.ExecutionResources{CpuMillis: 100, MemoryMib: 128}, ResourceLimits: &platformv1.ExecutionResources{CpuMillis: 1000, MemoryMib: 1024}}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = inventory.SetWorkspaceAllocation(context.Background(), connect.NewRequest(&platformv1.SetWorkspaceAllocationRequest{WorkspaceId: ws, AllowedNodeIds: []string{node.Msg.Node.Id}, MaxApplications: 10, BuildConcurrency: 1, CpuMillis: 2000, MemoryMib: 2048}))
+	_, err = inventory.SaveExecutionPolicy(context.Background(), connect.NewRequest(&platformv1.SaveExecutionPolicyRequest{BuildNodeId: node.Msg.Node.Id, RuntimeNodeId: node.Msg.Node.Id, RegistryId: registry.Msg.Registry.Id, RepositoryPrefix: "apps", BaseDomain: "apps.example.com", ResourceDefault: &platformv1.ExecutionResources{CpuMillis: 100, MemoryMib: 128}, ResourceLimits: &platformv1.ExecutionResources{CpuMillis: 1000, MemoryMib: 1024}}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,15 +296,16 @@ func TestProductHTTPSourceConfigurationBuildAndDeploymentBoundaries(t *testing.T
 	if _, err = builds.CreateBuild(context.Background(), connect.NewRequest(&platformv1.CreateBuildRequest{WorkspaceId: ws, ApplicationId: app, Input: in})); connect.CodeOf(err) != connect.CodeFailedPrecondition {
 		t.Fatalf("未就绪应拒绝: %v", err)
 	}
-	// 下两行只给队列/取消API测试设置资格fixture；绝不代表真实推拉或Linux原生认证。
-	if err = db.Exec("UPDATE execution_nodes SET cluster_node_uid='test-node-uid',os='linux',arch='amd64',last_seen=NOW(),build_ready=TRUE WHERE id=?", node.Msg.Node.Id).Error; err != nil {
+	// 下两行只给队列/取消API测试设置节点就绪事实（按 30 表基线无审批记录，
+	// 就绪列即事实）；绝不代表真实推拉或Linux原生认证。
+	if err = db.Exec("UPDATE execution_nodes SET cluster_node_uid='test-node-uid',os='linux',arch='amd64',last_seen=NOW(),build_ready=TRUE,runtime_ready=TRUE,ingress_ready=TRUE,metrics_ready=TRUE WHERE id=?", node.Msg.Node.Id).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err = db.Exec("UPDATE registries SET verified_at=NOW(),verified_revision=revision WHERE id=?", registry.Msg.Registry.Id).Error; err != nil {
 		t.Fatal(err)
 	}
 	preview, err := builds.PreviewBuild(context.Background(), connect.NewRequest(&platformv1.PreviewBuildRequest{WorkspaceId: ws, ApplicationId: app, Input: in}))
-	if err != nil || preview.Msg.Preview.Config.SecretRefs[0].Version != 1 {
+	if err != nil || preview.Msg.Preview.Config.SecretRefs[0].SecretId != savedSecret.Msg.Secret.Id {
 		t.Fatalf("构建预览未冻结密钥: %v", err)
 	}
 	queued, err := builds.CreateBuild(context.Background(), connect.NewRequest(&platformv1.CreateBuildRequest{WorkspaceId: ws, ApplicationId: app, Input: in}))
@@ -282,13 +338,13 @@ func TestProductHTTPSourceConfigurationBuildAndDeploymentBoundaries(t *testing.T
 	if _, err = materials.MaterializeBuild(context.Background(), identityWorker, forgedBuild); !errors.Is(err, authorization.ErrDenied) {
 		t.Fatalf("伪造构建镜像目标可读取凭据: %v", err)
 	}
-	_, err = secrets.ReplaceBuildSecret(context.Background(), connect.NewRequest(&platformv1.ReplaceBuildSecretRequest{WorkspaceId: ws, ApplicationId: app, SecretId: savedSecret.Msg.Secret.Id, ExpectedVersion: 1, Value: "rotated-value"}))
+	_, err = secrets.ReplaceBuildSecret(context.Background(), connect.NewRequest(&platformv1.ReplaceBuildSecretRequest{WorkspaceId: ws, ApplicationId: app, SecretId: savedSecret.Msg.Secret.Id, Value: "rotated-value"}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	again, err := materials.MaterializeBuild(context.Background(), identityWorker, dispatch)
-	if err != nil || again.Source.Token != material.Source.Token || again.Source.Url != material.Source.Url || len(again.Secrets) != 1 || string(again.Secrets[0].Value) != "sensitive-build-token" {
-		t.Fatalf("重投源码凭证必须稳定: %v", err)
+	if err != nil || again.Source.Token != material.Source.Token || again.Source.Url != material.Source.Url || len(again.Secrets) != 1 || string(again.Secrets[0].Value) != "rotated-value" {
+		t.Fatalf("重投源码凭证稳定且密钥随当前值: %v", err)
 	}
 	get := func(target, token string) *http.Response {
 		t.Helper()
@@ -348,30 +404,37 @@ func TestProductHTTPSourceConfigurationBuildAndDeploymentBoundaries(t *testing.T
 	if err := db.Model(&model.Application{}).Where("id = ?", app).Update("status", model.ResourceActive).Error; err != nil {
 		t.Fatal(err)
 	}
-	// 显式插入测试发布事实，仅验证材料读取权限；不代表真实仓库或 Kubernetes 已验收。
-	const artifactID, releaseID, operationID = "401", "402", "403"
+	// 显式写入测试事实（已验证产物直接落在 builds 行），再用正式 RPC 受理部署；
+	// 不代表真实仓库或 Kubernetes 已验收。
 	fakeCertificate := &x509.Certificate{SerialNumber: big.NewInt(0xa1), Raw: []byte("test-certificate")}
 	certificateHash := sha256.Sum256(fakeCertificate.Raw)
+	artifactDigest := registryImage.manifestDigest
 	fixture := []struct {
 		query string
 		args  []any
 	}{
 		{"UPDATE worker_certificates SET certificate_sha256=? WHERE serial='a1'", []any{hex.EncodeToString(certificateHash[:])}},
-		{"UPDATE builds SET state='SUCCEEDED', desired_state='RUN', finished_at=NOW() WHERE id=?", []any{queued.Msg.Build.Id}},
-		{"INSERT INTO build_artifacts(id,workspace_id,application_id,build_id,attempt_id,registry_id,credential_version,repository,tag,digest,platform,state,verified_at) SELECT ?,workspace_id,application_id,id,?,registry_id,credential_version,repository,tag,?,'linux/amd64','VERIFIED',NOW() FROM builds WHERE id=?", []any{artifactID, dispatch.AttemptID, "sha256:" + strings.Repeat("b", 64), queued.Msg.Build.Id}},
-		{"INSERT INTO application_placements(application_id,workspace_id,instance_id,node_id,worker_id,cluster_node_uid,policy_revision,runtime_type,default_domain) SELECT ?, ?, instance_id, ?, ?, 'test-node-uid', revision, 'HTTP', 'test.apps.example.com' FROM instance_execution_policies WHERE revision=1", []any{app, ws, node.Msg.Node.Id, node.Msg.Node.WorkerId}},
-		{"INSERT INTO application_releases(id,workspace_id,application_id,artifact_id,runtime_config_revision,registry_id,credential_version,repository,digest,platform,placement_snapshot,domains,source,actor_id) SELECT ?,workspace_id,application_id,?,1,registry_id,credential_version,repository,?,'linux/amd64','{}','[]','DEPLOY',actor_id FROM builds WHERE id=?", []any{releaseID, artifactID, "sha256:" + strings.Repeat("b", 64), queued.Msg.Build.Id}},
-		{"INSERT INTO deployment_operations(id,workspace_id,application_id,release_id,generation,action,state,actor_id,idempotency_key,fingerprint) SELECT ?,workspace_id,application_id,?,1,'DEPLOY','QUEUED',actor_id,'test',? FROM builds WHERE id=?", []any{operationID, releaseID, strings.Repeat("c", 64), queued.Msg.Build.Id}},
-		{"INSERT INTO application_runtime_states(application_id,workspace_id,generation,desired_state,desired_release_id,active_operation_id,observed_state) VALUES (?, ?, 1,'RUN',?,?,'PENDING')", []any{app, ws, releaseID, operationID}},
+		{"UPDATE builds SET state='SUCCEEDED', desired_state='RUN', finished_at=NOW(), artifact_state='VERIFIED', artifact_verified_at=NOW(), artifact_digest=? WHERE id=?", []any{artifactDigest, queued.Msg.Build.Id}},
 	}
 	for _, item := range fixture {
 		if err := db.Exec(item.query, item.args...).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
-	delivery := deployment.Dispatch{WorkspaceID: ws, ApplicationID: app, OperationID: operationID, ReleaseID: releaseID, Generation: 1, Action: deployment.Deploy, Placement: deployment.Placement{NodeID: worker.NodeID, WorkerID: worker.WorkerID, ClusterNodeUID: "test-node-uid"}, Artifact: deployment.ArtifactSnapshot{RegistryID: dispatch.RegistryID, CredentialVersion: dispatch.CredentialVersion, Repository: dispatch.Repository, Digest: "sha256:" + strings.Repeat("b", 64), Platform: "linux/amd64"}}
+	createdRelease, err := deployments.CreateDeployment(ctx, connect.NewRequest(&platformv1.CreateDeploymentRequest{WorkspaceId: ws, ApplicationId: app, ArtifactId: queued.Msg.Build.Id, RuntimeConfigRevision: 1, ExpectedPolicyRevision: 1, Expected: &platformv1.ExpectedRuntime{ConfigRevision: 1}, IdempotencyKey: "wiring-deploy"}))
+	if err != nil || createdRelease.Msg.Deployment.Operation.Id == "" {
+		t.Fatalf("受理部署: %v", err)
+	}
+	claimWorker := deployment.WorkerIdentity{NodeID: node.Msg.Node.Id, WorkerID: node.Msg.Node.WorkerId, CertificateSerial: "a1", CertificateSHA256: hex.EncodeToString(certificateHash[:])}
+	delivery, err := product.Deployments.ClaimPending(ctx, claimWorker)
+	if err != nil {
+		t.Fatalf("领取部署: %v", err)
+	}
+	if delivery.Action != deployment.Deploy || delivery.Artifact.Digest != artifactDigest || delivery.Artifact.Repository != dispatch.Repository {
+		t.Fatalf("部署派发不完整: %+v", delivery)
+	}
 	credential, err := materials.MaterializeDeployment(context.Background(), identityWorker, fakeCertificate, delivery)
-	if err != nil || credential.Version != 1 || string(credential.Password) != "registry-password" {
+	if err != nil || string(credential.Password) != "registry-password" {
 		t.Fatalf("部署凭据: %v", err)
 	}
 	wrongCert := &x509.Certificate{SerialNumber: fakeCertificate.SerialNumber, Raw: []byte("other-certificate")}
@@ -435,9 +498,9 @@ type wiringFixture struct {
 }
 
 // openWiringFixture 与正式装配共享完整装配（真实 PG/Redis、内存对象存储），
-// withWorkerCA 时生成自签 worker CA 以装配 mTLS 网关与终端路由，并完成管理员
-// 登录、工作空间与应用创建。
-func openWiringFixture(t *testing.T, withWorkerCA bool) wiringFixture {
+// withWorkerCA 时生成自签 worker CA 以装配 mTLS 网关与终端路由，withOAuth 时
+// 配置 OAuthKey 以装配 OAuth 服务与远程 MCP；并完成管理员登录、工作空间与应用创建。
+func openWiringFixture(t *testing.T, withWorkerCA, withOAuth bool) wiringFixture {
 	t.Helper()
 	redis := os.Getenv("TEST_REDIS_ADDR")
 	if redis == "" {
@@ -448,6 +511,9 @@ func openWiringFixture(t *testing.T, withWorkerCA bool) wiringFixture {
 	base := "http://" + web.Listener.Addr().String()
 	key := func(b byte) string { return base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{b}, 32)) }
 	config := Config{RedisAddress: redis, PublicBaseURL: base, SessionKey: key(41), CSRFKey: key(42), MasterKey: key(43), SourceStore: testkit.NewMemoryObjectStore(), AllowLocalHTTP: true}
+	if withOAuth {
+		config.OAuthKey = key(44)
+	}
 	if withWorkerCA {
 		caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		if err != nil {
@@ -555,9 +621,6 @@ func seedExecutionFixture(t *testing.T, f wiringFixture, runtimeReady bool) stri
 	if _, err = inventory.SaveExecutionPolicy(ctx, connect.NewRequest(&platformv1.SaveExecutionPolicyRequest{BuildNodeId: node.Msg.Node.Id, RuntimeNodeId: node.Msg.Node.Id, RegistryId: registry.Msg.Registry.Id, BaseDomain: "apps.example.com", ResourceDefault: &platformv1.ExecutionResources{CpuMillis: 100, MemoryMib: 128}, ResourceLimits: &platformv1.ExecutionResources{CpuMillis: 1000, MemoryMib: 1024}})); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = inventory.SetWorkspaceAllocation(ctx, connect.NewRequest(&platformv1.SetWorkspaceAllocationRequest{WorkspaceId: f.ws, AllowedNodeIds: []string{node.Msg.Node.Id}, MaxApplications: 10, BuildConcurrency: 1, CpuMillis: 2000, MemoryMib: 2048})); err != nil {
-		t.Fatal(err)
-	}
 	runtimeReadySQL := "FALSE"
 	if runtimeReady {
 		runtimeReadySQL = "TRUE"
@@ -571,10 +634,11 @@ func seedExecutionFixture(t *testing.T, f wiringFixture, runtimeReady bool) stri
 	return node.Msg.Node.Id
 }
 
-// insertPlacementFixture 插入测试放置行，供部署领取与终端目标解析使用。
-func insertPlacementFixture(t *testing.T, f wiringFixture, nodeID string) {
+// insertRuntimeStatePlacement 冻结测试运行位置到 application_runtime_states，
+// 供终端目标解析使用；放置列满足基线 placement_check（node_id 非空且策略修订≥1）。
+func insertRuntimeStatePlacement(t *testing.T, f wiringFixture, nodeID string) {
 	t.Helper()
-	if err := f.product.DB.Exec("INSERT INTO application_placements(application_id,workspace_id,instance_id,node_id,worker_id,cluster_node_uid,policy_revision,runtime_type,default_domain) SELECT ?, ?, instance_id, ?, ?, 'test-node-uid', revision, 'HTTP', 'test.apps.example.com' FROM instance_execution_policies WHERE revision=1", f.app, f.ws, nodeID, "wiring-worker").Error; err != nil {
+	if err := f.product.DB.Exec("INSERT INTO application_runtime_states(workspace_id, application_id, node_id, worker_id, cluster_node_uid, policy_revision, runtime_type, default_domain) VALUES (?, ?, ?, ?, 'test-node-uid', 1, 'HTTP', 'test.apps.example.com') ON CONFLICT (application_id) DO UPDATE SET node_id=EXCLUDED.node_id, worker_id=EXCLUDED.worker_id, cluster_node_uid=EXCLUDED.cluster_node_uid, policy_revision=EXCLUDED.policy_revision, runtime_type=EXCLUDED.runtime_type, default_domain=EXCLUDED.default_domain", f.ws, f.app, nodeID, "wiring-worker").Error; err != nil {
 		t.Fatal(err)
 	}
 }
@@ -593,7 +657,7 @@ func insertWorkerCertificateFixture(t *testing.T, f wiringFixture, nodeID string
 // 直发镜像：Preview/Create RPC 走 image_ref，领取派发携带镜像引用且物化器
 // 对公共镜像（无仓库凭据）返回 nil 而不失败。
 func TestProductDirectImageDeploymentWiring(t *testing.T) {
-	f := openWiringFixture(t, false)
+	f := openWiringFixture(t, false, false)
 	nodeID := seedExecutionFixture(t, f, true)
 	ctx := context.Background()
 	deployments := platformv1connect.NewDeploymentServiceClient(f.client, f.base+"/api", f.csrf)
@@ -620,7 +684,7 @@ func TestProductDirectImageDeploymentWiring(t *testing.T) {
 	if err != nil {
 		t.Fatalf("领取部署: %v", err)
 	}
-	if dispatch.Action != deployment.Deploy || dispatch.Artifact.ImageRef != ref || dispatch.Artifact.RegistryID != "" || dispatch.Artifact.CredentialVersion != 0 {
+	if dispatch.Action != deployment.Deploy || dispatch.Artifact.ImageRef != ref || dispatch.Artifact.RegistryID != "" {
 		t.Fatalf("直发镜像派发不完整: %+v", dispatch)
 	}
 	box, err := security.NewSecretBox(f.masterKey)
@@ -638,7 +702,7 @@ func TestProductDirectImageDeploymentWiring(t *testing.T) {
 // Git 源与 webhook 自动部署：保存返回一次性密钥，HMAC 校验通过才创建 GIT 构建，
 // 幂等重投折叠到同一构建，分支不符忽略；RPC 手动触发支持分支覆盖并记录触发。
 func TestProductGitSourceWebhookAutoDeployWiring(t *testing.T) {
-	f := openWiringFixture(t, false)
+	f := openWiringFixture(t, false, false)
 	seedExecutionFixture(t, f, true)
 	ctx := context.Background()
 	sources := platformv1connect.NewGitSourceServiceClient(f.client, f.base+"/api", f.csrf)
@@ -741,7 +805,7 @@ func TestProductGitSourceWebhookAutoDeployWiring(t *testing.T) {
 // TCP 运行配置 + 直发镜像发布受理）、连接卡片掩码、审计揭示（明文仅凭揭示流程、
 // viewer 可读掩码但揭示被拒）。
 func TestProductCatalogServiceWiring(t *testing.T) {
-	f := openWiringFixture(t, false)
+	f := openWiringFixture(t, false, false)
 	seedExecutionFixture(t, f, true)
 	ctx := context.Background()
 	catalogs := platformv1connect.NewCatalogServiceClient(f.client, f.base+"/api", f.csrf)
@@ -827,19 +891,24 @@ func TestProductCatalogServiceWiring(t *testing.T) {
 	}
 	viewerName := fmt.Sprintf("viewer-%x", suffix)
 	identity := platformv1connect.NewIdentityServiceClient(f.client, f.base+"/api", f.csrf)
-	invitation, err := identity.CreateInvitation(ctx, connect.NewRequest(&platformv1.CreateInvitationRequest{WorkspaceId: f.ws, Username: viewerName, Role: "member"}))
-	if err != nil || invitation.Msg.Token == "" {
-		t.Fatalf("viewer 邀请: %v", err)
+	// 30 表基线：邀请流程已移除。全局管理员直接建号并返回一次性激活令牌，
+	// 新账号凭令牌自设密码，再由管理员按用户名直接加入空间。
+	createdViewer, err := identity.CreateUser(ctx, connect.NewRequest(&platformv1.CreateUserRequest{Username: viewerName}))
+	if err != nil || createdViewer.Msg.ActivationToken == "" || createdViewer.Msg.User.Id == "" {
+		t.Fatalf("viewer 建号: %v", err)
+	}
+	viewerID := createdViewer.Msg.User.Id
+	if _, err = identity.CompletePasswordReset(ctx, connect.NewRequest(&platformv1.CompletePasswordResetRequest{Token: createdViewer.Msg.ActivationToken, NewPassword: "safe-viewer-password"})); err != nil {
+		t.Fatalf("viewer 激活: %v", err)
+	}
+	workspaces := platformv1connect.NewWorkspaceServiceClient(f.client, f.base+"/api", f.csrf)
+	if _, err = workspaces.AddWorkspaceMember(ctx, connect.NewRequest(&platformv1.AddWorkspaceMemberRequest{WorkspaceId: f.ws, Username: viewerName, Role: "member"})); err != nil {
+		t.Fatalf("viewer 直接加入空间: %v", err)
 	}
 	viewerJar, _ := cookiejar.New(nil)
 	viewer := &http.Client{Jar: viewerJar}
 	viewerCSRF := testCSRFInterceptor(t, viewer, f.base)
 	viewerIdentity := platformv1connect.NewIdentityServiceClient(viewer, f.base+"/api", viewerCSRF)
-	accepted, err := viewerIdentity.AcceptInvitation(ctx, connect.NewRequest(&platformv1.AcceptInvitationRequest{Token: invitation.Msg.Token, Password: "safe-viewer-password"}))
-	if err != nil || accepted.Msg.User.Id == "" {
-		t.Fatalf("viewer 接受邀请: %v", err)
-	}
-	viewerID := accepted.Msg.User.Id
 	if _, err = viewerIdentity.Login(ctx, connect.NewRequest(&platformv1.LoginRequest{Username: viewerName, Password: "safe-viewer-password"})); err != nil {
 		t.Fatalf("viewer 登录: %v", err)
 	}
@@ -894,12 +963,12 @@ func testCSRFInterceptor(t *testing.T, client *http.Client, base string) connect
 // 容器终端：路由挂在会话中间件之后，未登录 401、跨源 403、合法升级返回错误
 // 帧（无 worker 在线），且每次结果都写入 application.terminal 审计。
 func TestProductTerminalWiring(t *testing.T) {
-	f := openWiringFixture(t, true)
+	f := openWiringFixture(t, true, false)
 	if f.product.WorkerGateway == nil {
 		t.Fatal("配置 worker CA 后网关必须装配")
 	}
 	nodeID := seedExecutionFixture(t, f, true)
-	insertPlacementFixture(t, f, nodeID)
+	insertRuntimeStatePlacement(t, f, nodeID)
 	terminalPath := f.base + "/ws/workspaces/" + f.ws + "/apps/" + f.app + "/terminal"
 	// 未登录：无 Cookie 无 Origin → 401。
 	anonymous, err := http.Get(terminalPath)

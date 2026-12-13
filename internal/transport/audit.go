@@ -2,6 +2,7 @@ package transport
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 
 	"connectrpc.com/connect"
@@ -63,6 +64,13 @@ func (h *AuditHandler) ListAuditEvents(ctx context.Context, req *connect.Request
 		}
 		if event.ApplicationID != nil {
 			item.ApplicationId = *event.ApplicationID
+		}
+		// Structured writer metadata serializes to the JSON object string the
+		// API contract exposes; nil metadata stays empty.
+		if len(event.Metadata) > 0 {
+			if raw, err := json.Marshal(event.Metadata); err == nil {
+				item.MetadataJson = string(raw)
+			}
 		}
 		response.Events = append(response.Events, item)
 	}

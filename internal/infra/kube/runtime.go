@@ -35,8 +35,9 @@ type Release struct {
 	// exact same JSON snapshot fingerprint across upgrades.
 	DirectImage bool `json:"directImage,omitempty"`
 	// 拉取凭据只供受限worker内部使用，不参与快照公开序列化。
-	RegistryDockerConfig      []byte `json:"-"`
-	RegistryCredentialVersion int64
+	// 凭据轮换不再携带版本号：发布快照只冻结拉取密钥本身，停止/恢复
+	// 路径不依赖任何历史凭据事实。
+	RegistryDockerConfig []byte `json:"-"`
 }
 type RuntimeChange struct {
 	Release            Release
@@ -76,9 +77,6 @@ func (c RuntimeChange) validate() error {
 		}
 	} else if !pinnedImage(c.Release.Image) {
 		return fmt.Errorf("%w: generation/revision/镜像digest", ErrInvalid)
-	}
-	if len(c.Release.RegistryDockerConfig) > 0 && c.Release.RegistryCredentialVersion < 1 {
-		return ErrInvalid
 	}
 	if len(c.Release.RegistryDockerConfig) > 256<<10 || (len(c.Release.RegistryDockerConfig) > 0 && !json.Valid(c.Release.RegistryDockerConfig)) {
 		return ErrInvalid

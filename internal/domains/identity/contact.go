@@ -84,7 +84,7 @@ func normalizePhone(value string) (string, error) {
 // contactConflict 把邮箱唯一约束冲突转换成业务冲突，其余错误原样返回。
 func contactConflict(err error) error {
 	var pgError *pgconn.PgError
-	if errors.As(err, &pgError) && pgError.Code == "23505" && pgError.ConstraintName == "users_email_key" {
+	if errors.As(err, &pgError) && pgError.Code == "23505" && pgError.ConstraintName == "uk_users_email" {
 		return fmt.Errorf("%w: 该邮箱已被其他账号使用", authorization.ErrConflict)
 	}
 	return err

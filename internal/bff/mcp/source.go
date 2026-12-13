@@ -57,7 +57,6 @@ type uploadView struct {
 	ExpectedSHA256 string    `json:"expectedSha256"`
 	Dockerfile     string    `json:"dockerfile"`
 	ExpiresAt      time.Time `json:"expiresAt"`
-	SnapshotID     string    `json:"snapshotId,omitempty"`
 }
 
 type uploadCreateView struct {
@@ -113,7 +112,7 @@ func registerSourceTools(server *sdk.Server, s scope) {
 		return toSnapshotView(v), nil
 	})
 
-	typedTool(server, "source_upload_create", "为大文件源码归档（.tar.gz）创建上传会话，返回 transferPath/transferUrl；调用方随后使用同一 Bearer 凭证 HTTP PUT 归档内容，再调用 source_upload_complete 生成快照。", annotations(false, false, false, false), func(ctx context.Context, in uploadCreateInput) (any, *sdk.CallToolResult) {
+	typedTool(server, "source_upload_create", "为大文件源码归档（.tar.gz）创建上传会话，返回 transferPath/transferUrl；调用方随后使用同一 Bearer 凭证 HTTP PUT 归档内容，再调用 source_upload_complete 生成快照。上传会话 ID 即源码快照 ID。", annotations(false, false, false, false), func(ctx context.Context, in uploadCreateInput) (any, *sdk.CallToolResult) {
 		if err := s.checkAuth(); err != nil {
 			return nil, err
 		}
@@ -143,7 +142,6 @@ func registerSourceTools(server *sdk.Server, s scope) {
 				ExpectedSHA256: v.ExpectedSHA256,
 				Dockerfile:     v.Dockerfile,
 				ExpiresAt:      v.ExpiresAt,
-				SnapshotID:     v.SnapshotID,
 			},
 			TransferPath: transferPath,
 			TransferURL:  transferURL,
@@ -157,7 +155,7 @@ func registerSourceTools(server *sdk.Server, s scope) {
 		if !validApp(in.appTarget) || !validID(in.UploadID) {
 			return nil, toolError("INVALID_ARGUMENT", "应用定位或上传会话 ID 无效")
 		}
-		v, err := s.services.Sources.Complete(ctx, s.principal, in.WorkspaceID, in.ApplicationID, in.UploadID)
+		v, err := s.services.Sources.CompleteUpload(ctx, s.principal, in.WorkspaceID, in.ApplicationID, in.UploadID)
 		if err != nil {
 			return nil, failure(err)
 		}
@@ -217,10 +215,10 @@ func registerSourceTools(server *sdk.Server, s scope) {
 		if err != nil {
 			return nil, failure(err)
 		}
-		if _, err := s.services.Sources.Upload(ctx, s.principal, in.WorkspaceID, in.ApplicationID, upload.ID, bytes.NewReader(archiveBuf.Bytes())); err != nil {
+		if _, err := s.services.Sources.PutUpload(ctx, s.principal, in.WorkspaceID, in.ApplicationID, upload.ID, bytes.NewReader(archiveBuf.Bytes())); err != nil {
 			return nil, failure(err)
 		}
-		snapshot, err := s.services.Sources.Complete(ctx, s.principal, in.WorkspaceID, in.ApplicationID, upload.ID)
+		snapshot, err := s.services.Sources.CompleteUpload(ctx, s.principal, in.WorkspaceID, in.ApplicationID, upload.ID)
 		if err != nil {
 			return nil, failure(err)
 		}

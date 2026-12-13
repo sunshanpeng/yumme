@@ -7,11 +7,15 @@ import (
 
 	"github.com/sunshanpeng/yumme/internal/domains/audit"
 	"github.com/sunshanpeng/yumme/internal/domains/authorization"
+	"github.com/sunshanpeng/yumme/internal/infra/store/model"
 	"gorm.io/gorm"
 )
 
-// Rotate 的 current 必须来自同一条已验证 mTLS 连接，不接受请求正文内自报旧证书。
-// 旧证书在同一事务内撤销，重放旧证书不能再次轮换；新证书只继承数据库 worker 身份。
+// Rotate's current certificate must come from the same verified mTLS
+// connection; certificates self-reported in the request body are rejected.
+// The old certificate is revoked in the same transaction so replaying it
+// cannot rotate again; the new certificate only inherits the database worker
+// identity.
 func (s *Service) Rotate(ctx context.Context, current *x509.Certificate, csrPEM []byte) (result IssuedCertificate, err error) {
 	request, err := parseCSR(csrPEM)
 	if err != nil {
@@ -49,7 +53,7 @@ func (s *Service) Rotate(ctx context.Context, current *x509.Certificate, csrPEM 
 		if err := tx.Create(&value).Error; err != nil {
 			return err
 		}
-		if err := s.recordCredentialEvent(tx, value, "ROTATE"); err != nil {
+		if err := s.recordCertificateAudit(tx, value, "worker.certificate.rotate"); err != nil {
 			return err
 		}
 		revoked, result = identity(old), issued
@@ -95,8 +99,10 @@ func (s *Service) RevokeCertificate(ctx context.Context, principal authorization
 	return err
 }
 
-// EnableNode 不复活旧凭证，也不重置 cluster_node_uid；换主机必须建立新节点身份。
-// 状态恢复后必须重新创建登记凭证并完成真实资格检查。
+// EnableNode never revives old credentials and never resets cluster_node_uid;
+// moving to a different host requires a brand new node identity. After the
+// status is restored a fresh registration token and a real readiness report
+// are still required.
 func (s *Service) EnableNode(ctx context.Context, principal authorization.Principal, nodeID string) error {
 	return s.access.Do(ctx, principal, true, func(tx *gorm.DB, current authorization.Principal) error {
 		if err := s.access.RequireInstance(current); err != nil {
@@ -110,11 +116,12 @@ func (s *Service) EnableNode(ctx context.Context, principal authorization.Princi
 			return authorization.ErrConflict
 		}
 		now := s.now()
-		// 对任何旧状态保持失败关闭；即使历史停用路径未吊证也不允许启用后复活。
+		// Fail closed for any prior state: a historically unhooks-disabled
+		// path must not let enabling revive old certificates.
 		if err := tx.Model(&certificateRecord{}).Where("node_id = ? AND revoked_at IS NULL", nodeID).Update("revoked_at", now).Error; err != nil {
 			return err
 		}
-		if err := tx.Model(&registrationRecord{}).Where("node_id = ? AND consumed_at IS NULL AND revoked_at IS NULL", nodeID).Update("revoked_at", now).Error; err != nil {
+		if err := tx.Model(&model.OneTimeToken{}).Where("purpose = ? AND target_id = ? AND consumed_at IS NULL AND revoked_at IS NULL", model.TokenPurposeWorkerRegister, nodeID).Update("revoked_at", now).Error; err != nil {
 			return err
 		}
 		if err := tx.Model(&nodeRecord{}).Where("id = ?", nodeID).Updates(map[string]any{"status": "ACTIVE", "revision": gorm.Expr("revision + 1"), "updated_at": now, "connected_at": nil, "build_ready": false, "runtime_ready": false, "ingress_ready": false, "metrics_ready": false, "readiness_reason": "节点已启用，需要重新登记并验证原节点身份"}).Error; err != nil {
@@ -124,8 +131,10 @@ func (s *Service) EnableNode(ctx context.Context, principal authorization.Princi
 	})
 }
 
-// DisableNode 先在数据库撤销所有凭证和资格，再在提交后通知连接层关闭流。
-// 仅将节点改回 ACTIVE 不会恢复已吊销证书，需要重新生成登记凭证。
+// DisableNode revokes every credential and outstanding registration token in
+// the database first, then notifies the connection layer to close streams
+// after the commit. Flipping the node back to ACTIVE never restores revoked
+// certificates; a new registration token must be generated.
 func (s *Service) DisableNode(ctx context.Context, principal authorization.Principal, nodeID string) error {
 	var revoked []Identity
 	err := s.access.Do(ctx, principal, true, func(tx *gorm.DB, current authorization.Principal) error {
@@ -146,7 +155,7 @@ func (s *Service) DisableNode(ctx context.Context, principal authorization.Princ
 		if err := tx.Model(&certificateRecord{}).Where("node_id = ? AND revoked_at IS NULL", nodeID).Update("revoked_at", now).Error; err != nil {
 			return err
 		}
-		if err := tx.Model(&registrationRecord{}).Where("node_id = ? AND consumed_at IS NULL AND revoked_at IS NULL", nodeID).Update("revoked_at", now).Error; err != nil {
+		if err := tx.Model(&model.OneTimeToken{}).Where("purpose = ? AND target_id = ? AND consumed_at IS NULL AND revoked_at IS NULL", model.TokenPurposeWorkerRegister, nodeID).Update("revoked_at", now).Error; err != nil {
 			return err
 		}
 		if err := tx.Model(&nodeRecord{}).Where("id = ?", nodeID).Updates(map[string]any{"status": "DISABLED", "revision": gorm.Expr("revision + 1"), "updated_at": now, "connected_at": nil, "build_ready": false, "runtime_ready": false, "ingress_ready": false, "metrics_ready": false, "readiness_reason": "节点已停用，登记证书已撤销"}).Error; err != nil {

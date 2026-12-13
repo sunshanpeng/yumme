@@ -50,7 +50,7 @@ func (s *Service) prepareRelease(tx *gorm.DB, ws, app string, in *CreateInput, t
 		if successful == 0 {
 			return selected, snapshot, runtimeconfig.View{}, invalid("只能回滚到已成功的历史发布")
 		}
-		in.ArtifactID = text(selected.ArtifactID)
+		in.ArtifactID = text(selected.BuildID)
 		in.ImageRef = selected.ImageRef
 		in.RegistryID = text(selected.RegistryID)
 		in.RuntimeConfigRevision = selected.RuntimeConfigRevision
@@ -67,7 +67,6 @@ func (s *Service) prepareRelease(tx *gorm.DB, ws, app string, in *CreateInput, t
 				return selected, snapshot, runtimeconfig.View{}, err
 			}
 			snapshot.RegistryID = registry.ID
-			snapshot.CredentialVersion = registry.CredentialVersion
 		}
 		material, err := s.materialize(tx, ws, app, in.RuntimeConfigRevision)
 		return selected, snapshot, material.View, err
@@ -121,7 +120,11 @@ func (s *Service) Preview(ctx context.Context, p authorization.Principal, ws, ap
 		if err != nil {
 			return err
 		}
-		placement, _, err := s.placement(tx, ws, app, in.ExpectedPolicyRevision, config)
+		state, err := readState(tx, ws, app)
+		if err != nil {
+			return err
+		}
+		placement, _, _, err := s.placement(tx, ws, app, state, in.ExpectedPolicyRevision, config)
 		if err != nil {
 			return err
 		}

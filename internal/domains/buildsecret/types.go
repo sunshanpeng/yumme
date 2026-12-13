@@ -4,19 +4,20 @@ package buildsecret
 import "time"
 
 type CreateInput struct{ Name, Purpose, Value string }
-type ReplaceInput struct {
-	ExpectedVersion int64
-	Value           string
-}
+
+// ReplaceInput carries the new plaintext value; the encrypted value is
+// replaced in place on the single application_build_secrets row.
+type ReplaceInput struct{ Value string }
+
+// View is the public metadata projection. Values are never included.
 type View struct {
-	ID             string    `json:"id"`
-	Name           string    `json:"name"`
-	Purpose        string    `json:"purpose"`
-	Status         string    `json:"status"`
-	CurrentVersion int64     `json:"currentVersion"`
-	Configured     bool      `json:"configured"`
-	CreatedAt      time.Time `json:"createdAt"`
-	UpdatedAt      time.Time `json:"updatedAt"`
+	ID         string    `json:"id"`
+	Name       string    `json:"name"`
+	Purpose    string    `json:"purpose"`
+	Status     string    `json:"status"`
+	Configured bool      `json:"configured"`
+	CreatedAt  time.Time `json:"createdAt"`
+	UpdatedAt  time.Time `json:"updatedAt"`
 }
 type Page struct {
 	Items      []View `json:"items"`
@@ -24,9 +25,10 @@ type Page struct {
 }
 
 // Ref 是不可变构建输入，Name由服务端从SecretID解析，不允许客户端覆盖挂载名称。
+// The 30-table baseline stores one current value per secret, so a Ref carries
+// no version: resolution always freezes the single ACTIVE row.
 type Ref struct {
 	SecretID string `json:"secretId"`
-	Version  int64  `json:"version"`
 	Name     string `json:"name"`
 }
 
@@ -38,14 +40,17 @@ type Material struct {
 
 func (m *Material) Clear() { clear(m.Value); m.Value = nil }
 
+// secretRecord maps the single application_build_secrets row. encrypted_value
+// holds the ENC(v1.…) envelope; encryption/decryption goes through
+// SecretBox.EncryptField/DecryptField with an AAD bound to the row identity.
 type secretRecord struct {
 	ID             string    `gorm:"column:id;primaryKey;autoIncrement"`
 	WorkspaceID    string    `gorm:"column:workspace_id"`
 	ApplicationID  string    `gorm:"column:application_id"`
 	Name           string    `gorm:"column:name"`
 	Purpose        string    `gorm:"column:purpose"`
+	EncryptedValue string    `gorm:"column:encrypted_value"`
 	Status         string    `gorm:"column:status"`
-	CurrentVersion int64     `gorm:"column:current_version"`
 	CreatedAt      time.Time `gorm:"column:created_at"`
 	UpdatedAt      time.Time `gorm:"column:updated_at"`
 	CreatedBy      string    `gorm:"column:created_by;default:null"`
@@ -54,24 +59,8 @@ type secretRecord struct {
 
 func (secretRecord) TableName() string { return "application_build_secrets" }
 
-type versionRecord struct {
-	ID            string    `gorm:"column:id;primaryKey;autoIncrement"`
-	SecretID      string    `gorm:"column:secret_id"`
-	Version       int64     `gorm:"column:version"`
-	WorkspaceID   string    `gorm:"column:workspace_id"`
-	ApplicationID string    `gorm:"column:application_id"`
-	Value         []byte    `gorm:"column:encrypted_value;type:text;serializer:encrypted" json:"-"`
-	CreatedAt     time.Time `gorm:"column:created_at"`
-	UpdatedAt     time.Time `gorm:"column:updated_at"`
-	CreatedBy     string    `gorm:"column:created_by;default:null"`
-	UpdatedBy     string    `gorm:"column:updated_by;default:null"`
-}
-
-func (versionRecord) TableName() string { return "application_build_secret_versions" }
-
-func (v versionRecord) EncryptionIdentity(column string) string {
-	if column != "encrypted_value" || v.WorkspaceID == "" || v.ApplicationID == "" || v.SecretID == "" || v.Version < 1 {
-		return ""
-	}
-	return aad(v.WorkspaceID, v.ApplicationID, v.SecretID, v.Version)
+// aad binds the encrypted_value ciphertext to the owning workspace,
+// application, and secret id so ciphertexts cannot be swapped across rows.
+func aad(space, app, id string) string {
+	return "workspace/" + space + "/application/" + app + "/build-secret/" + id
 }

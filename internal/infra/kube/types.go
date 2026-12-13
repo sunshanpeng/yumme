@@ -33,11 +33,11 @@ const (
 )
 
 var (
-	ErrInvalid    = errors.New("Kubernetes执行参数无效")
-	ErrOwnership  = errors.New("Kubernetes资源身份不匹配，拒绝接管")
-	ErrNotReady   = errors.New("节点尚未通过所需能力资格检查")
-	ErrGeneration = errors.New("操作已被新的期望generation替代")
-	ErrJobLost    = errors.New("已确认的Job消失，禁止在同一attempt补跑")
+	ErrInvalid          = errors.New("Kubernetes执行参数无效")
+	ErrOwnership        = errors.New("Kubernetes资源身份不匹配，拒绝接管")
+	ErrNotReady         = errors.New("节点未启用所需能力")
+	ErrGeneration       = errors.New("操作已被新的期望generation替代")
+	ErrJobLost          = errors.New("已确认的Job消失，禁止在同一attempt补跑")
 	digestPattern       = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
 	certResolverPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,62}$`)
 )
@@ -47,11 +47,12 @@ type NodeTarget struct {
 	UID  types.UID
 }
 
-// InstalledCapabilities 必须来自安装资格记录，不能由API连通或fake测试自动产生。
-// 放宽LSM和no-process-sandbox的开关仅允许显式安装决策；默认不放宽。
+// InstalledCapabilities 来自节点本机的安装配置（--qualification-file 或等价 CLI 参数），
+// 不能由API连通或fake测试自动产生。放宽LSM和no-process-sandbox的开关仅允许显式
+// 安装决策；默认不放宽。能力就绪布尔改由 worker 自探有效配置后经 mTLS 网关直接
+// 自报（见 workerexec.ProbeCapabilities），控制面不再持有独立资格审批记录。
 type InstalledCapabilities struct {
 	Build, Runtime, Ingress, Metrics                        bool
-	QualificationID                                         string
 	RunnerImage, BuildKitImage                              string
 	SeccompUnconfined, AppArmorUnconfined, NoProcessSandbox bool
 	// AllowPrivilegeEscalation 允许构建容器 exec setuid 助手（如 rootlesskit 的 newuidmap），
@@ -76,9 +77,9 @@ type Config struct {
 	ClusterMode                      bool
 	BuildNamespace, RuntimeNamespace string
 	Installed                        InstalledCapabilities
-	BuildDeadline       time.Duration
-	StorageClass        string
-	IngressClass        string
+	BuildDeadline                    time.Duration
+	StorageClass                     string
+	IngressClass                     string
 	// IngressCertResolver 为可选的 Traefik ACME certResolver 名称（如 letsencrypt）。
 	// 启用后，未显式绑定预置 TLS Secret 的 HTTP 应用 Ingress 自动注入 Traefik ACME 注解以签发公网 HTTPS 证书。
 	IngressCertResolver string
@@ -251,8 +252,8 @@ func (a *Adapter) capability(name string) error {
 	case "metrics":
 		ready = c.Metrics
 	}
-	if !ready || c.QualificationID == "" {
-		return fmt.Errorf("%w: %s缺少安装资格证据", ErrNotReady, name)
+	if !ready {
+		return fmt.Errorf("%w: %s", ErrNotReady, name)
 	}
 	return nil
 }
@@ -276,12 +277,11 @@ type CapabilityEvidence struct {
 	APIReachable                     bool
 	NodeUID                          types.UID
 	Build, Runtime, Ingress, Metrics bool
-	QualificationID                  string
 	Reasons                          map[string]string
 }
 
 func (a *Adapter) Qualify(ctx context.Context) (CapabilityEvidence, error) {
-	e := CapabilityEvidence{Reasons: map[string]string{}, QualificationID: a.config.Installed.QualificationID}
+	e := CapabilityEvidence{Reasons: map[string]string{}}
 	if err := a.checkNode(ctx, a.config.Node); err != nil {
 		return e, err
 	}

@@ -2,6 +2,8 @@ package mcp
 
 import (
 	"context"
+	"strings"
+	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/sunshanpeng/yumme/internal/domains/inventory"
@@ -19,10 +21,6 @@ type auditListInput struct {
 	pageInput
 }
 
-type workspaceSelfCreateInput struct {
-	Enabled bool `json:"enabled" jsonschema:"是否允许普通登录用户自行创建工作空间"`
-}
-
 type userStatusInput struct {
 	UserID string `json:"userId" jsonschema:"目标用户 ID"`
 	Status string `json:"status" jsonschema:"用户状态：ACTIVE 或 DISABLED"`
@@ -35,6 +33,13 @@ type userInstanceAdminInput struct {
 
 type userIDInput struct {
 	UserID string `json:"userId" jsonschema:"目标用户 ID"`
+}
+
+// userCreateInput provisions a passwordless account; the one-time activation
+// token returned by the domain is the only way to set the initial password.
+type userCreateInput struct {
+	Username      string `json:"username" jsonschema:"新用户用户名（小写字母开头，仅小写字母/数字/下划线/连字符）"`
+	InstanceAdmin bool   `json:"instanceAdmin,omitempty" jsonschema:"是否同时授予全局管理员身份"`
 }
 
 type nodeIDInput struct {
@@ -57,24 +62,6 @@ type nodeUpdateInput struct {
 
 type workerCertRevokeInput struct {
 	Serial string `json:"serial" jsonschema:"Worker 证书序列号"`
-}
-
-type qualificationRegisterInput struct {
-	NodeID          string            `json:"nodeId"`
-	WorkerID        string            `json:"workerId"`
-	ClusterNodeUID  string            `json:"clusterNodeUid"`
-	OS              string            `json:"os,omitempty"`
-	Arch            string            `json:"arch,omitempty"`
-	QualificationID string            `json:"qualificationId"`
-	Build           bool              `json:"build,omitempty"`
-	Runtime         bool              `json:"runtime,omitempty"`
-	Ingress         bool              `json:"ingress,omitempty"`
-	Metrics         bool              `json:"metrics,omitempty"`
-	Evidence        map[string]string `json:"evidence,omitempty"`
-}
-
-type qualificationRevokeInput struct {
-	QualificationID string `json:"qualificationId" jsonschema:"资格记录 ID"`
 }
 
 type registryIDInput struct {
@@ -122,14 +109,19 @@ type policySaveInput struct {
 	ExpectedRevision    int64               `json:"expectedRevision"`
 }
 
-type allocationSetInput struct {
-	workspaceTarget
-	AllowedNodeIDs   []string `json:"allowedNodeIds"`
-	MaxApplications  int      `json:"maxApplications"`
-	BuildConcurrency int      `json:"buildConcurrency"`
-	CPUMillis        int64    `json:"cpuMillis"`
-	MemoryMiB        int64    `json:"memoryMiB"`
-	ExpectedRevision int64    `json:"expectedRevision"`
+// settingUpdateInput carries one grouped instance setting write. A nil Value
+// keeps the stored value (secret-only rotation); Secrets encrypt server-side
+// and never round-trip; execution_policy is read-only (platform_policy_save).
+type settingGetInput struct {
+	GroupKey string `json:"groupKey" jsonschema:"设置分组：general、security、retention、object_store、notifications 或 execution_policy"`
+}
+
+type settingUpdateInput struct {
+	GroupKey         string            `json:"groupKey" jsonschema:"设置分组：general、security、retention、object_store 或 notifications"`
+	Value            map[string]any    `json:"value,omitempty" jsonschema:"新的公开值对象；留空保持当前值"`
+	Secrets          map[string]string `json:"secrets,omitempty" jsonschema:"新的明文密钥表，服务端加密落库且不再返回"`
+	ClearSecrets     bool              `json:"clearSecrets,omitempty" jsonschema:"清空密钥表；与 secrets 互斥"`
+	ExpectedRevision int64             `json:"expectedRevision" jsonschema:"乐观锁版本号，首建传 0"`
 }
 
 type domainTLSGetInput struct {
@@ -152,6 +144,61 @@ type oauthClientRegisterInput struct {
 type oauthClientActiveInput struct {
 	ClientID string `json:"clientId"`
 	Active   bool   `json:"active"`
+}
+
+type oidcProviderCreateInput struct {
+	Name          string   `json:"name" jsonschema:"协议标识名，创建后不可修改，用于登录路由"`
+	DisplayName   string   `json:"displayName,omitempty" jsonschema:"登录页展示名"`
+	Issuer        string   `json:"issuer" jsonschema:"IdP 发现地址（https）"`
+	ClientID      string   `json:"clientId" jsonschema:"IdP 签发的客户端 ID"`
+	ClientSecret  string   `json:"clientSecret,omitempty" jsonschema:"IdP 客户端密钥，服务端加密落库且不再返回"`
+	Scopes        []string `json:"scopes,omitempty" jsonschema:"授权 scope 列表，留空使用 IdP 默认"`
+	Enabled       bool     `json:"enabled,omitempty" jsonschema:"是否立即启用该登录方式"`
+	AutoProvision bool     `json:"autoProvision,omitempty" jsonschema:"首次 OIDC 登录是否自动建号"`
+}
+
+// oidcProviderUpdateInput maps the domain's partial update: omitted fields
+// keep the stored value, and the protocol name is immutable.
+type oidcProviderUpdateInput struct {
+	ProviderID    string   `json:"providerId" jsonschema:"OIDC 提供商行 ID"`
+	DisplayName   *string  `json:"displayName,omitempty" jsonschema:"留空保持当前值"`
+	Issuer        *string  `json:"issuer,omitempty" jsonschema:"留空保持当前值"`
+	ClientID      *string  `json:"clientId,omitempty" jsonschema:"留空保持当前值"`
+	ClientSecret  *string  `json:"clientSecret,omitempty" jsonschema:"新的客户端密钥，留空保持当前值"`
+	Scopes        []string `json:"scopes,omitempty" jsonschema:"整体替换授权 scope；留空保持当前值"`
+	Enabled       *bool    `json:"enabled,omitempty" jsonschema:"留空保持当前值"`
+	AutoProvision *bool    `json:"autoProvision,omitempty" jsonschema:"留空保持当前值"`
+}
+
+type oidcProviderIDInput struct {
+	ProviderID string `json:"providerId" jsonschema:"OIDC 提供商行 ID"`
+}
+
+// oidcProviderView is the MCP projection of one OIDC provider row; the client
+// secret never appears here, not even as a configured flag.
+type oidcProviderView struct {
+	ID            int64    `json:"id"`
+	Name          string   `json:"name"`
+	DisplayName   string   `json:"displayName"`
+	Issuer        string   `json:"issuer"`
+	ClientID      string   `json:"clientId"`
+	Scopes        []string `json:"scopes"`
+	Enabled       bool     `json:"enabled"`
+	AutoProvision bool     `json:"autoProvision"`
+	CreatedAt     string   `json:"createdAt"`
+	UpdatedAt     string   `json:"updatedAt"`
+}
+
+func toOIDCProviderView(v oauth.OIDCProviderView) oidcProviderView {
+	scopes := v.Scopes
+	if scopes == nil {
+		scopes = []string{}
+	}
+	return oidcProviderView{
+		ID: v.ID, Name: v.Name, DisplayName: v.DisplayName, Issuer: v.Issuer, ClientID: v.ClientID,
+		Scopes: scopes, Enabled: v.Enabled, AutoProvision: v.AutoProvision,
+		CreatedAt: v.CreatedAt.UTC().Format(time.RFC3339Nano), UpdatedAt: v.UpdatedAt.UTC().Format(time.RFC3339Nano),
+	}
 }
 
 func registerPlatformTools(server *sdk.Server, s scope) {
@@ -177,25 +224,31 @@ func registerPlatformTools(server *sdk.Server, s scope) {
 			}
 			return out, nil
 		})
-		typedTool(server, "platform_settings_get", "读取实例运行期设置（如是否允许普通成员自由创建工作空间）。", annotations(true, false, true, false), func(ctx context.Context, _ emptyInput) (any, *sdk.CallToolResult) {
+		typedTool(server, "runtime_setting_get", "读取一个分组实例运行期设置（general、security、retention、object_store、notifications、execution_policy）；密钥永不回传，仅报告是否存在（仅全局管理员）。", annotations(true, false, true, false), func(ctx context.Context, in settingGetInput) (any, *sdk.CallToolResult) {
 			if err := s.checkAuth(); err != nil {
 				return nil, err
 			}
-			enabled, err := s.services.Inventory.GetInstanceSettings(ctx, s.principal)
+			if strings.TrimSpace(in.GroupKey) == "" || len(in.GroupKey) > 64 {
+				return nil, toolError("INVALID_ARGUMENT", "设置分组无效")
+			}
+			out, err := s.services.Inventory.GetSetting(ctx, s.principal, strings.TrimSpace(in.GroupKey))
 			if err != nil {
 				return nil, failure(err)
 			}
-			return map[string]any{"workspaceSelfCreate": enabled}, nil
+			return out, nil
 		})
-		typedTool(server, "platform_workspace_self_create_set", "开关实例的普通成员自由建空间策略（仅全局管理员）。", annotations(false, true, true, false), func(ctx context.Context, in workspaceSelfCreateInput) (any, *sdk.CallToolResult) {
+		typedTool(server, "runtime_setting_update", "替换一个可更新分组的实例运行期设置值与密钥表（general、security、retention、object_store、notifications）；value 留空保持当前值，仅密钥轮换；execution_policy 请使用 platform_policy_save（仅全局管理员）。", annotations(false, true, true, false), func(ctx context.Context, in settingUpdateInput) (any, *sdk.CallToolResult) {
 			if err := s.checkAuth(); err != nil {
 				return nil, err
 			}
-			enabled, err := s.services.Inventory.SetWorkspaceSelfCreate(ctx, s.principal, in.Enabled)
+			if strings.TrimSpace(in.GroupKey) == "" || len(in.GroupKey) > 64 || in.ExpectedRevision < 0 || (in.ClearSecrets && len(in.Secrets) > 0) {
+				return nil, toolError("INVALID_ARGUMENT", "设置分组、版本号或密钥参数无效")
+			}
+			out, err := s.services.Inventory.UpdateSetting(ctx, s.principal, strings.TrimSpace(in.GroupKey), in.Value, in.Secrets, in.ClearSecrets, in.ExpectedRevision)
 			if err != nil {
 				return nil, failure(err)
 			}
-			return map[string]any{"workspaceSelfCreate": enabled}, nil
+			return out, nil
 		})
 		typedTool(server, "platform_node_list", "分页列出实例已登记的执行节点（仅全局管理员）。", annotations(true, false, true, false), func(ctx context.Context, in pageInput) (any, *sdk.CallToolResult) {
 			if err := s.checkAuth(); err != nil {
@@ -241,45 +294,6 @@ func registerPlatformTools(server *sdk.Server, s scope) {
 				return nil, toolError("INVALID_ARGUMENT", "节点 ID 或版本号无效")
 			}
 			out, err := s.services.Inventory.UpdateNode(ctx, s.principal, in.NodeID, inventory.UpdateNodeInput{Name: in.Name, Status: in.Status, Capacity: in.Capacity, ExpectedRevision: in.ExpectedRevision})
-			if err != nil {
-				return nil, failure(err)
-			}
-			return out, nil
-		})
-		typedTool(server, "platform_node_qualification_list", "分页列出执行节点资格记录（仅全局管理员）。", annotations(true, false, true, false), func(ctx context.Context, in pageInput) (any, *sdk.CallToolResult) {
-			if err := s.checkAuth(); err != nil {
-				return nil, err
-			}
-			if !validPage(in) {
-				return nil, toolError("INVALID_ARGUMENT", "分页参数无效")
-			}
-			out, err := s.services.Inventory.ListQualifications(ctx, s.principal, in.Limit, in.Cursor)
-			if err != nil {
-				return nil, failure(err)
-			}
-			return out, nil
-		})
-		typedTool(server, "platform_node_qualification_register", "登记执行节点验收资格记录（仅全局管理员）。", annotations(false, false, false, false), func(ctx context.Context, in qualificationRegisterInput) (any, *sdk.CallToolResult) {
-			if err := s.checkAuth(); err != nil {
-				return nil, err
-			}
-			out, err := s.services.Inventory.RegisterQualification(ctx, s.principal, inventory.QualificationInput{
-				NodeID: in.NodeID, WorkerID: in.WorkerID, ClusterNodeUID: in.ClusterNodeUID, OS: in.OS, Arch: in.Arch,
-				QualificationID: in.QualificationID, Build: in.Build, Runtime: in.Runtime, Ingress: in.Ingress, Metrics: in.Metrics, Evidence: in.Evidence,
-			})
-			if err != nil {
-				return nil, failure(err)
-			}
-			return out, nil
-		})
-		typedTool(server, "platform_node_qualification_revoke", "撤销执行节点资格记录（仅全局管理员）。", annotations(false, true, true, false), func(ctx context.Context, in qualificationRevokeInput) (any, *sdk.CallToolResult) {
-			if err := s.checkAuth(); err != nil {
-				return nil, err
-			}
-			if !validID(in.QualificationID) {
-				return nil, toolError("INVALID_ARGUMENT", "资格记录 ID 无效")
-			}
-			out, err := s.services.Inventory.RevokeQualification(ctx, s.principal, in.QualificationID)
 			if err != nil {
 				return nil, failure(err)
 			}
@@ -383,35 +397,6 @@ func registerPlatformTools(server *sdk.Server, s scope) {
 			}
 			return out, nil
 		})
-		typedTool(server, "platform_allocation_get", "读取工作空间的资源与节点分配（仅全局管理员）。", annotations(true, false, true, false), func(ctx context.Context, in workspaceTarget) (any, *sdk.CallToolResult) {
-			if err := s.checkAuth(); err != nil {
-				return nil, err
-			}
-			if !validID(in.WorkspaceID) {
-				return nil, toolError("INVALID_ARGUMENT", "工作空间 ID 无效")
-			}
-			out, err := s.services.Inventory.GetAllocation(ctx, s.principal, in.WorkspaceID)
-			if err != nil {
-				return nil, failure(err)
-			}
-			return out, nil
-		})
-		typedTool(server, "platform_allocation_set", "设置工作空间的资源配额与允许执行节点（仅全局管理员）。", annotations(false, true, true, false), func(ctx context.Context, in allocationSetInput) (any, *sdk.CallToolResult) {
-			if err := s.checkAuth(); err != nil {
-				return nil, err
-			}
-			if !validID(in.WorkspaceID) || in.ExpectedRevision < 0 {
-				return nil, toolError("INVALID_ARGUMENT", "工作空间 ID 或版本号无效")
-			}
-			out, err := s.services.Inventory.SetAllocation(ctx, s.principal, in.WorkspaceID, inventory.AllocationInput{
-				AllowedNodeIDs: in.AllowedNodeIDs, MaxApplications: in.MaxApplications, BuildConcurrency: in.BuildConcurrency,
-				CPUMillis: in.CPUMillis, MemoryMiB: in.MemoryMiB, ExpectedRevision: in.ExpectedRevision,
-			})
-			if err != nil {
-				return nil, failure(err)
-			}
-			return out, nil
-		})
 		typedTool(server, "platform_domain_tls_get", "读取域名的预置 TLS Secret 绑定状态（仅全局管理员）。", annotations(true, false, true, false), func(ctx context.Context, in domainTLSGetInput) (any, *sdk.CallToolResult) {
 			if err := s.checkAuth(); err != nil {
 				return nil, err
@@ -482,6 +467,19 @@ func registerPlatformTools(server *sdk.Server, s scope) {
 		})
 	}
 	if s.services.Identity != nil {
+		typedTool(server, "user_create", "由全局管理员直接创建新用户账号（无密码），返回一次性激活令牌与过期时间；用户首次凭它设置初始密码。", annotations(false, false, false, false), func(ctx context.Context, in userCreateInput) (any, *sdk.CallToolResult) {
+			if err := s.checkAuth(); err != nil {
+				return nil, err
+			}
+			if strings.TrimSpace(in.Username) == "" || len(in.Username) > 64 {
+				return nil, toolError("INVALID_ARGUMENT", "用户名无效")
+			}
+			out, err := s.services.Identity.CreateUser(ctx, s.principal, strings.TrimSpace(in.Username), in.InstanceAdmin)
+			if err != nil {
+				return nil, failure(err)
+			}
+			return out, nil
+		})
 		typedTool(server, "platform_user_list", "列出实例内全部用户账号（仅全局管理员）。", annotations(true, false, true, false), func(ctx context.Context, _ emptyInput) (any, *sdk.CallToolResult) {
 			if err := s.checkAuth(); err != nil {
 				return nil, err
@@ -543,6 +541,67 @@ func registerPlatformTools(server *sdk.Server, s scope) {
 				return nil, failure(err)
 			}
 			return out, nil
+		})
+	}
+	if s.services.OIDCProviders != nil {
+		typedTool(server, "oidc_provider_list", "列出实例全部 OIDC 登录提供商（不含客户端密钥，仅全局管理员）。", annotations(true, false, true, false), func(ctx context.Context, _ emptyInput) (any, *sdk.CallToolResult) {
+			if err := s.checkAuth(); err != nil {
+				return nil, err
+			}
+			items, err := s.services.OIDCProviders.List(ctx, s.principal)
+			if err != nil {
+				return nil, failure(err)
+			}
+			views := make([]oidcProviderView, 0, len(items))
+			for _, item := range items {
+				views = append(views, toOIDCProviderView(item))
+			}
+			return map[string]any{"providers": views}, nil
+		})
+		typedTool(server, "oidc_provider_create", "登记新的 OIDC 登录提供商；行编辑即时热生效，无需重启（仅全局管理员）。", annotations(false, false, false, false), func(ctx context.Context, in oidcProviderCreateInput) (any, *sdk.CallToolResult) {
+			if err := s.checkAuth(); err != nil {
+				return nil, err
+			}
+			if strings.TrimSpace(in.Name) == "" || strings.TrimSpace(in.Issuer) == "" || strings.TrimSpace(in.ClientID) == "" {
+				return nil, toolError("INVALID_ARGUMENT", "名称、Issuer 或 ClientID 无效")
+			}
+			out, err := s.services.OIDCProviders.Create(ctx, s.principal, oauth.OIDCProviderInput{
+				Name: strings.TrimSpace(in.Name), DisplayName: in.DisplayName, Issuer: strings.TrimSpace(in.Issuer),
+				ClientID: strings.TrimSpace(in.ClientID), ClientSecret: in.ClientSecret,
+				Scopes: in.Scopes, Enabled: in.Enabled, AutoProvision: in.AutoProvision,
+			})
+			if err != nil {
+				return nil, failure(err)
+			}
+			return toOIDCProviderView(out), nil
+		})
+		typedTool(server, "oidc_provider_update", "按行 ID 部分更新 OIDC 提供商；留空字段保持当前值，协议名不可修改（仅全局管理员）。", annotations(false, true, true, false), func(ctx context.Context, in oidcProviderUpdateInput) (any, *sdk.CallToolResult) {
+			if err := s.checkAuth(); err != nil {
+				return nil, err
+			}
+			if !validID(in.ProviderID) {
+				return nil, toolError("INVALID_ARGUMENT", "提供商 ID 无效")
+			}
+			out, err := s.services.OIDCProviders.Update(ctx, s.principal, in.ProviderID, oauth.OIDCProviderUpdateInput{
+				DisplayName: in.DisplayName, Issuer: in.Issuer, ClientID: in.ClientID, ClientSecret: in.ClientSecret,
+				Scopes: in.Scopes, Enabled: in.Enabled, AutoProvision: in.AutoProvision,
+			})
+			if err != nil {
+				return nil, failure(err)
+			}
+			return toOIDCProviderView(out), nil
+		})
+		typedTool(server, "oidc_provider_delete", "删除指定 OIDC 登录提供商，立即收回该登录入口（仅全局管理员）。", annotations(false, true, true, false), func(ctx context.Context, in oidcProviderIDInput) (any, *sdk.CallToolResult) {
+			if err := s.checkAuth(); err != nil {
+				return nil, err
+			}
+			if !validID(in.ProviderID) {
+				return nil, toolError("INVALID_ARGUMENT", "提供商 ID 无效")
+			}
+			if err := s.services.OIDCProviders.Delete(ctx, s.principal, in.ProviderID); err != nil {
+				return nil, failure(err)
+			}
+			return map[string]any{"deleted": true, "providerId": in.ProviderID}, nil
 		})
 	}
 	if s.services.OAuthAdmin != nil {

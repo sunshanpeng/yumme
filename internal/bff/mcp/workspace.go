@@ -46,15 +46,12 @@ type workspaceMemberRemoveInput struct {
 	UserID string `json:"userId" jsonschema:"成员用户 ID"`
 }
 
-type invitationCreateInput struct {
+// workspaceMemberAddInput targets an existing ACTIVE user; the domain
+// resolves the username first and falls back to a well-formed user ID.
+type workspaceMemberAddInput struct {
 	workspaceTarget
-	Username string `json:"username" jsonschema:"被邀请的用户名"`
+	Username string `json:"username" jsonschema:"已注册用户的用户名或用户 ID"`
 	Role     string `json:"role" jsonschema:"工作空间角色：admin 或 member"`
-}
-
-type invitationRevokeInput struct {
-	workspaceTarget
-	InvitationID string `json:"invitationId" jsonschema:"邀请 ID"`
 }
 
 func registerWorkspaceTools(server *sdk.Server, s scope) {
@@ -148,6 +145,19 @@ func registerWorkspaceTools(server *sdk.Server, s scope) {
 			}
 			return out, nil
 		})
+		typedTool(server, "workspace_member_add", "将已注册的启用用户直接加入工作空间并授予角色（admin 或 member）。", annotations(false, true, true, false), func(ctx context.Context, in workspaceMemberAddInput) (any, *sdk.CallToolResult) {
+			if err := s.checkAuth(); err != nil {
+				return nil, err
+			}
+			if !validID(in.WorkspaceID) || in.Username == "" || len(in.Username) > 128 {
+				return nil, toolError("INVALID_ARGUMENT", "工作空间 ID 或用户名无效")
+			}
+			out, err := s.services.Workspaces.AddMember(ctx, s.principal, in.WorkspaceID, in.Username, in.Role)
+			if err != nil {
+				return nil, failure(err)
+			}
+			return out, nil
+		})
 		typedTool(server, "workspace_member_set_role", "修改工作空间成员角色（admin 或 member）。", annotations(false, true, true, false), func(ctx context.Context, in workspaceMemberRoleInput) (any, *sdk.CallToolResult) {
 			if err := s.checkAuth(); err != nil {
 				return nil, err
@@ -171,46 +181,6 @@ func registerWorkspaceTools(server *sdk.Server, s scope) {
 				return nil, failure(err)
 			}
 			return map[string]any{"removed": true, "workspaceId": in.WorkspaceID, "userId": in.UserID}, nil
-		})
-	}
-	if s.services.Identity != nil {
-		typedTool(server, "workspace_invitation_list", "列出工作空间的成员邀请记录。", annotations(true, false, true, false), func(ctx context.Context, in workspaceTarget) (any, *sdk.CallToolResult) {
-			if err := s.checkAuth(); err != nil {
-				return nil, err
-			}
-			if !validID(in.WorkspaceID) {
-				return nil, toolError("INVALID_ARGUMENT", "工作空间 ID 无效")
-			}
-			items, err := s.services.Identity.ListInvitations(ctx, s.principal, in.WorkspaceID)
-			if err != nil {
-				return nil, failure(err)
-			}
-			return map[string]any{"invitations": items}, nil
-		})
-		typedTool(server, "workspace_invitation_create", "创建工作空间成员邀请并返回一次性邀请令牌。", annotations(false, false, false, false), func(ctx context.Context, in invitationCreateInput) (any, *sdk.CallToolResult) {
-			if err := s.checkAuth(); err != nil {
-				return nil, err
-			}
-			if !validID(in.WorkspaceID) {
-				return nil, toolError("INVALID_ARGUMENT", "工作空间 ID 无效")
-			}
-			out, err := s.services.Identity.CreateInvitation(ctx, s.principal, in.WorkspaceID, in.Username, in.Role)
-			if err != nil {
-				return nil, failure(err)
-			}
-			return out, nil
-		})
-		typedTool(server, "workspace_invitation_revoke", "撤销尚未消费的工作空间邀请。", annotations(false, true, true, false), func(ctx context.Context, in invitationRevokeInput) (any, *sdk.CallToolResult) {
-			if err := s.checkAuth(); err != nil {
-				return nil, err
-			}
-			if !validID(in.WorkspaceID) || !validID(in.InvitationID) {
-				return nil, toolError("INVALID_ARGUMENT", "工作空间 ID 或邀请 ID 无效")
-			}
-			if err := s.services.Identity.RevokeInvitation(ctx, s.principal, in.WorkspaceID, in.InvitationID); err != nil {
-				return nil, failure(err)
-			}
-			return map[string]any{"revoked": true, "invitationId": in.InvitationID}, nil
 		})
 	}
 }

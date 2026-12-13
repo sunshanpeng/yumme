@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 
 	"connectrpc.com/connect"
 	platformv1 "github.com/sunshanpeng/yumme/gen/go/platform/v1"
@@ -81,8 +82,108 @@ func (h *OAuthAdminHandler) BindExternalIdentity(ctx context.Context, r *connect
 	if err != nil {
 		return nil, oauthAdminError(h.Log, err)
 	}
-	if err := h.Service.BindExternalIdentity(ctx, principal, ExternalOIDCProvider, r.Msg.GetSubject(), r.Msg.GetUserId()); err != nil {
+	providerName := r.Msg.GetProviderName()
+	// Convenience fallback: an omitted provider name resolves to the first
+	// enabled provider, so single-provider instances can bind without naming it.
+	if providerName == "" {
+		public, err := h.Service.ListPublicOIDCProviders(ctx)
+		if err != nil {
+			return nil, oauthAdminError(h.Log, err)
+		}
+		if len(public) == 0 {
+			return nil, connect.NewError(connect.CodeFailedPrecondition, oauth.ErrOIDC)
+		}
+		providerName = public[0].Name
+	}
+	if err := h.Service.BindExternalIdentity(ctx, principal, providerName, r.Msg.GetSubject(), r.Msg.GetUserId()); err != nil {
 		return nil, oauthAdminError(h.Log, err)
 	}
 	return connect.NewResponse(&platformv1.BindExternalIdentityResponse{}), nil
+}
+
+func oidcProviderMessage(v oauth.OIDCProviderView) *platformv1.OIDCProvider {
+	return &platformv1.OIDCProvider{Id: strconv.FormatInt(v.ID, 10), Name: v.Name, DisplayName: v.DisplayName, Issuer: v.Issuer, ClientId: v.ClientID, SecretConfigured: v.SecretConfigured, Scopes: v.Scopes, Enabled: v.Enabled, AutoProvision: v.AutoProvision, CreatedAt: timestamp(v.CreatedAt), UpdatedAt: timestamp(v.UpdatedAt)}
+}
+
+func (h *OAuthAdminHandler) ListOIDCProviders(ctx context.Context, _ *connect.Request[platformv1.ListOIDCProvidersRequest]) (*connect.Response[platformv1.ListOIDCProvidersResponse], error) {
+	p, err := authorization.FromContext(ctx)
+	if err != nil {
+		return nil, oauthAdminError(h.Log, err)
+	}
+	values, err := h.Service.ListOIDCProviders(ctx, p)
+	if err != nil {
+		return nil, oauthAdminError(h.Log, err)
+	}
+	response := &platformv1.ListOIDCProvidersResponse{Providers: make([]*platformv1.OIDCProvider, 0, len(values))}
+	for _, value := range values {
+		response.Providers = append(response.Providers, oidcProviderMessage(value))
+	}
+	return connect.NewResponse(response), nil
+}
+
+// ListPublicOIDCProviders is intentionally unauthenticated: the login page
+// renders enabled providers before any session exists.
+func (h *OAuthAdminHandler) ListPublicOIDCProviders(ctx context.Context, _ *connect.Request[platformv1.ListPublicOIDCProvidersRequest]) (*connect.Response[platformv1.ListPublicOIDCProvidersResponse], error) {
+	values, err := h.Service.ListPublicOIDCProviders(ctx)
+	if err != nil {
+		return nil, oauthAdminError(h.Log, err)
+	}
+	response := &platformv1.ListPublicOIDCProvidersResponse{Providers: make([]*platformv1.PublicOIDCProvider, 0, len(values))}
+	for _, value := range values {
+		response.Providers = append(response.Providers, &platformv1.PublicOIDCProvider{Name: value.Name, DisplayName: value.DisplayName})
+	}
+	return connect.NewResponse(response), nil
+}
+
+func (h *OAuthAdminHandler) CreateOIDCProvider(ctx context.Context, r *connect.Request[platformv1.CreateOIDCProviderRequest]) (*connect.Response[platformv1.CreateOIDCProviderResponse], error) {
+	p, err := authorization.FromContext(ctx)
+	if err != nil {
+		return nil, oauthAdminError(h.Log, err)
+	}
+	v, err := h.Service.CreateOIDCProvider(ctx, p, oauth.OIDCProviderInput{Name: r.Msg.Name, DisplayName: r.Msg.DisplayName, Issuer: r.Msg.Issuer, ClientID: r.Msg.ClientId, ClientSecret: r.Msg.ClientSecret, Scopes: r.Msg.Scopes, Enabled: r.Msg.Enabled, AutoProvision: r.Msg.AutoProvision})
+	if err != nil {
+		return nil, oauthAdminError(h.Log, err)
+	}
+	return connect.NewResponse(&platformv1.CreateOIDCProviderResponse{Provider: oidcProviderMessage(v)}), nil
+}
+
+func (h *OAuthAdminHandler) UpdateOIDCProvider(ctx context.Context, r *connect.Request[platformv1.UpdateOIDCProviderRequest]) (*connect.Response[platformv1.UpdateOIDCProviderResponse], error) {
+	p, err := authorization.FromContext(ctx)
+	if err != nil {
+		return nil, oauthAdminError(h.Log, err)
+	}
+	input := oauth.OIDCProviderUpdateInput{}
+	// Empty plain strings keep the stored value so consoles can update one
+	// field without resending the whole provider (issuer/client_id can never
+	// legitimately be empty); only client_secret uses proto presence
+	// semantics: nil keeps the stored secret, any set value replaces it.
+	if r.Msg.DisplayName != "" {
+		input.DisplayName = &r.Msg.DisplayName
+	}
+	if r.Msg.Issuer != "" {
+		input.Issuer = &r.Msg.Issuer
+	}
+	if r.Msg.ClientId != "" {
+		input.ClientID = &r.Msg.ClientId
+	}
+	input.ClientSecret = r.Msg.ClientSecret
+	input.Scopes = r.Msg.Scopes
+	input.Enabled = &r.Msg.Enabled
+	input.AutoProvision = &r.Msg.AutoProvision
+	v, err := h.Service.UpdateOIDCProvider(ctx, p, r.Msg.Id, input)
+	if err != nil {
+		return nil, oauthAdminError(h.Log, err)
+	}
+	return connect.NewResponse(&platformv1.UpdateOIDCProviderResponse{Provider: oidcProviderMessage(v)}), nil
+}
+
+func (h *OAuthAdminHandler) DeleteOIDCProvider(ctx context.Context, r *connect.Request[platformv1.DeleteOIDCProviderRequest]) (*connect.Response[platformv1.DeleteOIDCProviderResponse], error) {
+	p, err := authorization.FromContext(ctx)
+	if err != nil {
+		return nil, oauthAdminError(h.Log, err)
+	}
+	if err := h.Service.DeleteOIDCProvider(ctx, p, r.Msg.Id); err != nil {
+		return nil, oauthAdminError(h.Log, err)
+	}
+	return connect.NewResponse(&platformv1.DeleteOIDCProviderResponse{}), nil
 }

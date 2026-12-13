@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -11,7 +12,6 @@ import (
 	"github.com/sunshanpeng/yumme/internal/domains/application"
 	"github.com/sunshanpeng/yumme/internal/domains/authorization"
 	"github.com/sunshanpeng/yumme/internal/domains/build"
-	"github.com/sunshanpeng/yumme/internal/domains/deployment"
 	"github.com/sunshanpeng/yumme/internal/infra/store/model"
 	"github.com/sunshanpeng/yumme/internal/infra/testkit"
 	"gorm.io/gorm"
@@ -26,6 +26,43 @@ const (
 	spaceBID       = "202"
 )
 
+// runtimeGuardStub 以 30 表基线语义实现应用域声明的 RuntimeGuard：放置字段
+// （node_id/worker_id/cluster_node_uid）冻结在 application_runtime_states 行内，
+// 归档检查与清理定位只读运行状态行。部署域尚未迁移到新基线，测试改用消费方桩，
+// 应用域本身只依赖该接口，控制面装配仍接真实实现。
+type runtimeGuardStub struct{}
+
+func (runtimeGuardStub) StoppedForArchive(tx *gorm.DB, workspaceID, applicationID string) (bool, error) {
+	var runtime struct {
+		DesiredState      string
+		ObservedState     string
+		ActiveOperationID *string
+	}
+	err := tx.Table("application_runtime_states").Select("desired_state, observed_state, active_operation_id").Where("workspace_id = ? AND application_id = ?", workspaceID, applicationID).Take(&runtime).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return runtime.DesiredState == "STOP" && runtime.ObservedState == "STOPPED" && runtime.ActiveOperationID == nil, nil
+}
+
+func (runtimeGuardStub) CleanupPlacement(tx *gorm.DB, workspaceID, applicationID string) (nodeID, clusterUID string, err error) {
+	var row struct {
+		NodeID         *string
+		ClusterNodeUID string
+	}
+	err = tx.Table("application_runtime_states").Select("node_id, cluster_node_uid").Where("workspace_id = ? AND application_id = ?", workspaceID, applicationID).Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return "", "", nil
+	}
+	if err != nil || row.NodeID == nil {
+		return "", "", err
+	}
+	return *row.NodeID, row.ClusterNodeUID, nil
+}
+
 func fixture(t *testing.T) (*gorm.DB, *application.Service, authorization.Principal, authorization.Principal) {
 	t.Helper()
 	db := testkit.OpenDatabase(t)
@@ -39,9 +76,9 @@ func fixture(t *testing.T) (*gorm.DB, *application.Service, authorization.Princi
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 归档前置校验接真实部署域实现（StoppedForArchive 只读运行状态，不依赖
-	// 运行配置/校验器），与控制面装配一致。
-	return db, application.NewService(db, access, deployment.NewService(db, access, nil, nil, nil), build.NewService(db, access, nil, nil)), authorization.Principal{UserID: rootUserID, AuthVersion: 1}, authorization.Principal{UserID: aliceUserID, AuthVersion: 1}
+	// 归档前置校验与清理定位接消费方桩（见 runtimeGuardStub）：应用域只依赖
+	// 其声明的 RuntimeGuard 接口，不耦合部署域的迁移进度。
+	return db, application.NewService(db, access, runtimeGuardStub{}, build.NewService(db, access, nil, nil)), authorization.Principal{UserID: rootUserID, AuthVersion: 1}, authorization.Principal{UserID: aliceUserID, AuthVersion: 1}
 }
 
 func TestCreateApplicationIsNameOnlyIdempotentAndAuditedOnce(t *testing.T) {
@@ -198,7 +235,7 @@ func TestApplicationListsAndCapabilitiesRespectMembershipAndTokenScope(t *testin
 	if _, err := service.List(ctx, root, spaceBID, 1, page.NextCursor); !errors.Is(err, authorization.ErrInvalid) {
 		t.Fatalf("cross scope cursor=%v", err)
 	}
-	token := model.AccessToken{UserID: rootUserID, Name: "admin-pat", TokenHash: "digest", AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
+	token := model.AccessToken{UserID: rootUserID, Name: "admin-pat", TokenHash: strings.Repeat("a", 64), AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
 	if err := db.Create(&token).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +250,7 @@ func TestApplicationListsAndCapabilitiesRespectMembershipAndTokenScope(t *testin
 	if _, err := service.Create(ctx, bearer, spaceAID, application.CreateInput{Name: "from-pat", IdempotencyKey: "from-pat"}); err != nil {
 		t.Fatalf("管理员 PAT 创建应用失败=%v", err)
 	}
-	aliceToken := model.AccessToken{UserID: aliceUserID, Name: "alice-pat", TokenHash: "alice-digest", AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
+	aliceToken := model.AccessToken{UserID: aliceUserID, Name: "alice-pat", TokenHash: strings.Repeat("b", 64), AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
 	if err := db.Create(&aliceToken).Error; err != nil {
 		t.Fatal(err)
 	}

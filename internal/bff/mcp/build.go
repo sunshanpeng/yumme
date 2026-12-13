@@ -104,8 +104,6 @@ type buildView struct {
 	RuntimeConfigRevision  *int64        `json:"runtimeConfigRevision,omitempty"`
 	ExpectedServingRelease string        `json:"expectedServingRelease"`
 	RetryOf                *string       `json:"retryOf,omitempty"`
-	LogsComplete           bool          `json:"logsComplete"`
-	LogsTruncated          bool          `json:"logsTruncated"`
 	CreatedAt              time.Time     `json:"createdAt"`
 	FinishedAt             *time.Time    `json:"finishedAt,omitempty"`
 	Artifact               *artifactView `json:"artifact,omitempty"`
@@ -135,8 +133,6 @@ func safeBuild(v build.View) buildView {
 		RuntimeConfigRevision:  v.RuntimeConfigRevision,
 		ExpectedServingRelease: v.ExpectedServingRelease,
 		RetryOf:                v.RetryOf,
-		LogsComplete:           v.LogsComplete,
-		LogsTruncated:          v.LogsTruncated,
 		CreatedAt:              v.CreatedAt,
 		FinishedAt:             v.FinishedAt,
 		Artifact:               safeArtifact(v.Artifact),

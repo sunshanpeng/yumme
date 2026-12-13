@@ -27,6 +27,9 @@ message AuditEvent {
   string trace_id = 9;
   string created_at = 10;
   string actor_username = 11;
+  // Optional structured metadata attached by the writer, serialized as a
+  // JSON object; consult it for action-specific details.
+  string metadata_json = 12;
 }
 
 message ListAuditEventsResponse {

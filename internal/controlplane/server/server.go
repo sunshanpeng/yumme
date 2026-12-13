@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	goredis "github.com/redis/go-redis/v9"
 	platformv1 "github.com/sunshanpeng/yumme/gen/go/platform/v1"
 	bffconsole "github.com/sunshanpeng/yumme/internal/bff/console"
 	"github.com/sunshanpeng/yumme/internal/bff/mcp"
@@ -25,7 +26,6 @@ import (
 	"github.com/sunshanpeng/yumme/internal/domains/identity"
 	"github.com/sunshanpeng/yumme/internal/domains/inventory"
 	"github.com/sunshanpeng/yumme/internal/domains/oauth"
-	"github.com/sunshanpeng/yumme/internal/domains/qualification"
 	"github.com/sunshanpeng/yumme/internal/domains/runtimeconfig"
 	"github.com/sunshanpeng/yumme/internal/domains/session"
 	"github.com/sunshanpeng/yumme/internal/domains/source"
@@ -33,6 +33,7 @@ import (
 	"github.com/sunshanpeng/yumme/internal/infra/objectstore"
 	"github.com/sunshanpeng/yumme/internal/infra/store"
 	"github.com/sunshanpeng/yumme/internal/infra/store/model"
+	"github.com/sunshanpeng/yumme/internal/infra/victoria"
 	"github.com/sunshanpeng/yumme/internal/lib/observability"
 	"github.com/sunshanpeng/yumme/internal/lib/security"
 	"github.com/sunshanpeng/yumme/internal/transport"
@@ -79,6 +80,13 @@ type Config struct {
 	// SourceStore 非 nil 时直接使用并忽略 ObjectStore* 字段，生命周期由调用方负责；
 	// 供测试注入内存实现。
 	SourceStore objectstore.Store
+	// VictoriaLogsURL/VictoriaMetricsURL 指向 VictoriaLogs / VictoriaMetrics 的
+	// HTTP 根地址；BearerToken 为两者的可选项共享令牌。任一地址配置后构建与运行时
+	// 日志、运行时指标、事件流写入对应外部存储；两者均未配置时回退进程内有界内存
+	// 存储（重启即失，仅满足开发与测试）。地址本身来自启动配置，运行期不可变。
+	VictoriaLogsURL    string
+	VictoriaMetricsURL string
+	VictoriaToken      string
 }
 
 type Server struct {
@@ -106,6 +114,9 @@ type Server struct {
 	ownObs           bool // 未注入 Obs 而由本包自建时，Close 负责回收
 	// ownedStore 是按 ObjectStore* 配置自建的对象存储客户端，Close 负责释放；注入的 SourceStore 不在此列。
 	ownedStore *objectstore.S3
+	// ownedRedis 是按 RedisAddress 为 OAuth/OIDC 临时状态自建的 go-redis 客户端，
+	// Close 负责释放；会话管理器的 Redis 连接由其自身持有，不在此列。
+	ownedRedis *goredis.Client
 	// terminalBroker 是容器 Web 终端的会话中枢；Close 时先终结全部会话再关网关。
 	terminalBroker *terminal.Broker
 }
@@ -157,6 +168,21 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 		return nil, err
 	}
 	identityService.EnableContacts(workspaceKeys)
+	// VictoriaLogs/VictoriaMetrics 抽象：任一外部地址配置即用同一客户端承载日志与
+	// 指标（未配置一侧的操作返回 ErrNotConfigured）；两者皆缺省时回退共享内存存储。
+	var logStore victoria.LogStore
+	var metricStore victoria.MetricStore
+	if config.VictoriaLogsURL != "" || config.VictoriaMetricsURL != "" {
+		client, clientErr := victoria.NewClient(victoria.Config{LogsURL: config.VictoriaLogsURL, MetricsURL: config.VictoriaMetricsURL, BearerToken: config.VictoriaToken})
+		if clientErr != nil {
+			_ = store.Close(db)
+			return nil, clientErr
+		}
+		logStore, metricStore = client, client
+	} else {
+		memory := victoria.NewMemoryStore(0)
+		logStore, metricStore = memory, memory
+	}
 	var oidcProviders []oauth.OIDCProviderConfig
 	if config.OIDCIssuer != "" || config.OIDCClientID != "" || config.OIDCClientSecret != "" {
 		if config.OAuthKey == "" || config.OIDCIssuer == "" || config.OIDCClientID == "" || config.OIDCClientSecret == "" {
@@ -174,24 +200,41 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 	inventoryService := inventory.NewService(db, access, box)
 	configService := runtimeconfig.NewService(db, access, box)
 	secretService := buildsecret.NewService(db, access, box)
-	buildService := build.NewService(db, access, inventoryService, configService)
+	buildService := build.NewService(db, access, inventoryService, configService).WithLogStore(logStore)
 	buildService.SetSecretResolver(secretService)
 	reader := &artifactReader{db: db, inventory: inventoryService, authHosts: config.RegistryAuthHosts, deniedHosts: config.RegistryDeniedHosts}
 	buildVerifier := buildArtifactVerifier{reader: reader}
-	deploymentService := deployment.NewService(db, access, configService, buildService, deploymentArtifactVerifier{reader: reader})
+	deploymentService := deployment.NewService(db, access, configService, buildService, deploymentArtifactVerifier{reader: reader}).WithObservability(logStore, metricStore)
 	applicationService := application.NewService(db, access, deploymentService, buildService)
 	// Git 源域：db+access+box 纯构造，webhook URL 以 PUBLIC_BASE_URL 渲染。
 	gitSourceService := gitsource.NewService(db, access, box, strings.TrimRight(config.PublicBaseURL, "/"))
 	var oauthService *oauth.Service
 	var authenticateOAuth session.BearerAuthenticator
+	var oauthRedisClient *goredis.Client
 	if config.OAuthKey != "" {
 		oauthKey, decodeErr := base64.StdEncoding.DecodeString(config.OAuthKey)
 		if decodeErr != nil || len(oauthKey) != 32 || config.OAuthKey == config.MasterKey || config.OAuthKey == config.SessionKey || config.OAuthKey == config.CSRFKey {
 			_ = store.Close(db)
 			return nil, errors.New("OAuth 密钥必须是独立的 Base64 编码32字节随机值")
 		}
-		oauthService, err = oauth.NewService(db, access, identityService, oauth.Config{PublicBaseURL: config.PublicBaseURL, HMACSecret: oauthKey, AllowInsecureLoopback: config.AllowLocalHTTP, OIDCProviders: oidcProviders})
+		// OAuth/OIDC consent requests, OIDC login state, and oidc_providers
+		// ciphertext depend on Redis and the instance key ring; without Redis
+		// the domain falls back to an in-process TTL table (same test
+		// semantics). The owned client, like the owned S3 client, is released
+		// by every failure path and by Close.
+		redisAddress := config.RedisAddress
+		if !strings.Contains(redisAddress, "://") {
+			redisAddress = "redis://" + redisAddress
+		}
+		redisOptions, parseErr := goredis.ParseURL(redisAddress)
+		if parseErr != nil {
+			_ = store.Close(db)
+			return nil, errors.New("Redis configuration invalid")
+		}
+		oauthRedisClient = goredis.NewClient(redisOptions)
+		oauthService, err = oauth.NewService(db, access, identityService, oauth.Config{PublicBaseURL: config.PublicBaseURL, HMACSecret: oauthKey, AllowInsecureLoopback: config.AllowLocalHTTP, Redis: oauthRedisClient, Box: box, OIDCProviders: oidcProviders})
 		if err != nil {
+			_ = oauthRedisClient.Close()
 			_ = store.Close(db)
 			return nil, err
 		}
@@ -200,12 +243,18 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 	}
 	sessions, err := session.New(session.Config{RedisAddress: config.RedisAddress, PublicBaseURL: config.PublicBaseURL, CookieKey: config.SessionKey, CSRFKey: config.CSRFKey, AllowLocalHTTP: config.AllowLocalHTTP, BehindTLSProxy: config.BehindTLSProxy, TrustedProxyCIDRs: config.TrustedProxyCIDRs, OAuth: authenticateOAuth}, identityService, access)
 	if err != nil {
+		if oauthRedisClient != nil {
+			_ = oauthRedisClient.Close()
+		}
 		_ = store.Close(db)
 		return nil, err
 	}
 	sourceStore, ownedStore, err := openSourceStore(config)
 	if err != nil {
 		_ = sessions.Close()
+		if oauthRedisClient != nil {
+			_ = oauthRedisClient.Close()
+		}
 		_ = store.Close(db)
 		return nil, err
 	}
@@ -213,6 +262,9 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 	closeOwnedStore := func() {
 		if ownedStore != nil {
 			ownedStore.Close()
+		}
+		if oauthRedisClient != nil {
+			_ = oauthRedisClient.Close()
 		}
 	}
 	sources, err := source.NewService(db, access, source.Config{Store: sourceStore})
@@ -243,7 +295,7 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 		}
 		// OnExecOutput 先注册占位闭包，终端 Broker 在网关构造完成后回填；
 		// 终端未装配时（不可能出现在本分支）静默丢弃输出帧。
-		gateway, err = newWorkerGateway(workergateway.Config{DB: db, Peers: enrollmentService, Builds: buildService, BuildMaterial: materials, Deployments: deploymentService, DeploymentMaterial: materials, Guard: workerGenerationGuard{service: deploymentService}, ApplicationCleanup: applicationService, Capabilities: qualification.NewVerifier(db), OnExecOutput: func(out *platformv1.WorkerExecOutput) error {
+		gateway, err = newWorkerGateway(workergateway.Config{DB: db, Peers: enrollmentService, Builds: buildService, BuildMaterial: materials, Deployments: deploymentService, DeploymentMaterial: materials, Guard: workerGenerationGuard{service: deploymentService}, ApplicationCleanup: applicationService, OnExecOutput: func(out *platformv1.WorkerExecOutput) error {
 			if terminalBroker == nil {
 				return nil
 			}
@@ -313,7 +365,7 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 		// 全局管理员专用 OAuth 客户端管理；oauthService 未装配（未配置 OAuthKey）时失败关闭不注册。
 		mount(transport.NewOAuthAdminHandler(oauthService, log, rpcOptions...))
 	}
-	oidcLogin := transport.NewOIDCLogin(oauthService, sessions, strings.HasPrefix(config.PublicBaseURL, "https://"), len(oidcProviders) != 0)
+	oidcLogin := transport.NewOIDCLogin(oauthService, sessions, strings.HasPrefix(config.PublicBaseURL, "https://"), oauthService != nil)
 	// Git webhook 公共入口：token+HMAC 即凭证，运行在 Cookie 会话与 CSRF 之外，
 	// 由入口分流器在受保护路由之前直接接住（见下方 entry handler）。
 	gitWebhook := transport.NewGitWebhookHandler(gitSourceService, buildService, db, log)
@@ -346,6 +398,9 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 	}
 	if oauthService != nil {
 		mcpServices.OAuthAdmin = oauthService
+		// OIDC 提供商现在持久化在 oidc_providers 表并支持运行期编辑，mcp 侧直接暴露
+		// oauth 服务的 CRUD（每次调用内部重查全局管理员权限）。
+		mcpServices.OIDCProviders = oidcProviderAdmin{service: oauthService}
 	}
 	var mcpOAuth mcp.Authenticate
 	if oauthService != nil {
@@ -432,9 +487,11 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 	})
 	handler = observability.TraceResponseHeader(handler)
 	userTransfer := sessions.TransferMiddleware(transport.TransferHandler(sources, log))
-	buildTransfer := transport.BuildGrantHandler(sources)
+	// 无状态构建源码授权下载：Bearer 令牌自校验，无浏览器会话；与 /transfer 的大
+	// 文件传输共用同一入口前缀分流。
+	buildTransfer := transport.NewBuildGrantHandler(sources, box)
 	transfer := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/transfer/build-grants/") {
+		if r.URL.Path == transport.BuildSourceGrantDownloadPath {
 			buildTransfer.ServeHTTP(w, r)
 			return
 		}
@@ -462,7 +519,7 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 	if obs.MetricsHandler != nil {
 		admin.Handle("/metrics", obs.MetricsHandler)
 	}
-	product := &Server{Handler: public, AdminHandler: admin, WorkerHandler: workerHTTP, WorkerGateway: gateway, Sources: sources, Inventory: inventoryService, Builds: buildService, BuildSecrets: secretService, RuntimeConfigs: configService, Deployments: deploymentService, GitSources: gitSourceService, Enrollment: enrollmentService, OAuth: oauthService, artifactVerifier: buildVerifier, DB: db, Identity: identityService, Access: access, Sessions: sessions, Log: log, obs: obs, ownObs: ownObs, ownedStore: ownedStore, terminalBroker: terminalBroker}
+	product := &Server{Handler: public, AdminHandler: admin, WorkerHandler: workerHTTP, WorkerGateway: gateway, Sources: sources, Inventory: inventoryService, Builds: buildService, BuildSecrets: secretService, RuntimeConfigs: configService, Deployments: deploymentService, GitSources: gitSourceService, Enrollment: enrollmentService, OAuth: oauthService, artifactVerifier: buildVerifier, DB: db, Identity: identityService, Access: access, Sessions: sessions, Log: log, obs: obs, ownObs: ownObs, ownedStore: ownedStore, ownedRedis: oauthRedisClient, terminalBroker: terminalBroker}
 	// 请求外后台循环与 Server 同生命周期；Close 时先停循环再释放数据库与会话。
 	product.lifecycle = product.startLifecycle()
 	return product, nil
@@ -485,6 +542,52 @@ func (r workspaceSlugReader) WorkspaceSlug(ctx context.Context, workspaceID stri
 		return "", err
 	}
 	return value.Slug, nil
+}
+
+// oidcProviderAdmin adapts the oauth.Service provider CRUD (methods named
+// ...OIDCProvider) onto the mcp.OIDCProviders interface (List/Create/Update/
+// Delete); every call re-checks global-admin authorization inside the domain
+// service, and edits hot-reload without a server restart.
+type oidcProviderAdmin struct{ service *oauth.Service }
+
+func (a oidcProviderAdmin) List(ctx context.Context, p authorization.Principal) ([]oauth.OIDCProviderView, error) {
+	return a.service.ListOIDCProviders(ctx, p)
+}
+
+func (a oidcProviderAdmin) Create(ctx context.Context, p authorization.Principal, input oauth.OIDCProviderInput) (oauth.OIDCProviderView, error) {
+	return a.service.CreateOIDCProvider(ctx, p, input)
+}
+
+func (a oidcProviderAdmin) Update(ctx context.Context, p authorization.Principal, id string, input oauth.OIDCProviderUpdateInput) (oauth.OIDCProviderView, error) {
+	return a.service.UpdateOIDCProvider(ctx, p, id, input)
+}
+
+func (a oidcProviderAdmin) Delete(ctx context.Context, p authorization.Principal, id string) error {
+	return a.service.DeleteOIDCProvider(ctx, p, id)
+}
+
+var _ mcp.OIDCProviders = oidcProviderAdmin{}
+
+// SweepTransient purges expired or consumed intermediate rows that no consumer
+// can use anymore: one-time activation/reset tokens, shared idempotency keys
+// past their TTL, and OAuth sessions (consumed authorize codes / expired
+// grants). Run from the background lifecycle alongside the other cleanup
+// loops; failures are reported and retried on the next tick.
+func (s *Server) SweepTransient(ctx context.Context) error {
+	now := time.Now().UTC()
+	var errs []error
+	if _, err := s.Identity.PruneExpiredTokens(ctx, now); err != nil {
+		errs = append(errs, err)
+	}
+	if _, err := store.PruneExpiredIdempotencyKeys(ctx, s.DB, now); err != nil {
+		errs = append(errs, err)
+	}
+	if s.OAuth != nil {
+		if _, err := s.OAuth.PruneExpiredSessions(ctx, now); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // openSourceStore 返回源码归档使用的对象存储。注入的 SourceStore 原样使用；否则按
@@ -520,6 +623,9 @@ func (s *Server) Close() error {
 	_ = s.Sources.Close()
 	if s.ownedStore != nil {
 		s.ownedStore.Close()
+	}
+	if s.ownedRedis != nil {
+		_ = s.ownedRedis.Close()
 	}
 	err := s.Sessions.Close()
 	dbErr := store.Close(s.DB)

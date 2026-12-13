@@ -20,6 +20,11 @@ const (
 	workspaceFieldIndexHKDFLabel  = "yumme/workspace-field-index/v1"
 	workspaceFieldSIVHKDFLabel    = "yumme/workspace-field/aes-siv/v3"
 	workspaceFieldIndexHMACFormat = "%d:%s%s"
+
+	// instanceDataKeyHKDFLabelPrefix is the HKDF info prefix for deriving
+	// instance-level data keys; the purpose is appended so different purposes
+	// yield independent keys from the same master key.
+	instanceDataKeyHKDFLabelPrefix = "yumme/instance-data-key/v1/"
 )
 
 // GenerateWorkspaceDataKey 生成工作空间数据密钥。失败必须向上传递，不能降级为零值。
@@ -108,6 +113,21 @@ func instanceDataKeyIdentity(purpose string) (string, error) {
 		return "", errors.New("实例数据密钥用途无效")
 	}
 	return fmt.Sprintf(instanceDataKeyIdentityFmt, purpose), nil
+}
+
+// DeriveInstanceDataKey deterministically derives a 32-byte instance-level data key
+// from the master key via HKDF-SHA256 for the given purpose (e.g. "accounts").
+// Identical inputs always produce identical keys, so the key can be re-derived on
+// demand instead of being persisted; different purposes or master keys yield
+// independent keys. The returned key is usable directly with NewWorkspaceCipher.
+func (b *SecretBox) DeriveInstanceDataKey(purpose string) ([]byte, error) {
+	if _, err := instanceDataKeyIdentity(purpose); err != nil {
+		return nil, err
+	}
+	if b == nil || len(b.masterKey) != secretKeySize {
+		return nil, errors.New("secret box master key is invalid")
+	}
+	return hkdf.Key(sha256.New, b.masterKey, nil, instanceDataKeyHKDFLabelPrefix+purpose, workspaceDataKeySize)
 }
 
 // WorkspaceCipher 持有单个工作空间的数据密钥，派生字段加密与等值索引子密钥。

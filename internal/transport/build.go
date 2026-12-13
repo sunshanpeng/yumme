@@ -31,7 +31,7 @@ func buildError(log *zap.Logger, err error) error {
 func buildConfigMessage(v build.Config) *platformv1.BuildConfig {
 	result := &platformv1.BuildConfig{Dockerfile: v.Dockerfile, Context: v.Context, Method: v.Method, Target: v.Target, Args: v.Args}
 	for _, ref := range v.SecretRefs {
-		result.SecretRefs = append(result.SecretRefs, &platformv1.BuildSecretRef{SecretId: ref.SecretID, Name: ref.Name, Version: ref.Version})
+		result.SecretRefs = append(result.SecretRefs, &platformv1.BuildSecretRef{SecretId: ref.SecretID, Name: ref.Name})
 	}
 	return result
 }
@@ -41,7 +41,7 @@ func buildConfigInput(v *platformv1.BuildConfig) build.Config {
 	}
 	result := build.Config{Dockerfile: v.Dockerfile, Context: v.Context, Target: v.Target, Args: v.Args}
 	for _, ref := range v.SecretRefs {
-		result.SecretRefs = append(result.SecretRefs, build.SecretRef{SecretID: ref.SecretId, Name: ref.Name, Version: ref.Version})
+		result.SecretRefs = append(result.SecretRefs, build.SecretRef{SecretID: ref.SecretId, Name: ref.Name})
 	}
 	return result
 }
@@ -56,18 +56,18 @@ func buildInput(v *platformv1.BuildInput) (build.CreateInput, error) {
 			result.Overrides.SecretRefs = make([]build.SecretRef, 0, len(o.SecretRefs))
 		}
 		for _, ref := range o.SecretRefs {
-			result.Overrides.SecretRefs = append(result.Overrides.SecretRefs, build.SecretRef{SecretID: ref.SecretId, Name: ref.Name, Version: ref.Version})
+			result.Overrides.SecretRefs = append(result.Overrides.SecretRefs, build.SecretRef{SecretID: ref.SecretId, Name: ref.Name})
 		}
 	}
 	return result, nil
 }
 func buildMessage(v build.View) *platformv1.Build {
-	result := &platformv1.Build{Id: v.ID, WorkspaceId: v.WorkspaceID, ApplicationId: v.ApplicationID, ActorId: v.ActorID, SourceSnapshotId: v.SourceSnapshotID, SourceType: v.SourceType, GitRepoUrl: v.GitRepoURL, GitBranch: v.GitBranch, GitCommitSha: v.GitCommitSHA, ConfigRevision: v.ConfigRevision, Config: buildConfigMessage(v.Config), PolicyRevision: v.PolicyRevision, NodeId: v.NodeID, Repository: v.Repository, Platform: v.Platform, State: v.State, Stage: v.Stage, DesiredState: v.DesiredState, ErrorCode: v.ErrorCode, QueueReason: v.QueueReason, Version: v.Version, AutoDeploy: v.AutoDeploy, RuntimeConfigRevision: v.RuntimeConfigRevision, LogsComplete: v.LogsComplete, LogsTruncated: v.LogsTruncated, CreatedAt: timestamp(v.CreatedAt), FinishedAt: optionalTimestamp(v.FinishedAt)}
+	result := &platformv1.Build{Id: v.ID, WorkspaceId: v.WorkspaceID, ApplicationId: v.ApplicationID, ActorId: v.ActorID, SourceSnapshotId: v.SourceSnapshotID, SourceType: v.SourceType, GitRepoUrl: v.GitRepoURL, GitBranch: v.GitBranch, GitCommitSha: v.GitCommitSHA, ConfigRevision: v.ConfigRevision, Config: buildConfigMessage(v.Config), PolicyRevision: v.PolicyRevision, NodeId: v.NodeID, Repository: v.Repository, Platform: v.Platform, State: v.State, Stage: v.Stage, DesiredState: v.DesiredState, ErrorCode: v.ErrorCode, QueueReason: v.QueueReason, Version: v.Version, AutoDeploy: v.AutoDeploy, RuntimeConfigRevision: v.RuntimeConfigRevision, CreatedAt: timestamp(v.CreatedAt), FinishedAt: optionalTimestamp(v.FinishedAt)}
 	if v.RetryOf != nil {
 		result.RetryOf = *v.RetryOf
 	}
 	if a := v.Artifact; a != nil {
-		result.Artifact = &platformv1.Artifact{Id: a.ID, RegistryId: a.RegistryID, CredentialVersion: a.CredentialVersion, Repository: a.Repository, Tag: a.Tag, Digest: a.Digest, Platform: a.Platform, State: a.State, VerifiedAt: optionalTimestamp(a.VerifiedAt)}
+		result.Artifact = &platformv1.Artifact{Id: a.ID, RegistryId: a.RegistryID, Repository: a.Repository, Tag: a.Tag, Digest: a.Digest, Platform: a.Platform, State: a.State, VerifiedAt: optionalTimestamp(a.VerifiedAt)}
 	}
 	return result
 }

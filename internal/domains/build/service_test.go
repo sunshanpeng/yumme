@@ -41,8 +41,8 @@ func setup(t *testing.T) environment {
 		&model.Workspace{ID: "201", Name: "空间", Slug: "space"},
 		&model.WorkspaceMember{WorkspaceID: "201", UserID: "102", Role: "admin"},
 		&model.WorkspaceMember{WorkspaceID: "201", UserID: "103", Role: "member"},
-		&model.Application{ID: "301", WorkspaceID: "201", Name: "one"},
-		&model.Application{ID: "302", WorkspaceID: "201", Name: "two"},
+		&model.Application{ID: "301", WorkspaceID: "201", Name: "one", AddressSuffix: "app301"},
+		&model.Application{ID: "302", WorkspaceID: "201", Name: "two", AddressSuffix: "app302"},
 		&model.ApplicationMember{WorkspaceID: "201", ApplicationID: "301", UserID: "103", Role: "viewer"},
 	} {
 		if err := db.Create(v).Error; err != nil {
@@ -73,10 +73,6 @@ func setup(t *testing.T) environment {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = inv.SetAllocation(ctx, e.root, "201", inventory.AllocationInput{AllowedNodeIDs: []string{e.node.ID}, MaxApplications: 10, BuildConcurrency: 2, CPUMillis: 2000, MemoryMiB: 2048})
-	if err != nil {
-		t.Fatal(err)
-	}
 	// 只有测试显式写入 ready/verified 事实；不声称本机执行了 Linux BuildKit 或仓库验证。
 	mustExec(t, db, "UPDATE execution_nodes SET cluster_node_uid='node-uid', os='linux',arch='amd64',last_seen=NOW(),build_ready=TRUE WHERE id=?", e.node.ID)
 	mustExec(t, db, "UPDATE registries SET verified_at=NOW(),verified_revision=revision WHERE id=?", e.registry.ID)
@@ -96,8 +92,9 @@ func fixtureSource(t *testing.T, e environment, app, id string, expiry time.Time
 	t.Helper()
 	key := hash([]byte(id))[:32]
 	digest := strings.Repeat("a", 64)
-	mustExec(t, e.db, `INSERT INTO source_uploads(id,workspace_id,application_id,created_by,expected_size,expected_sha256,dockerfile,storage_key,created_at,expires_at) VALUES (?, '201',?,'102',1,?,'Dockerfile',?,?,?)`, id, app, digest, "upload_"+key+".tar.gz", expiry.Add(-2*time.Hour), expiry)
-	mustExec(t, e.db, `INSERT INTO source_snapshots(id,workspace_id,application_id,upload_id,created_by,state,storage_key,sha256,compressed_bytes,expanded_bytes,file_bytes,entry_count,dockerfile,entries,created_at,expires_at) VALUES (?,'201',?,?,'102','READY',?,?,1,1024,1,1,'Dockerfile','[{"Path":"Dockerfile","Size":1,"Directory":false}]',?,?)`, id, app, id, "snapshot_"+key+".tar.gz", digest, expiry.Add(-2*time.Hour), expiry)
+	// 30-table baseline: uploads and snapshots share source_snapshots; a READY
+	// row freezes its facts and carries the snapshot_ logical storage key.
+	mustExec(t, e.db, `INSERT INTO source_snapshots(id,workspace_id,application_id,created_by,state,storage_key,sha256,compressed_bytes,expanded_bytes,file_bytes,entry_count,dockerfile,entries,completed_at,created_at,expires_at) VALUES (?,'201',?,'102','READY',?,?,1,1024,1,1,'Dockerfile','[{"Path":"Dockerfile","Size":1,"Directory":false}]',?,?,?)`, id, app, "snapshot_"+key+".tar.gz", digest, expiry.Add(-2*time.Hour), expiry.Add(-2*time.Hour), expiry)
 }
 func input(key string) CreateInput {
 	return CreateInput{SourceSnapshotID: "401", ExpectedPolicyRevision: 1, IdempotencyKey: key}
@@ -128,7 +125,7 @@ func get(t *testing.T, e environment, id string) View {
 }
 func success(t *testing.T, e environment, d Dispatch) {
 	t.Helper()
-	if _, err := e.service.ApplyEvent(context.Background(), e.worker, Event{AttemptID: d.AttemptID, Seq: 1, Kind: "SUCCEEDED", JobUID: "uid-" + d.BuildID, Digest: "sha256:" + strings.Repeat("b", 64), LogsComplete: true}); err != nil {
+	if _, err := e.service.ApplyEvent(context.Background(), e.worker, Event{AttemptID: d.AttemptID, Seq: 1, Kind: "SUCCEEDED", JobUID: "uid-" + d.BuildID, Digest: "sha256:" + strings.Repeat("b", 64)}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -257,16 +254,6 @@ func TestClaimCapacityAcrossConcurrentScannersAndRestart(t *testing.T) {
 		}
 	}
 }
-func TestAllocationConcurrencyIsIndependentFromNodeCapacity(t *testing.T) {
-	e := setup(t)
-	mustExec(t, e.db, "UPDATE workspace_allocations SET build_concurrency=1")
-	create(t, e, "one")
-	create(t, e, "two")
-	claim(t, e)
-	if _, err := e.service.Claim(context.Background(), e.worker); !errors.Is(err, ErrNoCapacity) {
-		t.Fatal(err)
-	}
-}
 func TestEventSequenceDedupeConflictIdentityAndLateTerminal(t *testing.T) {
 	e := setup(t)
 	b := create(t, e, "event")
@@ -310,7 +297,7 @@ func TestEventSequenceDedupeConflictIdentityAndLateTerminal(t *testing.T) {
 		t.Fatal(v)
 	}
 	mustExec(t, e.db, "UPDATE worker_certificates SET revoked_at=NOW() WHERE serial='a1'")
-	if _, err := e.service.AppendLogs(ctx, e.worker, LogInput{AttemptID: d.AttemptID, Seq: 1, Content: []byte("x")}); !errors.Is(err, authorization.ErrUnauthenticated) {
+	if _, err := e.service.ApplyLog(ctx, e.worker, LogInput{AttemptID: d.AttemptID, Seq: 1, Content: []byte("x")}); !errors.Is(err, authorization.ErrUnauthenticated) {
 		t.Fatal(err)
 	}
 }
@@ -508,59 +495,72 @@ func TestRuntimeBindingAndOnlyBuildDoesNotRequireConfirmation(t *testing.T) {
 		t.Fatal(err)
 	}
 }
-func TestLogsLimitsDedupePaginationAndStateIndependence(t *testing.T) {
+func TestLogsProtocolLimitsPaginationAndStateIndependence(t *testing.T) {
 	e := setup(t)
 	b := create(t, e, "logs")
 	d := claim(t, e)
 	ctx := context.Background()
 	in := LogInput{AttemptID: d.AttemptID, Seq: 1, Content: []byte("hello")}
-	if _, err := e.service.AppendLogs(ctx, e.worker, in); err != nil {
+	if _, err := e.service.ApplyLog(ctx, e.worker, in); err != nil {
 		t.Fatal(err)
 	}
-	if ack, err := e.service.AppendLogs(ctx, e.worker, in); err != nil || !ack.Duplicate {
-		t.Fatal(ack, err)
-	}
-	in.Content = []byte("changed")
-	if _, err := e.service.AppendLogs(ctx, e.worker, in); !errors.Is(err, authorization.ErrConflict) {
+	// Chunks are stored in VictoriaLogs keyed by (attempt, seq): redelivery of
+	// the same chunk and last-writer-wins conflicting content both succeed
+	// without touching the build/attempt rows.
+	if _, err := e.service.ApplyLog(ctx, e.worker, in); err != nil {
 		t.Fatal(err)
 	}
-	in.Seq = 3
-	if _, err := e.service.AppendLogs(ctx, e.worker, in); !errors.Is(err, ErrSequence) {
+	changed := in
+	changed.Content = []byte("changed")
+	if _, err := e.service.ApplyLog(ctx, e.worker, changed); err != nil {
 		t.Fatal(err)
 	}
 	in.Seq = 2
 	in.Content = make([]byte, MaxLogChunk+1)
-	if _, err := e.service.AppendLogs(ctx, e.worker, in); !errors.Is(err, authorization.ErrInvalid) {
+	if _, err := e.service.ApplyLog(ctx, e.worker, in); !errors.Is(err, authorization.ErrInvalid) {
 		t.Fatal(err)
 	}
-	// 显式接近容量的 fixture，验证最后块截断，不用反复写20MiB放慢并发库测试。
-	mustExec(t, e.db, "UPDATE builds SET logs_bytes=? WHERE id=?", MaxLogBytes-3, b.ID)
-	in.Content = []byte("abcdef")
-	if _, err := e.service.AppendLogs(ctx, e.worker, in); err != nil {
+	in.Seq = 2
+	in.Content = []byte("world")
+	if _, err := e.service.ApplyLog(ctx, e.worker, in); err != nil {
 		t.Fatal(err)
 	}
 	in.Seq = 3
-	if _, err := e.service.AppendLogs(ctx, e.worker, in); err != nil {
+	in.Content = []byte("gap")
+	if _, err := e.service.ApplyLog(ctx, e.worker, in); err != nil {
+		t.Fatal(err)
+	}
+	// No log sequence column remains in the baseline: skipping ahead without
+	// filling intermediate seqs is accepted by the log store.
+	in.Seq = 100
+	in.Content = []byte("skip")
+	if _, err := e.service.ApplyLog(ctx, e.worker, in); err != nil {
 		t.Fatal(err)
 	}
 	success(t, e, d)
 	if err := e.service.VerifyArtifact(ctx, b.ID, verifier(goodVerifier)); err != nil {
 		t.Fatal(err)
 	}
+	// A terminal build can no longer produce chunks, so the final page reads
+	// back complete; chunks arrive in seq order so the facade's (timestamp,
+	// seq) sort matches the protocol order.
 	logs, err := e.service.ReadLogs(ctx, e.viewer, "201", "301", b.ID, 0, 2)
-	if err != nil || len(logs.Items) != 2 || logs.Complete || !logs.Truncated || logs.Items[1].Content != "abc" {
+	if err != nil || len(logs.Items) != 2 || logs.Complete || logs.Items[0].Content != "changed" || logs.Items[1].Content != "world" {
 		t.Fatal(logs, err)
 	}
-	logs, err = e.service.ReadLogs(ctx, e.viewer, "201", "301", b.ID, logs.NextSeq, 2)
-	if err != nil || !logs.Complete || len(logs.Items) != 1 {
+	logs, err = e.service.ReadLogs(ctx, e.viewer, "201", "301", b.ID, logs.NextSeq, 3)
+	if err != nil || !logs.Complete || len(logs.Items) != 2 || logs.Items[0].Content != "gap" || logs.Items[1].Content != "skip" {
 		t.Fatal(logs, err)
+	}
+	if logs.Truncated {
+		t.Fatal("truncation state is not tracked in the baseline")
 	}
 }
 func TestPATRefreshReadScopesCancelQueuedAndStopActor(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
 	b := create(t, e, "queued")
-	token := model.AccessToken{ID: "501", UserID: "102", Name: "token", TokenHash: "hash", AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
+	token := model.AccessToken{ID: "501", UserID: "102", Name: "token", TokenHash: strings.Repeat("a", 64), AuthVersion: 1, ExpiresAt: time.Now().Add(time.Hour)}
 	if err := e.db.Create(&token).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -613,7 +613,7 @@ func TestVerifyPendingContinuesAfterFailure(t *testing.T) {
 	assertArtifactState := func(t *testing.T, buildID, state string) {
 		t.Helper()
 		var value struct{ State string }
-		if err := e.db.Table("build_artifacts").Select("state").Where("build_id = ?", buildID).Take(&value).Error; err != nil {
+		if err := e.db.Table("builds").Select("artifact_state AS state").Where("id = ?", buildID).Take(&value).Error; err != nil {
 			t.Fatal(err)
 		}
 		if value.State != state {

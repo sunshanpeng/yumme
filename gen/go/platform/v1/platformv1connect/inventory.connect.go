@@ -66,24 +66,9 @@ const (
 	// InventoryServiceSaveExecutionPolicyProcedure is the fully-qualified name of the
 	// InventoryService's SaveExecutionPolicy RPC.
 	InventoryServiceSaveExecutionPolicyProcedure = "/platform.v1.InventoryService/SaveExecutionPolicy"
-	// InventoryServiceGetWorkspaceAllocationProcedure is the fully-qualified name of the
-	// InventoryService's GetWorkspaceAllocation RPC.
-	InventoryServiceGetWorkspaceAllocationProcedure = "/platform.v1.InventoryService/GetWorkspaceAllocation"
-	// InventoryServiceSetWorkspaceAllocationProcedure is the fully-qualified name of the
-	// InventoryService's SetWorkspaceAllocation RPC.
-	InventoryServiceSetWorkspaceAllocationProcedure = "/platform.v1.InventoryService/SetWorkspaceAllocation"
 	// InventoryServiceResolveExecutionProcedure is the fully-qualified name of the InventoryService's
 	// ResolveExecution RPC.
 	InventoryServiceResolveExecutionProcedure = "/platform.v1.InventoryService/ResolveExecution"
-	// InventoryServiceRegisterNodeQualificationProcedure is the fully-qualified name of the
-	// InventoryService's RegisterNodeQualification RPC.
-	InventoryServiceRegisterNodeQualificationProcedure = "/platform.v1.InventoryService/RegisterNodeQualification"
-	// InventoryServiceRevokeNodeQualificationProcedure is the fully-qualified name of the
-	// InventoryService's RevokeNodeQualification RPC.
-	InventoryServiceRevokeNodeQualificationProcedure = "/platform.v1.InventoryService/RevokeNodeQualification"
-	// InventoryServiceListNodeQualificationsProcedure is the fully-qualified name of the
-	// InventoryService's ListNodeQualifications RPC.
-	InventoryServiceListNodeQualificationsProcedure = "/platform.v1.InventoryService/ListNodeQualifications"
 	// InventoryServiceSetDomainTLSSecretProcedure is the fully-qualified name of the InventoryService's
 	// SetDomainTLSSecret RPC.
 	InventoryServiceSetDomainTLSSecretProcedure = "/platform.v1.InventoryService/SetDomainTLSSecret"
@@ -93,12 +78,12 @@ const (
 	// InventoryServiceVerifyRegistryProcedure is the fully-qualified name of the InventoryService's
 	// VerifyRegistry RPC.
 	InventoryServiceVerifyRegistryProcedure = "/platform.v1.InventoryService/VerifyRegistry"
-	// InventoryServiceGetInstanceSettingsProcedure is the fully-qualified name of the
-	// InventoryService's GetInstanceSettings RPC.
-	InventoryServiceGetInstanceSettingsProcedure = "/platform.v1.InventoryService/GetInstanceSettings"
-	// InventoryServiceSetWorkspaceSelfCreateProcedure is the fully-qualified name of the
-	// InventoryService's SetWorkspaceSelfCreate RPC.
-	InventoryServiceSetWorkspaceSelfCreateProcedure = "/platform.v1.InventoryService/SetWorkspaceSelfCreate"
+	// InventoryServiceGetRuntimeSettingProcedure is the fully-qualified name of the InventoryService's
+	// GetRuntimeSetting RPC.
+	InventoryServiceGetRuntimeSettingProcedure = "/platform.v1.InventoryService/GetRuntimeSetting"
+	// InventoryServiceUpdateRuntimeSettingProcedure is the fully-qualified name of the
+	// InventoryService's UpdateRuntimeSetting RPC.
+	InventoryServiceUpdateRuntimeSettingProcedure = "/platform.v1.InventoryService/UpdateRuntimeSetting"
 	// InventoryServiceListSystemComponentsProcedure is the fully-qualified name of the
 	// InventoryService's ListSystemComponents RPC.
 	InventoryServiceListSystemComponentsProcedure = "/platform.v1.InventoryService/ListSystemComponents"
@@ -121,22 +106,17 @@ type InventoryServiceClient interface {
 	UpdateRegistry(context.Context, *connect.Request[v1.UpdateRegistryRequest]) (*connect.Response[v1.UpdateRegistryResponse], error)
 	GetExecutionPolicy(context.Context, *connect.Request[v1.GetExecutionPolicyRequest]) (*connect.Response[v1.GetExecutionPolicyResponse], error)
 	SaveExecutionPolicy(context.Context, *connect.Request[v1.SaveExecutionPolicyRequest]) (*connect.Response[v1.SaveExecutionPolicyResponse], error)
-	GetWorkspaceAllocation(context.Context, *connect.Request[v1.GetWorkspaceAllocationRequest]) (*connect.Response[v1.GetWorkspaceAllocationResponse], error)
-	SetWorkspaceAllocation(context.Context, *connect.Request[v1.SetWorkspaceAllocationRequest]) (*connect.Response[v1.SetWorkspaceAllocationResponse], error)
 	ResolveExecution(context.Context, *connect.Request[v1.ResolveExecutionRequest]) (*connect.Response[v1.ResolveExecutionResponse], error)
-	// 登记只记录安装者线下验收事实，不把节点置为就绪；就绪仍由worker连接核验产生。
-	RegisterNodeQualification(context.Context, *connect.Request[v1.RegisterNodeQualificationRequest]) (*connect.Response[v1.RegisterNodeQualificationResponse], error)
-	RevokeNodeQualification(context.Context, *connect.Request[v1.RevokeNodeQualificationRequest]) (*connect.Response[v1.RevokeNodeQualificationResponse], error)
-	ListNodeQualifications(context.Context, *connect.Request[v1.ListNodeQualificationsRequest]) (*connect.Response[v1.ListNodeQualificationsResponse], error)
 	// 域名 TLS 绑定属实例级证书管理：secret_name 为空串即解除绑定，不删除 Secret 本身。
 	SetDomainTLSSecret(context.Context, *connect.Request[v1.SetDomainTLSSecretRequest]) (*connect.Response[v1.SetDomainTLSSecretResponse], error)
 	GetDomainTLSSecret(context.Context, *connect.Request[v1.GetDomainTLSSecretRequest]) (*connect.Response[v1.GetDomainTLSSecretResponse], error)
 	// 验证输出仓库当前凭据版本：真实执行网络/认证探测（可选校验指定引用的读取），
 	// 全部通过才标记 verified_at/verified_revision，构建与部署以该标记为准；失败关闭不标记。
 	VerifyRegistry(context.Context, *connect.Request[v1.VerifyRegistryRequest]) (*connect.Response[v1.VerifyRegistryResponse], error)
-	// 实例设置：登录身份均可读（控制台据此决定入口展示），写入仅限全局管理员。
-	GetInstanceSettings(context.Context, *connect.Request[v1.GetInstanceSettingsRequest]) (*connect.Response[v1.GetInstanceSettingsResponse], error)
-	SetWorkspaceSelfCreate(context.Context, *connect.Request[v1.SetWorkspaceSelfCreateRequest]) (*connect.Response[v1.SetWorkspaceSelfCreateResponse], error)
+	// Grouped runtime instance settings: values are JSON documents keyed by
+	// group; readable by any logged-in identity, writable by global admins only.
+	GetRuntimeSetting(context.Context, *connect.Request[v1.GetRuntimeSettingRequest]) (*connect.Response[v1.GetRuntimeSettingResponse], error)
+	UpdateRuntimeSetting(context.Context, *connect.Request[v1.UpdateRuntimeSettingRequest]) (*connect.Response[v1.UpdateRuntimeSettingResponse], error)
 	// 平台自身系统组件只读状态与容器日志（仅全局管理员可读，托管版可通过启动配置关闭）。
 	ListSystemComponents(context.Context, *connect.Request[v1.ListSystemComponentsRequest]) (*connect.Response[v1.ListSystemComponentsResponse], error)
 	ReadSystemComponentLogs(context.Context, *connect.Request[v1.ReadSystemComponentLogsRequest]) (*connect.Response[v1.ReadSystemComponentLogsResponse], error)
@@ -219,40 +199,10 @@ func NewInventoryServiceClient(httpClient connect.HTTPClient, baseURL string, op
 			connect.WithSchema(inventoryServiceMethods.ByName("SaveExecutionPolicy")),
 			connect.WithClientOptions(opts...),
 		),
-		getWorkspaceAllocation: connect.NewClient[v1.GetWorkspaceAllocationRequest, v1.GetWorkspaceAllocationResponse](
-			httpClient,
-			baseURL+InventoryServiceGetWorkspaceAllocationProcedure,
-			connect.WithSchema(inventoryServiceMethods.ByName("GetWorkspaceAllocation")),
-			connect.WithClientOptions(opts...),
-		),
-		setWorkspaceAllocation: connect.NewClient[v1.SetWorkspaceAllocationRequest, v1.SetWorkspaceAllocationResponse](
-			httpClient,
-			baseURL+InventoryServiceSetWorkspaceAllocationProcedure,
-			connect.WithSchema(inventoryServiceMethods.ByName("SetWorkspaceAllocation")),
-			connect.WithClientOptions(opts...),
-		),
 		resolveExecution: connect.NewClient[v1.ResolveExecutionRequest, v1.ResolveExecutionResponse](
 			httpClient,
 			baseURL+InventoryServiceResolveExecutionProcedure,
 			connect.WithSchema(inventoryServiceMethods.ByName("ResolveExecution")),
-			connect.WithClientOptions(opts...),
-		),
-		registerNodeQualification: connect.NewClient[v1.RegisterNodeQualificationRequest, v1.RegisterNodeQualificationResponse](
-			httpClient,
-			baseURL+InventoryServiceRegisterNodeQualificationProcedure,
-			connect.WithSchema(inventoryServiceMethods.ByName("RegisterNodeQualification")),
-			connect.WithClientOptions(opts...),
-		),
-		revokeNodeQualification: connect.NewClient[v1.RevokeNodeQualificationRequest, v1.RevokeNodeQualificationResponse](
-			httpClient,
-			baseURL+InventoryServiceRevokeNodeQualificationProcedure,
-			connect.WithSchema(inventoryServiceMethods.ByName("RevokeNodeQualification")),
-			connect.WithClientOptions(opts...),
-		),
-		listNodeQualifications: connect.NewClient[v1.ListNodeQualificationsRequest, v1.ListNodeQualificationsResponse](
-			httpClient,
-			baseURL+InventoryServiceListNodeQualificationsProcedure,
-			connect.WithSchema(inventoryServiceMethods.ByName("ListNodeQualifications")),
 			connect.WithClientOptions(opts...),
 		),
 		setDomainTLSSecret: connect.NewClient[v1.SetDomainTLSSecretRequest, v1.SetDomainTLSSecretResponse](
@@ -273,16 +223,16 @@ func NewInventoryServiceClient(httpClient connect.HTTPClient, baseURL string, op
 			connect.WithSchema(inventoryServiceMethods.ByName("VerifyRegistry")),
 			connect.WithClientOptions(opts...),
 		),
-		getInstanceSettings: connect.NewClient[v1.GetInstanceSettingsRequest, v1.GetInstanceSettingsResponse](
+		getRuntimeSetting: connect.NewClient[v1.GetRuntimeSettingRequest, v1.GetRuntimeSettingResponse](
 			httpClient,
-			baseURL+InventoryServiceGetInstanceSettingsProcedure,
-			connect.WithSchema(inventoryServiceMethods.ByName("GetInstanceSettings")),
+			baseURL+InventoryServiceGetRuntimeSettingProcedure,
+			connect.WithSchema(inventoryServiceMethods.ByName("GetRuntimeSetting")),
 			connect.WithClientOptions(opts...),
 		),
-		setWorkspaceSelfCreate: connect.NewClient[v1.SetWorkspaceSelfCreateRequest, v1.SetWorkspaceSelfCreateResponse](
+		updateRuntimeSetting: connect.NewClient[v1.UpdateRuntimeSettingRequest, v1.UpdateRuntimeSettingResponse](
 			httpClient,
-			baseURL+InventoryServiceSetWorkspaceSelfCreateProcedure,
-			connect.WithSchema(inventoryServiceMethods.ByName("SetWorkspaceSelfCreate")),
+			baseURL+InventoryServiceUpdateRuntimeSettingProcedure,
+			connect.WithSchema(inventoryServiceMethods.ByName("UpdateRuntimeSetting")),
 			connect.WithClientOptions(opts...),
 		),
 		listSystemComponents: connect.NewClient[v1.ListSystemComponentsRequest, v1.ListSystemComponentsResponse](
@@ -302,30 +252,25 @@ func NewInventoryServiceClient(httpClient connect.HTTPClient, baseURL string, op
 
 // inventoryServiceClient implements InventoryServiceClient.
 type inventoryServiceClient struct {
-	listClusterMachines       *connect.Client[v1.ListClusterMachinesRequest, v1.ListClusterMachinesResponse]
-	listNodes                 *connect.Client[v1.ListNodesRequest, v1.ListNodesResponse]
-	getNode                   *connect.Client[v1.GetNodeRequest, v1.GetNodeResponse]
-	createNode                *connect.Client[v1.CreateNodeRequest, v1.CreateNodeResponse]
-	updateNode                *connect.Client[v1.UpdateNodeRequest, v1.UpdateNodeResponse]
-	listRegistries            *connect.Client[v1.ListRegistriesRequest, v1.ListRegistriesResponse]
-	getRegistry               *connect.Client[v1.GetRegistryRequest, v1.GetRegistryResponse]
-	createRegistry            *connect.Client[v1.CreateRegistryRequest, v1.CreateRegistryResponse]
-	updateRegistry            *connect.Client[v1.UpdateRegistryRequest, v1.UpdateRegistryResponse]
-	getExecutionPolicy        *connect.Client[v1.GetExecutionPolicyRequest, v1.GetExecutionPolicyResponse]
-	saveExecutionPolicy       *connect.Client[v1.SaveExecutionPolicyRequest, v1.SaveExecutionPolicyResponse]
-	getWorkspaceAllocation    *connect.Client[v1.GetWorkspaceAllocationRequest, v1.GetWorkspaceAllocationResponse]
-	setWorkspaceAllocation    *connect.Client[v1.SetWorkspaceAllocationRequest, v1.SetWorkspaceAllocationResponse]
-	resolveExecution          *connect.Client[v1.ResolveExecutionRequest, v1.ResolveExecutionResponse]
-	registerNodeQualification *connect.Client[v1.RegisterNodeQualificationRequest, v1.RegisterNodeQualificationResponse]
-	revokeNodeQualification   *connect.Client[v1.RevokeNodeQualificationRequest, v1.RevokeNodeQualificationResponse]
-	listNodeQualifications    *connect.Client[v1.ListNodeQualificationsRequest, v1.ListNodeQualificationsResponse]
-	setDomainTLSSecret        *connect.Client[v1.SetDomainTLSSecretRequest, v1.SetDomainTLSSecretResponse]
-	getDomainTLSSecret        *connect.Client[v1.GetDomainTLSSecretRequest, v1.GetDomainTLSSecretResponse]
-	verifyRegistry            *connect.Client[v1.VerifyRegistryRequest, v1.VerifyRegistryResponse]
-	getInstanceSettings       *connect.Client[v1.GetInstanceSettingsRequest, v1.GetInstanceSettingsResponse]
-	setWorkspaceSelfCreate    *connect.Client[v1.SetWorkspaceSelfCreateRequest, v1.SetWorkspaceSelfCreateResponse]
-	listSystemComponents      *connect.Client[v1.ListSystemComponentsRequest, v1.ListSystemComponentsResponse]
-	readSystemComponentLogs   *connect.Client[v1.ReadSystemComponentLogsRequest, v1.ReadSystemComponentLogsResponse]
+	listClusterMachines     *connect.Client[v1.ListClusterMachinesRequest, v1.ListClusterMachinesResponse]
+	listNodes               *connect.Client[v1.ListNodesRequest, v1.ListNodesResponse]
+	getNode                 *connect.Client[v1.GetNodeRequest, v1.GetNodeResponse]
+	createNode              *connect.Client[v1.CreateNodeRequest, v1.CreateNodeResponse]
+	updateNode              *connect.Client[v1.UpdateNodeRequest, v1.UpdateNodeResponse]
+	listRegistries          *connect.Client[v1.ListRegistriesRequest, v1.ListRegistriesResponse]
+	getRegistry             *connect.Client[v1.GetRegistryRequest, v1.GetRegistryResponse]
+	createRegistry          *connect.Client[v1.CreateRegistryRequest, v1.CreateRegistryResponse]
+	updateRegistry          *connect.Client[v1.UpdateRegistryRequest, v1.UpdateRegistryResponse]
+	getExecutionPolicy      *connect.Client[v1.GetExecutionPolicyRequest, v1.GetExecutionPolicyResponse]
+	saveExecutionPolicy     *connect.Client[v1.SaveExecutionPolicyRequest, v1.SaveExecutionPolicyResponse]
+	resolveExecution        *connect.Client[v1.ResolveExecutionRequest, v1.ResolveExecutionResponse]
+	setDomainTLSSecret      *connect.Client[v1.SetDomainTLSSecretRequest, v1.SetDomainTLSSecretResponse]
+	getDomainTLSSecret      *connect.Client[v1.GetDomainTLSSecretRequest, v1.GetDomainTLSSecretResponse]
+	verifyRegistry          *connect.Client[v1.VerifyRegistryRequest, v1.VerifyRegistryResponse]
+	getRuntimeSetting       *connect.Client[v1.GetRuntimeSettingRequest, v1.GetRuntimeSettingResponse]
+	updateRuntimeSetting    *connect.Client[v1.UpdateRuntimeSettingRequest, v1.UpdateRuntimeSettingResponse]
+	listSystemComponents    *connect.Client[v1.ListSystemComponentsRequest, v1.ListSystemComponentsResponse]
+	readSystemComponentLogs *connect.Client[v1.ReadSystemComponentLogsRequest, v1.ReadSystemComponentLogsResponse]
 }
 
 // ListClusterMachines calls platform.v1.InventoryService.ListClusterMachines.
@@ -383,34 +328,9 @@ func (c *inventoryServiceClient) SaveExecutionPolicy(ctx context.Context, req *c
 	return c.saveExecutionPolicy.CallUnary(ctx, req)
 }
 
-// GetWorkspaceAllocation calls platform.v1.InventoryService.GetWorkspaceAllocation.
-func (c *inventoryServiceClient) GetWorkspaceAllocation(ctx context.Context, req *connect.Request[v1.GetWorkspaceAllocationRequest]) (*connect.Response[v1.GetWorkspaceAllocationResponse], error) {
-	return c.getWorkspaceAllocation.CallUnary(ctx, req)
-}
-
-// SetWorkspaceAllocation calls platform.v1.InventoryService.SetWorkspaceAllocation.
-func (c *inventoryServiceClient) SetWorkspaceAllocation(ctx context.Context, req *connect.Request[v1.SetWorkspaceAllocationRequest]) (*connect.Response[v1.SetWorkspaceAllocationResponse], error) {
-	return c.setWorkspaceAllocation.CallUnary(ctx, req)
-}
-
 // ResolveExecution calls platform.v1.InventoryService.ResolveExecution.
 func (c *inventoryServiceClient) ResolveExecution(ctx context.Context, req *connect.Request[v1.ResolveExecutionRequest]) (*connect.Response[v1.ResolveExecutionResponse], error) {
 	return c.resolveExecution.CallUnary(ctx, req)
-}
-
-// RegisterNodeQualification calls platform.v1.InventoryService.RegisterNodeQualification.
-func (c *inventoryServiceClient) RegisterNodeQualification(ctx context.Context, req *connect.Request[v1.RegisterNodeQualificationRequest]) (*connect.Response[v1.RegisterNodeQualificationResponse], error) {
-	return c.registerNodeQualification.CallUnary(ctx, req)
-}
-
-// RevokeNodeQualification calls platform.v1.InventoryService.RevokeNodeQualification.
-func (c *inventoryServiceClient) RevokeNodeQualification(ctx context.Context, req *connect.Request[v1.RevokeNodeQualificationRequest]) (*connect.Response[v1.RevokeNodeQualificationResponse], error) {
-	return c.revokeNodeQualification.CallUnary(ctx, req)
-}
-
-// ListNodeQualifications calls platform.v1.InventoryService.ListNodeQualifications.
-func (c *inventoryServiceClient) ListNodeQualifications(ctx context.Context, req *connect.Request[v1.ListNodeQualificationsRequest]) (*connect.Response[v1.ListNodeQualificationsResponse], error) {
-	return c.listNodeQualifications.CallUnary(ctx, req)
 }
 
 // SetDomainTLSSecret calls platform.v1.InventoryService.SetDomainTLSSecret.
@@ -428,14 +348,14 @@ func (c *inventoryServiceClient) VerifyRegistry(ctx context.Context, req *connec
 	return c.verifyRegistry.CallUnary(ctx, req)
 }
 
-// GetInstanceSettings calls platform.v1.InventoryService.GetInstanceSettings.
-func (c *inventoryServiceClient) GetInstanceSettings(ctx context.Context, req *connect.Request[v1.GetInstanceSettingsRequest]) (*connect.Response[v1.GetInstanceSettingsResponse], error) {
-	return c.getInstanceSettings.CallUnary(ctx, req)
+// GetRuntimeSetting calls platform.v1.InventoryService.GetRuntimeSetting.
+func (c *inventoryServiceClient) GetRuntimeSetting(ctx context.Context, req *connect.Request[v1.GetRuntimeSettingRequest]) (*connect.Response[v1.GetRuntimeSettingResponse], error) {
+	return c.getRuntimeSetting.CallUnary(ctx, req)
 }
 
-// SetWorkspaceSelfCreate calls platform.v1.InventoryService.SetWorkspaceSelfCreate.
-func (c *inventoryServiceClient) SetWorkspaceSelfCreate(ctx context.Context, req *connect.Request[v1.SetWorkspaceSelfCreateRequest]) (*connect.Response[v1.SetWorkspaceSelfCreateResponse], error) {
-	return c.setWorkspaceSelfCreate.CallUnary(ctx, req)
+// UpdateRuntimeSetting calls platform.v1.InventoryService.UpdateRuntimeSetting.
+func (c *inventoryServiceClient) UpdateRuntimeSetting(ctx context.Context, req *connect.Request[v1.UpdateRuntimeSettingRequest]) (*connect.Response[v1.UpdateRuntimeSettingResponse], error) {
+	return c.updateRuntimeSetting.CallUnary(ctx, req)
 }
 
 // ListSystemComponents calls platform.v1.InventoryService.ListSystemComponents.
@@ -462,22 +382,17 @@ type InventoryServiceHandler interface {
 	UpdateRegistry(context.Context, *connect.Request[v1.UpdateRegistryRequest]) (*connect.Response[v1.UpdateRegistryResponse], error)
 	GetExecutionPolicy(context.Context, *connect.Request[v1.GetExecutionPolicyRequest]) (*connect.Response[v1.GetExecutionPolicyResponse], error)
 	SaveExecutionPolicy(context.Context, *connect.Request[v1.SaveExecutionPolicyRequest]) (*connect.Response[v1.SaveExecutionPolicyResponse], error)
-	GetWorkspaceAllocation(context.Context, *connect.Request[v1.GetWorkspaceAllocationRequest]) (*connect.Response[v1.GetWorkspaceAllocationResponse], error)
-	SetWorkspaceAllocation(context.Context, *connect.Request[v1.SetWorkspaceAllocationRequest]) (*connect.Response[v1.SetWorkspaceAllocationResponse], error)
 	ResolveExecution(context.Context, *connect.Request[v1.ResolveExecutionRequest]) (*connect.Response[v1.ResolveExecutionResponse], error)
-	// 登记只记录安装者线下验收事实，不把节点置为就绪；就绪仍由worker连接核验产生。
-	RegisterNodeQualification(context.Context, *connect.Request[v1.RegisterNodeQualificationRequest]) (*connect.Response[v1.RegisterNodeQualificationResponse], error)
-	RevokeNodeQualification(context.Context, *connect.Request[v1.RevokeNodeQualificationRequest]) (*connect.Response[v1.RevokeNodeQualificationResponse], error)
-	ListNodeQualifications(context.Context, *connect.Request[v1.ListNodeQualificationsRequest]) (*connect.Response[v1.ListNodeQualificationsResponse], error)
 	// 域名 TLS 绑定属实例级证书管理：secret_name 为空串即解除绑定，不删除 Secret 本身。
 	SetDomainTLSSecret(context.Context, *connect.Request[v1.SetDomainTLSSecretRequest]) (*connect.Response[v1.SetDomainTLSSecretResponse], error)
 	GetDomainTLSSecret(context.Context, *connect.Request[v1.GetDomainTLSSecretRequest]) (*connect.Response[v1.GetDomainTLSSecretResponse], error)
 	// 验证输出仓库当前凭据版本：真实执行网络/认证探测（可选校验指定引用的读取），
 	// 全部通过才标记 verified_at/verified_revision，构建与部署以该标记为准；失败关闭不标记。
 	VerifyRegistry(context.Context, *connect.Request[v1.VerifyRegistryRequest]) (*connect.Response[v1.VerifyRegistryResponse], error)
-	// 实例设置：登录身份均可读（控制台据此决定入口展示），写入仅限全局管理员。
-	GetInstanceSettings(context.Context, *connect.Request[v1.GetInstanceSettingsRequest]) (*connect.Response[v1.GetInstanceSettingsResponse], error)
-	SetWorkspaceSelfCreate(context.Context, *connect.Request[v1.SetWorkspaceSelfCreateRequest]) (*connect.Response[v1.SetWorkspaceSelfCreateResponse], error)
+	// Grouped runtime instance settings: values are JSON documents keyed by
+	// group; readable by any logged-in identity, writable by global admins only.
+	GetRuntimeSetting(context.Context, *connect.Request[v1.GetRuntimeSettingRequest]) (*connect.Response[v1.GetRuntimeSettingResponse], error)
+	UpdateRuntimeSetting(context.Context, *connect.Request[v1.UpdateRuntimeSettingRequest]) (*connect.Response[v1.UpdateRuntimeSettingResponse], error)
 	// 平台自身系统组件只读状态与容器日志（仅全局管理员可读，托管版可通过启动配置关闭）。
 	ListSystemComponents(context.Context, *connect.Request[v1.ListSystemComponentsRequest]) (*connect.Response[v1.ListSystemComponentsResponse], error)
 	ReadSystemComponentLogs(context.Context, *connect.Request[v1.ReadSystemComponentLogsRequest]) (*connect.Response[v1.ReadSystemComponentLogsResponse], error)
@@ -556,40 +471,10 @@ func NewInventoryServiceHandler(svc InventoryServiceHandler, opts ...connect.Han
 		connect.WithSchema(inventoryServiceMethods.ByName("SaveExecutionPolicy")),
 		connect.WithHandlerOptions(opts...),
 	)
-	inventoryServiceGetWorkspaceAllocationHandler := connect.NewUnaryHandler(
-		InventoryServiceGetWorkspaceAllocationProcedure,
-		svc.GetWorkspaceAllocation,
-		connect.WithSchema(inventoryServiceMethods.ByName("GetWorkspaceAllocation")),
-		connect.WithHandlerOptions(opts...),
-	)
-	inventoryServiceSetWorkspaceAllocationHandler := connect.NewUnaryHandler(
-		InventoryServiceSetWorkspaceAllocationProcedure,
-		svc.SetWorkspaceAllocation,
-		connect.WithSchema(inventoryServiceMethods.ByName("SetWorkspaceAllocation")),
-		connect.WithHandlerOptions(opts...),
-	)
 	inventoryServiceResolveExecutionHandler := connect.NewUnaryHandler(
 		InventoryServiceResolveExecutionProcedure,
 		svc.ResolveExecution,
 		connect.WithSchema(inventoryServiceMethods.ByName("ResolveExecution")),
-		connect.WithHandlerOptions(opts...),
-	)
-	inventoryServiceRegisterNodeQualificationHandler := connect.NewUnaryHandler(
-		InventoryServiceRegisterNodeQualificationProcedure,
-		svc.RegisterNodeQualification,
-		connect.WithSchema(inventoryServiceMethods.ByName("RegisterNodeQualification")),
-		connect.WithHandlerOptions(opts...),
-	)
-	inventoryServiceRevokeNodeQualificationHandler := connect.NewUnaryHandler(
-		InventoryServiceRevokeNodeQualificationProcedure,
-		svc.RevokeNodeQualification,
-		connect.WithSchema(inventoryServiceMethods.ByName("RevokeNodeQualification")),
-		connect.WithHandlerOptions(opts...),
-	)
-	inventoryServiceListNodeQualificationsHandler := connect.NewUnaryHandler(
-		InventoryServiceListNodeQualificationsProcedure,
-		svc.ListNodeQualifications,
-		connect.WithSchema(inventoryServiceMethods.ByName("ListNodeQualifications")),
 		connect.WithHandlerOptions(opts...),
 	)
 	inventoryServiceSetDomainTLSSecretHandler := connect.NewUnaryHandler(
@@ -610,16 +495,16 @@ func NewInventoryServiceHandler(svc InventoryServiceHandler, opts ...connect.Han
 		connect.WithSchema(inventoryServiceMethods.ByName("VerifyRegistry")),
 		connect.WithHandlerOptions(opts...),
 	)
-	inventoryServiceGetInstanceSettingsHandler := connect.NewUnaryHandler(
-		InventoryServiceGetInstanceSettingsProcedure,
-		svc.GetInstanceSettings,
-		connect.WithSchema(inventoryServiceMethods.ByName("GetInstanceSettings")),
+	inventoryServiceGetRuntimeSettingHandler := connect.NewUnaryHandler(
+		InventoryServiceGetRuntimeSettingProcedure,
+		svc.GetRuntimeSetting,
+		connect.WithSchema(inventoryServiceMethods.ByName("GetRuntimeSetting")),
 		connect.WithHandlerOptions(opts...),
 	)
-	inventoryServiceSetWorkspaceSelfCreateHandler := connect.NewUnaryHandler(
-		InventoryServiceSetWorkspaceSelfCreateProcedure,
-		svc.SetWorkspaceSelfCreate,
-		connect.WithSchema(inventoryServiceMethods.ByName("SetWorkspaceSelfCreate")),
+	inventoryServiceUpdateRuntimeSettingHandler := connect.NewUnaryHandler(
+		InventoryServiceUpdateRuntimeSettingProcedure,
+		svc.UpdateRuntimeSetting,
+		connect.WithSchema(inventoryServiceMethods.ByName("UpdateRuntimeSetting")),
 		connect.WithHandlerOptions(opts...),
 	)
 	inventoryServiceListSystemComponentsHandler := connect.NewUnaryHandler(
@@ -658,28 +543,18 @@ func NewInventoryServiceHandler(svc InventoryServiceHandler, opts ...connect.Han
 			inventoryServiceGetExecutionPolicyHandler.ServeHTTP(w, r)
 		case InventoryServiceSaveExecutionPolicyProcedure:
 			inventoryServiceSaveExecutionPolicyHandler.ServeHTTP(w, r)
-		case InventoryServiceGetWorkspaceAllocationProcedure:
-			inventoryServiceGetWorkspaceAllocationHandler.ServeHTTP(w, r)
-		case InventoryServiceSetWorkspaceAllocationProcedure:
-			inventoryServiceSetWorkspaceAllocationHandler.ServeHTTP(w, r)
 		case InventoryServiceResolveExecutionProcedure:
 			inventoryServiceResolveExecutionHandler.ServeHTTP(w, r)
-		case InventoryServiceRegisterNodeQualificationProcedure:
-			inventoryServiceRegisterNodeQualificationHandler.ServeHTTP(w, r)
-		case InventoryServiceRevokeNodeQualificationProcedure:
-			inventoryServiceRevokeNodeQualificationHandler.ServeHTTP(w, r)
-		case InventoryServiceListNodeQualificationsProcedure:
-			inventoryServiceListNodeQualificationsHandler.ServeHTTP(w, r)
 		case InventoryServiceSetDomainTLSSecretProcedure:
 			inventoryServiceSetDomainTLSSecretHandler.ServeHTTP(w, r)
 		case InventoryServiceGetDomainTLSSecretProcedure:
 			inventoryServiceGetDomainTLSSecretHandler.ServeHTTP(w, r)
 		case InventoryServiceVerifyRegistryProcedure:
 			inventoryServiceVerifyRegistryHandler.ServeHTTP(w, r)
-		case InventoryServiceGetInstanceSettingsProcedure:
-			inventoryServiceGetInstanceSettingsHandler.ServeHTTP(w, r)
-		case InventoryServiceSetWorkspaceSelfCreateProcedure:
-			inventoryServiceSetWorkspaceSelfCreateHandler.ServeHTTP(w, r)
+		case InventoryServiceGetRuntimeSettingProcedure:
+			inventoryServiceGetRuntimeSettingHandler.ServeHTTP(w, r)
+		case InventoryServiceUpdateRuntimeSettingProcedure:
+			inventoryServiceUpdateRuntimeSettingHandler.ServeHTTP(w, r)
 		case InventoryServiceListSystemComponentsProcedure:
 			inventoryServiceListSystemComponentsHandler.ServeHTTP(w, r)
 		case InventoryServiceReadSystemComponentLogsProcedure:
@@ -737,28 +612,8 @@ func (UnimplementedInventoryServiceHandler) SaveExecutionPolicy(context.Context,
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("platform.v1.InventoryService.SaveExecutionPolicy is not implemented"))
 }
 
-func (UnimplementedInventoryServiceHandler) GetWorkspaceAllocation(context.Context, *connect.Request[v1.GetWorkspaceAllocationRequest]) (*connect.Response[v1.GetWorkspaceAllocationResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("platform.v1.InventoryService.GetWorkspaceAllocation is not implemented"))
-}
-
-func (UnimplementedInventoryServiceHandler) SetWorkspaceAllocation(context.Context, *connect.Request[v1.SetWorkspaceAllocationRequest]) (*connect.Response[v1.SetWorkspaceAllocationResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("platform.v1.InventoryService.SetWorkspaceAllocation is not implemented"))
-}
-
 func (UnimplementedInventoryServiceHandler) ResolveExecution(context.Context, *connect.Request[v1.ResolveExecutionRequest]) (*connect.Response[v1.ResolveExecutionResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("platform.v1.InventoryService.ResolveExecution is not implemented"))
-}
-
-func (UnimplementedInventoryServiceHandler) RegisterNodeQualification(context.Context, *connect.Request[v1.RegisterNodeQualificationRequest]) (*connect.Response[v1.RegisterNodeQualificationResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("platform.v1.InventoryService.RegisterNodeQualification is not implemented"))
-}
-
-func (UnimplementedInventoryServiceHandler) RevokeNodeQualification(context.Context, *connect.Request[v1.RevokeNodeQualificationRequest]) (*connect.Response[v1.RevokeNodeQualificationResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("platform.v1.InventoryService.RevokeNodeQualification is not implemented"))
-}
-
-func (UnimplementedInventoryServiceHandler) ListNodeQualifications(context.Context, *connect.Request[v1.ListNodeQualificationsRequest]) (*connect.Response[v1.ListNodeQualificationsResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("platform.v1.InventoryService.ListNodeQualifications is not implemented"))
 }
 
 func (UnimplementedInventoryServiceHandler) SetDomainTLSSecret(context.Context, *connect.Request[v1.SetDomainTLSSecretRequest]) (*connect.Response[v1.SetDomainTLSSecretResponse], error) {
@@ -773,12 +628,12 @@ func (UnimplementedInventoryServiceHandler) VerifyRegistry(context.Context, *con
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("platform.v1.InventoryService.VerifyRegistry is not implemented"))
 }
 
-func (UnimplementedInventoryServiceHandler) GetInstanceSettings(context.Context, *connect.Request[v1.GetInstanceSettingsRequest]) (*connect.Response[v1.GetInstanceSettingsResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("platform.v1.InventoryService.GetInstanceSettings is not implemented"))
+func (UnimplementedInventoryServiceHandler) GetRuntimeSetting(context.Context, *connect.Request[v1.GetRuntimeSettingRequest]) (*connect.Response[v1.GetRuntimeSettingResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("platform.v1.InventoryService.GetRuntimeSetting is not implemented"))
 }
 
-func (UnimplementedInventoryServiceHandler) SetWorkspaceSelfCreate(context.Context, *connect.Request[v1.SetWorkspaceSelfCreateRequest]) (*connect.Response[v1.SetWorkspaceSelfCreateResponse], error) {
-	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("platform.v1.InventoryService.SetWorkspaceSelfCreate is not implemented"))
+func (UnimplementedInventoryServiceHandler) UpdateRuntimeSetting(context.Context, *connect.Request[v1.UpdateRuntimeSettingRequest]) (*connect.Response[v1.UpdateRuntimeSettingResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("platform.v1.InventoryService.UpdateRuntimeSetting is not implemented"))
 }
 
 func (UnimplementedInventoryServiceHandler) ListSystemComponents(context.Context, *connect.Request[v1.ListSystemComponentsRequest]) (*connect.Response[v1.ListSystemComponentsResponse], error) {

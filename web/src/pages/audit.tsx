@@ -1,5 +1,8 @@
 import { FileClock } from "lucide-react";
-import { DataTable, Empty, Pager, QueryState } from "../components/console-kit";
+import { useState } from "react";
+import { DataTable, Empty, Notice, Pager, QueryState } from "../components/console-kit";
+import { Button } from "../components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "../components/ui/dialog";
 import { CopyableValue } from "../components/copyable-value";
 import { RelativeTime } from "../components/relative-time";
 import { TableSkeleton } from "../components/skeletons";
@@ -8,6 +11,47 @@ import { AuditService } from "../gen/platform/v1/audit_pb";
 import { useRPC } from "../lib/queries";
 import { auditActionLabel, auditObjectTypeLabel, auditResultMeta } from "../lib/status";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../components/ui/tooltip";
+
+// 空对象或空串视为无元数据；解析失败时仍按原文展示。
+function hasMetadata(metadataJson: string): boolean {
+  if (!metadataJson.trim()) return false;
+  try {
+    const parsed: unknown = JSON.parse(metadataJson);
+    return parsed !== null && typeof parsed === "object" && Object.keys(parsed as object).length > 0;
+  } catch {
+    return true;
+  }
+}
+function prettyMetadata(metadataJson: string): string {
+  try {
+    return JSON.stringify(JSON.parse(metadataJson), null, 2);
+  } catch {
+    return metadataJson;
+  }
+}
+
+// 非空审计元数据详情弹窗：格式化展示 JSON，便于核对变更前后与附加事实。
+function AuditMetadataDialog({ metadataJson }: { metadataJson: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button type="button" variant="ghost" size="sm" className="h-6 px-2 text-xs">
+          详情
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>审计元数据</DialogTitle>
+          <DialogDescription>该事件记录的附加结构化信息（只读）。</DialogDescription>
+        </DialogHeader>
+        <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-all rounded-lg border bg-surface-subtle/60 p-3 font-mono text-xs leading-relaxed">
+          {prettyMetadata(metadataJson)}
+        </pre>
+      </DialogContent>
+    </Dialog>
+  );
+}
 
 export function AuditEvents({
   workspaceId = "",
@@ -85,7 +129,12 @@ export function AuditEvents({
                 {
                   id: "result",
                   title: "结果",
-                  cell: (event) => <StatusFromMeta meta={auditResultMeta(event.result)} />,
+                  cell: (event) => (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <StatusFromMeta meta={auditResultMeta(event.result)} />
+                      {hasMetadata(event.metadataJson) && <AuditMetadataDialog metadataJson={event.metadataJson} />}
+                    </div>
+                  ),
                 },
                 {
                   id: "trace",

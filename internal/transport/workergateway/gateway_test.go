@@ -49,7 +49,7 @@ func setupTLS(t *testing.T, mutate func(*Config)) tlsEnvironment {
 	if err := db.Create(&model.User{ID: "101", Username: "root", PasswordHash: "hash", InstanceAdmin: true}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Exec(`INSERT INTO instance_settings(singleton,id) VALUES(TRUE,'201'); INSERT INTO execution_nodes(id,instance_id,name,worker_id) VALUES('301','201','节点','worker-1')`).Error; err != nil {
+	if err := db.Exec(`INSERT INTO execution_nodes(id,name,worker_id) VALUES(301,'节点','worker-1')`).Error; err != nil {
 		t.Fatal(err)
 	}
 	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -320,13 +320,13 @@ func TestDuplicateConnectionEpochPreventsOldDisconnectOverwritingNewPresence(t *
 	if err := second.Send(&platformv1.WorkerEnvelope{Payload: &platformv1.WorkerEnvelope_Heartbeat{Heartbeat: &platformv1.WorkerHeartbeat{ClusterNodeUid: "unverified-uid", Os: "linux", Arch: "amd64"}}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := second.Send(&platformv1.WorkerEnvelope{Payload: &platformv1.WorkerEnvelope_Qualification{Qualification: &platformv1.WorkerQualification{QualificationId: "fake", Nonce: welcome2.GetWelcome().QualificationNonce, ClusterNodeUid: "unverified-uid", Os: "linux", Arch: "amd64", Build: true}}}); err != nil {
-		t.Fatal(err)
-	}
-	rejection, err := second.Receive()
-	if err != nil || rejection.GetRejection() == nil {
-		t.Fatalf("缺Verifier不应通过=%#v,%v", rejection, err)
-	}
+	waitUntil(t, func() bool {
+		var state struct{ LastSeen *time.Time }
+		if err := env.db.Table("execution_nodes").Where("id='301'").Take(&state).Error; err != nil {
+			return false
+		}
+		return state.LastSeen != nil
+	})
 	var state struct {
 		BuildReady     bool
 		ClusterNodeUID string
@@ -336,7 +336,76 @@ func TestDuplicateConnectionEpochPreventsOldDisconnectOverwritingNewPresence(t *
 		t.Fatal(err)
 	}
 	if state.BuildReady || state.ClusterNodeUID != "" || state.LastSeen == nil {
-		t.Fatalf("自报资格被信任=%#v", state)
+		t.Fatalf("心跳不得把自报UID/能力写成资产与就绪事实=%#v", state)
+	}
+}
+
+// The mTLS-authenticated stream plus the WorkerWelcome nonce challenge is the
+// whole trust base: a wrong nonce is rejected without touching node facts,
+// while a correct nonce persists the self-reported identity and readiness
+// booleans verbatim (no qualification approval lookup remains).
+func TestQualificationVerifiesNonceBeforePersistingSelfReport(t *testing.T) {
+	env := setupTLS(t, nil)
+	stream, cancel := openStream(t, env, "301", "worker-1")
+	defer cancel()
+	welcome, err := stream.Receive()
+	if err != nil {
+		t.Fatal(err)
+	}
+	nonce := welcome.GetWelcome().QualificationNonce
+	if nonce == "" {
+		t.Fatal("welcome 缺少资格 nonce")
+	}
+	// Wrong nonce: rejected, node facts untouched.
+	if err := stream.Send(&platformv1.WorkerEnvelope{Payload: &platformv1.WorkerEnvelope_Qualification{Qualification: &platformv1.WorkerQualification{Nonce: "wrong-" + nonce, ClusterNodeUid: "uid-x", Os: "linux", Arch: "amd64", Build: true}}}); err != nil {
+		t.Fatal(err)
+	}
+	rejection, err := stream.Receive()
+	if err != nil || rejection.GetRejection() == nil || rejection.GetRejection().Code != "QUALIFICATION_REJECTED" {
+		t.Fatalf("错误nonce必须被拒绝=%#v,%v", rejection, err)
+	}
+	var state struct {
+		BuildReady     bool
+		ClusterNodeUID string
+	}
+	if err := env.db.Table("execution_nodes").Where("id='301'").Take(&state).Error; err != nil {
+		t.Fatal(err)
+	}
+	if state.BuildReady || state.ClusterNodeUID != "" {
+		t.Fatalf("被拒绝的自报不得写库=%#v", state)
+	}
+	// Missing identity facts: rejected as well.
+	if err := stream.Send(&platformv1.WorkerEnvelope{Payload: &platformv1.WorkerEnvelope_Qualification{Qualification: &platformv1.WorkerQualification{Nonce: nonce, ClusterNodeUid: "uid-x", Os: "", Arch: "amd64"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if rejection, err = stream.Receive(); err != nil || rejection.GetRejection() == nil {
+		t.Fatalf("缺失身份事实必须被拒绝=%#v,%v", rejection, err)
+	}
+	// Correct nonce: self-report is persisted verbatim and acknowledged.
+	if err := stream.Send(&platformv1.WorkerEnvelope{Payload: &platformv1.WorkerEnvelope_Qualification{Qualification: &platformv1.WorkerQualification{Nonce: nonce, ClusterNodeUid: "node-uid-301", Os: "linux", Arch: "amd64", Build: true, Runtime: true, Ingress: false, Metrics: true}}}); err != nil {
+		t.Fatal(err)
+	}
+	ack, err := stream.Receive()
+	if err != nil || ack.GetAck() == nil || ack.GetAck().Channel != "qualification" || ack.GetAck().State != "VERIFIED" {
+		t.Fatalf("正确nonce应确认资格=%#v,%v", ack, err)
+	}
+	if err := env.db.Table("execution_nodes").Where("id='301'").Take(&state).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !state.BuildReady || state.ClusterNodeUID != "node-uid-301" {
+		t.Fatalf("自报能力未按nonce校验后入库=%#v", state)
+	}
+	var readiness struct {
+		RuntimeReady    bool
+		IngressReady    bool
+		MetricsReady    bool
+		ReadinessReason string
+	}
+	if err := env.db.Table("execution_nodes").Where("id='301'").Take(&readiness).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !readiness.RuntimeReady || readiness.IngressReady || !readiness.MetricsReady || readiness.ReadinessReason == "" {
+		t.Fatalf("就绪布尔未逐字入库=%#v", readiness)
 	}
 }
 func TestRevocationClosesExistingBidiAndRejectsFurtherMessages(t *testing.T) {
@@ -392,7 +461,7 @@ func (f *fakeBuild) ApplyEvent(_ context.Context, _ build.WorkerIdentity, value 
 	f.events[value.Seq] = value
 	return build.Ack{Seq: value.Seq, Duplicate: duplicate, State: "RUNNING"}, nil
 }
-func (f *fakeBuild) AppendLogs(_ context.Context, _ build.WorkerIdentity, value build.LogInput) (build.Ack, error) {
+func (f *fakeBuild) ApplyLog(_ context.Context, _ build.WorkerIdentity, value build.LogInput) (build.Ack, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.logs == nil {

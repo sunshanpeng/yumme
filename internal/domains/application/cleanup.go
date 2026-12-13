@@ -28,7 +28,6 @@ type cleanupJob struct {
 	ApplicationID   string    `gorm:"column:application_id"`
 	NodeID          string    `gorm:"column:node_id"`
 	ClusterNodeUID  string    `gorm:"column:cluster_node_uid"`
-	RequestedBy     string    `gorm:"column:requested_by"`
 	DeleteVolumes   bool      `gorm:"column:delete_volumes"`
 	State           string    `gorm:"column:state"`
 	ErrorCode       string    `gorm:"column:error_code"`
@@ -146,7 +145,7 @@ func (s *Service) CompleteCleanup(ctx context.Context, w CleanupWorker, lease Cl
 		switch {
 		case result.ErrorCode != "":
 			updates["state"], updates["error_code"] = CleanupFailed, result.ErrorCode
-			if err := audit.Record(tx, job.RequestedBy, "application.cleanup.failed", "application_cleanup_job", job.ID, &job.WorkspaceID, &job.ApplicationID); err != nil {
+			if err := audit.Record(tx, job.CreatedBy, "application.cleanup.failed", "application_cleanup_job", job.ID, &job.WorkspaceID, &job.ApplicationID); err != nil {
 				return err
 			}
 		case result.Done && result.HasVolumes:
@@ -155,10 +154,22 @@ func (s *Service) CompleteCleanup(ctx context.Context, w CleanupWorker, lease Cl
 			}
 			updates["state"] = CleanupWaitingVolumes
 		case result.Done:
-			updates["state"] = CleanupDeleted
-			if err := markDeleted(tx, row, job.RequestedBy); err != nil {
+			// Terminal completion: mark the application DELETED, record the
+			// audit fact, then drop the finished job row in the same
+			// transaction — audit_events keeps the history while the jobs
+			// table only tracks in-flight cleanup work (requested_by is gone;
+			// created_by identifies the originating administrator).
+			if err := markDeleted(tx, row, job.CreatedBy); err != nil {
 				return err
 			}
+			deleted := tx.Where("id = ?", job.ID).Delete(&cleanupJob{})
+			if deleted.Error != nil {
+				return deleted.Error
+			}
+			if deleted.RowsAffected != 1 {
+				return authorization.ErrConflict
+			}
+			return nil
 		}
 		return tx.Model(&job).Updates(updates).Error
 	})

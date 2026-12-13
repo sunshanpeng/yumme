@@ -84,7 +84,7 @@ type WebhookEvent struct {
 }
 
 // record is the private GORM model for application_git_sources (see
-// migrations/02_v0_2_0_core_features.sql).
+// migrations/01_init.sql).
 type record struct {
 	ID                     int64      `gorm:"column:id;primaryKey;autoIncrement"`
 	WorkspaceID            string     `gorm:"column:workspace_id"`

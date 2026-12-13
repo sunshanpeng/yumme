@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -6,23 +6,25 @@ import {
   Container,
   FileClock,
   FolderKanban,
-  Gauge,
   KeyRound,
   LoaderCircle,
   Pencil,
   Plus,
   Server,
+  Settings2,
+  ShieldCheck,
   SlidersHorizontal,
+  UserPlus,
   Users as UsersIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 import { z } from "zod";
 import { IdentityService, type User } from "../gen/platform/v1/identity_pb";
-import { InventoryService } from "../gen/platform/v1/inventory_pb";
 import { OAuthAdminService, type OAuthClient } from "../gen/platform/v1/oauth_admin_pb";
 import { WorkspaceService } from "../gen/platform/v1/resources_pb";
 import { Button } from "../components/ui/button";
 import { Badge } from "../components/ui/badge";
+import { Label } from "../components/ui/label";
 import { Switch } from "../components/ui/switch";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "../components/ui/dialog";
 import {
@@ -43,14 +45,14 @@ import { SidebarLayout } from "../components/sidebar-layout";
 import { TableSkeleton } from "../components/skeletons";
 import { StatusBadge, StatusFromMeta } from "../components/status-badge";
 import { entityInitial } from "../lib/format";
-import { errorMessage, oauthScopes, platform, roleLabel } from "../lib/platform";
+import { errorMessage, formatTime, oauthScopes, platform, roleLabel } from "../lib/platform";
 import { invalidateMethods, useExternalLogin, useRPC, useUser } from "../lib/queries";
 import { activeStatusMeta } from "../lib/status";
 import { sessionOptions } from "../session";
 import { CreateWorkspaceDialog, useCursor } from "./workspaces";
 import { AuditEvents } from "./audit";
 import { PlatformSetup } from "./platform-setup";
-import { AllocationsPage, NodesPage, PolicyPage, RegistriesPage } from "./inventory";
+import { NodesPage, OIDCProvidersPage, PolicyPage, RegistriesPage, RuntimeSettingsPage } from "./inventory";
 import { SystemStatusPage } from "./system-status";
 
 export function PlatformPage({
@@ -58,7 +60,7 @@ export function PlatformPage({
   tab,
 }: {
   users?: boolean;
-  tab?: "nodes" | "registries" | "system" | "policy" | "allocations" | "oauth-clients" | "audit";
+  tab?: "nodes" | "registries" | "system" | "policy" | "settings" | "oidc" | "oauth-clients" | "audit";
 }) {
   const user = useUser();
   const session = useQuery(sessionOptions);
@@ -95,6 +97,7 @@ export function PlatformPage({
           items: [
             { to: "/platform/workspaces", label: "工作空间", icon: FolderKanban, active: activeKey === "workspaces" },
             { to: "/platform/users", label: "用户与安全", icon: UsersIcon, active: activeKey === "users" },
+            { to: "/platform/oidc", label: "OIDC 身份源", icon: ShieldCheck, active: activeKey === "oidc" },
             { to: "/platform/oauth-clients", label: "OAuth 客户端", icon: KeyRound, active: activeKey === "oauth-clients" },
           ],
         },
@@ -106,7 +109,7 @@ export function PlatformPage({
           title: "策略与合规",
           items: [
             { to: "/platform/policy", label: "平台策略", icon: SlidersHorizontal, active: activeKey === "policy" },
-            { to: "/platform/allocations", label: "资源分配", icon: Gauge, active: activeKey === "allocations" },
+            { to: "/platform/settings", label: "运行时设置", icon: Settings2, active: activeKey === "settings" },
             { to: "/platform/audit", label: "全局审计", icon: FileClock, active: activeKey === "audit" },
           ],
         },
@@ -122,8 +125,10 @@ export function PlatformPage({
         <SystemStatusPage />
       ) : tab === "policy" ? (
         <PolicyPage />
-      ) : tab === "allocations" ? (
-        <AllocationsPage />
+      ) : tab === "settings" ? (
+        <RuntimeSettingsPage />
+      ) : tab === "oidc" ? (
+        <OIDCProvidersPage />
       ) : tab === "oauth-clients" ? (
         <OAuthClientsPage />
       ) : tab === "audit" ? (
@@ -141,7 +146,6 @@ export const PlatformNodesRoute = () => <PlatformPage tab="nodes" />;
 export const PlatformRegistriesRoute = () => <PlatformPage tab="registries" />;
 export const PlatformSystemRoute = () => <PlatformPage tab="system" />;
 export const PlatformPolicyRoute = () => <PlatformPage tab="policy" />;
-export const PlatformAllocationsRoute = () => <PlatformPage tab="allocations" />;
 export const PlatformOAuthClientsRoute = () => <PlatformPage tab="oauth-clients" />;
 export const PlatformAuditRoute = () => <PlatformPage tab="audit" />;
 
@@ -153,24 +157,7 @@ function GlobalAudit() {
 function Workspaces() {
   const { cursor, onPage } = useCursor();
   const [createOpen, setCreateOpen] = useState(false);
-  const client = useQueryClient();
   const query = useRPC(WorkspaceService.method.listWorkspaces, { limit: 24, cursor });
-  const settings = useRPC(InventoryService.method.getInstanceSettings, {});
-  const [savingToggle, setSavingToggle] = useState(false);
-  const selfCreate = settings.data?.workspaceSelfCreate === true;
-
-  const toggleSelfCreate = async (next: boolean) => {
-    setSavingToggle(true);
-    try {
-      await platform.inventory.setWorkspaceSelfCreate({ enabled: next });
-      await invalidateMethods(client, ["GetInstanceSettings"]);
-      toast.success(next ? "已允许登录成员自行创建工作空间" : "已切换为仅全局管理员可创建工作空间");
-    } catch (reason) {
-      toast.error(errorMessage(reason));
-    } finally {
-      setSavingToggle(false);
-    }
-  };
 
   return (
     <div className="stack">
@@ -179,23 +166,6 @@ function Workspaces() {
         workspaceQuery={query}
         onCreateWorkspace={() => setCreateOpen(true)}
       />
-
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border bg-card px-4 py-3.5 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
-        <div className="min-w-0">
-          <p className="text-sm font-medium">允许成员自行创建工作空间</p>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            {selfCreate
-              ? "已开启：所有已登录用户均可在首页自行创建工作空间。"
-              : "已关闭：仅全局管理员可以创建新的工作空间。"}
-          </p>
-        </div>
-        <Switch
-          aria-label="允许成员自行创建工作空间"
-          checked={selfCreate}
-          disabled={savingToggle || settings.isPending}
-          onCheckedChange={(checked) => void toggleSelfCreate(checked)}
-        />
-      </div>
 
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
@@ -357,11 +327,22 @@ function Users() {
 
   return (
     <div className="stack">
-      <div>
-        <h2 className="text-lg font-semibold">用户与安全</h2>
-        <p className="mt-1 text-sm text-muted-foreground">
-          管理实例用户的全局管理员身份、账户状态与密码重置。身份变更实时生效；停用账户或重置密码会立即使该用户既有会话与个人访问令牌失效；管理员不可查看或操作他人的个人 PAT。
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h2 className="text-lg font-semibold">用户与安全</h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            管理实例用户的全局管理员身份、账户状态与密码重置。身份变更实时生效；停用账户或重置密码会立即使该用户既有会话与个人访问令牌失效；管理员不可查看或操作他人的个人 PAT。
+          </p>
+        </div>
+        <CreateUserDialog
+          onCreated={() => invalidateMethods(client, ["ListUsers", "ListAuditEvents"])}
+          trigger={
+            <Button size="sm">
+              <UserPlus />
+              创建用户
+            </Button>
+          }
+        />
       </div>
 
       <Dialog
@@ -605,7 +586,118 @@ function Users() {
   );
 }
 
+
+// 创建用户：无初始密码，激活链接（含一次性令牌）只展示一次，须在到期前完成首次登录设置。
+function CreateUserDialog({
+  trigger,
+  onCreated,
+}: {
+  trigger: ReactNode;
+  onCreated: () => Promise<void> | void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [instanceAdmin, setInstanceAdmin] = useState(false);
+  const [activation, setActivation] = useState<{ link: string; expiresAt: string }>();
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) setActivation(undefined);
+        setOpen(next);
+      }}
+    >
+      {trigger && <DialogTrigger asChild>{trigger}</DialogTrigger>}
+      <DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>创建用户</DialogTitle>
+          <DialogDescription>
+            新账户没有初始密码；创建成功后展示一次性激活链接，用户在到期前通过链接设置密码完成激活。
+          </DialogDescription>
+        </DialogHeader>
+        {activation ? (
+          <div className="space-y-4">
+            <SecretOnce
+              value={activation.link}
+              title="激活链接已生成（仅展示一次）"
+              onDismiss={() => {
+                setActivation(undefined);
+                setOpen(false);
+              }}
+            />
+            <Notice tone="info">
+              链接有效期至 {formatTime(activation.expiresAt)}；到期未激活将失效，届时可重新生成密码重置链接。
+            </Notice>
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  setActivation(undefined);
+                  setOpen(false);
+                }}
+              >
+                完成并关闭
+              </Button>
+            </DialogFooter>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            <DataForm
+              key="create-user"
+              submitLabel="创建用户"
+              toastSuccess="用户已创建"
+              fields={[
+                {
+                  name: "username",
+                  label: "用户名",
+                  required: true,
+                  schema: required.regex(
+                    /^[a-z][a-z0-9_.-]{0,62}$/i,
+                    "使用字母开头的 1～63 位字母、数字、点、横线或下划线",
+                  ),
+                  hint: "创建后不可修改；用户以该名称登录。",
+                },
+              ]}
+              onSubmit={async (value) => {
+                const response = await platform.identity.createUser({
+                  username: value.username,
+                  instanceAdmin,
+                });
+                if (!response.activationToken) throw new Error("服务端未返回激活令牌");
+                setActivation({
+                  link: `${window.location.origin}/reset-password#token=${encodeURIComponent(response.activationToken)}`,
+                  expiresAt: response.expiresAt,
+                });
+                await onCreated();
+              }}
+            >
+              <div className="flex items-start justify-between gap-4 rounded-lg border p-3.5">
+                <div className="space-y-1">
+                  <Label htmlFor="create-user-admin" className="font-medium">
+                    全局管理员
+                  </Label>
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    全局管理员拥有全部工作空间及全局管理权限；普通用户仅可访问被加入的工作空间。
+                  </p>
+                </div>
+                <Switch
+                  id="create-user-admin"
+                  aria-label="全局管理员"
+                  checked={instanceAdmin}
+                  onCheckedChange={setInstanceAdmin}
+                />
+              </div>
+            </DataForm>
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 const splitLines = (value: string) =>
+
   value
     .split(/\r?\n/)
     .map((line) => line.trim())

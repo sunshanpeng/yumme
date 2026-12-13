@@ -11,35 +11,22 @@ import (
 const (
 	StatePending  = "PENDING"
 	StateUploaded = "UPLOADED"
-	StateComplete = "COMPLETE"
 	StateReady    = "READY"
 	StateExpired  = "EXPIRED"
 )
 
-type uploadRecord struct {
-	ID             string `gorm:"column:id;primaryKey;autoIncrement"`
-	WorkspaceID    string
-	ApplicationID  string
-	CreatedBy      string `gorm:"column:created_by;default:null"`
-	ExpectedSize   int64
-	ExpectedSHA256 string
-	Dockerfile     string
-	State          string
-	StorageKey     string
-	SnapshotID     *string
-	CreatedAt      time.Time
-	ExpiresAt      time.Time
-	UploadedAt     *time.Time
-	CompletedAt    *time.Time
-}
-
-func (uploadRecord) TableName() string { return "source_uploads" }
-
+// snapshotRecord is the single source_snapshots row covering the whole
+// upload lifecycle: creation opens a PENDING session (storage_key
+// upload_<hex>.tar.gz, compressed_bytes/sha256 carry the client's expected
+// size and digest), receiving bytes transitions to UPLOADED, and completed
+// validation freezes archive facts on the SAME row and flips it to READY
+// with the logical snapshot_<hex>.tar.gz storage key. The upload session id
+// therefore IS the snapshot id; EXPIRED rows keep history and are marked by
+// the cleanup sweep.
 type snapshotRecord struct {
 	ID              string `gorm:"column:id;primaryKey;autoIncrement"`
 	WorkspaceID     string
 	ApplicationID   string
-	UploadID        string
 	CreatedBy       string `gorm:"column:created_by;default:null"`
 	State           string
 	StorageKey      string
@@ -50,8 +37,11 @@ type snapshotRecord struct {
 	EntryCount      int64
 	Dockerfile      string
 	Entries         []sourcearchive.Entry `gorm:"serializer:json;type:jsonb"`
-	CreatedAt       time.Time
 	ExpiresAt       time.Time
+	UploadedAt      *time.Time
+	CompletedAt     *time.Time
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
 }
 
 func (snapshotRecord) TableName() string { return "source_snapshots" }

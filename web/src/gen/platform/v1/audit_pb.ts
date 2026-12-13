@@ -10,7 +10,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file platform/v1/audit.proto.
  */
 export const file_platform_v1_audit: GenFile = /*@__PURE__*/
-  fileDesc("ChdwbGF0Zm9ybS92MS9hdWRpdC5wcm90bxILcGxhdGZvcm0udjEiTQoWTGlzdEF1ZGl0RXZlbnRzUmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkSDQoFbGltaXQYAiABKAUSDgoGY3Vyc29yGAMgASgJIt4BCgpBdWRpdEV2ZW50EgoKAmlkGAEgASgJEhQKDHdvcmtzcGFjZV9pZBgCIAEoCRIWCg5hcHBsaWNhdGlvbl9pZBgDIAEoCRIQCghhY3Rvcl9pZBgEIAEoCRIOCgZhY3Rpb24YBSABKAkSEwoLb2JqZWN0X3R5cGUYBiABKAkSEQoJb2JqZWN0X2lkGAcgASgJEg4KBnJlc3VsdBgIIAEoCRIQCgh0cmFjZV9pZBgJIAEoCRISCgpjcmVhdGVkX2F0GAogASgJEhYKDmFjdG9yX3VzZXJuYW1lGAsgASgJIlcKF0xpc3RBdWRpdEV2ZW50c1Jlc3BvbnNlEicKBmV2ZW50cxgBIAMoCzIXLnBsYXRmb3JtLnYxLkF1ZGl0RXZlbnQSEwoLbmV4dF9jdXJzb3IYAiABKAkybAoMQXVkaXRTZXJ2aWNlElwKD0xpc3RBdWRpdEV2ZW50cxIjLnBsYXRmb3JtLnYxLkxpc3RBdWRpdEV2ZW50c1JlcXVlc3QaJC5wbGF0Zm9ybS52MS5MaXN0QXVkaXRFdmVudHNSZXNwb25zZUI8WjpnaXRodWIuY29tL3N1bnNoYW5wZW5nL3l1bW1lL2dlbi9nby9wbGF0Zm9ybS92MTtwbGF0Zm9ybXYxYgZwcm90bzM");
+  fileDesc("ChdwbGF0Zm9ybS92MS9hdWRpdC5wcm90bxILcGxhdGZvcm0udjEiTQoWTGlzdEF1ZGl0RXZlbnRzUmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkSDQoFbGltaXQYAiABKAUSDgoGY3Vyc29yGAMgASgJIvUBCgpBdWRpdEV2ZW50EgoKAmlkGAEgASgJEhQKDHdvcmtzcGFjZV9pZBgCIAEoCRIWCg5hcHBsaWNhdGlvbl9pZBgDIAEoCRIQCghhY3Rvcl9pZBgEIAEoCRIOCgZhY3Rpb24YBSABKAkSEwoLb2JqZWN0X3R5cGUYBiABKAkSEQoJb2JqZWN0X2lkGAcgASgJEg4KBnJlc3VsdBgIIAEoCRIQCgh0cmFjZV9pZBgJIAEoCRISCgpjcmVhdGVkX2F0GAogASgJEhYKDmFjdG9yX3VzZXJuYW1lGAsgASgJEhUKDW1ldGFkYXRhX2pzb24YDCABKAkiVwoXTGlzdEF1ZGl0RXZlbnRzUmVzcG9uc2USJwoGZXZlbnRzGAEgAygLMhcucGxhdGZvcm0udjEuQXVkaXRFdmVudBITCgtuZXh0X2N1cnNvchgCIAEoCTJsCgxBdWRpdFNlcnZpY2USXAoPTGlzdEF1ZGl0RXZlbnRzEiMucGxhdGZvcm0udjEuTGlzdEF1ZGl0RXZlbnRzUmVxdWVzdBokLnBsYXRmb3JtLnYxLkxpc3RBdWRpdEV2ZW50c1Jlc3BvbnNlQjxaOmdpdGh1Yi5jb20vc3Vuc2hhbnBlbmcveXVtbWUvZ2VuL2dvL3BsYXRmb3JtL3YxO3BsYXRmb3JtdjFiBnByb3RvMw");
 
 /**
  * @generated from message platform.v1.ListAuditEventsRequest
@@ -99,6 +99,14 @@ export type AuditEvent = Message<"platform.v1.AuditEvent"> & {
    * @generated from field: string actor_username = 11;
    */
   actorUsername: string;
+
+  /**
+   * Optional structured metadata attached by the writer, serialized as a
+   * JSON object; consult it for action-specific details.
+   *
+   * @generated from field: string metadata_json = 12;
+   */
+  metadataJson: string;
 };
 
 /**

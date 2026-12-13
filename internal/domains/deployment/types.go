@@ -103,31 +103,26 @@ type RollbackInput struct {
 	IdempotencyKey         string   `json:"idempotencyKey"`
 }
 
+// Placement 是冻结运行位置的 JSON 快照：持久化在
+// application_releases.placement_snapshot 并经 ReleaseView 暴露。同一组事实
+// 的权威副本在 application_runtime_states 行上，首次发布时冻结且此后不再漂移。
 type Placement struct {
-	ID             string    `gorm:"column:id;primaryKey;autoIncrement"`
-	WorkspaceID    string    `json:"workspaceId"`
-	ApplicationID  string    `json:"applicationId"`
-	InstanceID     string    `json:"instanceId"`
-	NodeID         string    `json:"nodeId"`
-	WorkerID       string    `json:"workerId,omitempty"`
-	ClusterNodeUID string    `json:"clusterNodeUid,omitempty"`
-	PolicyRevision int64     `json:"policyRevision"`
-	RuntimeType    string    `json:"runtimeType"`
-	DefaultDomain  string    `json:"defaultDomain"`
-	CreatedAt      time.Time `json:"createdAt"`
-	UpdatedAt      time.Time `gorm:"column:updated_at"`
-	CreatedBy      string    `gorm:"column:created_by;default:null"`
-	UpdatedBy      string    `gorm:"column:updated_by;default:null"`
+	WorkspaceID    string `json:"workspaceId"`
+	ApplicationID  string `json:"applicationId"`
+	NodeID         string `json:"nodeId"`
+	WorkerID       string `json:"workerId,omitempty"`
+	ClusterNodeUID string `json:"clusterNodeUid,omitempty"`
+	PolicyRevision int64  `json:"policyRevision"`
+	RuntimeType    string `json:"runtimeType"`
+	DefaultDomain  string `json:"defaultDomain"`
 }
 
-func (Placement) TableName() string { return "application_placements" }
-
-// samePlacement 比较两份冻结运行位置的业务身份字段；忽略审计时间戳与自增主键，
-// 避免 PostgreSQL timestamptz 截断纳秒或 JSON 反序列化时区差异导致回滚首版时误判。
+// samePlacement 比较两份冻结运行位置的业务身份字段；只比较六个冻结事实，
+// 快照序列化不携带时间戳，因此不存在 PostgreSQL timestamptz 截断纳秒或 JSON
+// 反序列化时区差异导致回滚首版误判的问题。
 func samePlacement(a, b Placement) bool {
 	return a.WorkspaceID == b.WorkspaceID &&
 		a.ApplicationID == b.ApplicationID &&
-		a.InstanceID == b.InstanceID &&
 		a.NodeID == b.NodeID &&
 		a.WorkerID == b.WorkerID &&
 		a.ClusterNodeUID == b.ClusterNodeUID &&
@@ -141,12 +136,13 @@ type ArtifactSnapshot struct {
 	WorkspaceID       string `json:"workspaceId"`
 	ApplicationID     string `json:"applicationId"`
 	RegistryID        string `json:"registryId"`
-	CredentialVersion int64  `json:"credentialVersion"`
 	Repository        string `json:"repository"`
 	Digest            string `json:"digest"`
 	Platform          string `json:"platform"`
 	// ImageRef is the normalized user-supplied reference for direct image
-	// releases; empty for build-artifact releases.
+	// releases; empty for build-artifact releases. Pull credentials are
+	// materialized at dispatch time against the registry row, so no frozen
+	// credential version travels with the snapshot.
 	ImageRef string `json:"imageRef"`
 }
 
@@ -327,20 +323,21 @@ type RuntimeMetricInput struct {
 	CollectedAt                           time.Time
 }
 
-// RuntimeLog 是运行日志块的对外只读投影。
+// RuntimeLog 是运行日志块的对外只读投影；存储与查询经 victoria.LogStore 完成。
 type RuntimeLog struct {
-	ReleaseID                                         string
-	ID, WorkspaceID, ApplicationID, PodUID, Container string
-	RestartCount                                      int32
-	Seq                                               int64
-	Content                                           []byte
-	Truncated                                         bool
-	CreatedAt                                         time.Time
+	WorkspaceID, ApplicationID, ReleaseID, PodUID, Container string
+	RestartCount                                             int32
+	Seq                                                      int64
+	Content                                                  []byte
+	Truncated                                                bool
+	// Timestamp is the control-plane ingestion clock for the chunk.
+	Timestamp time.Time
 }
 
-// RuntimeMetricSample 是基础监控采样点的对外只读投影。
+// RuntimeMetricSample 是基础监控采样点的对外只读投影；存储与查询经
+// victoria.MetricStore 完成。
 type RuntimeMetricSample struct {
-	ID, WorkspaceID, ApplicationID, ReleaseID, PodUID    string
+	WorkspaceID, ApplicationID, ReleaseID, PodUID        string
 	Generation                                           int64
 	CPUNanoCores, CPUWindowMillis, MemoryWorkingSetBytes int64
 	CollectedAt                                          time.Time
@@ -353,8 +350,12 @@ type RuntimeLogPage struct {
 	ResumeCursor string       `json:"resumeCursor"`
 }
 
+// RuntimeLogQuery 是运行日志读取过滤器；Cursor 为上一页最后一条的时间戳
+// （UnixNano 十进制），时间边界均含端点。
 type RuntimeLogQuery struct {
 	Limit                                int
 	Cursor, PodUID, Container, ReleaseID string
-	Since, Until                         time.Time
+	// Search 是日志内容的区分大小写子串过滤；空串表示不过滤。
+	Search        string
+	Since, Until  time.Time
 }

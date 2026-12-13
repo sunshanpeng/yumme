@@ -10,7 +10,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file platform/v1/identity.proto.
  */
 export const file_platform_v1_identity: GenFile = /*@__PURE__*/
-  fileDesc("ChpwbGF0Zm9ybS92MS9pZGVudGl0eS5wcm90bxILcGxhdGZvcm0udjEiYgoEVXNlchIKCgJpZBgBIAEoCRIQCgh1c2VybmFtZRgCIAEoCRIOCgZzdGF0dXMYAyABKAkSFgoOaW5zdGFuY2VfYWRtaW4YBCABKAgSFAoMYXV0aF92ZXJzaW9uGAUgASgDInkKC0FjY2Vzc1Rva2VuEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSEgoKZXhwaXJlc19hdBgDIAEoCRISCgpjcmVhdGVkX2F0GAQgASgJEhIKCnJldm9rZWRfYXQYBSABKAkSFAoMbGFzdF91c2VkX2F0GAYgASgJIosBCgpJbnZpdGF0aW9uEgoKAmlkGAEgASgJEhQKDHdvcmtzcGFjZV9pZBgCIAEoCRIQCgh1c2VybmFtZRgDIAEoCRIMCgRyb2xlGAQgASgJEhIKCmV4cGlyZXNfYXQYBSABKAkSEwoLY29uc3VtZWRfYXQYBiABKAkSEgoKcmV2b2tlZF9hdBgHIAEoCSITChFHZXRTZXNzaW9uUmVxdWVzdCKIAQoSR2V0U2Vzc2lvblJlc3BvbnNlEh8KBHVzZXIYASABKAsyES5wbGF0Zm9ybS52MS5Vc2VyEhIKCmNzcmZfdG9rZW4YAiABKAkSHQoVd29ya3NwYWNlX3NlbGZfY3JlYXRlGAMgASgIEh4KFnN5c3RlbV9zdGF0dXNfZGlzYWJsZWQYBCABKAgiMgoMTG9naW5SZXF1ZXN0EhAKCHVzZXJuYW1lGAEgASgJEhAKCHBhc3N3b3JkGAIgASgJIjAKDUxvZ2luUmVzcG9uc2USHwoEdXNlchgBIAEoCzIRLnBsYXRmb3JtLnYxLlVzZXIiDwoNTG9nb3V0UmVxdWVzdCIQCg5Mb2dvdXRSZXNwb25zZSJDChVDaGFuZ2VQYXNzd29yZFJlcXVlc3QSFAoMb2xkX3Bhc3N3b3JkGAEgASgJEhQKDG5ld19wYXNzd29yZBgCIAEoCSIYChZDaGFuZ2VQYXNzd29yZFJlc3BvbnNlIjoKF0FjY2VwdEludml0YXRpb25SZXF1ZXN0Eg0KBXRva2VuGAEgASgJEhAKCHBhc3N3b3JkGAIgASgJIjsKGEFjY2VwdEludml0YXRpb25SZXNwb25zZRIfCgR1c2VyGAEgASgLMhEucGxhdGZvcm0udjEuVXNlciJDChxDb21wbGV0ZVBhc3N3b3JkUmVzZXRSZXF1ZXN0Eg0KBXRva2VuGAEgASgJEhQKDG5ld19wYXNzd29yZBgCIAEoCSIfCh1Db21wbGV0ZVBhc3N3b3JkUmVzZXRSZXNwb25zZSIZChdMaXN0QWNjZXNzVG9rZW5zUmVxdWVzdCJEChhMaXN0QWNjZXNzVG9rZW5zUmVzcG9uc2USKAoGdG9rZW5zGAEgAygLMhgucGxhdGZvcm0udjEuQWNjZXNzVG9rZW4iPAoYQ3JlYXRlQWNjZXNzVG9rZW5SZXF1ZXN0EgwKBG5hbWUYASABKAkSEgoKZXhwaXJlc19hdBgCIAEoCSJXChlDcmVhdGVBY2Nlc3NUb2tlblJlc3BvbnNlEicKBXRva2VuGAEgASgLMhgucGxhdGZvcm0udjEuQWNjZXNzVG9rZW4SEQoJcGxhaW50ZXh0GAIgASgJIiwKGFJldm9rZUFjY2Vzc1Rva2VuUmVxdWVzdBIQCgh0b2tlbl9pZBgBIAEoCSIbChlSZXZva2VBY2Nlc3NUb2tlblJlc3BvbnNlIhIKEExpc3RVc2Vyc1JlcXVlc3QiNQoRTGlzdFVzZXJzUmVzcG9uc2USIAoFdXNlcnMYASADKAsyES5wbGF0Zm9ybS52MS5Vc2VyIjcKFFNldFVzZXJTdGF0dXNSZXF1ZXN0Eg8KB3VzZXJfaWQYASABKAkSDgoGc3RhdHVzGAIgASgJIhcKFVNldFVzZXJTdGF0dXNSZXNwb25zZSJGChtTZXRVc2VySW5zdGFuY2VBZG1pblJlcXVlc3QSDwoHdXNlcl9pZBgBIAEoCRIWCg5pbnN0YW5jZV9hZG1pbhgCIAEoCCIeChxTZXRVc2VySW5zdGFuY2VBZG1pblJlc3BvbnNlIi0KGkNyZWF0ZVBhc3N3b3JkUmVzZXRSZXF1ZXN0Eg8KB3VzZXJfaWQYASABKAkiLAobQ3JlYXRlUGFzc3dvcmRSZXNldFJlc3BvbnNlEg0KBXRva2VuGAEgASgJIk8KF0NyZWF0ZUludml0YXRpb25SZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCRIQCgh1c2VybmFtZRgCIAEoCRIMCgRyb2xlGAMgASgJIlYKGENyZWF0ZUludml0YXRpb25SZXNwb25zZRIrCgppbnZpdGF0aW9uGAEgASgLMhcucGxhdGZvcm0udjEuSW52aXRhdGlvbhINCgV0b2tlbhgCIAEoCSIuChZMaXN0SW52aXRhdGlvbnNSZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCSJHChdMaXN0SW52aXRhdGlvbnNSZXNwb25zZRIsCgtpbnZpdGF0aW9ucxgBIAMoCzIXLnBsYXRmb3JtLnYxLkludml0YXRpb24iRgoXUmV2b2tlSW52aXRhdGlvblJlcXVlc3QSFAoMd29ya3NwYWNlX2lkGAEgASgJEhUKDWludml0YXRpb25faWQYAiABKAkiGgoYUmV2b2tlSW52aXRhdGlvblJlc3BvbnNlMtMLCg9JZGVudGl0eVNlcnZpY2USTQoKR2V0U2Vzc2lvbhIeLnBsYXRmb3JtLnYxLkdldFNlc3Npb25SZXF1ZXN0Gh8ucGxhdGZvcm0udjEuR2V0U2Vzc2lvblJlc3BvbnNlEj4KBUxvZ2luEhkucGxhdGZvcm0udjEuTG9naW5SZXF1ZXN0GhoucGxhdGZvcm0udjEuTG9naW5SZXNwb25zZRJBCgZMb2dvdXQSGi5wbGF0Zm9ybS52MS5Mb2dvdXRSZXF1ZXN0GhsucGxhdGZvcm0udjEuTG9nb3V0UmVzcG9uc2USWQoOQ2hhbmdlUGFzc3dvcmQSIi5wbGF0Zm9ybS52MS5DaGFuZ2VQYXNzd29yZFJlcXVlc3QaIy5wbGF0Zm9ybS52MS5DaGFuZ2VQYXNzd29yZFJlc3BvbnNlEl8KEEFjY2VwdEludml0YXRpb24SJC5wbGF0Zm9ybS52MS5BY2NlcHRJbnZpdGF0aW9uUmVxdWVzdBolLnBsYXRmb3JtLnYxLkFjY2VwdEludml0YXRpb25SZXNwb25zZRJuChVDb21wbGV0ZVBhc3N3b3JkUmVzZXQSKS5wbGF0Zm9ybS52MS5Db21wbGV0ZVBhc3N3b3JkUmVzZXRSZXF1ZXN0GioucGxhdGZvcm0udjEuQ29tcGxldGVQYXNzd29yZFJlc2V0UmVzcG9uc2USXwoQTGlzdEFjY2Vzc1Rva2VucxIkLnBsYXRmb3JtLnYxLkxpc3RBY2Nlc3NUb2tlbnNSZXF1ZXN0GiUucGxhdGZvcm0udjEuTGlzdEFjY2Vzc1Rva2Vuc1Jlc3BvbnNlEmIKEUNyZWF0ZUFjY2Vzc1Rva2VuEiUucGxhdGZvcm0udjEuQ3JlYXRlQWNjZXNzVG9rZW5SZXF1ZXN0GiYucGxhdGZvcm0udjEuQ3JlYXRlQWNjZXNzVG9rZW5SZXNwb25zZRJiChFSZXZva2VBY2Nlc3NUb2tlbhIlLnBsYXRmb3JtLnYxLlJldm9rZUFjY2Vzc1Rva2VuUmVxdWVzdBomLnBsYXRmb3JtLnYxLlJldm9rZUFjY2Vzc1Rva2VuUmVzcG9uc2USSgoJTGlzdFVzZXJzEh0ucGxhdGZvcm0udjEuTGlzdFVzZXJzUmVxdWVzdBoeLnBsYXRmb3JtLnYxLkxpc3RVc2Vyc1Jlc3BvbnNlElYKDVNldFVzZXJTdGF0dXMSIS5wbGF0Zm9ybS52MS5TZXRVc2VyU3RhdHVzUmVxdWVzdBoiLnBsYXRmb3JtLnYxLlNldFVzZXJTdGF0dXNSZXNwb25zZRJrChRTZXRVc2VySW5zdGFuY2VBZG1pbhIoLnBsYXRmb3JtLnYxLlNldFVzZXJJbnN0YW5jZUFkbWluUmVxdWVzdBopLnBsYXRmb3JtLnYxLlNldFVzZXJJbnN0YW5jZUFkbWluUmVzcG9uc2USaAoTQ3JlYXRlUGFzc3dvcmRSZXNldBInLnBsYXRmb3JtLnYxLkNyZWF0ZVBhc3N3b3JkUmVzZXRSZXF1ZXN0GigucGxhdGZvcm0udjEuQ3JlYXRlUGFzc3dvcmRSZXNldFJlc3BvbnNlEl8KEENyZWF0ZUludml0YXRpb24SJC5wbGF0Zm9ybS52MS5DcmVhdGVJbnZpdGF0aW9uUmVxdWVzdBolLnBsYXRmb3JtLnYxLkNyZWF0ZUludml0YXRpb25SZXNwb25zZRJcCg9MaXN0SW52aXRhdGlvbnMSIy5wbGF0Zm9ybS52MS5MaXN0SW52aXRhdGlvbnNSZXF1ZXN0GiQucGxhdGZvcm0udjEuTGlzdEludml0YXRpb25zUmVzcG9uc2USXwoQUmV2b2tlSW52aXRhdGlvbhIkLnBsYXRmb3JtLnYxLlJldm9rZUludml0YXRpb25SZXF1ZXN0GiUucGxhdGZvcm0udjEuUmV2b2tlSW52aXRhdGlvblJlc3BvbnNlQjxaOmdpdGh1Yi5jb20vc3Vuc2hhbnBlbmcveXVtbWUvZ2VuL2dvL3BsYXRmb3JtL3YxO3BsYXRmb3JtdjFiBnByb3RvMw");
+  fileDesc("ChpwbGF0Zm9ybS92MS9pZGVudGl0eS5wcm90bxILcGxhdGZvcm0udjEiYgoEVXNlchIKCgJpZBgBIAEoCRIQCgh1c2VybmFtZRgCIAEoCRIOCgZzdGF0dXMYAyABKAkSFgoOaW5zdGFuY2VfYWRtaW4YBCABKAgSFAoMYXV0aF92ZXJzaW9uGAUgASgDInkKC0FjY2Vzc1Rva2VuEgoKAmlkGAEgASgJEgwKBG5hbWUYAiABKAkSEgoKZXhwaXJlc19hdBgDIAEoCRISCgpjcmVhdGVkX2F0GAQgASgJEhIKCnJldm9rZWRfYXQYBSABKAkSFAoMbGFzdF91c2VkX2F0GAYgASgJIhMKEUdldFNlc3Npb25SZXF1ZXN0ImkKEkdldFNlc3Npb25SZXNwb25zZRIfCgR1c2VyGAEgASgLMhEucGxhdGZvcm0udjEuVXNlchISCgpjc3JmX3Rva2VuGAIgASgJEh4KFnN5c3RlbV9zdGF0dXNfZGlzYWJsZWQYAyABKAgiMgoMTG9naW5SZXF1ZXN0EhAKCHVzZXJuYW1lGAEgASgJEhAKCHBhc3N3b3JkGAIgASgJIjAKDUxvZ2luUmVzcG9uc2USHwoEdXNlchgBIAEoCzIRLnBsYXRmb3JtLnYxLlVzZXIiDwoNTG9nb3V0UmVxdWVzdCIQCg5Mb2dvdXRSZXNwb25zZSJDChVDaGFuZ2VQYXNzd29yZFJlcXVlc3QSFAoMb2xkX3Bhc3N3b3JkGAEgASgJEhQKDG5ld19wYXNzd29yZBgCIAEoCSIYChZDaGFuZ2VQYXNzd29yZFJlc3BvbnNlIkMKHENvbXBsZXRlUGFzc3dvcmRSZXNldFJlcXVlc3QSDQoFdG9rZW4YASABKAkSFAoMbmV3X3Bhc3N3b3JkGAIgASgJIh8KHUNvbXBsZXRlUGFzc3dvcmRSZXNldFJlc3BvbnNlIhkKF0xpc3RBY2Nlc3NUb2tlbnNSZXF1ZXN0IkQKGExpc3RBY2Nlc3NUb2tlbnNSZXNwb25zZRIoCgZ0b2tlbnMYASADKAsyGC5wbGF0Zm9ybS52MS5BY2Nlc3NUb2tlbiI8ChhDcmVhdGVBY2Nlc3NUb2tlblJlcXVlc3QSDAoEbmFtZRgBIAEoCRISCgpleHBpcmVzX2F0GAIgASgJIlcKGUNyZWF0ZUFjY2Vzc1Rva2VuUmVzcG9uc2USJwoFdG9rZW4YASABKAsyGC5wbGF0Zm9ybS52MS5BY2Nlc3NUb2tlbhIRCglwbGFpbnRleHQYAiABKAkiLAoYUmV2b2tlQWNjZXNzVG9rZW5SZXF1ZXN0EhAKCHRva2VuX2lkGAEgASgJIhsKGVJldm9rZUFjY2Vzc1Rva2VuUmVzcG9uc2UiEgoQTGlzdFVzZXJzUmVxdWVzdCI1ChFMaXN0VXNlcnNSZXNwb25zZRIgCgV1c2VycxgBIAMoCzIRLnBsYXRmb3JtLnYxLlVzZXIiPQoRQ3JlYXRlVXNlclJlcXVlc3QSEAoIdXNlcm5hbWUYASABKAkSFgoOaW5zdGFuY2VfYWRtaW4YAiABKAgiYwoSQ3JlYXRlVXNlclJlc3BvbnNlEh8KBHVzZXIYASABKAsyES5wbGF0Zm9ybS52MS5Vc2VyEhgKEGFjdGl2YXRpb25fdG9rZW4YAiABKAkSEgoKZXhwaXJlc19hdBgDIAEoCSI3ChRTZXRVc2VyU3RhdHVzUmVxdWVzdBIPCgd1c2VyX2lkGAEgASgJEg4KBnN0YXR1cxgCIAEoCSIXChVTZXRVc2VyU3RhdHVzUmVzcG9uc2UiRgobU2V0VXNlckluc3RhbmNlQWRtaW5SZXF1ZXN0Eg8KB3VzZXJfaWQYASABKAkSFgoOaW5zdGFuY2VfYWRtaW4YAiABKAgiHgocU2V0VXNlckluc3RhbmNlQWRtaW5SZXNwb25zZSItChpDcmVhdGVQYXNzd29yZFJlc2V0UmVxdWVzdBIPCgd1c2VyX2lkGAEgASgJIiwKG0NyZWF0ZVBhc3N3b3JkUmVzZXRSZXNwb25zZRINCgV0b2tlbhgBIAEoCTKhCQoPSWRlbnRpdHlTZXJ2aWNlEk0KCkdldFNlc3Npb24SHi5wbGF0Zm9ybS52MS5HZXRTZXNzaW9uUmVxdWVzdBofLnBsYXRmb3JtLnYxLkdldFNlc3Npb25SZXNwb25zZRI+CgVMb2dpbhIZLnBsYXRmb3JtLnYxLkxvZ2luUmVxdWVzdBoaLnBsYXRmb3JtLnYxLkxvZ2luUmVzcG9uc2USQQoGTG9nb3V0EhoucGxhdGZvcm0udjEuTG9nb3V0UmVxdWVzdBobLnBsYXRmb3JtLnYxLkxvZ291dFJlc3BvbnNlElkKDkNoYW5nZVBhc3N3b3JkEiIucGxhdGZvcm0udjEuQ2hhbmdlUGFzc3dvcmRSZXF1ZXN0GiMucGxhdGZvcm0udjEuQ2hhbmdlUGFzc3dvcmRSZXNwb25zZRJuChVDb21wbGV0ZVBhc3N3b3JkUmVzZXQSKS5wbGF0Zm9ybS52MS5Db21wbGV0ZVBhc3N3b3JkUmVzZXRSZXF1ZXN0GioucGxhdGZvcm0udjEuQ29tcGxldGVQYXNzd29yZFJlc2V0UmVzcG9uc2USXwoQTGlzdEFjY2Vzc1Rva2VucxIkLnBsYXRmb3JtLnYxLkxpc3RBY2Nlc3NUb2tlbnNSZXF1ZXN0GiUucGxhdGZvcm0udjEuTGlzdEFjY2Vzc1Rva2Vuc1Jlc3BvbnNlEmIKEUNyZWF0ZUFjY2Vzc1Rva2VuEiUucGxhdGZvcm0udjEuQ3JlYXRlQWNjZXNzVG9rZW5SZXF1ZXN0GiYucGxhdGZvcm0udjEuQ3JlYXRlQWNjZXNzVG9rZW5SZXNwb25zZRJiChFSZXZva2VBY2Nlc3NUb2tlbhIlLnBsYXRmb3JtLnYxLlJldm9rZUFjY2Vzc1Rva2VuUmVxdWVzdBomLnBsYXRmb3JtLnYxLlJldm9rZUFjY2Vzc1Rva2VuUmVzcG9uc2USSgoJTGlzdFVzZXJzEh0ucGxhdGZvcm0udjEuTGlzdFVzZXJzUmVxdWVzdBoeLnBsYXRmb3JtLnYxLkxpc3RVc2Vyc1Jlc3BvbnNlEk0KCkNyZWF0ZVVzZXISHi5wbGF0Zm9ybS52MS5DcmVhdGVVc2VyUmVxdWVzdBofLnBsYXRmb3JtLnYxLkNyZWF0ZVVzZXJSZXNwb25zZRJWCg1TZXRVc2VyU3RhdHVzEiEucGxhdGZvcm0udjEuU2V0VXNlclN0YXR1c1JlcXVlc3QaIi5wbGF0Zm9ybS52MS5TZXRVc2VyU3RhdHVzUmVzcG9uc2USawoUU2V0VXNlckluc3RhbmNlQWRtaW4SKC5wbGF0Zm9ybS52MS5TZXRVc2VySW5zdGFuY2VBZG1pblJlcXVlc3QaKS5wbGF0Zm9ybS52MS5TZXRVc2VySW5zdGFuY2VBZG1pblJlc3BvbnNlEmgKE0NyZWF0ZVBhc3N3b3JkUmVzZXQSJy5wbGF0Zm9ybS52MS5DcmVhdGVQYXNzd29yZFJlc2V0UmVxdWVzdBooLnBsYXRmb3JtLnYxLkNyZWF0ZVBhc3N3b3JkUmVzZXRSZXNwb25zZUI8WjpnaXRodWIuY29tL3N1bnNoYW5wZW5nL3l1bW1lL2dlbi9nby9wbGF0Zm9ybS92MTtwbGF0Zm9ybXYxYgZwcm90bzM");
 
 /**
  * @generated from message platform.v1.User
@@ -92,53 +92,6 @@ export const AccessTokenSchema: GenMessage<AccessToken> = /*@__PURE__*/
   messageDesc(file_platform_v1_identity, 1);
 
 /**
- * @generated from message platform.v1.Invitation
- */
-export type Invitation = Message<"platform.v1.Invitation"> & {
-  /**
-   * @generated from field: string id = 1;
-   */
-  id: string;
-
-  /**
-   * @generated from field: string workspace_id = 2;
-   */
-  workspaceId: string;
-
-  /**
-   * @generated from field: string username = 3;
-   */
-  username: string;
-
-  /**
-   * @generated from field: string role = 4;
-   */
-  role: string;
-
-  /**
-   * @generated from field: string expires_at = 5;
-   */
-  expiresAt: string;
-
-  /**
-   * @generated from field: string consumed_at = 6;
-   */
-  consumedAt: string;
-
-  /**
-   * @generated from field: string revoked_at = 7;
-   */
-  revokedAt: string;
-};
-
-/**
- * Describes the message platform.v1.Invitation.
- * Use `create(InvitationSchema)` to create a new message.
- */
-export const InvitationSchema: GenMessage<Invitation> = /*@__PURE__*/
-  messageDesc(file_platform_v1_identity, 2);
-
-/**
  * @generated from message platform.v1.GetSessionRequest
  */
 export type GetSessionRequest = Message<"platform.v1.GetSessionRequest"> & {
@@ -149,7 +102,7 @@ export type GetSessionRequest = Message<"platform.v1.GetSessionRequest"> & {
  * Use `create(GetSessionRequestSchema)` to create a new message.
  */
 export const GetSessionRequestSchema: GenMessage<GetSessionRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_identity, 3);
+  messageDesc(file_platform_v1_identity, 2);
 
 /**
  * @generated from message platform.v1.GetSessionResponse
@@ -166,17 +119,9 @@ export type GetSessionResponse = Message<"platform.v1.GetSessionResponse"> & {
   csrfToken: string;
 
   /**
-   * 全局管理员恒为真；非全局管理员取决于实例的"自由建空间"开关（SaaS 形态）。
-   * 前端据此决定是否展示创建工作空间入口；授权仍由 CreateWorkspace 服务端判定。
-   *
-   * @generated from field: bool workspace_self_create = 3;
-   */
-  workspaceSelfCreate: boolean;
-
-  /**
    * 控制面启动参数关闭「全局管理 → 系统状态」时为真（托管控制面形态）；自部署默认为假。
    *
-   * @generated from field: bool system_status_disabled = 4;
+   * @generated from field: bool system_status_disabled = 3;
    */
   systemStatusDisabled: boolean;
 };
@@ -186,7 +131,7 @@ export type GetSessionResponse = Message<"platform.v1.GetSessionResponse"> & {
  * Use `create(GetSessionResponseSchema)` to create a new message.
  */
 export const GetSessionResponseSchema: GenMessage<GetSessionResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_identity, 4);
+  messageDesc(file_platform_v1_identity, 3);
 
 /**
  * @generated from message platform.v1.LoginRequest
@@ -208,7 +153,7 @@ export type LoginRequest = Message<"platform.v1.LoginRequest"> & {
  * Use `create(LoginRequestSchema)` to create a new message.
  */
 export const LoginRequestSchema: GenMessage<LoginRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_identity, 5);
+  messageDesc(file_platform_v1_identity, 4);
 
 /**
  * @generated from message platform.v1.LoginResponse
@@ -225,7 +170,7 @@ export type LoginResponse = Message<"platform.v1.LoginResponse"> & {
  * Use `create(LoginResponseSchema)` to create a new message.
  */
 export const LoginResponseSchema: GenMessage<LoginResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_identity, 6);
+  messageDesc(file_platform_v1_identity, 5);
 
 /**
  * @generated from message platform.v1.LogoutRequest
@@ -238,7 +183,7 @@ export type LogoutRequest = Message<"platform.v1.LogoutRequest"> & {
  * Use `create(LogoutRequestSchema)` to create a new message.
  */
 export const LogoutRequestSchema: GenMessage<LogoutRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_identity, 7);
+  messageDesc(file_platform_v1_identity, 6);
 
 /**
  * @generated from message platform.v1.LogoutResponse
@@ -251,7 +196,7 @@ export type LogoutResponse = Message<"platform.v1.LogoutResponse"> & {
  * Use `create(LogoutResponseSchema)` to create a new message.
  */
 export const LogoutResponseSchema: GenMessage<LogoutResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_identity, 8);
+  messageDesc(file_platform_v1_identity, 7);
 
 /**
  * @generated from message platform.v1.ChangePasswordRequest
@@ -273,7 +218,7 @@ export type ChangePasswordRequest = Message<"platform.v1.ChangePasswordRequest">
  * Use `create(ChangePasswordRequestSchema)` to create a new message.
  */
 export const ChangePasswordRequestSchema: GenMessage<ChangePasswordRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_identity, 9);
+  messageDesc(file_platform_v1_identity, 8);
 
 /**
  * @generated from message platform.v1.ChangePasswordResponse
@@ -286,46 +231,7 @@ export type ChangePasswordResponse = Message<"platform.v1.ChangePasswordResponse
  * Use `create(ChangePasswordResponseSchema)` to create a new message.
  */
 export const ChangePasswordResponseSchema: GenMessage<ChangePasswordResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_identity, 10);
-
-/**
- * @generated from message platform.v1.AcceptInvitationRequest
- */
-export type AcceptInvitationRequest = Message<"platform.v1.AcceptInvitationRequest"> & {
-  /**
-   * @generated from field: string token = 1;
-   */
-  token: string;
-
-  /**
-   * @generated from field: string password = 2;
-   */
-  password: string;
-};
-
-/**
- * Describes the message platform.v1.AcceptInvitationRequest.
- * Use `create(AcceptInvitationRequestSchema)` to create a new message.
- */
-export const AcceptInvitationRequestSchema: GenMessage<AcceptInvitationRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_identity, 11);
-
-/**
- * @generated from message platform.v1.AcceptInvitationResponse
- */
-export type AcceptInvitationResponse = Message<"platform.v1.AcceptInvitationResponse"> & {
-  /**
-   * @generated from field: platform.v1.User user = 1;
-   */
-  user?: User | undefined;
-};
-
-/**
- * Describes the message platform.v1.AcceptInvitationResponse.
- * Use `create(AcceptInvitationResponseSchema)` to create a new message.
- */
-export const AcceptInvitationResponseSchema: GenMessage<AcceptInvitationResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_identity, 12);
+  messageDesc(file_platform_v1_identity, 9);
 
 /**
  * @generated from message platform.v1.CompletePasswordResetRequest
@@ -347,7 +253,7 @@ export type CompletePasswordResetRequest = Message<"platform.v1.CompletePassword
  * Use `create(CompletePasswordResetRequestSchema)` to create a new message.
  */
 export const CompletePasswordResetRequestSchema: GenMessage<CompletePasswordResetRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_identity, 13);
+  messageDesc(file_platform_v1_identity, 10);
 
 /**
  * @generated from message platform.v1.CompletePasswordResetResponse
@@ -360,7 +266,7 @@ export type CompletePasswordResetResponse = Message<"platform.v1.CompletePasswor
  * Use `create(CompletePasswordResetResponseSchema)` to create a new message.
  */
 export const CompletePasswordResetResponseSchema: GenMessage<CompletePasswordResetResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_identity, 14);
+  messageDesc(file_platform_v1_identity, 11);
 
 /**
  * @generated from message platform.v1.ListAccessTokensRequest
@@ -373,7 +279,7 @@ export type ListAccessTokensRequest = Message<"platform.v1.ListAccessTokensReque
  * Use `create(ListAccessTokensRequestSchema)` to create a new message.
  */
 export const ListAccessTokensRequestSchema: GenMessage<ListAccessTokensRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_identity, 15);
+  messageDesc(file_platform_v1_identity, 12);
 
 /**
  * @generated from message platform.v1.ListAccessTokensResponse
@@ -390,7 +296,7 @@ export type ListAccessTokensResponse = Message<"platform.v1.ListAccessTokensResp
  * Use `create(ListAccessTokensResponseSchema)` to create a new message.
  */
 export const ListAccessTokensResponseSchema: GenMessage<ListAccessTokensResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_identity, 16);
+  messageDesc(file_platform_v1_identity, 13);
 
 /**
  * @generated from message platform.v1.CreateAccessTokenRequest
@@ -412,7 +318,7 @@ export type CreateAccessTokenRequest = Message<"platform.v1.CreateAccessTokenReq
  * Use `create(CreateAccessTokenRequestSchema)` to create a new message.
  */
 export const CreateAccessTokenRequestSchema: GenMessage<CreateAccessTokenRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_identity, 17);
+  messageDesc(file_platform_v1_identity, 14);
 
 /**
  * 明文仅在创建成功响应出现一次，不记录在数据库、日志或后续查询中。
@@ -436,7 +342,7 @@ export type CreateAccessTokenResponse = Message<"platform.v1.CreateAccessTokenRe
  * Use `create(CreateAccessTokenResponseSchema)` to create a new message.
  */
 export const CreateAccessTokenResponseSchema: GenMessage<CreateAccessTokenResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_identity, 18);
+  messageDesc(file_platform_v1_identity, 15);
 
 /**
  * @generated from message platform.v1.RevokeAccessTokenRequest
@@ -453,7 +359,7 @@ export type RevokeAccessTokenRequest = Message<"platform.v1.RevokeAccessTokenReq
  * Use `create(RevokeAccessTokenRequestSchema)` to create a new message.
  */
 export const RevokeAccessTokenRequestSchema: GenMessage<RevokeAccessTokenRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_identity, 19);
+  messageDesc(file_platform_v1_identity, 16);
 
 /**
  * @generated from message platform.v1.RevokeAccessTokenResponse
@@ -466,7 +372,7 @@ export type RevokeAccessTokenResponse = Message<"platform.v1.RevokeAccessTokenRe
  * Use `create(RevokeAccessTokenResponseSchema)` to create a new message.
  */
 export const RevokeAccessTokenResponseSchema: GenMessage<RevokeAccessTokenResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_identity, 20);
+  messageDesc(file_platform_v1_identity, 17);
 
 /**
  * @generated from message platform.v1.ListUsersRequest
@@ -479,7 +385,7 @@ export type ListUsersRequest = Message<"platform.v1.ListUsersRequest"> & {
  * Use `create(ListUsersRequestSchema)` to create a new message.
  */
 export const ListUsersRequestSchema: GenMessage<ListUsersRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_identity, 21);
+  messageDesc(file_platform_v1_identity, 18);
 
 /**
  * @generated from message platform.v1.ListUsersResponse
@@ -496,7 +402,60 @@ export type ListUsersResponse = Message<"platform.v1.ListUsersResponse"> & {
  * Use `create(ListUsersResponseSchema)` to create a new message.
  */
 export const ListUsersResponseSchema: GenMessage<ListUsersResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_identity, 22);
+  messageDesc(file_platform_v1_identity, 19);
+
+/**
+ * @generated from message platform.v1.CreateUserRequest
+ */
+export type CreateUserRequest = Message<"platform.v1.CreateUserRequest"> & {
+  /**
+   * @generated from field: string username = 1;
+   */
+  username: string;
+
+  /**
+   * @generated from field: bool instance_admin = 2;
+   */
+  instanceAdmin: boolean;
+};
+
+/**
+ * Describes the message platform.v1.CreateUserRequest.
+ * Use `create(CreateUserRequestSchema)` to create a new message.
+ */
+export const CreateUserRequestSchema: GenMessage<CreateUserRequest> = /*@__PURE__*/
+  messageDesc(file_platform_v1_identity, 20);
+
+/**
+ * Creates a user without a password: the activation token is returned once in
+ * this response and the user completes activation before expires_at by setting
+ * an initial password; it is never returned again afterwards.
+ *
+ * @generated from message platform.v1.CreateUserResponse
+ */
+export type CreateUserResponse = Message<"platform.v1.CreateUserResponse"> & {
+  /**
+   * @generated from field: platform.v1.User user = 1;
+   */
+  user?: User | undefined;
+
+  /**
+   * @generated from field: string activation_token = 2;
+   */
+  activationToken: string;
+
+  /**
+   * @generated from field: string expires_at = 3;
+   */
+  expiresAt: string;
+};
+
+/**
+ * Describes the message platform.v1.CreateUserResponse.
+ * Use `create(CreateUserResponseSchema)` to create a new message.
+ */
+export const CreateUserResponseSchema: GenMessage<CreateUserResponse> = /*@__PURE__*/
+  messageDesc(file_platform_v1_identity, 21);
 
 /**
  * @generated from message platform.v1.SetUserStatusRequest
@@ -518,7 +477,7 @@ export type SetUserStatusRequest = Message<"platform.v1.SetUserStatusRequest"> &
  * Use `create(SetUserStatusRequestSchema)` to create a new message.
  */
 export const SetUserStatusRequestSchema: GenMessage<SetUserStatusRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_identity, 23);
+  messageDesc(file_platform_v1_identity, 22);
 
 /**
  * @generated from message platform.v1.SetUserStatusResponse
@@ -531,7 +490,7 @@ export type SetUserStatusResponse = Message<"platform.v1.SetUserStatusResponse">
  * Use `create(SetUserStatusResponseSchema)` to create a new message.
  */
 export const SetUserStatusResponseSchema: GenMessage<SetUserStatusResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_identity, 24);
+  messageDesc(file_platform_v1_identity, 23);
 
 /**
  * @generated from message platform.v1.SetUserInstanceAdminRequest
@@ -553,7 +512,7 @@ export type SetUserInstanceAdminRequest = Message<"platform.v1.SetUserInstanceAd
  * Use `create(SetUserInstanceAdminRequestSchema)` to create a new message.
  */
 export const SetUserInstanceAdminRequestSchema: GenMessage<SetUserInstanceAdminRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_identity, 25);
+  messageDesc(file_platform_v1_identity, 24);
 
 /**
  * @generated from message platform.v1.SetUserInstanceAdminResponse
@@ -566,7 +525,7 @@ export type SetUserInstanceAdminResponse = Message<"platform.v1.SetUserInstanceA
  * Use `create(SetUserInstanceAdminResponseSchema)` to create a new message.
  */
 export const SetUserInstanceAdminResponseSchema: GenMessage<SetUserInstanceAdminResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_identity, 26);
+  messageDesc(file_platform_v1_identity, 25);
 
 /**
  * @generated from message platform.v1.CreatePasswordResetRequest
@@ -583,7 +542,7 @@ export type CreatePasswordResetRequest = Message<"platform.v1.CreatePasswordRese
  * Use `create(CreatePasswordResetRequestSchema)` to create a new message.
  */
 export const CreatePasswordResetRequestSchema: GenMessage<CreatePasswordResetRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_identity, 27);
+  messageDesc(file_platform_v1_identity, 26);
 
 /**
  * @generated from message platform.v1.CreatePasswordResetResponse
@@ -600,125 +559,7 @@ export type CreatePasswordResetResponse = Message<"platform.v1.CreatePasswordRes
  * Use `create(CreatePasswordResetResponseSchema)` to create a new message.
  */
 export const CreatePasswordResetResponseSchema: GenMessage<CreatePasswordResetResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_identity, 28);
-
-/**
- * @generated from message platform.v1.CreateInvitationRequest
- */
-export type CreateInvitationRequest = Message<"platform.v1.CreateInvitationRequest"> & {
-  /**
-   * @generated from field: string workspace_id = 1;
-   */
-  workspaceId: string;
-
-  /**
-   * @generated from field: string username = 2;
-   */
-  username: string;
-
-  /**
-   * @generated from field: string role = 3;
-   */
-  role: string;
-};
-
-/**
- * Describes the message platform.v1.CreateInvitationRequest.
- * Use `create(CreateInvitationRequestSchema)` to create a new message.
- */
-export const CreateInvitationRequestSchema: GenMessage<CreateInvitationRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_identity, 29);
-
-/**
- * @generated from message platform.v1.CreateInvitationResponse
- */
-export type CreateInvitationResponse = Message<"platform.v1.CreateInvitationResponse"> & {
-  /**
-   * @generated from field: platform.v1.Invitation invitation = 1;
-   */
-  invitation?: Invitation | undefined;
-
-  /**
-   * @generated from field: string token = 2;
-   */
-  token: string;
-};
-
-/**
- * Describes the message platform.v1.CreateInvitationResponse.
- * Use `create(CreateInvitationResponseSchema)` to create a new message.
- */
-export const CreateInvitationResponseSchema: GenMessage<CreateInvitationResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_identity, 30);
-
-/**
- * @generated from message platform.v1.ListInvitationsRequest
- */
-export type ListInvitationsRequest = Message<"platform.v1.ListInvitationsRequest"> & {
-  /**
-   * @generated from field: string workspace_id = 1;
-   */
-  workspaceId: string;
-};
-
-/**
- * Describes the message platform.v1.ListInvitationsRequest.
- * Use `create(ListInvitationsRequestSchema)` to create a new message.
- */
-export const ListInvitationsRequestSchema: GenMessage<ListInvitationsRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_identity, 31);
-
-/**
- * @generated from message platform.v1.ListInvitationsResponse
- */
-export type ListInvitationsResponse = Message<"platform.v1.ListInvitationsResponse"> & {
-  /**
-   * @generated from field: repeated platform.v1.Invitation invitations = 1;
-   */
-  invitations: Invitation[];
-};
-
-/**
- * Describes the message platform.v1.ListInvitationsResponse.
- * Use `create(ListInvitationsResponseSchema)` to create a new message.
- */
-export const ListInvitationsResponseSchema: GenMessage<ListInvitationsResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_identity, 32);
-
-/**
- * @generated from message platform.v1.RevokeInvitationRequest
- */
-export type RevokeInvitationRequest = Message<"platform.v1.RevokeInvitationRequest"> & {
-  /**
-   * @generated from field: string workspace_id = 1;
-   */
-  workspaceId: string;
-
-  /**
-   * @generated from field: string invitation_id = 2;
-   */
-  invitationId: string;
-};
-
-/**
- * Describes the message platform.v1.RevokeInvitationRequest.
- * Use `create(RevokeInvitationRequestSchema)` to create a new message.
- */
-export const RevokeInvitationRequestSchema: GenMessage<RevokeInvitationRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_identity, 33);
-
-/**
- * @generated from message platform.v1.RevokeInvitationResponse
- */
-export type RevokeInvitationResponse = Message<"platform.v1.RevokeInvitationResponse"> & {
-};
-
-/**
- * Describes the message platform.v1.RevokeInvitationResponse.
- * Use `create(RevokeInvitationResponseSchema)` to create a new message.
- */
-export const RevokeInvitationResponseSchema: GenMessage<RevokeInvitationResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_identity, 34);
+  messageDesc(file_platform_v1_identity, 27);
 
 /**
  * 身份接口只返回公开资料，密码、散列和持久化模型不进入响应。
@@ -757,14 +598,6 @@ export const IdentityService: GenService<{
     methodKind: "unary";
     input: typeof ChangePasswordRequestSchema;
     output: typeof ChangePasswordResponseSchema;
-  },
-  /**
-   * @generated from rpc platform.v1.IdentityService.AcceptInvitation
-   */
-  acceptInvitation: {
-    methodKind: "unary";
-    input: typeof AcceptInvitationRequestSchema;
-    output: typeof AcceptInvitationResponseSchema;
   },
   /**
    * @generated from rpc platform.v1.IdentityService.CompletePasswordReset
@@ -807,6 +640,14 @@ export const IdentityService: GenService<{
     output: typeof ListUsersResponseSchema;
   },
   /**
+   * @generated from rpc platform.v1.IdentityService.CreateUser
+   */
+  createUser: {
+    methodKind: "unary";
+    input: typeof CreateUserRequestSchema;
+    output: typeof CreateUserResponseSchema;
+  },
+  /**
    * @generated from rpc platform.v1.IdentityService.SetUserStatus
    */
   setUserStatus: {
@@ -829,30 +670,6 @@ export const IdentityService: GenService<{
     methodKind: "unary";
     input: typeof CreatePasswordResetRequestSchema;
     output: typeof CreatePasswordResetResponseSchema;
-  },
-  /**
-   * @generated from rpc platform.v1.IdentityService.CreateInvitation
-   */
-  createInvitation: {
-    methodKind: "unary";
-    input: typeof CreateInvitationRequestSchema;
-    output: typeof CreateInvitationResponseSchema;
-  },
-  /**
-   * @generated from rpc platform.v1.IdentityService.ListInvitations
-   */
-  listInvitations: {
-    methodKind: "unary";
-    input: typeof ListInvitationsRequestSchema;
-    output: typeof ListInvitationsResponseSchema;
-  },
-  /**
-   * @generated from rpc platform.v1.IdentityService.RevokeInvitation
-   */
-  revokeInvitation: {
-    methodKind: "unary";
-    input: typeof RevokeInvitationRequestSchema;
-    output: typeof RevokeInvitationResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_platform_v1_identity, 0);
