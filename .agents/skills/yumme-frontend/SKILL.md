@@ -7,8 +7,8 @@ description: 在 Yumme 中制作或评审 Web 页面、组件、交互、界面�
 
 ## 视觉方向
 
-- 第一版采用中性浅色，优先保证字号、对比度、信息层级和专业控制台体验。
-- 使用语义色彩变量，为后续同时支持浅色与深色准备；第一版不增加主题切换入口。
+- 与官网（`yumme-website`）保持统一视觉语言：默认深色（Cool Slate / Deep Graphite 画布 `#0b0d10` + Signal Emerald 祖母绿 `#10b981` 主强调色），同时提供浅色（Cool Mineral Paper `#f4f5f7` + Deep Emerald `#059669`）与跟随系统三态切换（偏好存储于 `localStorage["yumme:theme"]`，由符合严格 `script-src 'self'` CSP 的静态脚本 `/theme-init.js` 零闪烁初始化）；优先保证字号、对比度、信息层级和专业控制台体验，全部色彩经语义 CSS 变量表达。
+- 品牌标识统一复用官网 Y 形节点拓扑图 SVG `BrandLogo` 与 `favicon.svg`；字体采用本地打包的 `@fontsource/ibm-plex-sans` + `@fontsource/jetbrains-mono` latin 子集（中文回退系统无衬线字体），不外链 Google Fonts。
 
 ## 前端技术选型
 
@@ -23,12 +23,12 @@ description: 在 Yumme 中制作或评审 Web 页面、组件、交互、界面�
 
 - 制作或改造页面、组件等 UI 前先加载 `ui-ux-pro-max` skill（pi 用 `/skill:ui-ux-pro-max`，Codex 靠 skill 描述自动触发），按其流程查样式、配色、字体、图表和交互规则，再动手实现。
 - 检索入口：`python3 ~/.agents/skills/ui-ux-pro-max/scripts/search.py "<关键词>" --domain style|color|typography|chart|ux|icons|landing`，按框架加 `--stack shadcn|html-tailwind|react`（本项目以 `shadcn` 与 `html-tailwind` 为准），整体设计系统用 `--design-system -p "<应用名>"`。
-- 该 skill 的产出只是设计建议，不直接照搬默认结果；与本文件“视觉方向”冲突时，以本文件为准（中性浅色、语义色彩变量、第一版无主题切换）。需要组件时优先从 shadcn registry 取源码（官方 skill / MCP），不要手写替代现有的 shadcn 组件。
+- 该 skill 的产出只是设计建议，不直接照搬默认结果；与本文件“视觉方向”冲突时，以本文件为准（默认深色 + 深色 / 浅色 / 跟随系统三态切换的 Signal Emerald 语义色板）。需要组件时优先从 shadcn registry 取源码（官方 skill / MCP），不要手写替代现有的 shadcn 组件。
 - skill 只用全局安装的 `~/.agents/skills/ui-ux-pro-max`，不要用 `uipro init` 在仓库内生成 `.codex/skills`、`.claude/skills` 等本地副本，避免同名版本冲突。
 
 ## 界面文案与多语言
 
-- 多语言扩展：第一版界面中文直出，不引入 i18n 运行时或语言切换入口（与“第一版无主题切换”同一精神）；新增文案集中放置、避免与逻辑拼接组合（为后续抽取消息目录预留），错误消息与提示语保持完整句子，多语言落地时另立设计再做。
+- 多语言扩展：第一版界面中文直出，不引入 i18n 运行时或语言切换入口；新增文案集中放置、避免与逻辑拼接组合（为后续抽取消息目录预留），错误消息与提示语保持完整句子，多语言落地时另立设计再做。
 
 ## 原型交付
 

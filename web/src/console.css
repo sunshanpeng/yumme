@@ -1,53 +1,105 @@
 @import "tailwindcss";
 
+/* Dark-theme variant for Tailwind v4 utilities, keyed on <html data-theme="dark">. */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
 :root {
-  color-scheme: light;
-  /* 表面与文字层级：微冷灰画布衬托纯白卡片，为后续深色主题保留同套语义变量接口 */
-  --background: oklch(0.976 0.002 260);
-  --foreground: oklch(0.19 0.01 260);
-  --card: oklch(1 0 0);
+  color-scheme: dark;
+  /* Dark Mode (Default) — Cool Slate / Deep Graphite + Signal Emerald */
+  --background: #0b0d10;
+  --foreground: #f1f5f9;
+  --card: #11151b;
   --card-foreground: var(--foreground);
-  --popover: oklch(1 0 0);
+  --popover: #161b23;
   --popover-foreground: var(--foreground);
-  --surface-subtle: oklch(0.955 0.003 260);
-  --primary: oklch(0.205 0.008 260);
-  --primary-foreground: oklch(0.99 0.001 90);
-  --secondary: oklch(0.948 0.004 260);
+  --surface-subtle: #161b23;
+  --primary: #10b981;
+  --primary-foreground: #04130d;
+  --secondary: #1b222c;
   --secondary-foreground: var(--foreground);
-  --muted: oklch(0.955 0.003 260);
-  --muted-foreground: oklch(0.47 0.012 260);
-  --accent: oklch(0.942 0.005 260);
+  --muted: #161b23;
+  --muted-foreground: #94a3b8;
+  --accent: #1b222c;
   --accent-foreground: var(--foreground);
-  --border: oklch(0.895 0.006 260);
-  --border-strong: oklch(0.82 0.008 260);
-  --input: oklch(0.84 0.008 260);
-  --ring: oklch(0.52 0.18 258);
-  --link: oklch(0.45 0.17 258);
+  --border: rgba(241, 245, 249, 0.085);
+  --border-strong: rgba(241, 245, 249, 0.16);
+  --input: rgba(241, 245, 249, 0.14);
+  --ring: #10b981;
+  --link: #34d399;
+  --brand-soft: rgba(16, 185, 129, 0.12);
+  --brand-border: rgba(16, 185, 129, 0.30);
+  --grid-line: rgba(241, 245, 249, 0.035);
 
-  /* 四态语义色（胶囊 / 提示条 / 差异标识 / 危险区统一复用） */
-  --success: oklch(0.41 0.12 152);
-  --success-surface: oklch(0.962 0.025 152);
-  --success-border: oklch(0.86 0.06 152);
+  /* Four-state semantics (high contrast on #0b0d10 / #11151b surfaces) */
+  --success: #34d399;
+  --success-surface: rgba(16, 185, 129, 0.12);
+  --success-border: rgba(16, 185, 129, 0.30);
+  --info: #38bdf8;
+  --info-surface: rgba(56, 189, 248, 0.12);
+  --info-border: rgba(56, 189, 248, 0.28);
+  --warning: #fbbf24;
+  --warning-surface: rgba(245, 158, 11, 0.12);
+  --warning-border: rgba(245, 158, 11, 0.30);
+  --destructive: #f87171;
+  --destructive-foreground: #ffffff;
+  --danger-surface: rgba(248, 113, 113, 0.12);
+  --danger-border: rgba(248, 113, 113, 0.30);
 
-  --info: oklch(0.45 0.16 255);
-  --info-surface: oklch(0.96 0.022 255);
-  --info-border: oklch(0.86 0.055 255);
-
-  --warning: oklch(0.47 0.12 72);
-  --warning-surface: oklch(0.968 0.028 82);
-  --warning-border: oklch(0.87 0.075 82);
-
-  --destructive: oklch(0.48 0.19 25);
-  --destructive-foreground: oklch(0.99 0.001 90);
-  --danger-surface: oklch(0.968 0.018 25);
-  --danger-border: oklch(0.88 0.055 25);
-
-  --log-surface: oklch(0.965 0.003 260);
-  --overlay: oklch(0.16 0.008 260);
+  --log-surface: #0d1117;
+  --overlay: rgba(4, 7, 12, 0.72);
   --radius: 0.5rem;
-  --chart-1: oklch(0.48 0.16 258);
-  --chart-2: oklch(0.46 0.13 155);
-  --chart-limit: oklch(0.56 0.17 25);
+  --chart-1: #10b981;
+  --chart-2: #38bdf8;
+  --chart-limit: #f87171;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  /* Light Mode — Cool Mineral Paper + Deep Emerald */
+  --background: #f4f5f7;
+  --foreground: #0f172a;
+  --card: #ffffff;
+  --card-foreground: var(--foreground);
+  --popover: #ffffff;
+  --popover-foreground: var(--foreground);
+  --surface-subtle: #edf0f4;
+  --primary: #059669;
+  --primary-foreground: #ffffff;
+  --secondary: #e4e8ef;
+  --secondary-foreground: var(--foreground);
+  --muted: #edf0f4;
+  --muted-foreground: #475569;
+  --accent: #e4e8ef;
+  --accent-foreground: var(--foreground);
+  --border: rgba(15, 23, 42, 0.10);
+  --border-strong: rgba(15, 23, 42, 0.20);
+  --input: rgba(15, 23, 42, 0.16);
+  --ring: #059669;
+  --link: #047857;
+  --brand-soft: rgba(5, 150, 105, 0.10);
+  --brand-border: rgba(5, 150, 105, 0.28);
+  --grid-line: rgba(15, 23, 42, 0.045);
+
+  /* Four-state semantics tuned for the light palette */
+  --success: #059669;
+  --success-surface: rgba(5, 150, 105, 0.10);
+  --success-border: rgba(5, 150, 105, 0.28);
+  --info: #0284c7;
+  --info-surface: rgba(2, 132, 199, 0.10);
+  --info-border: rgba(2, 132, 199, 0.26);
+  --warning: #b45309;
+  --warning-surface: rgba(180, 83, 9, 0.10);
+  --warning-border: rgba(180, 83, 9, 0.26);
+  --destructive: #dc2626;
+  --destructive-foreground: #ffffff;
+  --danger-surface: rgba(220, 38, 38, 0.08);
+  --danger-border: rgba(220, 38, 38, 0.24);
+
+  --log-surface: #edf0f4;
+  --overlay: rgba(15, 23, 42, 0.45);
+  --chart-1: #059669;
+  --chart-2: #0284c7;
+  --chart-limit: #dc2626;
 }
 
 @theme inline {
@@ -73,6 +125,8 @@
   --color-input: var(--input);
   --color-ring: var(--ring);
   --color-link: var(--link);
+  --color-brand-soft: var(--brand-soft);
+  --color-brand-border: var(--brand-border);
   --color-success: var(--success);
   --color-success-surface: var(--success-surface);
   --color-success-border: var(--success-border);
@@ -101,7 +155,7 @@
     min-width: 320px;
     overflow-x: clip;
     @apply bg-background text-foreground antialiased;
-    font-family: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    font-family: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
     font-size: 14px;
     line-height: 1.55;
     text-rendering: optimizeLegibility;
@@ -115,6 +169,10 @@
   :focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: 2px;
+  }
+  ::selection {
+    background: var(--brand-soft);
+    color: var(--foreground);
   }
   h1, h2, h3, p {
     margin: 0;
@@ -132,7 +190,7 @@
     font-variant-numeric: tabular-nums;
   }
   code, pre {
-    font-family: "JetBrains Mono", "SFMono-Regular", ui-monospace, Menlo, Consolas, monospace;
+    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     overflow-wrap: anywhere;
   }
 }
@@ -204,6 +262,22 @@
   .metadata dd {
     @apply m-0 min-w-0 break-words text-sm tabular-nums;
   }
+}
+
+/* Precision grid backdrop (matches the yumme-website hero styling). */
+.bg-precision-grid {
+  background-image:
+    linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
+  background-size: 48px 48px;
+}
+
+.hero-radial-glow {
+  background: radial-gradient(
+    ellipse 70% 45% at 50% -5%,
+    var(--brand-soft),
+    transparent 70%
+  );
 }
 
 @media (prefers-reduced-motion: reduce) {

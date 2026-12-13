@@ -1,9 +1,13 @@
 import { Toaster as Sonner, type ToasterProps } from "sonner"
+import { useTheme } from "../../lib/theme"
 
 export function Toaster(props: ToasterProps) {
+  // Follow the live console theme (dark / light / auto) instead of a
+  // hard-coded light palette so toasts always match the active surfaces.
+  const { resolved } = useTheme()
   return (
     <Sonner
-      theme="light"
+      theme={resolved}
       position="top-right"
       closeButton
       toastOptions={{

@@ -5,6 +5,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { Eraser, PlugZap, RefreshCw, SquareTerminal, Unplug } from "lucide-react";
 import type { StatusTone } from "../lib/status";
+import { useTheme } from "../lib/theme";
 import { Empty, Notice } from "./console-kit";
 import { StatusBadge } from "./status-badge";
 import { Button } from "./ui/button";
@@ -41,8 +42,9 @@ export function buildTerminalUrl(
   return `${protocol}//${window.location.host}/ws/workspaces/${encodeURIComponent(workspaceId)}/apps/${encodeURIComponent(applicationId)}/terminal?shell=${shell}&cols=${cols}&rows=${rows}`;
 }
 
-// Resolve semantic palette entries at mount time so the terminal follows the console theme
-// (including the future dark theme) instead of embedding hard-coded colors in markup.
+// Resolve semantic palette entries at call time so the terminal follows the
+// console theme. Fallbacks mirror the dark-default tokens in console.css so
+// the palette stays correct even before styles (or the DOM) are available.
 function terminalTheme(): ITheme {
   const read = (name: string, fallback: string) => {
     if (typeof window === "undefined" || typeof window.getComputedStyle !== "function") return fallback;
@@ -50,11 +52,11 @@ function terminalTheme(): ITheme {
     return value || fallback;
   };
   return {
-    background: read("--log-surface", "#f4f4f6"),
-    foreground: read("--foreground", "#24292e"),
-    cursor: read("--primary", "#0969da"),
-    cursorAccent: read("--primary-foreground", "#ffffff"),
-    selectionBackground: read("--accent", "#dde1e6"),
+    background: read("--log-surface", "#0d1117"),
+    foreground: read("--foreground", "#f1f5f9"),
+    cursor: read("--primary", "#10b981"),
+    cursorAccent: read("--primary-foreground", "#04130d"),
+    selectionBackground: read("--accent", "#1b222c"),
   };
 }
 
@@ -80,12 +82,22 @@ export function RuntimeTerminal({
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const socketRef = useRef<WebSocket | null>(null);
+  const { resolved } = useTheme();
 
   // Send a JSON control frame; silently drops when the socket is not usable.
   const sendFrame = useCallback((frame: unknown) => {
     const socket = socketRef.current;
     if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(frame));
   }, []);
+
+  // Live theme sync: re-resolve the xterm palette whenever the resolved theme
+  // flips, so an already-mounted terminal switches palettes without being
+  // disposed or disconnected. The `options` guard also tolerates test doubles
+  // that do not implement the full Terminal surface.
+  useEffect(() => {
+    const term = termRef.current;
+    if (term?.options) term.options.theme = terminalTheme();
+  }, [resolved]);
 
   // Create and own the xterm.js instance for the lifetime of an exec-enabled runtime view.
   useEffect(() => {

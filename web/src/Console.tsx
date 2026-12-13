@@ -24,8 +24,10 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "./components/ui/dropdown-menu";
+import { BrandLogo } from "./components/brand-logo";
 import { CommandPalette } from "./components/command-palette";
 import { Loading, Notice, QueryState } from "./components/console-kit";
+import { ThemeToggle } from "./components/theme-toggle";
 import { ApplicationService, WorkspaceService } from "./gen/platform/v1/resources_pb";
 import { entityInitial } from "./lib/format";
 import { platform, errorMessage } from "./lib/platform";
@@ -123,9 +125,9 @@ export function AuthenticatedShell() {
             <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
               <Link
                 to="/"
-                className="inline-flex shrink-0 items-center gap-1 rounded-md px-1 py-1 text-lg font-bold tracking-tight"
+                className="group inline-flex shrink-0 items-center gap-2 rounded-md px-1 py-1 transition-colors hover:text-primary"
               >
-                yumme<span className="text-muted-foreground">.</span>
+                <BrandLogo size="sm" />
               </Link>
               {workspaceSlug ? (
                 <>
@@ -174,6 +176,7 @@ export function AuthenticatedShell() {
                   ⌘K
                 </kbd>
               </Button>
+              <ThemeToggle />
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button variant="ghost" className="h-8 max-w-44 gap-2 px-1.5 sm:px-2" aria-label="账户菜单">

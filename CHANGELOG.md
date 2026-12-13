@@ -16,6 +16,7 @@
 - **许可证由 `FSL-1.1-ALv2` 变更为 Apache License 2.0**；代码注释与 git 提交信息规范切换为英文（产品与技术文档仍为中文）。
 - **数据库增量迁移 `migrations/02_v0_2_0_core_features.sql`（Goose 版本 `2`）**：新增 `application_git_sources` 表，`builds` 新增 `source_type`（`SNAPSHOT`/`GIT`）与 `git_repo_url`/`git_branch`/`git_commit_sha`，`application_releases` 支持纯镜像发布（新增 `image_ref`，产物列放宽为可空）。
 - **数据库增量迁移 `migrations/03_v0_2_0_unified_apps.sql`（Goose 版本 `3`）**：落地统一应用模型——删除开发期临时引入的 `managed_databases` 表（托管数据库改以 `deploy_mode = 'TEMPLATE'` 的普通应用交付），`applications` 新增 `deploy_mode`（默认 `SOURCE`）与 `template_id`（仅模板应用非空），`application_placements.runtime_type` 放宽为 `HTTP` / `TCP` / `WORKER`。原地前向迁移，不清理、不重建任何既有应用、发布、日志与卷数据。
+- **控制台视觉与官网（`yumme-website`）统一**：默认深色 Cool Slate / Deep Graphite 画布 + Signal Emerald（`#10b981`）主强调色，提供深色 / 浅色 / 跟随系统三态主题切换（偏好存储于 `localStorage["yumme:theme"]`，顶栏与登录页均可切换）；品牌标识复用官网 Y 形节点拓扑图 SVG `BrandLogo` 与 `favicon.svg`；主题经符合严格 CSP 的静态脚本 `/theme-init.js` 零闪烁初始化（`script-src 'self'` 不变）；字体改为本地打包的 `@fontsource/ibm-plex-sans` 与 `@fontsource/jetbrains-mono` latin 子集，不再外链 Google Fonts。
 
 ### 修复
 - **运行观察心跳**：worker 持久运行采集器按固定间隔（默认 30 秒）周期重发运行观察，控制面对同一 Pod 的监控心跳保持 `RUNNING` 并只刷新观察时间，修复健康应用在 90 秒无新观察后被误判为「状态未知」的问题。
