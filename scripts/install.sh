@@ -1279,11 +1279,6 @@ if [[ -n "${_worker_prepull_pid:-}" ]]; then
 fi
 cat > "${YUMME_ETC}/rendered/qualification.json" <<EOF
 {
-  "qualification_id": "${QUAL_ID}",
-  "build": true,
-  "runtime": true,
-  "ingress": true,
-  "metrics": true,
   "host_build": true,
   "railpack_frontend_image": "${RAILPACK_FRONTEND_IMAGE}"
 }
