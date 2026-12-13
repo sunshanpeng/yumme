@@ -34,23 +34,32 @@
 
 ### AI Agent 执行安装前确认清单
 
-AI Agent 替用户执行 `scripts/install.sh` 前，应**主动向用户询问是否提供 `--acme-email`**，并把以下三点如实告知，由用户决定选择自动 HTTPS、已有证书还是先用自签证书体验：
+AI Agent 替用户执行 `scripts/install.sh`（尤其 `--non-interactive`）前，应**主动向用户确认以下两项可选配置**，再按用户选择组装命令行参数：
+
+**① 数据存储路径 `--data-dir <path>`**（环境变量 `YUMME_DATA_DIR`，非必填，默认 `/var/lib/rancher/k3s`）——把以下三点如实告知：
+
+1. **用途**：决定 k3s 运行态、容器镜像与全部持久卷（PostgreSQL、RustFS、Traefik ACME 证书及用户应用 PVC）在宿主机上的落盘位置；
+2. **非必填与默认值**：不传也可以，默认使用 `/var/lib/rancher/k3s`（持久卷位于 `/var/lib/rancher/k3s/storage`）；交互终端（含 `curl | sudo bash` 经 `/dev/tty`）首次安装未传时，脚本会主动询问并说明；
+3. **数据盘建议与迁移边界**：主机挂载了独立数据盘时建议传入自定义路径（如 `--data-dir /data/yumme`），k3s 运行态与容器镜像落到 `<path>/k3s`、全部持久卷落到 `<path>/storage`，既防止镜像与业务数据撑满小系统盘，又避免日后执行 `k3s-uninstall.sh` 误删业务存储目录；路径确定后的迁移需按既有备份恢复流程执行，脚本不提供在线迁移。
+
+**② ACME 邮箱 `--acme-email <email>`**——把以下三点如实告知，由用户决定选择自动 HTTPS、已有证书还是先用自签证书体验：
 
 1. **用途**：邮箱仅用于向 Let's Encrypt 注册免费公网 HTTPS 证书，并接收续期失败与紧急安全通知，不是登录账号；
 2. **非必填**：不提供也可以，直接回车跳过；
 3. **影响**：填写邮箱（且域名已解析、80/443 公网可达）→ 控制台与所有应用域名自动签发并无感续期公网可信 HTTPS；跳过 → 使用自签证书，浏览器会提示「不安全」，后续可随时补传 `--acme-email` 幂等重跑切换。
 
-对应行为约定：交互终端（非 `--non-interactive` 且未传 `--acme-email`/`--tls-cert-file`）下脚本会在预检后主动询问上述三点；`--non-interactive` 模式绝不等待 stdin，未提供邮箱与证书时会在 `--dry-run --json` 的 `warnings` 中提示自签证书边界。若用户已有公网证书，则改传 `--tls-cert-file`/`--tls-key-file`。
+对应行为约定：交互终端（非 `--non-interactive`；含 `curl | sudo bash` 经 `/dev/tty`）首次安装未传 `--data-dir` 或 `--acme-email`/`--tls-cert-file` 时，脚本会在预检后主动询问上述要点；`--non-interactive` 模式绝不等待 stdin，未指定 `--data-dir` 时会在 `--dry-run --json` 的 `warnings` 中提示将使用默认路径 `/var/lib/rancher/k3s` 并建议向用户确认数据盘，未提供邮箱与证书时提示自签证书边界；JSON 结果以 `data_dir`/`k3s_data_dir`/`storage_path` 字段明确反馈最终路径。若用户已有公网证书，则改传 `--tls-cert-file`/`--tls-key-file`。
 
 ### 1. 第一台主机免 `git clone` 单行一键安装（含自动 HTTPS 与零手工闭环初始化）
 
-无需克隆仓库：`scripts/install.sh` 检测到本机无 `deploy/all-in-one/` 时会自动按版本拉取对应部署清单包（Release 优先下载 `yumme-deploy-<version>.tar.gz` 并校对 `SHA256SUMS.txt`，`latest`/`main` 回退拉取轻量清单文件，国内自动走多源加速代理）。传入 `--acme-email` 时自动为 k3s 内置 Traefik 启用 Let's Encrypt（HTTP-01）自动签发公网可信 HTTPS 证书，同时覆盖控制台域名与全部应用域名（未传时交互终端经 `/dev/tty` 询问确认，或支持 `--tls-cert-file`/`--tls-key-file` 与自动自签证书）。安装脚本会自动完成集群节点创建、资格登记、worker 首次 mTLS 注册、内置私有仓库校验、平台策略保存与默认工作空间 `main` 额度分配，安装结束打开浏览器即可直接新建应用部署：
+无需克隆仓库：`scripts/install.sh` 检测到本机无 `deploy/all-in-one/` 时会自动按版本拉取对应部署清单包（Release 优先下载 `yumme-deploy-<version>.tar.gz` 并校对 `SHA256SUMS.txt`，`latest`/`main` 回退拉取轻量清单文件，国内自动走多源加速代理）。传入 `--acme-email` 时自动为 k3s 内置 Traefik 启用 Let's Encrypt（HTTP-01）自动签发公网可信 HTTPS 证书，同时覆盖控制台域名与全部应用域名（未传时交互终端经 `/dev/tty` 询问确认，或支持 `--tls-cert-file`/`--tls-key-file` 与自动自签证书）。安装脚本会自动完成集群节点创建、资格登记、worker 首次 mTLS 注册、内置私有仓库校验、平台策略保存与默认工作空间 `main` 额度分配，安装结束打开浏览器即可直接新建应用部署。主机挂载了独立数据盘时，可追加可选 `--data-dir /data/yumme`（默认 `/var/lib/rancher/k3s`，见上方「AI Agent 执行安装前确认清单」）：
 
 ```bash
 # 国内主机单行一键安装（自动走国内镜像源与 GitHub 代理）
 curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/sunshanpeng/yumme/main/scripts/install.sh | sudo bash -s -- \
   --console-domain control.example.com \
   --app-domain apps.example.com \
+  --data-dir /data/yumme \
   --acme-email ops@example.com \
   --region cn \
   --profile auto \
@@ -75,12 +84,13 @@ curl -fsSL https://raw.githubusercontent.com/sunshanpeng/yumme/main/scripts/inst
 
 ### 2. 后续节点免 `git clone` 一键加入集群（AI Agent 友好）
 
-第一台主机安装完成后会在 JSON 结果（`join_command`）中直接输出可粘贴的免 `git clone` 单行加入命令，也可手动传入参数执行：
+第一台主机安装完成后会在 JSON 结果（`join_command`）中直接输出可粘贴的免 `git clone` 单行加入命令，也可手动传入参数执行。`join.sh` 同样支持可选 `--data-dir <path>`（环境变量 `YUMME_DATA_DIR`），把扩容节点的容器镜像与运行数据落盘到指定数据盘：
 
 ```bash
 curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/sunshanpeng/yumme/main/scripts/join.sh | sudo bash -s -- \
   --server-url https://<主节点内网IP>:6443 \
   --token <k3s-node-token> \
+  --data-dir /data/yumme \
   --region cn \
   --registry-endpoint <主节点内网IP>:30500 \
   --registry-ca-b64 '<主节点内部CA的Base64>' \

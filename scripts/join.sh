@@ -18,6 +18,7 @@ REGISTRY_ENDPOINT="${YUMME_REGISTRY_ENDPOINT:-}"
 REGISTRY_CA_FILE="${YUMME_REGISTRY_CA_FILE:-}"
 REGISTRY_CA_B64="${YUMME_REGISTRY_CA_B64:-}"
 REGISTRY_MIRROR="${YUMME_REGISTRY_MIRROR:-}"
+DATA_DIR="${YUMME_DATA_DIR:-}"
 NON_INTERACTIVE=false
 DRY_RUN=false
 JSON_OUTPUT=false
@@ -38,12 +39,13 @@ usage() {
 
 必填参数：
   --server-url <url>            k3s 主节点 API 地址（例如 https://10.0.0.10:6443）
-  --token <token>               k3s 节点加入令牌（主节点 /var/lib/rancher/k3s/server/node-token）
+  --token <token>               k3s 节点加入令牌（主节点默认 /var/lib/rancher/k3s/server/node-token；主节点自定义 --data-dir 时为 <data-dir>/k3s/server/node-token）
 
 常用选项：
   --region <auto|cn|global>     网络区域：国内(cn)、国外(global)或自动探测(auto，默认)
   --node-name <name>            可选自定义节点名（缺省使用宿主机 hostname）
   --node-ip <ip>                可选显式指定本机内网 IP
+  --data-dir <path>             本节点 k3s 数据目录（默认 /var/lib/rancher/k3s；自定义如 /data/yumme 时 k3s 运行态与容器镜像落 <path>/k3s，与主节点 install.sh 的 --data-dir 保持一致）
   --registry-endpoint <host:pt> 可选主节点内置私有镜像仓库地址（例如 10.0.0.10:30500）
   --registry-ca-file <path>     可选内部 CA 证书 PEM 文件路径（与 --registry-endpoint 配合）
   --registry-ca-b64 <base64>    可选内部 CA 证书 Base64 内容（便于 AI Agent 单命令执行，无需传文件）
@@ -106,6 +108,45 @@ on_unexpected_exit() {
 }
 trap on_unexpected_exit EXIT
 
+# ---------- 数据存储路径（--data-dir / 环境变量 YUMME_DATA_DIR，默认 /var/lib/rancher/k3s） ----------
+_normalized_data_dir=""
+
+# 校验并归一化数据目录（与 install.sh 同规则）：去除末尾多余 /（结果为空则回退 /）；
+# 必须是绝对路径、不能等于根目录 /、不能含空白字符、不能含 .. 路径段。
+# 合法时把归一化结果写入全局 _normalized_data_dir 并返回 0；非法返回 1。
+validate_data_dir() {
+  local p="${1:-}"
+  local dotdot_re='(^|/)\.\.(/|$)'
+  while [[ "${p}" == */ ]]; do
+    p="${p%/}"
+  done
+  if [[ -z "${p}" ]]; then
+    p="/"
+  fi
+  if [[ "${p}" != /* ]]; then return 1; fi
+  if [[ "${p}" == "/" ]]; then return 1; fi
+  if [[ "${p}" =~ [[:space:]] ]]; then return 1; fi
+  if [[ "${p}" =~ ${dotdot_re} ]]; then return 1; fi
+  _normalized_data_dir="${p}"
+  return 0
+}
+
+# 依据 DATA_DIR 解析生效路径：默认 /var/lib/rancher/k3s；自定义 <P> 时 k3s 运行态与
+# 容器镜像落 <P>/k3s（PVC 存储路径由主节点 install.sh 的 --default-local-storage-path 统一决定，agent 端无需设置）。
+resolve_data_dirs() {
+  local p="${1:-}"
+  while [[ "${p}" == */ ]]; do
+    p="${p%/}"
+  done
+  if [[ -z "${p}" || "${p}" == "/var/lib/rancher/k3s" ]]; then
+    RESOLVED_DATA_DIR="/var/lib/rancher/k3s"
+    K3S_DATA_DIR="/var/lib/rancher/k3s"
+  else
+    RESOLVED_DATA_DIR="${p}"
+    K3S_DATA_DIR="${p}/k3s"
+  fi
+}
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --server-url) SERVER_URL="${2:-}"; shift 2 ;;
@@ -113,6 +154,7 @@ while [[ $# -gt 0 ]]; do
     --region) REGION="${2:-}"; shift 2 ;;
     --node-name) NODE_NAME="${2:-}"; shift 2 ;;
     --node-ip) NODE_IP="${2:-}"; shift 2 ;;
+    --data-dir) DATA_DIR="${2:-}"; shift 2 ;;
     --registry-endpoint) REGISTRY_ENDPOINT="${2:-}"; shift 2 ;;
     --registry-ca-file) REGISTRY_CA_FILE="${2:-}"; shift 2 ;;
     --registry-ca-b64) REGISTRY_CA_B64="${2:-}"; shift 2 ;;
@@ -143,6 +185,15 @@ esac
 if [[ -n "${REGISTRY_CA_FILE}" && ! -f "${REGISTRY_CA_FILE}" ]]; then
   emit_error 2 "指定的 --registry-ca-file 不存在: ${REGISTRY_CA_FILE}" ""
 fi
+
+# 校验可选 --data-dir（非法立即退出），并解析生效路径
+if [[ -n "${DATA_DIR}" ]]; then
+  if ! validate_data_dir "${DATA_DIR}"; then
+    emit_error 2 "无效的 --data-dir: ${DATA_DIR}" "必须是绝对路径（以 / 开头）、不能为根目录 /、不能包含空白字符或 .. 路径段，例如 --data-dir /data/yumme"
+  fi
+  DATA_DIR="${_normalized_data_dir}"
+fi
+resolve_data_dirs "${DATA_DIR}"
 
 CURRENT_STAGE="preflight"
 OS_NAME="$(uname -s | tr '[:upper:]' '[:lower:]')"
@@ -212,9 +263,10 @@ fi
 if [[ "${DRY_RUN}" == "true" ]]; then
   EXIT_REPORTED=true
   if [[ "${JSON_OUTPUT}" == "true" ]]; then
-    printf '{"ok":true,"dry_run":true,"stage":"preflight","os":"%s","arch":"%s","cpu_cores":%d,"memory_mib":%d,"node_name":"%s","region":"%s","server_url":"%s","server_reachable":%s,"sync_registry":%s}\n' \
+    printf '{"ok":true,"dry_run":true,"stage":"preflight","os":"%s","arch":"%s","cpu_cores":%d,"memory_mib":%d,"node_name":"%s","region":"%s","data_dir":"%s","k3s_data_dir":"%s","server_url":"%s","server_reachable":%s,"sync_registry":%s}\n' \
       "${OS_NAME}" "${ARCH}" "${CPU_CORES}" "${MEM_MIB}" \
       "$(json_escape "${EFFECTIVE_NODE_NAME}")" "${RESOLVED_REGION}" \
+      "$(json_escape "${RESOLVED_DATA_DIR}")" "$(json_escape "${K3S_DATA_DIR}")" \
       "$(json_escape "${SERVER_URL}")" "${REACHABLE}" \
       "$([[ -n "${REGISTRY_ENDPOINT}" ]] && echo true || echo false)"
   else
@@ -297,17 +349,19 @@ fi
 
 # 安装并启动 k3s-agent
 CURRENT_STAGE="install-k3s-agent"
-AGENT_EXEC="agent --node-name=${EFFECTIVE_NODE_NAME}"
+# 自定义 --data-dir 时先建目录，再让 k3s-agent 安装器与运行态都落该目录
+mkdir -p "${K3S_DATA_DIR}"
+AGENT_EXEC="agent --node-name=${EFFECTIVE_NODE_NAME} --data-dir=${K3S_DATA_DIR}"
 if [[ -n "${NODE_IP}" ]]; then
   AGENT_EXEC+=" --node-ip=${NODE_IP}"
 fi
 
-log "正在将节点 ${EFFECTIVE_NODE_NAME} 加入集群 ${SERVER_URL}（region=${RESOLVED_REGION}）..."
+log "正在将节点 ${EFFECTIVE_NODE_NAME} 加入集群 ${SERVER_URL}（region=${RESOLVED_REGION}，k3s 数据目录=${K3S_DATA_DIR}）..."
 if [[ -n "${K3S_INSTALL_MIRROR}" ]]; then
-  curl -sfL "${K3S_INSTALL_URL}" | INSTALL_K3S_MIRROR="${K3S_INSTALL_MIRROR}" K3S_URL="${SERVER_URL}" K3S_TOKEN="${TOKEN}" INSTALL_K3S_EXEC="${AGENT_EXEC}" sh - >&2 || \
+  curl -sfL "${K3S_INSTALL_URL}" | INSTALL_K3S_MIRROR="${K3S_INSTALL_MIRROR}" K3S_URL="${SERVER_URL}" K3S_TOKEN="${TOKEN}" INSTALL_K3S_EXEC="${AGENT_EXEC}" K3S_DATA_DIR="${K3S_DATA_DIR}" sh - >&2 || \
     emit_error 20 "k3s-agent 安装失败（国内镜像源）" "请检查网络或令牌是否正确"
 else
-  curl -sfL "${K3S_INSTALL_URL}" | K3S_URL="${SERVER_URL}" K3S_TOKEN="${TOKEN}" INSTALL_K3S_EXEC="${AGENT_EXEC}" sh - >&2 || \
+  curl -sfL "${K3S_INSTALL_URL}" | K3S_URL="${SERVER_URL}" K3S_TOKEN="${TOKEN}" INSTALL_K3S_EXEC="${AGENT_EXEC}" K3S_DATA_DIR="${K3S_DATA_DIR}" sh - >&2 || \
     emit_error 20 "k3s-agent 安装失败" "国内主机请使用 --region cn"
 fi
 
@@ -326,8 +380,8 @@ fi
 CURRENT_STAGE="done"
 EXIT_REPORTED=true
 if [[ "${JSON_OUTPUT}" == "true" ]]; then
-  printf '{"ok":true,"stage":"done","node_name":"%s","region":"%s","server_url":"%s","registry_synced":%s,"service_active":true,"note":"集群级 yumme-worker 将在数秒内自动发现本节点并纳入调度与指标采集，无需在本节点安装 yumme-worker"}\n' \
-    "$(json_escape "${EFFECTIVE_NODE_NAME}")" "${RESOLVED_REGION}" "$(json_escape "${SERVER_URL}")" \
+  printf '{"ok":true,"stage":"done","node_name":"%s","region":"%s","data_dir":"%s","k3s_data_dir":"%s","server_url":"%s","registry_synced":%s,"service_active":true,"note":"集群级 yumme-worker 将在数秒内自动发现本节点并纳入调度与指标采集，无需在本节点安装 yumme-worker"}\n' \
+    "$(json_escape "${EFFECTIVE_NODE_NAME}")" "${RESOLVED_REGION}" "$(json_escape "${RESOLVED_DATA_DIR}")" "$(json_escape "${K3S_DATA_DIR}")" "$(json_escape "${SERVER_URL}")" \
     "$([[ -n "${REGISTRY_ENDPOINT}" && "${HAS_CA}" == "true" ]] && echo true || echo false)"
 else
   cat >&2 <<EOF

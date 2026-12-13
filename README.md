@@ -100,7 +100,7 @@ Yumme 采用**先装 k3s、全组件容器化部署**，且**一个 k3s 集群�
 | **1 台主机**（最低 **2C4G**，推荐 4C8G+） | 免 `git clone` 单行 `curl \| sudo bash`（或仓库内 `scripts/install.sh`） | 自动装 k3s 并远程拉取对应版本清单，在 `yumme-system` 中容器化部署 PG、Redis、RustFS、内置轻量私有仓库（默认开启，可 `--external-registry` 关闭）、无状态 rootless BuildKit、`yumme-server` 与 1 个集群级 `yumme-worker` |
 | **2 台及以上**（同集群扩容） | 新机器直接粘贴主节点输出的 `curl \| sudo bash` join 命令（或原生 `k3s agent`） | 自动同步国内外镜像加速与私有仓库信任；加入后由 `kube-scheduler` 自动调度并纳入全集群指标采集 |
 
-免 `git clone` 单行一键安装示例（支持 `--region cn|global|auto` 区分国内外网络，支持 `--non-interactive --dry-run --json` 便于 AI Agent 直接执行；AI Agent 替用户执行前应先确认是否提供 `--acme-email`，见 [AI Agent 执行安装前确认清单](deploy/all-in-one/README.md#ai-agent-执行安装前确认清单)）：
+免 `git clone` 单行一键安装示例（支持 `--region cn|global|auto` 区分国内外网络，支持 `--non-interactive --dry-run --json` 便于 AI Agent 直接执行，可选 `--data-dir` 指定数据盘存储路径，默认 `/var/lib/rancher/k3s`；AI Agent 替用户执行前应先确认 `--data-dir` 与 `--acme-email` 两项可选配置，见 [AI Agent 执行安装前确认清单](deploy/all-in-one/README.md#ai-agent-执行安装前确认清单)）：
 
 ```bash
 # 国内主机单行一键安装（免 git clone；传入 --acme-email 开启 Let's Encrypt 自动 HTTPS）

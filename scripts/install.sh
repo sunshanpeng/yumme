@@ -35,6 +35,7 @@ REGISTRY_NODE_PORT="${YUMME_REGISTRY_NODE_PORT:-30500}"
 NODE_IP="${YUMME_NODE_IP:-}"
 SETUP_SWAP="${YUMME_SETUP_SWAP:-false}"
 SWAP_SIZE_MB="${YUMME_SWAP_SIZE_MB:-2048}"
+DATA_DIR="${YUMME_DATA_DIR:-}"
 TLS_CERT_FILE="${YUMME_TLS_CERT_FILE:-}"
 TLS_KEY_FILE="${YUMME_TLS_KEY_FILE:-}"
 ACME_EMAIL="${YUMME_ACME_EMAIL:-}"
@@ -83,6 +84,7 @@ usage() {
   --registry-node-port <port>   内置私有仓库 NodePort（默认 30500）
   --setup-swap                  2C4G 主机未配置 Swap 时自动创建 /swapfile（默认 2048 MiB）
   --swap-size-mb <mb>           自动创建的 Swap 大小（MiB，默认 2048）
+  --data-dir <path>             数据存储根目录（默认 /var/lib/rancher/k3s；自定义如 /data/yumme 时 k3s 运行态与镜像落 <path>/k3s，全部持久卷 PVC 落 <path>/storage）
   --acme-email <email>          启用 Traefik Let's Encrypt 自动 HTTPS（控制台与所有应用域名自动签发公网证书，需 80/443 公网可达且域名已解析）
   --acme-staging                配合 --acme-email 使用 Let's Encrypt Staging 测试环境（防止反复测试触发限流）
   --tls-cert-file <path>        可选控制台公网 TLS 证书 PEM 路径（与 --acme-email 互斥；均不传则生成自签证书）
@@ -154,6 +156,55 @@ on_exit() {
 }
 trap on_exit EXIT
 
+# ---------- 数据存储路径（--data-dir / 环境变量 YUMME_DATA_DIR，默认 /var/lib/rancher/k3s） ----------
+_normalized_data_dir=""
+
+# 校验并归一化数据目录：去除末尾多余 /（结果为空则回退 /）；必须是绝对路径、
+# 不能等于根目录 /、不能含空白字符、不能含 .. 路径段。合法时把归一化结果写入
+# 全局 _normalized_data_dir 并返回 0；非法返回 1（是否报错退出由调用方决定）。
+validate_data_dir() {
+  local p="${1:-}"
+  local dotdot_re='(^|/)\.\.(/|$)'
+  while [[ "${p}" == */ ]]; do
+    p="${p%/}"
+  done
+  if [[ -z "${p}" ]]; then
+    p="/"
+  fi
+  if [[ "${p}" != /* ]]; then return 1; fi
+  if [[ "${p}" == "/" ]]; then return 1; fi
+  if [[ "${p}" =~ [[:space:]] ]]; then return 1; fi
+  if [[ "${p}" =~ ${dotdot_re} ]]; then return 1; fi
+  _normalized_data_dir="${p}"
+  return 0
+}
+
+# 依据 DATA_DIR 解析生效路径：
+#   默认或传入 /var/lib/rancher/k3s：k3s 运行态与 PVC 均在默认位置；
+#   自定义 <P>（已去除末尾 /）：k3s 运行态与容器镜像落 <P>/k3s，全部持久卷 PVC
+#   落 <P>/storage（与 k3s 目录分离，k3s-uninstall.sh 清理 <P>/k3s 时不会误删业务数据）。
+resolve_data_dirs() {
+  local p="${1:-}"
+  while [[ "${p}" == */ ]]; do
+    p="${p%/}"
+  done
+  if [[ -z "${p}" || "${p}" == "/var/lib/rancher/k3s" ]]; then
+    RESOLVED_DATA_DIR="/var/lib/rancher/k3s"
+    K3S_DATA_DIR="/var/lib/rancher/k3s"
+    STORAGE_PATH="/var/lib/rancher/k3s/storage"
+  else
+    RESOLVED_DATA_DIR="${p}"
+    K3S_DATA_DIR="${p}/k3s"
+    STORAGE_PATH="${p}/storage"
+  fi
+}
+
+# 读取 /etc/yumme/install.env 中的单行单引号键值（幂等重跑复用数据存储路径）
+read_install_env_key() {
+  local key="$1"
+  sed -n "s/^${key}='\(.*\)'$/\1/p" /etc/yumme/install.env 2>/dev/null | head -n 1
+}
+
 # 解析参数
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -167,6 +218,7 @@ while [[ $# -gt 0 ]]; do
     --registry-node-port) REGISTRY_NODE_PORT="${2:-}"; shift 2 ;;
     --setup-swap) SETUP_SWAP=true; shift ;;
     --swap-size-mb) SWAP_SIZE_MB="${2:-}"; shift 2 ;;
+    --data-dir) DATA_DIR="${2:-}"; shift 2 ;;
     --acme-email) ACME_EMAIL="${2:-}"; shift 2 ;;
     --acme-staging) ACME_STAGING=true; shift ;;
     --tls-cert-file) TLS_CERT_FILE="${2:-}"; shift 2 ;;
@@ -232,6 +284,33 @@ if [[ -n "${YUMME_ALL_IN_ONE_DIR:-}" && ! -d "${ALL_IN_ONE_DIR}/manifests" ]]; t
   emit_error 2 "显式指定的 YUMME_ALL_IN_ONE_DIR 缺少 manifests 目录: ${ALL_IN_ONE_DIR}" "请检查路径或取消该环境变量以自动远程拉取"
 fi
 
+# 校验可选 --data-dir（非法立即退出）
+if [[ -n "${DATA_DIR}" ]]; then
+  if ! validate_data_dir "${DATA_DIR}"; then
+    emit_error 2 "无效的 --data-dir: ${DATA_DIR}" "必须是绝对路径（以 / 开头）、不能为根目录 /、不能包含空白字符或 .. 路径段，例如 --data-dir /data/yumme"
+  fi
+  DATA_DIR="${_normalized_data_dir}"
+fi
+
+# 幂等重跑复用：未显式指定数据目录时，优先读取既有安装记录，避免路径漂移
+if [[ -z "${DATA_DIR}" && -r /etc/yumme/install.env ]]; then
+  _saved_data_dir="$(read_install_env_key DATA_DIR)"
+  _saved_k3s_data_dir="$(read_install_env_key K3S_DATA_DIR)"
+  _saved_storage_path="$(read_install_env_key STORAGE_PATH)"
+  if [[ -n "${_saved_data_dir}" && -n "${_saved_k3s_data_dir}" && -n "${_saved_storage_path}" ]]; then
+    if validate_data_dir "${_saved_data_dir}"; then
+      DATA_DIR="${_normalized_data_dir}"
+      if [[ "${DATA_DIR}" != "/var/lib/rancher/k3s" ]]; then
+        log "检测到既有安装记录，复用数据存储路径: ${DATA_DIR}（更换路径需按备份恢复流程迁移）"
+      fi
+    else
+      log "警告：/etc/yumme/install.env 中的 DATA_DIR 非法，忽略并回退默认路径"
+    fi
+  fi
+fi
+
+resolve_data_dirs "${DATA_DIR}"
+
 # 检测宿主机系统、硬件与网络
 CURRENT_STAGE="preflight"
 OS_NAME="$(uname -s | tr '[:upper:]' '[:lower:]')"
@@ -271,7 +350,21 @@ detect_swap_mib() {
 }
 
 detect_disk_avail_gib() {
-  df -Pk / 2>/dev/null | awk 'NR==2 {printf "%d", $4/1024/1024}'
+  # 测量目标路径所在分区的可用空间（GiB）：目标目录尚不存在时向上查找最近已存在的父目录；缺省测 /
+  local target="${1:-/}"
+  local dir="${target%/}"
+  if [[ -z "${dir}" ]]; then
+    dir="/"
+  fi
+  while [[ ! -d "${dir}" && "${dir}" != "/" ]]; do
+    dir="$(dirname "${dir}")"
+  done
+  local avail=""
+  avail="$(df -Pk "${dir}" 2>/dev/null | awk 'NR==2 {printf "%d", $4/1024/1024}')"
+  if [[ -z "${avail}" ]]; then
+    avail="$(df -Pk / 2>/dev/null | awk 'NR==2 {printf "%d", $4/1024/1024}')"
+  fi
+  printf '%s' "${avail:-0}"
 }
 
 detect_node_ip() {
@@ -321,6 +414,9 @@ if [[ "${RESOLVED_PROFILE}" == "auto" ]]; then
     RESOLVED_PROFILE="standard"
   fi
 fi
+
+# 按数据存储路径实际所在分区重新测量可用磁盘（自定义 --data-dir 指向独立数据盘时更准确）
+DISK_AVAIL_GIB="$(detect_disk_avail_gib "${RESOLVED_DATA_DIR}")"
 
 # 当通过 `curl | sudo bash` 远程执行且本机没有 deploy/all-in-one 时，自动拉取对应版本清单包（单次 HTTP 请求）
 ensure_all_in_one_bundle() {
@@ -483,13 +579,16 @@ if [[ "${MEM_MIB}" -lt 3500 && "${FORCE}" != "true" ]]; then
   emit_error 11 "物理内存不足（检测到 ${MEM_MIB} MiB，最低要求 4 GiB / 约 3500 MiB 可用物理内存）" "请升级至 2C4G 及以上或使用 --force 覆盖"
 fi
 if [[ "${DISK_AVAIL_GIB}" -lt 15 ]]; then
-  WARNINGS+=("根分区可用空间仅 ${DISK_AVAIL_GIB} GiB，建议至少 30 GiB")
+  WARNINGS+=("数据存储路径 ${RESOLVED_DATA_DIR} 所在分区可用空间仅 ${DISK_AVAIL_GIB} GiB，建议至少 30 GiB")
 fi
 if [[ "${RESOLVED_PROFILE}" == "2c4g" && "${SWAP_MIB}" -lt 1024 && "${SETUP_SWAP}" != "true" ]]; then
   WARNINGS+=("2C4G 主机当前 Swap 仅 ${SWAP_MIB} MiB，强烈建议追加 --setup-swap 开启 2GiB Swap 防止源码构建峰值 OOM")
 fi
 if [[ "${NON_INTERACTIVE}" == "true" && -z "${ACME_EMAIL}" && -z "${TLS_CERT_FILE}" ]]; then
   WARNINGS+=("未提供 --acme-email 或 --tls-cert-file，将使用自签证书（浏览器会有不安全提示）；生产公网建议向用户询问邮箱并传入 --acme-email 开启 Let's Encrypt 自动 HTTPS")
+fi
+if [[ "${NON_INTERACTIVE}" == "true" && -z "${DATA_DIR}" && ! -f /etc/yumme/install.env ]]; then
+  WARNINGS+=("未提供 --data-dir，将使用默认路径 /var/lib/rancher/k3s（当前分区可用约 ${DISK_AVAIL_GIB} GiB）；若主机挂载了独立数据盘，建议向用户确认后传入 --data-dir（如 /data/yumme）")
 fi
 for bin in curl openssl; do
   if ! command -v "${bin}" >/dev/null 2>&1; then
@@ -513,9 +612,9 @@ if [[ "${DRY_RUN}" == "true" ]]; then
       done
       warn_json+="]"
     fi
-    printf '{"ok":true,"dry_run":true,"stage":"preflight","os":"%s","arch":"%s","cpu_cores":%d,"memory_mib":%d,"swap_mib":%d,"disk_avail_gib":%d,"node_ip":"%s","region":"%s","profile":"%s","tls_mode":"%s","internal_registry":%s,"console_url":"https://%s","app_domain":"%s","images":{"server":"%s","worker":"%s","postgres":"%s","redis":"%s","rustfs":"%s","buildkit":"%s","registry":"%s"},"warnings":%s}\n' \
+    printf '{"ok":true,"dry_run":true,"stage":"preflight","os":"%s","arch":"%s","cpu_cores":%d,"memory_mib":%d,"swap_mib":%d,"disk_avail_gib":%d,"node_ip":"%s","region":"%s","profile":"%s","data_dir":"%s","k3s_data_dir":"%s","storage_path":"%s","tls_mode":"%s","internal_registry":%s,"console_url":"https://%s","app_domain":"%s","images":{"server":"%s","worker":"%s","postgres":"%s","redis":"%s","rustfs":"%s","buildkit":"%s","registry":"%s"},"warnings":%s}\n' \
       "${OS_NAME}" "${ARCH}" "${CPU_CORES}" "${MEM_MIB}" "${SWAP_MIB}" "${DISK_AVAIL_GIB}" \
-      "$(json_escape "${DETECTED_IP}")" "${RESOLVED_REGION}" "${RESOLVED_PROFILE}" "${TLS_MODE}" "${ENABLE_INTERNAL_REGISTRY}" \
+      "$(json_escape "${DETECTED_IP}")" "${RESOLVED_REGION}" "${RESOLVED_PROFILE}" "$(json_escape "${RESOLVED_DATA_DIR}")" "$(json_escape "${K3S_DATA_DIR}")" "$(json_escape "${STORAGE_PATH}")" "${TLS_MODE}" "${ENABLE_INTERNAL_REGISTRY}" \
       "$(json_escape "${CONSOLE_DOMAIN}")" "$(json_escape "${APP_DOMAIN}")" \
       "$(json_escape "${IMAGE_YUMME_SERVER}")" "$(json_escape "${IMAGE_YUMME_WORKER}")" \
       "$(json_escape "${IMAGE_POSTGRES}")" "$(json_escape "${IMAGE_REDIS}")" \
@@ -530,15 +629,46 @@ if [[ "${DRY_RUN}" == "true" ]]; then
   exit 0
 fi
 
-# 交互模式下的 Let's Encrypt 邮箱确认。
+# 交互模式下的数据存储路径与 Let's Encrypt 邮箱确认。
 # 兼容 `curl | sudo bash` 场景（stdin 是管道时经 /dev/tty 交互）；--non-interactive 或无控制终端时绝不阻塞。
-_acme_tty=""
+_prompt_tty=""
 if [[ -t 0 ]]; then
-  _acme_tty="/dev/stdin"
+  _prompt_tty="/dev/stdin"
 elif [[ -t 2 && -r /dev/tty ]]; then
-  _acme_tty="/dev/tty"
+  _prompt_tty="/dev/tty"
 fi
-if [[ "${NON_INTERACTIVE}" != "true" && -z "${ACME_EMAIL}" && -z "${TLS_CERT_FILE}" && -z "${TLS_KEY_FILE}" && -n "${_acme_tty}" ]]; then
+
+# 数据存储路径确认（k3s 已安装的幂等重跑不再询问；既有安装记录已在参数校验阶段自动复用）。
+if [[ "${NON_INTERACTIVE}" != "true" && -z "${DATA_DIR}" && -n "${_prompt_tty}" ]] && ! command -v k3s >/dev/null 2>&1; then
+  cat >&2 <<EOF
+
+[yumme-install] 数据存储路径放在哪里？
+  1. 用途：用于存放 PostgreSQL 数据库、RustFS 对象存储（源码归档与内置私有仓库镜像）、应用持久卷（PVC）以及 k3s 容器镜像缓存。
+  2. 非必填：直接回车使用默认路径 /var/lib/rancher/k3s（该分区当前可用约 ${DISK_AVAIL_GIB} GiB）。
+  3. 建议与影响：若主机系统盘较小并挂载了独立数据盘（如 /data），建议填写数据盘子目录（如 /data/yumme），避免后续镜像与业务数据撑满系统盘；路径确定后会写入 k3s 配置，后续迁移需按备份恢复流程处理。
+EOF
+  data_dir_reply=""
+  while true; do
+    printf '%s' "[yumme-install] 请输入数据存储目录（直接回车使用默认 /var/lib/rancher/k3s）: " >&2
+    read -r data_dir_reply < "${_prompt_tty}" || data_dir_reply=""
+    if [[ -z "${data_dir_reply}" ]]; then
+      log "未指定数据存储目录，使用默认路径 ${RESOLVED_DATA_DIR}（k3s=${K3S_DATA_DIR}, PVC=${STORAGE_PATH}）"
+      break
+    fi
+    if validate_data_dir "${data_dir_reply}"; then
+      DATA_DIR="${_normalized_data_dir}"
+      resolve_data_dirs "${DATA_DIR}"
+      DISK_AVAIL_GIB="$(detect_disk_avail_gib "${RESOLVED_DATA_DIR}")"
+      log "已设置数据存储路径: ${RESOLVED_DATA_DIR}（k3s=${K3S_DATA_DIR}, PVC=${STORAGE_PATH}）"
+      break
+    else
+      printf '%s\n' "[yumme-install] 路径无效：必须是以 / 开头的绝对路径，不能为根目录 /，不能包含空白字符或 .. 路径段；请重新输入，或直接回车使用默认路径" >&2
+      continue
+    fi
+  done
+fi
+
+if [[ "${NON_INTERACTIVE}" != "true" && -z "${ACME_EMAIL}" && -z "${TLS_CERT_FILE}" && -z "${TLS_KEY_FILE}" && -n "${_prompt_tty}" ]]; then
   cat >&2 <<'EOF'
 
 [yumme-install] 是否配置 Let's Encrypt 自动 HTTPS？
@@ -550,7 +680,7 @@ EOF
   acme_reply=""
   while true; do
     printf '%s' "[yumme-install] 请输入 Let's Encrypt 邮箱（直接回车跳过，使用自签证书）: " >&2
-    read -r acme_reply < "${_acme_tty}" || acme_reply=""
+    read -r acme_reply < "${_prompt_tty}" || acme_reply=""
     if [[ -z "${acme_reply}" ]]; then
       log "未提供 --acme-email，将使用自签证书；后续可补传 --acme-email 幂等重跑切换自动 HTTPS"
       break
@@ -572,6 +702,16 @@ CURRENT_STAGE="host-prepare"
 YUMME_ETC="/etc/yumme"
 mkdir -p "${YUMME_ETC}/certs" "${YUMME_ETC}/rendered"
 chmod 0700 "${YUMME_ETC}"
+
+# 持久化数据存储路径（0600）：幂等重跑时自动复用，避免路径漂移；同时创建 k3s 数据与 PVC 存储目录
+cat > "${YUMME_ETC}/install.env" <<EOF
+DATA_DIR='${RESOLVED_DATA_DIR}'
+K3S_DATA_DIR='${K3S_DATA_DIR}'
+STORAGE_PATH='${STORAGE_PATH}'
+EOF
+chmod 0600 "${YUMME_ETC}/install.env"
+mkdir -p "${K3S_DATA_DIR}" "${STORAGE_PATH}"
+log "数据存储路径: ${RESOLVED_DATA_DIR}（k3s=${K3S_DATA_DIR}, PVC=${STORAGE_PATH}）"
 
 if [[ "${SETUP_SWAP}" == "true" && "${SWAP_MIB}" -lt 1024 ]]; then
   log "正在创建 ${SWAP_SIZE_MB} MiB Swap 文件 /swapfile ..."
@@ -724,7 +864,7 @@ REGISTRY_ENDPOINT="${DETECTED_IP}:${REGISTRY_NODE_PORT}"
 # 关闭 servicelb 后无 klipper-lb 绑定宿主端口，必须显式给 Traefik 配置 hostPort 80/443，
 # 否则控制台与应用入口从公网不可达；ACME 模式在此配置上叠加 Let's Encrypt 参数。
 log "正在写入 k3s Traefik 配置（hostPort 80/443）..."
-mkdir -p /var/lib/rancher/k3s/server/manifests
+mkdir -p "${K3S_DATA_DIR}/server/manifests"
 {
   cat <<EOF
 apiVersion: helm.cattle.io/v1
@@ -756,16 +896,18 @@ EOF
       echo '      - "--certificatesresolvers.letsencrypt.acme.caserver=https://acme-staging-v02.api.letsencrypt.org/directory"'
     fi
   fi
-} > /var/lib/rancher/k3s/server/manifests/yumme-traefik-config.yaml
+} > "${K3S_DATA_DIR}/server/manifests/yumme-traefik-config.yaml"
 
 if ! command -v k3s >/dev/null 2>&1; then
   log "正在安装 k3s（region=${RESOLVED_REGION}，关闭 servicelb 与 metrics-server 以适配 2C4G）..."
-  K3S_ARGS="--disable=servicelb --disable=metrics-server --write-kubeconfig-mode=0600 --tls-san=${DETECTED_IP} --tls-san=${CONSOLE_DOMAIN}"
+  # --data-dir 与 --default-local-storage-path 指向自定义数据盘；管道传入 K3S_DATA_DIR 确保生成的
+  # k3s-uninstall.sh 卸载时只清理 <P>/k3s，不误碰同级的 <P>/storage 业务数据目录。
+  K3S_ARGS="--disable=servicelb --disable=metrics-server --write-kubeconfig-mode=0600 --tls-san=${DETECTED_IP} --tls-san=${CONSOLE_DOMAIN} --data-dir=${K3S_DATA_DIR} --default-local-storage-path=${STORAGE_PATH}"
   if [[ -n "${K3S_INSTALL_MIRROR}" ]]; then
-    curl -sfL "${K3S_INSTALL_URL}" | INSTALL_K3S_MIRROR="${K3S_INSTALL_MIRROR}" INSTALL_K3S_EXEC="${K3S_ARGS}" sh - >&2 || \
+    curl -sfL "${K3S_INSTALL_URL}" | INSTALL_K3S_MIRROR="${K3S_INSTALL_MIRROR}" INSTALL_K3S_EXEC="${K3S_ARGS}" K3S_DATA_DIR="${K3S_DATA_DIR}" sh - >&2 || \
       emit_error 20 "k3s 安装失败（国内镜像源）" "请检查网络连通性或重试"
   else
-    curl -sfL "${K3S_INSTALL_URL}" | INSTALL_K3S_EXEC="${K3S_ARGS}" sh - >&2 || \
+    curl -sfL "${K3S_INSTALL_URL}" | INSTALL_K3S_EXEC="${K3S_ARGS}" K3S_DATA_DIR="${K3S_DATA_DIR}" sh - >&2 || \
       emit_error 20 "k3s 安装失败" "请检查网络连通性，国内主机请使用 --region cn"
   fi
 else
@@ -826,8 +968,8 @@ prepull_one_image() {
   fi
   local t0 t1
   t0="$(date +%s)"
-  local attempt
-  for attempt in 1 2; do
+  local _attempt
+  for _attempt in 1 2; do
     if timeout 240 k3s crictl pull "${img}" >/dev/null 2>&1; then
       t1="$(date +%s)"
       log "镜像预拉完成 ($((t1 - t0))s): ${img}"
@@ -1171,7 +1313,10 @@ ELAPSED_SECONDS=$(( $(date +%s) - INSTALL_START_TS ))
 
 # 生成可供后续节点直接执行的免 git clone 单行 join 命令（AI Agent 友好）
 K3S_NODE_TOKEN=""
-if [[ -r /var/lib/rancher/k3s/server/node-token ]]; then
+if [[ -r "${K3S_DATA_DIR}/server/node-token" ]]; then
+  K3S_NODE_TOKEN="$(tr -d '\r\n' < "${K3S_DATA_DIR}/server/node-token")"
+elif [[ -r /var/lib/rancher/k3s/server/node-token ]]; then
+  # 兼容旧安装：k3s 数据仍在默认路径
   K3S_NODE_TOKEN="$(tr -d '\r\n' < /var/lib/rancher/k3s/server/node-token)"
 fi
 CA_B64="$(base64 < "${CA_CRT}" | tr -d '\r\n')"
@@ -1193,9 +1338,9 @@ JOIN_CMD+=" --non-interactive --json"
 CURRENT_STAGE="done"
 EXIT_REPORTED=true
 if [[ "${JSON_OUTPUT}" == "true" ]]; then
-  printf '{"ok":true,"stage":"done","elapsed_seconds":%d,"stage_seconds":{"k3s":%d,"prepull":%d,"infra":%d,"controlplane":%d,"bootstrap":%d,"worker":%d},"region":"%s","profile":"%s","tls_mode":"%s","cluster_uid":"%s","node_ip":"%s","console_url":"https://%s","app_domain":"%s","admin_username":"%s","credentials_file":"%s","default_workspace":"%s","policy_revision":%s,"internal_registry":{"enabled":%s,"endpoint":"%s","username":"%s","verified":%s},"qualification_id":"%s","join_command":"%s"}\n' \
+  printf '{"ok":true,"stage":"done","elapsed_seconds":%d,"stage_seconds":{"k3s":%d,"prepull":%d,"infra":%d,"controlplane":%d,"bootstrap":%d,"worker":%d},"region":"%s","profile":"%s","data_dir":"%s","k3s_data_dir":"%s","storage_path":"%s","tls_mode":"%s","cluster_uid":"%s","node_ip":"%s","console_url":"https://%s","app_domain":"%s","admin_username":"%s","credentials_file":"%s","default_workspace":"%s","policy_revision":%s,"internal_registry":{"enabled":%s,"endpoint":"%s","username":"%s","verified":%s},"qualification_id":"%s","join_command":"%s"}\n' \
     "${ELAPSED_SECONDS}" "${STAGE_K3S_S}" "${STAGE_PREPULL_S}" "${STAGE_INFRA_S}" "${STAGE_CONTROLPLANE_S}" "${STAGE_BOOTSTRAP_S}" "${STAGE_WORKER_S}" \
-    "${RESOLVED_REGION}" "${RESOLVED_PROFILE}" "${TLS_MODE}" "$(json_escape "${CLUSTER_UID}")" "$(json_escape "${DETECTED_IP}")" \
+    "${RESOLVED_REGION}" "${RESOLVED_PROFILE}" "$(json_escape "${RESOLVED_DATA_DIR}")" "$(json_escape "${K3S_DATA_DIR}")" "$(json_escape "${STORAGE_PATH}")" "${TLS_MODE}" "$(json_escape "${CLUSTER_UID}")" "$(json_escape "${DETECTED_IP}")" \
     "$(json_escape "${CONSOLE_DOMAIN}")" "$(json_escape "${APP_DOMAIN}")" \
     "$(json_escape "${ADMIN_USERNAME}")" "$(json_escape "${CRED_FILE}")" \
     "$(json_escape "${DEFAULT_WS_SLUG}")" "${POLICY_REVISION:-0}" \
@@ -1209,6 +1354,7 @@ Yumme 单机 All-in-One 全自动部署完成（开箱即用，总耗时 ${ELAPS
   分阶段耗时:     k3s=${STAGE_K3S_S}s, prepull=${STAGE_PREPULL_S}s, infra=${STAGE_INFRA_S}s, controlplane=${STAGE_CONTROLPLANE_S}s, bootstrap=${STAGE_BOOTSTRAP_S}s, worker=${STAGE_WORKER_S}s
   控制台地址:     https://${CONSOLE_DOMAIN}（HTTPS 模式: ${TLS_MODE}）
   应用根域名:     *.${APP_DOMAIN}
+  数据存储路径:   ${RESOLVED_DATA_DIR}（k3s=${K3S_DATA_DIR}, PVC=${STORAGE_PATH}）
   管理员账号:     ${ADMIN_USERNAME}（初始密码查看: sudo grep '^ADMIN_' ${CRED_FILE}）
   默认工作空间:   ${DEFAULT_WS_SLUG:-已跳过}（已自动分配集群额度，可直接创建应用部署）
   生效配置:       region=${RESOLVED_REGION}, profile=${RESOLVED_PROFILE}
