@@ -84,6 +84,14 @@ test("实例管理员经账户菜单进入全局管理并切换全部页签", as
     }],
     ["执行节点", () => expectTabShowsEmptyOrTable(page, "尚未登记节点", "实例执行节点")],
     ["输出仓库", () => expectTabShowsEmptyOrTable(page, "尚未配置输出仓库", "实例输出仓库")],
+    ["系统状态", async () => {
+      await expect(page.getByRole("heading", { name: "系统组件状态" })).toBeVisible();
+      await expect(
+        page.getByRole("table", { name: "系统组件运行状态列表" })
+          .or(page.getByRole("heading", { name: "未发现平台系统组件" }))
+          .or(page.getByText(/请先配置平台运行节点|控制面尚未启用 worker 网关|等待策略运行节点的 worker 上报/)),
+      ).toBeVisible();
+    }],
     ["平台策略", async () => {
       await expect(page.getByRole("heading", { name: "平台执行策略" })).toBeVisible();
       await expect(page.getByText(/统一控制构建节点、首次运行节点、输出仓库|实例尚未配置执行策略/)).toBeVisible();

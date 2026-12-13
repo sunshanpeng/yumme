@@ -3078,6 +3078,8 @@ func (*GetInstanceSettingsRequest) Descriptor() ([]byte, []int) {
 type GetInstanceSettingsResponse struct {
 	state               protoimpl.MessageState `protogen:"open.v1"`
 	WorkspaceSelfCreate bool                   `protobuf:"varint,1,opt,name=workspace_self_create,json=workspaceSelfCreate,proto3" json:"workspace_self_create,omitempty"`
+	// 控制面是否启用「全局管理 → 系统状态」预设只读观测（自部署默认开启，托管控制面版可关闭）。
+	SystemStatusEnabled bool `protobuf:"varint,2,opt,name=system_status_enabled,json=systemStatusEnabled,proto3" json:"system_status_enabled,omitempty"`
 	unknownFields       protoimpl.UnknownFields
 	sizeCache           protoimpl.SizeCache
 }
@@ -3115,6 +3117,13 @@ func (*GetInstanceSettingsResponse) Descriptor() ([]byte, []int) {
 func (x *GetInstanceSettingsResponse) GetWorkspaceSelfCreate() bool {
 	if x != nil {
 		return x.WorkspaceSelfCreate
+	}
+	return false
+}
+
+func (x *GetInstanceSettingsResponse) GetSystemStatusEnabled() bool {
+	if x != nil {
+		return x.SystemStatusEnabled
 	}
 	return false
 }
@@ -3419,6 +3428,370 @@ func (x *ListClusterMachinesResponse) GetReason() string {
 	return ""
 }
 
+type SystemComponent struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Uid           string                 `protobuf:"bytes,1,opt,name=uid,proto3" json:"uid,omitempty"`
+	Namespace     string                 `protobuf:"bytes,2,opt,name=namespace,proto3" json:"namespace,omitempty"`
+	Name          string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	PodName       string                 `protobuf:"bytes,4,opt,name=pod_name,json=podName,proto3" json:"pod_name,omitempty"`
+	Container     string                 `protobuf:"bytes,5,opt,name=container,proto3" json:"container,omitempty"`
+	Image         string                 `protobuf:"bytes,6,opt,name=image,proto3" json:"image,omitempty"`
+	Phase         string                 `protobuf:"bytes,7,opt,name=phase,proto3" json:"phase,omitempty"`
+	Ready         bool                   `protobuf:"varint,8,opt,name=ready,proto3" json:"ready,omitempty"`
+	Restarts      int32                  `protobuf:"varint,9,opt,name=restarts,proto3" json:"restarts,omitempty"`
+	NodeName      string                 `protobuf:"bytes,10,opt,name=node_name,json=nodeName,proto3" json:"node_name,omitempty"`
+	StartedAt     string                 `protobuf:"bytes,11,opt,name=started_at,json=startedAt,proto3" json:"started_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SystemComponent) Reset() {
+	*x = SystemComponent{}
+	mi := &file_platform_v1_inventory_proto_msgTypes[53]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SystemComponent) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SystemComponent) ProtoMessage() {}
+
+func (x *SystemComponent) ProtoReflect() protoreflect.Message {
+	mi := &file_platform_v1_inventory_proto_msgTypes[53]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SystemComponent.ProtoReflect.Descriptor instead.
+func (*SystemComponent) Descriptor() ([]byte, []int) {
+	return file_platform_v1_inventory_proto_rawDescGZIP(), []int{53}
+}
+
+func (x *SystemComponent) GetUid() string {
+	if x != nil {
+		return x.Uid
+	}
+	return ""
+}
+
+func (x *SystemComponent) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
+}
+
+func (x *SystemComponent) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *SystemComponent) GetPodName() string {
+	if x != nil {
+		return x.PodName
+	}
+	return ""
+}
+
+func (x *SystemComponent) GetContainer() string {
+	if x != nil {
+		return x.Container
+	}
+	return ""
+}
+
+func (x *SystemComponent) GetImage() string {
+	if x != nil {
+		return x.Image
+	}
+	return ""
+}
+
+func (x *SystemComponent) GetPhase() string {
+	if x != nil {
+		return x.Phase
+	}
+	return ""
+}
+
+func (x *SystemComponent) GetReady() bool {
+	if x != nil {
+		return x.Ready
+	}
+	return false
+}
+
+func (x *SystemComponent) GetRestarts() int32 {
+	if x != nil {
+		return x.Restarts
+	}
+	return 0
+}
+
+func (x *SystemComponent) GetNodeName() string {
+	if x != nil {
+		return x.NodeName
+	}
+	return ""
+}
+
+func (x *SystemComponent) GetStartedAt() string {
+	if x != nil {
+		return x.StartedAt
+	}
+	return ""
+}
+
+type ListSystemComponentsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListSystemComponentsRequest) Reset() {
+	*x = ListSystemComponentsRequest{}
+	mi := &file_platform_v1_inventory_proto_msgTypes[54]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListSystemComponentsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListSystemComponentsRequest) ProtoMessage() {}
+
+func (x *ListSystemComponentsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_platform_v1_inventory_proto_msgTypes[54]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListSystemComponentsRequest.ProtoReflect.Descriptor instead.
+func (*ListSystemComponentsRequest) Descriptor() ([]byte, []int) {
+	return file_platform_v1_inventory_proto_rawDescGZIP(), []int{54}
+}
+
+type ListSystemComponentsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Components    []*SystemComponent     `protobuf:"bytes,1,rep,name=components,proto3" json:"components,omitempty"`
+	ObservedAt    string                 `protobuf:"bytes,2,opt,name=observed_at,json=observedAt,proto3" json:"observed_at,omitempty"`
+	Truncated     bool                   `protobuf:"varint,3,opt,name=truncated,proto3" json:"truncated,omitempty"`
+	Reason        string                 `protobuf:"bytes,4,opt,name=reason,proto3" json:"reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListSystemComponentsResponse) Reset() {
+	*x = ListSystemComponentsResponse{}
+	mi := &file_platform_v1_inventory_proto_msgTypes[55]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListSystemComponentsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListSystemComponentsResponse) ProtoMessage() {}
+
+func (x *ListSystemComponentsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_platform_v1_inventory_proto_msgTypes[55]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListSystemComponentsResponse.ProtoReflect.Descriptor instead.
+func (*ListSystemComponentsResponse) Descriptor() ([]byte, []int) {
+	return file_platform_v1_inventory_proto_rawDescGZIP(), []int{55}
+}
+
+func (x *ListSystemComponentsResponse) GetComponents() []*SystemComponent {
+	if x != nil {
+		return x.Components
+	}
+	return nil
+}
+
+func (x *ListSystemComponentsResponse) GetObservedAt() string {
+	if x != nil {
+		return x.ObservedAt
+	}
+	return ""
+}
+
+func (x *ListSystemComponentsResponse) GetTruncated() bool {
+	if x != nil {
+		return x.Truncated
+	}
+	return false
+}
+
+func (x *ListSystemComponentsResponse) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+type ReadSystemComponentLogsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Namespace     string                 `protobuf:"bytes,1,opt,name=namespace,proto3" json:"namespace,omitempty"`
+	PodName       string                 `protobuf:"bytes,2,opt,name=pod_name,json=podName,proto3" json:"pod_name,omitempty"`
+	Container     string                 `protobuf:"bytes,3,opt,name=container,proto3" json:"container,omitempty"`
+	TailLines     int32                  `protobuf:"varint,4,opt,name=tail_lines,json=tailLines,proto3" json:"tail_lines,omitempty"`
+	Previous      bool                   `protobuf:"varint,5,opt,name=previous,proto3" json:"previous,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReadSystemComponentLogsRequest) Reset() {
+	*x = ReadSystemComponentLogsRequest{}
+	mi := &file_platform_v1_inventory_proto_msgTypes[56]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReadSystemComponentLogsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReadSystemComponentLogsRequest) ProtoMessage() {}
+
+func (x *ReadSystemComponentLogsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_platform_v1_inventory_proto_msgTypes[56]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReadSystemComponentLogsRequest.ProtoReflect.Descriptor instead.
+func (*ReadSystemComponentLogsRequest) Descriptor() ([]byte, []int) {
+	return file_platform_v1_inventory_proto_rawDescGZIP(), []int{56}
+}
+
+func (x *ReadSystemComponentLogsRequest) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
+}
+
+func (x *ReadSystemComponentLogsRequest) GetPodName() string {
+	if x != nil {
+		return x.PodName
+	}
+	return ""
+}
+
+func (x *ReadSystemComponentLogsRequest) GetContainer() string {
+	if x != nil {
+		return x.Container
+	}
+	return ""
+}
+
+func (x *ReadSystemComponentLogsRequest) GetTailLines() int32 {
+	if x != nil {
+		return x.TailLines
+	}
+	return 0
+}
+
+func (x *ReadSystemComponentLogsRequest) GetPrevious() bool {
+	if x != nil {
+		return x.Previous
+	}
+	return false
+}
+
+type ReadSystemComponentLogsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Content       string                 `protobuf:"bytes,1,opt,name=content,proto3" json:"content,omitempty"`
+	Truncated     bool                   `protobuf:"varint,2,opt,name=truncated,proto3" json:"truncated,omitempty"`
+	Reason        string                 `protobuf:"bytes,3,opt,name=reason,proto3" json:"reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReadSystemComponentLogsResponse) Reset() {
+	*x = ReadSystemComponentLogsResponse{}
+	mi := &file_platform_v1_inventory_proto_msgTypes[57]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReadSystemComponentLogsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReadSystemComponentLogsResponse) ProtoMessage() {}
+
+func (x *ReadSystemComponentLogsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_platform_v1_inventory_proto_msgTypes[57]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReadSystemComponentLogsResponse.ProtoReflect.Descriptor instead.
+func (*ReadSystemComponentLogsResponse) Descriptor() ([]byte, []int) {
+	return file_platform_v1_inventory_proto_rawDescGZIP(), []int{57}
+}
+
+func (x *ReadSystemComponentLogsResponse) GetContent() string {
+	if x != nil {
+		return x.Content
+	}
+	return ""
+}
+
+func (x *ReadSystemComponentLogsResponse) GetTruncated() bool {
+	if x != nil {
+		return x.Truncated
+	}
+	return false
+}
+
+func (x *ReadSystemComponentLogsResponse) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
 var File_platform_v1_inventory_proto protoreflect.FileDescriptor
 
 const file_platform_v1_inventory_proto_rawDesc = "" +
@@ -3684,9 +4057,10 @@ const file_platform_v1_inventory_proto_rawDesc = "" +
 	"\x11network_reachable\x18\x05 \x01(\bR\x10networkReachable\x127\n" +
 	"\x17authentication_accepted\x18\x06 \x01(\bR\x16authenticationAccepted\x12#\n" +
 	"\rread_verified\x18\a \x01(\bR\freadVerified\"\x1c\n" +
-	"\x1aGetInstanceSettingsRequest\"Q\n" +
+	"\x1aGetInstanceSettingsRequest\"\x85\x01\n" +
 	"\x1bGetInstanceSettingsResponse\x122\n" +
-	"\x15workspace_self_create\x18\x01 \x01(\bR\x13workspaceSelfCreate\"9\n" +
+	"\x15workspace_self_create\x18\x01 \x01(\bR\x13workspaceSelfCreate\x122\n" +
+	"\x15system_status_enabled\x18\x02 \x01(\bR\x13systemStatusEnabled\"9\n" +
 	"\x1dSetWorkspaceSelfCreateRequest\x12\x18\n" +
 	"\aenabled\x18\x01 \x01(\bR\aenabled\"T\n" +
 	"\x1eSetWorkspaceSelfCreateResponse\x122\n" +
@@ -3709,7 +4083,41 @@ const file_platform_v1_inventory_proto_rawDesc = "" +
 	"\vobserved_at\x18\x02 \x01(\tR\n" +
 	"observedAt\x12\x1c\n" +
 	"\ttruncated\x18\x03 \x01(\bR\ttruncated\x12\x16\n" +
-	"\x06reason\x18\x04 \x01(\tR\x06reason2\x92\x11\n" +
+	"\x06reason\x18\x04 \x01(\tR\x06reason\"\xa8\x02\n" +
+	"\x0fSystemComponent\x12\x10\n" +
+	"\x03uid\x18\x01 \x01(\tR\x03uid\x12\x1c\n" +
+	"\tnamespace\x18\x02 \x01(\tR\tnamespace\x12\x12\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name\x12\x19\n" +
+	"\bpod_name\x18\x04 \x01(\tR\apodName\x12\x1c\n" +
+	"\tcontainer\x18\x05 \x01(\tR\tcontainer\x12\x14\n" +
+	"\x05image\x18\x06 \x01(\tR\x05image\x12\x14\n" +
+	"\x05phase\x18\a \x01(\tR\x05phase\x12\x14\n" +
+	"\x05ready\x18\b \x01(\bR\x05ready\x12\x1a\n" +
+	"\brestarts\x18\t \x01(\x05R\brestarts\x12\x1b\n" +
+	"\tnode_name\x18\n" +
+	" \x01(\tR\bnodeName\x12\x1d\n" +
+	"\n" +
+	"started_at\x18\v \x01(\tR\tstartedAt\"\x1d\n" +
+	"\x1bListSystemComponentsRequest\"\xb3\x01\n" +
+	"\x1cListSystemComponentsResponse\x12<\n" +
+	"\n" +
+	"components\x18\x01 \x03(\v2\x1c.platform.v1.SystemComponentR\n" +
+	"components\x12\x1f\n" +
+	"\vobserved_at\x18\x02 \x01(\tR\n" +
+	"observedAt\x12\x1c\n" +
+	"\ttruncated\x18\x03 \x01(\bR\ttruncated\x12\x16\n" +
+	"\x06reason\x18\x04 \x01(\tR\x06reason\"\xb2\x01\n" +
+	"\x1eReadSystemComponentLogsRequest\x12\x1c\n" +
+	"\tnamespace\x18\x01 \x01(\tR\tnamespace\x12\x19\n" +
+	"\bpod_name\x18\x02 \x01(\tR\apodName\x12\x1c\n" +
+	"\tcontainer\x18\x03 \x01(\tR\tcontainer\x12\x1d\n" +
+	"\n" +
+	"tail_lines\x18\x04 \x01(\x05R\ttailLines\x12\x1a\n" +
+	"\bprevious\x18\x05 \x01(\bR\bprevious\"q\n" +
+	"\x1fReadSystemComponentLogsResponse\x12\x18\n" +
+	"\acontent\x18\x01 \x01(\tR\acontent\x12\x1c\n" +
+	"\ttruncated\x18\x02 \x01(\bR\ttruncated\x12\x16\n" +
+	"\x06reason\x18\x03 \x01(\tR\x06reason2\xf5\x12\n" +
 	"\x10InventoryService\x12h\n" +
 	"\x13ListClusterMachines\x12'.platform.v1.ListClusterMachinesRequest\x1a(.platform.v1.ListClusterMachinesResponse\x12J\n" +
 	"\tListNodes\x12\x1d.platform.v1.ListNodesRequest\x1a\x1e.platform.v1.ListNodesResponse\x12D\n" +
@@ -3734,7 +4142,9 @@ const file_platform_v1_inventory_proto_rawDesc = "" +
 	"\x12GetDomainTLSSecret\x12&.platform.v1.GetDomainTLSSecretRequest\x1a'.platform.v1.GetDomainTLSSecretResponse\x12Y\n" +
 	"\x0eVerifyRegistry\x12\".platform.v1.VerifyRegistryRequest\x1a#.platform.v1.VerifyRegistryResponse\x12h\n" +
 	"\x13GetInstanceSettings\x12'.platform.v1.GetInstanceSettingsRequest\x1a(.platform.v1.GetInstanceSettingsResponse\x12q\n" +
-	"\x16SetWorkspaceSelfCreate\x12*.platform.v1.SetWorkspaceSelfCreateRequest\x1a+.platform.v1.SetWorkspaceSelfCreateResponseB<Z:github.com/sunshanpeng/yumme/gen/go/platform/v1;platformv1b\x06proto3"
+	"\x16SetWorkspaceSelfCreate\x12*.platform.v1.SetWorkspaceSelfCreateRequest\x1a+.platform.v1.SetWorkspaceSelfCreateResponse\x12k\n" +
+	"\x14ListSystemComponents\x12(.platform.v1.ListSystemComponentsRequest\x1a).platform.v1.ListSystemComponentsResponse\x12t\n" +
+	"\x17ReadSystemComponentLogs\x12+.platform.v1.ReadSystemComponentLogsRequest\x1a,.platform.v1.ReadSystemComponentLogsResponseB<Z:github.com/sunshanpeng/yumme/gen/go/platform/v1;platformv1b\x06proto3"
 
 var (
 	file_platform_v1_inventory_proto_rawDescOnce sync.Once
@@ -3748,7 +4158,7 @@ func file_platform_v1_inventory_proto_rawDescGZIP() []byte {
 	return file_platform_v1_inventory_proto_rawDescData
 }
 
-var file_platform_v1_inventory_proto_msgTypes = make([]protoimpl.MessageInfo, 54)
+var file_platform_v1_inventory_proto_msgTypes = make([]protoimpl.MessageInfo, 59)
 var file_platform_v1_inventory_proto_goTypes = []any{
 	(*ExecutionNode)(nil),                     // 0: platform.v1.ExecutionNode
 	(*RegistryConnection)(nil),                // 1: platform.v1.RegistryConnection
@@ -3803,7 +4213,12 @@ var file_platform_v1_inventory_proto_goTypes = []any{
 	(*ClusterMachine)(nil),                    // 50: platform.v1.ClusterMachine
 	(*ListClusterMachinesRequest)(nil),        // 51: platform.v1.ListClusterMachinesRequest
 	(*ListClusterMachinesResponse)(nil),       // 52: platform.v1.ListClusterMachinesResponse
-	nil,                                       // 53: platform.v1.RegisterNodeQualificationRequest.EvidenceEntry
+	(*SystemComponent)(nil),                   // 53: platform.v1.SystemComponent
+	(*ListSystemComponentsRequest)(nil),       // 54: platform.v1.ListSystemComponentsRequest
+	(*ListSystemComponentsResponse)(nil),      // 55: platform.v1.ListSystemComponentsResponse
+	(*ReadSystemComponentLogsRequest)(nil),    // 56: platform.v1.ReadSystemComponentLogsRequest
+	(*ReadSystemComponentLogsResponse)(nil),   // 57: platform.v1.ReadSystemComponentLogsResponse
+	nil,                                       // 58: platform.v1.RegisterNodeQualificationRequest.EvidenceEntry
 }
 var file_platform_v1_inventory_proto_depIdxs = []int32{
 	2,  // 0: platform.v1.ExecutionPolicy.resource_default:type_name -> platform.v1.ExecutionResources
@@ -3825,7 +4240,7 @@ var file_platform_v1_inventory_proto_depIdxs = []int32{
 	4,  // 16: platform.v1.GetWorkspaceAllocationResponse.allocation:type_name -> platform.v1.WorkspaceAllocation
 	4,  // 17: platform.v1.SetWorkspaceAllocationResponse.allocation:type_name -> platform.v1.WorkspaceAllocation
 	5,  // 18: platform.v1.ResolveExecutionResponse.summary:type_name -> platform.v1.ExecutionSummary
-	53, // 19: platform.v1.RegisterNodeQualificationRequest.evidence:type_name -> platform.v1.RegisterNodeQualificationRequest.EvidenceEntry
+	58, // 19: platform.v1.RegisterNodeQualificationRequest.evidence:type_name -> platform.v1.RegisterNodeQualificationRequest.EvidenceEntry
 	32, // 20: platform.v1.RegisterNodeQualificationResponse.qualification:type_name -> platform.v1.NodeQualification
 	32, // 21: platform.v1.RevokeNodeQualificationResponse.qualification:type_name -> platform.v1.NodeQualification
 	32, // 22: platform.v1.ListNodeQualificationsResponse.qualifications:type_name -> platform.v1.NodeQualification
@@ -3833,55 +4248,60 @@ var file_platform_v1_inventory_proto_depIdxs = []int32{
 	39, // 24: platform.v1.GetDomainTLSSecretResponse.binding:type_name -> platform.v1.DomainTLSSecret
 	1,  // 25: platform.v1.VerifyRegistryResponse.registry:type_name -> platform.v1.RegistryConnection
 	50, // 26: platform.v1.ListClusterMachinesResponse.machines:type_name -> platform.v1.ClusterMachine
-	51, // 27: platform.v1.InventoryService.ListClusterMachines:input_type -> platform.v1.ListClusterMachinesRequest
-	6,  // 28: platform.v1.InventoryService.ListNodes:input_type -> platform.v1.ListNodesRequest
-	8,  // 29: platform.v1.InventoryService.GetNode:input_type -> platform.v1.GetNodeRequest
-	10, // 30: platform.v1.InventoryService.CreateNode:input_type -> platform.v1.CreateNodeRequest
-	12, // 31: platform.v1.InventoryService.UpdateNode:input_type -> platform.v1.UpdateNodeRequest
-	14, // 32: platform.v1.InventoryService.ListRegistries:input_type -> platform.v1.ListRegistriesRequest
-	16, // 33: platform.v1.InventoryService.GetRegistry:input_type -> platform.v1.GetRegistryRequest
-	18, // 34: platform.v1.InventoryService.CreateRegistry:input_type -> platform.v1.CreateRegistryRequest
-	20, // 35: platform.v1.InventoryService.UpdateRegistry:input_type -> platform.v1.UpdateRegistryRequest
-	22, // 36: platform.v1.InventoryService.GetExecutionPolicy:input_type -> platform.v1.GetExecutionPolicyRequest
-	24, // 37: platform.v1.InventoryService.SaveExecutionPolicy:input_type -> platform.v1.SaveExecutionPolicyRequest
-	26, // 38: platform.v1.InventoryService.GetWorkspaceAllocation:input_type -> platform.v1.GetWorkspaceAllocationRequest
-	28, // 39: platform.v1.InventoryService.SetWorkspaceAllocation:input_type -> platform.v1.SetWorkspaceAllocationRequest
-	30, // 40: platform.v1.InventoryService.ResolveExecution:input_type -> platform.v1.ResolveExecutionRequest
-	33, // 41: platform.v1.InventoryService.RegisterNodeQualification:input_type -> platform.v1.RegisterNodeQualificationRequest
-	35, // 42: platform.v1.InventoryService.RevokeNodeQualification:input_type -> platform.v1.RevokeNodeQualificationRequest
-	37, // 43: platform.v1.InventoryService.ListNodeQualifications:input_type -> platform.v1.ListNodeQualificationsRequest
-	40, // 44: platform.v1.InventoryService.SetDomainTLSSecret:input_type -> platform.v1.SetDomainTLSSecretRequest
-	42, // 45: platform.v1.InventoryService.GetDomainTLSSecret:input_type -> platform.v1.GetDomainTLSSecretRequest
-	44, // 46: platform.v1.InventoryService.VerifyRegistry:input_type -> platform.v1.VerifyRegistryRequest
-	46, // 47: platform.v1.InventoryService.GetInstanceSettings:input_type -> platform.v1.GetInstanceSettingsRequest
-	48, // 48: platform.v1.InventoryService.SetWorkspaceSelfCreate:input_type -> platform.v1.SetWorkspaceSelfCreateRequest
-	52, // 49: platform.v1.InventoryService.ListClusterMachines:output_type -> platform.v1.ListClusterMachinesResponse
-	7,  // 50: platform.v1.InventoryService.ListNodes:output_type -> platform.v1.ListNodesResponse
-	9,  // 51: platform.v1.InventoryService.GetNode:output_type -> platform.v1.GetNodeResponse
-	11, // 52: platform.v1.InventoryService.CreateNode:output_type -> platform.v1.CreateNodeResponse
-	13, // 53: platform.v1.InventoryService.UpdateNode:output_type -> platform.v1.UpdateNodeResponse
-	15, // 54: platform.v1.InventoryService.ListRegistries:output_type -> platform.v1.ListRegistriesResponse
-	17, // 55: platform.v1.InventoryService.GetRegistry:output_type -> platform.v1.GetRegistryResponse
-	19, // 56: platform.v1.InventoryService.CreateRegistry:output_type -> platform.v1.CreateRegistryResponse
-	21, // 57: platform.v1.InventoryService.UpdateRegistry:output_type -> platform.v1.UpdateRegistryResponse
-	23, // 58: platform.v1.InventoryService.GetExecutionPolicy:output_type -> platform.v1.GetExecutionPolicyResponse
-	25, // 59: platform.v1.InventoryService.SaveExecutionPolicy:output_type -> platform.v1.SaveExecutionPolicyResponse
-	27, // 60: platform.v1.InventoryService.GetWorkspaceAllocation:output_type -> platform.v1.GetWorkspaceAllocationResponse
-	29, // 61: platform.v1.InventoryService.SetWorkspaceAllocation:output_type -> platform.v1.SetWorkspaceAllocationResponse
-	31, // 62: platform.v1.InventoryService.ResolveExecution:output_type -> platform.v1.ResolveExecutionResponse
-	34, // 63: platform.v1.InventoryService.RegisterNodeQualification:output_type -> platform.v1.RegisterNodeQualificationResponse
-	36, // 64: platform.v1.InventoryService.RevokeNodeQualification:output_type -> platform.v1.RevokeNodeQualificationResponse
-	38, // 65: platform.v1.InventoryService.ListNodeQualifications:output_type -> platform.v1.ListNodeQualificationsResponse
-	41, // 66: platform.v1.InventoryService.SetDomainTLSSecret:output_type -> platform.v1.SetDomainTLSSecretResponse
-	43, // 67: platform.v1.InventoryService.GetDomainTLSSecret:output_type -> platform.v1.GetDomainTLSSecretResponse
-	45, // 68: platform.v1.InventoryService.VerifyRegistry:output_type -> platform.v1.VerifyRegistryResponse
-	47, // 69: platform.v1.InventoryService.GetInstanceSettings:output_type -> platform.v1.GetInstanceSettingsResponse
-	49, // 70: platform.v1.InventoryService.SetWorkspaceSelfCreate:output_type -> platform.v1.SetWorkspaceSelfCreateResponse
-	49, // [49:71] is the sub-list for method output_type
-	27, // [27:49] is the sub-list for method input_type
-	27, // [27:27] is the sub-list for extension type_name
-	27, // [27:27] is the sub-list for extension extendee
-	0,  // [0:27] is the sub-list for field type_name
+	53, // 27: platform.v1.ListSystemComponentsResponse.components:type_name -> platform.v1.SystemComponent
+	51, // 28: platform.v1.InventoryService.ListClusterMachines:input_type -> platform.v1.ListClusterMachinesRequest
+	6,  // 29: platform.v1.InventoryService.ListNodes:input_type -> platform.v1.ListNodesRequest
+	8,  // 30: platform.v1.InventoryService.GetNode:input_type -> platform.v1.GetNodeRequest
+	10, // 31: platform.v1.InventoryService.CreateNode:input_type -> platform.v1.CreateNodeRequest
+	12, // 32: platform.v1.InventoryService.UpdateNode:input_type -> platform.v1.UpdateNodeRequest
+	14, // 33: platform.v1.InventoryService.ListRegistries:input_type -> platform.v1.ListRegistriesRequest
+	16, // 34: platform.v1.InventoryService.GetRegistry:input_type -> platform.v1.GetRegistryRequest
+	18, // 35: platform.v1.InventoryService.CreateRegistry:input_type -> platform.v1.CreateRegistryRequest
+	20, // 36: platform.v1.InventoryService.UpdateRegistry:input_type -> platform.v1.UpdateRegistryRequest
+	22, // 37: platform.v1.InventoryService.GetExecutionPolicy:input_type -> platform.v1.GetExecutionPolicyRequest
+	24, // 38: platform.v1.InventoryService.SaveExecutionPolicy:input_type -> platform.v1.SaveExecutionPolicyRequest
+	26, // 39: platform.v1.InventoryService.GetWorkspaceAllocation:input_type -> platform.v1.GetWorkspaceAllocationRequest
+	28, // 40: platform.v1.InventoryService.SetWorkspaceAllocation:input_type -> platform.v1.SetWorkspaceAllocationRequest
+	30, // 41: platform.v1.InventoryService.ResolveExecution:input_type -> platform.v1.ResolveExecutionRequest
+	33, // 42: platform.v1.InventoryService.RegisterNodeQualification:input_type -> platform.v1.RegisterNodeQualificationRequest
+	35, // 43: platform.v1.InventoryService.RevokeNodeQualification:input_type -> platform.v1.RevokeNodeQualificationRequest
+	37, // 44: platform.v1.InventoryService.ListNodeQualifications:input_type -> platform.v1.ListNodeQualificationsRequest
+	40, // 45: platform.v1.InventoryService.SetDomainTLSSecret:input_type -> platform.v1.SetDomainTLSSecretRequest
+	42, // 46: platform.v1.InventoryService.GetDomainTLSSecret:input_type -> platform.v1.GetDomainTLSSecretRequest
+	44, // 47: platform.v1.InventoryService.VerifyRegistry:input_type -> platform.v1.VerifyRegistryRequest
+	46, // 48: platform.v1.InventoryService.GetInstanceSettings:input_type -> platform.v1.GetInstanceSettingsRequest
+	48, // 49: platform.v1.InventoryService.SetWorkspaceSelfCreate:input_type -> platform.v1.SetWorkspaceSelfCreateRequest
+	54, // 50: platform.v1.InventoryService.ListSystemComponents:input_type -> platform.v1.ListSystemComponentsRequest
+	56, // 51: platform.v1.InventoryService.ReadSystemComponentLogs:input_type -> platform.v1.ReadSystemComponentLogsRequest
+	52, // 52: platform.v1.InventoryService.ListClusterMachines:output_type -> platform.v1.ListClusterMachinesResponse
+	7,  // 53: platform.v1.InventoryService.ListNodes:output_type -> platform.v1.ListNodesResponse
+	9,  // 54: platform.v1.InventoryService.GetNode:output_type -> platform.v1.GetNodeResponse
+	11, // 55: platform.v1.InventoryService.CreateNode:output_type -> platform.v1.CreateNodeResponse
+	13, // 56: platform.v1.InventoryService.UpdateNode:output_type -> platform.v1.UpdateNodeResponse
+	15, // 57: platform.v1.InventoryService.ListRegistries:output_type -> platform.v1.ListRegistriesResponse
+	17, // 58: platform.v1.InventoryService.GetRegistry:output_type -> platform.v1.GetRegistryResponse
+	19, // 59: platform.v1.InventoryService.CreateRegistry:output_type -> platform.v1.CreateRegistryResponse
+	21, // 60: platform.v1.InventoryService.UpdateRegistry:output_type -> platform.v1.UpdateRegistryResponse
+	23, // 61: platform.v1.InventoryService.GetExecutionPolicy:output_type -> platform.v1.GetExecutionPolicyResponse
+	25, // 62: platform.v1.InventoryService.SaveExecutionPolicy:output_type -> platform.v1.SaveExecutionPolicyResponse
+	27, // 63: platform.v1.InventoryService.GetWorkspaceAllocation:output_type -> platform.v1.GetWorkspaceAllocationResponse
+	29, // 64: platform.v1.InventoryService.SetWorkspaceAllocation:output_type -> platform.v1.SetWorkspaceAllocationResponse
+	31, // 65: platform.v1.InventoryService.ResolveExecution:output_type -> platform.v1.ResolveExecutionResponse
+	34, // 66: platform.v1.InventoryService.RegisterNodeQualification:output_type -> platform.v1.RegisterNodeQualificationResponse
+	36, // 67: platform.v1.InventoryService.RevokeNodeQualification:output_type -> platform.v1.RevokeNodeQualificationResponse
+	38, // 68: platform.v1.InventoryService.ListNodeQualifications:output_type -> platform.v1.ListNodeQualificationsResponse
+	41, // 69: platform.v1.InventoryService.SetDomainTLSSecret:output_type -> platform.v1.SetDomainTLSSecretResponse
+	43, // 70: platform.v1.InventoryService.GetDomainTLSSecret:output_type -> platform.v1.GetDomainTLSSecretResponse
+	45, // 71: platform.v1.InventoryService.VerifyRegistry:output_type -> platform.v1.VerifyRegistryResponse
+	47, // 72: platform.v1.InventoryService.GetInstanceSettings:output_type -> platform.v1.GetInstanceSettingsResponse
+	49, // 73: platform.v1.InventoryService.SetWorkspaceSelfCreate:output_type -> platform.v1.SetWorkspaceSelfCreateResponse
+	55, // 74: platform.v1.InventoryService.ListSystemComponents:output_type -> platform.v1.ListSystemComponentsResponse
+	57, // 75: platform.v1.InventoryService.ReadSystemComponentLogs:output_type -> platform.v1.ReadSystemComponentLogsResponse
+	52, // [52:76] is the sub-list for method output_type
+	28, // [28:52] is the sub-list for method input_type
+	28, // [28:28] is the sub-list for extension type_name
+	28, // [28:28] is the sub-list for extension extendee
+	0,  // [0:28] is the sub-list for field type_name
 }
 
 func init() { file_platform_v1_inventory_proto_init() }
@@ -3896,7 +4316,7 @@ func file_platform_v1_inventory_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_platform_v1_inventory_proto_rawDesc), len(file_platform_v1_inventory_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   54,
+			NumMessages:   59,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

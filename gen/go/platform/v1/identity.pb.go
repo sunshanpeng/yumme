@@ -316,8 +316,10 @@ type GetSessionResponse struct {
 	// 全局管理员恒为真；非全局管理员取决于实例的"自由建空间"开关（SaaS 形态）。
 	// 前端据此决定是否展示创建工作空间入口；授权仍由 CreateWorkspace 服务端判定。
 	WorkspaceSelfCreate bool `protobuf:"varint,3,opt,name=workspace_self_create,json=workspaceSelfCreate,proto3" json:"workspace_self_create,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// 控制面启动参数关闭「全局管理 → 系统状态」时为真（托管控制面形态）；自部署默认为假。
+	SystemStatusDisabled bool `protobuf:"varint,4,opt,name=system_status_disabled,json=systemStatusDisabled,proto3" json:"system_status_disabled,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *GetSessionResponse) Reset() {
@@ -367,6 +369,13 @@ func (x *GetSessionResponse) GetCsrfToken() string {
 func (x *GetSessionResponse) GetWorkspaceSelfCreate() bool {
 	if x != nil {
 		return x.WorkspaceSelfCreate
+	}
+	return false
+}
+
+func (x *GetSessionResponse) GetSystemStatusDisabled() bool {
+	if x != nil {
+		return x.SystemStatusDisabled
 	}
 	return false
 }
@@ -1742,12 +1751,13 @@ const file_platform_v1_identity_proto_rawDesc = "" +
 	"consumedAt\x12\x1d\n" +
 	"\n" +
 	"revoked_at\x18\a \x01(\tR\trevokedAt\"\x13\n" +
-	"\x11GetSessionRequest\"\x8e\x01\n" +
+	"\x11GetSessionRequest\"\xc4\x01\n" +
 	"\x12GetSessionResponse\x12%\n" +
 	"\x04user\x18\x01 \x01(\v2\x11.platform.v1.UserR\x04user\x12\x1d\n" +
 	"\n" +
 	"csrf_token\x18\x02 \x01(\tR\tcsrfToken\x122\n" +
-	"\x15workspace_self_create\x18\x03 \x01(\bR\x13workspaceSelfCreate\"F\n" +
+	"\x15workspace_self_create\x18\x03 \x01(\bR\x13workspaceSelfCreate\x124\n" +
+	"\x16system_status_disabled\x18\x04 \x01(\bR\x14systemStatusDisabled\"F\n" +
 	"\fLoginRequest\x12\x1a\n" +
 	"\busername\x18\x01 \x01(\tR\busername\x12\x1a\n" +
 	"\bpassword\x18\x02 \x01(\tR\bpassword\"6\n" +

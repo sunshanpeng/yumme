@@ -14,6 +14,7 @@
 - **控制面只读 BFF 聚合与源码快照列表接口**：新增 `SourceService.ListSourceSnapshots` 分页接口与 `ApplicationRuntimeSummary` 只读运行摘要（严格按单应用 `capabilities` 裁剪），补充审计列表 `actor_username` 解析。
 - **统一四端权限与实例级远程 MCP 入口**：Web 控制台、API、CLI 与远程 `/mcp` 实时共用同一账户角色权限，支持 PAT 与 OAuth（`access` / `offline_access`），提供 `source_upload_files` 等全套交付工具。
 - **生产分发与版本注入**：新增 `internal/lib/buildinfo` 与控制面 / worker / CLI 统一 `version`（`--version`）信息注入；新增 `deploy/server.Dockerfile`、`deploy/worker.Dockerfile`（内置 `buildctl` 与校验版 Railpack v0.43.0）、`deploy/systemd/*.example`、`deploy/kubernetes/control-plane.example.yaml` 及 GitHub Actions CI/Release（含 GHCR 容器镜像发布）工作流。
+- **全局管理「系统状态」预设只读观测与组件日志**：全局管理员可在「全局管理 → 系统状态」（`/platform/system`）直接查看当前集群 `yumme-system` 核心组件与 `traefik` 网关的运行状态、镜像版本、重启次数与节点启动时间，并按需拉取单个容器尾部日志（支持 100/200/500/1000 行、上次退出日志、关键字筛选与 128 KiB 有界截断，零新增 RBAC、零 Secret/环境变量暴露）；控制面提供 `--disable-system-status`（`DISABLE_SYSTEM_STATUS`）启动开关供托管控制面形态隐藏入口并关闭接口。
 - **集群级单 `yumme-worker`、自动 HTTPS 与全容器化一键部署（最低 2C4G）**：一个 k3s 集群仅需运行一个集群级 `yumme-worker`（解绑 `NodeName`/PVC 固定节点交由 `kube-scheduler`、自动抓取全集群就绪节点 Kubelet `/metrics/resource`、上报集群机器 CPU/内存规格、支持容器内 In-Cluster 凭据、`--ingress-cert-resolver` 自动 ACME HTTPS 与 `--state-secret` 将 mTLS 证书持久化至 K8s Secret 实现 0 PVC 真无状态）；新增 `yumme-server admin bootstrap-cluster` 全自动闭环引导、`deploy/all-in-one/` 全容器化清单（支持 `2c4g`/`standard` 档位、默认内置可关闭且直存 RustFS S3 的无状态轻量 `registry:2` 与无状态 rootless BuildKit，全平台仅 PG 与 RustFS 带 PVC），以及区分国内/国外网络、支持 Traefik Let's Encrypt 自动 HTTPS 且对 AI Agent 友好的 `scripts/install.sh` 与 `scripts/join.sh`。
 
 ### 改进

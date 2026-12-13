@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import {
   Activity,
@@ -17,6 +18,7 @@ import {
 import type { LucideIcon } from "lucide-react";
 import { ApplicationService, WorkspaceService } from "../gen/platform/v1/resources_pb";
 import { useRPC, useUser } from "../lib/queries";
+import { sessionOptions } from "../session";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "./ui/dialog";
 
 type CommandItem = {
@@ -41,6 +43,8 @@ export function CommandPalette({
   applicationSlug?: string;
 }) {
   const user = useUser();
+  const session = useQuery(sessionOptions);
+  const showSystemStatus = session.data?.systemStatusDisabled !== true;
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
@@ -133,6 +137,9 @@ export function CommandPalette({
         { id: "plat-users", group: "全局管理", label: "全局管理 · 用户与安全", icon: Shield, onSelect: () => go("/platform/users") },
         { id: "plat-nodes", group: "全局管理", label: "全局管理 · 执行节点与集群机器", icon: Shield, onSelect: () => go("/platform/nodes") },
         { id: "plat-reg", group: "全局管理", label: "全局管理 · 输出仓库", icon: Shield, onSelect: () => go("/platform/registries") },
+        ...(showSystemStatus
+          ? [{ id: "plat-sys", group: "全局管理", label: "全局管理 · 系统状态与组件日志", keywords: "yumme-system logs", icon: Shield, onSelect: () => go("/platform/system") }]
+          : []),
         { id: "plat-policy", group: "全局管理", label: "全局管理 · 平台策略", icon: Shield, onSelect: () => go("/platform/policy") },
         { id: "plat-alloc", group: "全局管理", label: "全局管理 · 资源分配", icon: Shield, onSelect: () => go("/platform/allocations") },
         { id: "plat-oauth", group: "全局管理", label: "全局管理 · OAuth 客户端", icon: Shield, onSelect: () => go("/platform/oauth-clients") },
@@ -141,7 +148,7 @@ export function CommandPalette({
     }
 
     return list;
-  }, [workspaceSlug, applicationSlug, apps.data, workspaces.data, user.instanceAdmin, navigate, onOpenChange]);
+  }, [workspaceSlug, applicationSlug, apps.data, workspaces.data, user.instanceAdmin, showSystemStatus, navigate, onOpenChange]);
 
   const filtered = useMemo(() => {
     const term = query.trim().toLocaleLowerCase();

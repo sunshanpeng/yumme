@@ -486,3 +486,69 @@ func TestClusterMachinesAcceptsClusterScopedWorkerAndRejectsEmpty(t *testing.T) 
 		t.Fatalf("空上报不应被存储为有效清单：%+v", afterEmpty)
 	}
 }
+
+func TestSystemComponentsAndLogsOverSession(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s := &session{
+		ctx:      ctx,
+		identity: enrollment.Identity{NodeID: "cluster-node", WorkerID: "cluster-default"},
+		queue:    make(chan *platformv1.ControlEnvelope, 4),
+	}
+	gateway := &Gateway{sessions: map[string]*session{"cluster-node": s}}
+
+	// 非白名单命名空间的系统组件上报必须被拒绝。
+	gateway.storeSystemComponents(s, "kube-system-uid", &platformv1.SystemComponentsReport{
+		Components: []*platformv1.SystemComponent{{Namespace: "prod-main", Name: "evil", PodName: "evil-1"}},
+	})
+	if got, _ := gateway.SystemComponents("cluster-node"); got != nil {
+		t.Fatalf("非白名单命名空间不应被存储：%+v", got)
+	}
+
+	// 合法白名单组件应成功存储且读取返回副本。
+	gateway.storeSystemComponents(s, "kube-system-uid", &platformv1.SystemComponentsReport{
+		Components: []*platformv1.SystemComponent{
+			{Uid: "u1", Namespace: "yumme-system", Name: "yumme-server", PodName: "yumme-server-1", Container: "server", Phase: "Running", Ready: true},
+			{Uid: "u2", Namespace: "kube-system", Name: "traefik", PodName: "traefik-1", Container: "traefik", Phase: "Running", Ready: true},
+		},
+	})
+	got, observed := gateway.SystemComponents("cluster-node")
+	if got == nil || len(got.Components) != 2 || observed.IsZero() {
+		t.Fatalf("系统组件快照未存储：%+v", got)
+	}
+	got.Components[0].Name = "corrupt"
+	if again, _ := gateway.SystemComponents("cluster-node"); again.Components[0].Name != "yumme-server" {
+		t.Fatal("系统组件快照读取未返回副本")
+	}
+
+	// 验证按需日志请求/回传闭环。
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		env := <-s.queue
+		req := env.GetSystemLogRequest()
+		if req == nil || req.Namespace != "yumme-system" || req.PodName != "yumme-server-1" {
+			t.Errorf("收到异常日志请求：%+v", env)
+			return
+		}
+		if err := gateway.receiveSystemLogResponse(s, &platformv1.WorkerSystemLogResponse{
+			RequestId: req.RequestId,
+			Content:   []byte("hello system log\n"),
+		}); err != nil {
+			t.Errorf("回传日志失败：%v", err)
+		}
+	}()
+	logResp, err := gateway.ReadSystemComponentLogs(ctx, "cluster-node", &platformv1.WorkerSystemLogRequest{
+		Namespace: "yumme-system", PodName: "yumme-server-1", Container: "server", TailLines: 50,
+	})
+	if err != nil || string(logResp.GetContent()) != "hello system log\n" {
+		t.Fatalf("系统日志回环异常：resp=%+v err=%v", logResp, err)
+	}
+	<-done
+
+	// 断开后不再返回旧快照。
+	cancel()
+	if stale, _ := gateway.SystemComponents("cluster-node"); stale != nil {
+		t.Fatal("断开后仍返回旧系统组件快照")
+	}
+}

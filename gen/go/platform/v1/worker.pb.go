@@ -34,6 +34,7 @@ type WorkerEnvelope struct {
 	//	*WorkerEnvelope_RuntimeLog
 	//	*WorkerEnvelope_RuntimeMetric
 	//	*WorkerEnvelope_ApplicationCleanupResult
+	//	*WorkerEnvelope_SystemLogResponse
 	Payload       isWorkerEnvelope_Payload `protobuf_oneof:"payload"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -157,6 +158,15 @@ func (x *WorkerEnvelope) GetApplicationCleanupResult() *WorkerCleanupResult {
 	return nil
 }
 
+func (x *WorkerEnvelope) GetSystemLogResponse() *WorkerSystemLogResponse {
+	if x != nil {
+		if x, ok := x.Payload.(*WorkerEnvelope_SystemLogResponse); ok {
+			return x.SystemLogResponse
+		}
+	}
+	return nil
+}
+
 type isWorkerEnvelope_Payload interface {
 	isWorkerEnvelope_Payload()
 }
@@ -198,6 +208,10 @@ type WorkerEnvelope_ApplicationCleanupResult struct {
 	ApplicationCleanupResult *WorkerCleanupResult `protobuf:"bytes,9,opt,name=application_cleanup_result,json=applicationCleanupResult,proto3,oneof"`
 }
 
+type WorkerEnvelope_SystemLogResponse struct {
+	SystemLogResponse *WorkerSystemLogResponse `protobuf:"bytes,10,opt,name=system_log_response,json=systemLogResponse,proto3,oneof"`
+}
+
 func (*WorkerEnvelope_Hello) isWorkerEnvelope_Payload() {}
 
 func (*WorkerEnvelope_Heartbeat) isWorkerEnvelope_Payload() {}
@@ -216,6 +230,8 @@ func (*WorkerEnvelope_RuntimeMetric) isWorkerEnvelope_Payload() {}
 
 func (*WorkerEnvelope_ApplicationCleanupResult) isWorkerEnvelope_Payload() {}
 
+func (*WorkerEnvelope_SystemLogResponse) isWorkerEnvelope_Payload() {}
+
 type ControlEnvelope struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Types that are valid to be assigned to Payload:
@@ -226,6 +242,7 @@ type ControlEnvelope struct {
 	//	*ControlEnvelope_Ack
 	//	*ControlEnvelope_Rejection
 	//	*ControlEnvelope_ApplicationCleanup
+	//	*ControlEnvelope_SystemLogRequest
 	Payload       isControlEnvelope_Payload `protobuf_oneof:"payload"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -322,6 +339,15 @@ func (x *ControlEnvelope) GetApplicationCleanup() *WorkerCleanupCommand {
 	return nil
 }
 
+func (x *ControlEnvelope) GetSystemLogRequest() *WorkerSystemLogRequest {
+	if x != nil {
+		if x, ok := x.Payload.(*ControlEnvelope_SystemLogRequest); ok {
+			return x.SystemLogRequest
+		}
+	}
+	return nil
+}
+
 type isControlEnvelope_Payload interface {
 	isControlEnvelope_Payload()
 }
@@ -350,6 +376,10 @@ type ControlEnvelope_ApplicationCleanup struct {
 	ApplicationCleanup *WorkerCleanupCommand `protobuf:"bytes,6,opt,name=application_cleanup,json=applicationCleanup,proto3,oneof"`
 }
 
+type ControlEnvelope_SystemLogRequest struct {
+	SystemLogRequest *WorkerSystemLogRequest `protobuf:"bytes,7,opt,name=system_log_request,json=systemLogRequest,proto3,oneof"`
+}
+
 func (*ControlEnvelope_Welcome) isControlEnvelope_Payload() {}
 
 func (*ControlEnvelope_BuildCommand) isControlEnvelope_Payload() {}
@@ -361,6 +391,8 @@ func (*ControlEnvelope_Ack) isControlEnvelope_Payload() {}
 func (*ControlEnvelope_Rejection) isControlEnvelope_Payload() {}
 
 func (*ControlEnvelope_ApplicationCleanup) isControlEnvelope_Payload() {}
+
+func (*ControlEnvelope_SystemLogRequest) isControlEnvelope_Payload() {}
 
 type WorkerHello struct {
 	state              protoimpl.MessageState `protogen:"open.v1"`
@@ -507,13 +539,14 @@ func (x *WorkerWelcome) GetQualificationNonce() string {
 }
 
 type WorkerHeartbeat struct {
-	state           protoimpl.MessageState `protogen:"open.v1"`
-	ClusterNodeUid  string                 `protobuf:"bytes,1,opt,name=cluster_node_uid,json=clusterNodeUid,proto3" json:"cluster_node_uid,omitempty"`
-	Os              string                 `protobuf:"bytes,2,opt,name=os,proto3" json:"os,omitempty"`
-	Arch            string                 `protobuf:"bytes,3,opt,name=arch,proto3" json:"arch,omitempty"`
-	ClusterMachines *ClusterMachinesReport `protobuf:"bytes,4,opt,name=cluster_machines,json=clusterMachines,proto3" json:"cluster_machines,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	state            protoimpl.MessageState  `protogen:"open.v1"`
+	ClusterNodeUid   string                  `protobuf:"bytes,1,opt,name=cluster_node_uid,json=clusterNodeUid,proto3" json:"cluster_node_uid,omitempty"`
+	Os               string                  `protobuf:"bytes,2,opt,name=os,proto3" json:"os,omitempty"`
+	Arch             string                  `protobuf:"bytes,3,opt,name=arch,proto3" json:"arch,omitempty"`
+	ClusterMachines  *ClusterMachinesReport  `protobuf:"bytes,4,opt,name=cluster_machines,json=clusterMachines,proto3" json:"cluster_machines,omitempty"`
+	SystemComponents *SystemComponentsReport `protobuf:"bytes,5,opt,name=system_components,json=systemComponents,proto3" json:"system_components,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *WorkerHeartbeat) Reset() {
@@ -570,6 +603,13 @@ func (x *WorkerHeartbeat) GetArch() string {
 func (x *WorkerHeartbeat) GetClusterMachines() *ClusterMachinesReport {
 	if x != nil {
 		return x.ClusterMachines
+	}
+	return nil
+}
+
+func (x *WorkerHeartbeat) GetSystemComponents() *SystemComponentsReport {
+	if x != nil {
+		return x.SystemComponents
 	}
 	return nil
 }
@@ -634,6 +674,218 @@ func (x *ClusterMachinesReport) GetErrorCode() string {
 	return ""
 }
 
+type SystemComponentsReport struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Components    []*SystemComponent     `protobuf:"bytes,1,rep,name=components,proto3" json:"components,omitempty"`
+	Truncated     bool                   `protobuf:"varint,2,opt,name=truncated,proto3" json:"truncated,omitempty"`
+	ErrorCode     string                 `protobuf:"bytes,3,opt,name=error_code,json=errorCode,proto3" json:"error_code,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SystemComponentsReport) Reset() {
+	*x = SystemComponentsReport{}
+	mi := &file_platform_v1_worker_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SystemComponentsReport) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SystemComponentsReport) ProtoMessage() {}
+
+func (x *SystemComponentsReport) ProtoReflect() protoreflect.Message {
+	mi := &file_platform_v1_worker_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SystemComponentsReport.ProtoReflect.Descriptor instead.
+func (*SystemComponentsReport) Descriptor() ([]byte, []int) {
+	return file_platform_v1_worker_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *SystemComponentsReport) GetComponents() []*SystemComponent {
+	if x != nil {
+		return x.Components
+	}
+	return nil
+}
+
+func (x *SystemComponentsReport) GetTruncated() bool {
+	if x != nil {
+		return x.Truncated
+	}
+	return false
+}
+
+func (x *SystemComponentsReport) GetErrorCode() string {
+	if x != nil {
+		return x.ErrorCode
+	}
+	return ""
+}
+
+type WorkerSystemLogRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RequestId     string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	Namespace     string                 `protobuf:"bytes,2,opt,name=namespace,proto3" json:"namespace,omitempty"`
+	PodName       string                 `protobuf:"bytes,3,opt,name=pod_name,json=podName,proto3" json:"pod_name,omitempty"`
+	Container     string                 `protobuf:"bytes,4,opt,name=container,proto3" json:"container,omitempty"`
+	TailLines     int32                  `protobuf:"varint,5,opt,name=tail_lines,json=tailLines,proto3" json:"tail_lines,omitempty"`
+	Previous      bool                   `protobuf:"varint,6,opt,name=previous,proto3" json:"previous,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WorkerSystemLogRequest) Reset() {
+	*x = WorkerSystemLogRequest{}
+	mi := &file_platform_v1_worker_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WorkerSystemLogRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WorkerSystemLogRequest) ProtoMessage() {}
+
+func (x *WorkerSystemLogRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_platform_v1_worker_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WorkerSystemLogRequest.ProtoReflect.Descriptor instead.
+func (*WorkerSystemLogRequest) Descriptor() ([]byte, []int) {
+	return file_platform_v1_worker_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *WorkerSystemLogRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+func (x *WorkerSystemLogRequest) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
+}
+
+func (x *WorkerSystemLogRequest) GetPodName() string {
+	if x != nil {
+		return x.PodName
+	}
+	return ""
+}
+
+func (x *WorkerSystemLogRequest) GetContainer() string {
+	if x != nil {
+		return x.Container
+	}
+	return ""
+}
+
+func (x *WorkerSystemLogRequest) GetTailLines() int32 {
+	if x != nil {
+		return x.TailLines
+	}
+	return 0
+}
+
+func (x *WorkerSystemLogRequest) GetPrevious() bool {
+	if x != nil {
+		return x.Previous
+	}
+	return false
+}
+
+type WorkerSystemLogResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RequestId     string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	Content       []byte                 `protobuf:"bytes,2,opt,name=content,proto3" json:"content,omitempty"`
+	Truncated     bool                   `protobuf:"varint,3,opt,name=truncated,proto3" json:"truncated,omitempty"`
+	ErrorCode     string                 `protobuf:"bytes,4,opt,name=error_code,json=errorCode,proto3" json:"error_code,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WorkerSystemLogResponse) Reset() {
+	*x = WorkerSystemLogResponse{}
+	mi := &file_platform_v1_worker_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WorkerSystemLogResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WorkerSystemLogResponse) ProtoMessage() {}
+
+func (x *WorkerSystemLogResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_platform_v1_worker_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WorkerSystemLogResponse.ProtoReflect.Descriptor instead.
+func (*WorkerSystemLogResponse) Descriptor() ([]byte, []int) {
+	return file_platform_v1_worker_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *WorkerSystemLogResponse) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+func (x *WorkerSystemLogResponse) GetContent() []byte {
+	if x != nil {
+		return x.Content
+	}
+	return nil
+}
+
+func (x *WorkerSystemLogResponse) GetTruncated() bool {
+	if x != nil {
+		return x.Truncated
+	}
+	return false
+}
+
+func (x *WorkerSystemLogResponse) GetErrorCode() string {
+	if x != nil {
+		return x.ErrorCode
+	}
+	return ""
+}
+
 // 所有资格由控制面注入的验证器核对管理员登记的qualification_id；自报布尔值不是资格。
 type WorkerQualification struct {
 	state               protoimpl.MessageState `protogen:"open.v1"`
@@ -655,7 +907,7 @@ type WorkerQualification struct {
 
 func (x *WorkerQualification) Reset() {
 	*x = WorkerQualification{}
-	mi := &file_platform_v1_worker_proto_msgTypes[6]
+	mi := &file_platform_v1_worker_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -667,7 +919,7 @@ func (x *WorkerQualification) String() string {
 func (*WorkerQualification) ProtoMessage() {}
 
 func (x *WorkerQualification) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_worker_proto_msgTypes[6]
+	mi := &file_platform_v1_worker_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -680,7 +932,7 @@ func (x *WorkerQualification) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkerQualification.ProtoReflect.Descriptor instead.
 func (*WorkerQualification) Descriptor() ([]byte, []int) {
-	return file_platform_v1_worker_proto_rawDescGZIP(), []int{6}
+	return file_platform_v1_worker_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *WorkerQualification) GetQualificationId() string {
@@ -779,7 +1031,7 @@ type WorkerRegistryCredential struct {
 
 func (x *WorkerRegistryCredential) Reset() {
 	*x = WorkerRegistryCredential{}
-	mi := &file_platform_v1_worker_proto_msgTypes[7]
+	mi := &file_platform_v1_worker_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -791,7 +1043,7 @@ func (x *WorkerRegistryCredential) String() string {
 func (*WorkerRegistryCredential) ProtoMessage() {}
 
 func (x *WorkerRegistryCredential) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_worker_proto_msgTypes[7]
+	mi := &file_platform_v1_worker_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -804,7 +1056,7 @@ func (x *WorkerRegistryCredential) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkerRegistryCredential.ProtoReflect.Descriptor instead.
 func (*WorkerRegistryCredential) Descriptor() ([]byte, []int) {
-	return file_platform_v1_worker_proto_rawDescGZIP(), []int{7}
+	return file_platform_v1_worker_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *WorkerRegistryCredential) GetOrigin() string {
@@ -845,7 +1097,7 @@ type WorkerBuildSecret struct {
 
 func (x *WorkerBuildSecret) Reset() {
 	*x = WorkerBuildSecret{}
-	mi := &file_platform_v1_worker_proto_msgTypes[8]
+	mi := &file_platform_v1_worker_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -857,7 +1109,7 @@ func (x *WorkerBuildSecret) String() string {
 func (*WorkerBuildSecret) ProtoMessage() {}
 
 func (x *WorkerBuildSecret) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_worker_proto_msgTypes[8]
+	mi := &file_platform_v1_worker_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -870,7 +1122,7 @@ func (x *WorkerBuildSecret) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkerBuildSecret.ProtoReflect.Descriptor instead.
 func (*WorkerBuildSecret) Descriptor() ([]byte, []int) {
-	return file_platform_v1_worker_proto_rawDescGZIP(), []int{8}
+	return file_platform_v1_worker_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *WorkerBuildSecret) GetName() string {
@@ -899,7 +1151,7 @@ type WorkerSourceGrant struct {
 
 func (x *WorkerSourceGrant) Reset() {
 	*x = WorkerSourceGrant{}
-	mi := &file_platform_v1_worker_proto_msgTypes[9]
+	mi := &file_platform_v1_worker_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -911,7 +1163,7 @@ func (x *WorkerSourceGrant) String() string {
 func (*WorkerSourceGrant) ProtoMessage() {}
 
 func (x *WorkerSourceGrant) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_worker_proto_msgTypes[9]
+	mi := &file_platform_v1_worker_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -924,7 +1176,7 @@ func (x *WorkerSourceGrant) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkerSourceGrant.ProtoReflect.Descriptor instead.
 func (*WorkerSourceGrant) Descriptor() ([]byte, []int) {
-	return file_platform_v1_worker_proto_rawDescGZIP(), []int{9}
+	return file_platform_v1_worker_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *WorkerSourceGrant) GetUrl() string {
@@ -992,7 +1244,7 @@ type WorkerBuildCommand struct {
 
 func (x *WorkerBuildCommand) Reset() {
 	*x = WorkerBuildCommand{}
-	mi := &file_platform_v1_worker_proto_msgTypes[10]
+	mi := &file_platform_v1_worker_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1004,7 +1256,7 @@ func (x *WorkerBuildCommand) String() string {
 func (*WorkerBuildCommand) ProtoMessage() {}
 
 func (x *WorkerBuildCommand) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_worker_proto_msgTypes[10]
+	mi := &file_platform_v1_worker_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1017,7 +1269,7 @@ func (x *WorkerBuildCommand) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkerBuildCommand.ProtoReflect.Descriptor instead.
 func (*WorkerBuildCommand) Descriptor() ([]byte, []int) {
-	return file_platform_v1_worker_proto_rawDescGZIP(), []int{10}
+	return file_platform_v1_worker_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *WorkerBuildCommand) GetBuildId() string {
@@ -1221,7 +1473,7 @@ type WorkerDeploymentCommand struct {
 
 func (x *WorkerDeploymentCommand) Reset() {
 	*x = WorkerDeploymentCommand{}
-	mi := &file_platform_v1_worker_proto_msgTypes[11]
+	mi := &file_platform_v1_worker_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1233,7 +1485,7 @@ func (x *WorkerDeploymentCommand) String() string {
 func (*WorkerDeploymentCommand) ProtoMessage() {}
 
 func (x *WorkerDeploymentCommand) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_worker_proto_msgTypes[11]
+	mi := &file_platform_v1_worker_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1246,7 +1498,7 @@ func (x *WorkerDeploymentCommand) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkerDeploymentCommand.ProtoReflect.Descriptor instead.
 func (*WorkerDeploymentCommand) Descriptor() ([]byte, []int) {
-	return file_platform_v1_worker_proto_rawDescGZIP(), []int{11}
+	return file_platform_v1_worker_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *WorkerDeploymentCommand) GetWorkspaceId() string {
@@ -1412,7 +1664,7 @@ type WorkerBuildEvent struct {
 
 func (x *WorkerBuildEvent) Reset() {
 	*x = WorkerBuildEvent{}
-	mi := &file_platform_v1_worker_proto_msgTypes[12]
+	mi := &file_platform_v1_worker_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1424,7 +1676,7 @@ func (x *WorkerBuildEvent) String() string {
 func (*WorkerBuildEvent) ProtoMessage() {}
 
 func (x *WorkerBuildEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_worker_proto_msgTypes[12]
+	mi := &file_platform_v1_worker_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1437,7 +1689,7 @@ func (x *WorkerBuildEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkerBuildEvent.ProtoReflect.Descriptor instead.
 func (*WorkerBuildEvent) Descriptor() ([]byte, []int) {
-	return file_platform_v1_worker_proto_rawDescGZIP(), []int{12}
+	return file_platform_v1_worker_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *WorkerBuildEvent) GetAttemptId() string {
@@ -1508,7 +1760,7 @@ type WorkerBuildLog struct {
 
 func (x *WorkerBuildLog) Reset() {
 	*x = WorkerBuildLog{}
-	mi := &file_platform_v1_worker_proto_msgTypes[13]
+	mi := &file_platform_v1_worker_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1520,7 +1772,7 @@ func (x *WorkerBuildLog) String() string {
 func (*WorkerBuildLog) ProtoMessage() {}
 
 func (x *WorkerBuildLog) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_worker_proto_msgTypes[13]
+	mi := &file_platform_v1_worker_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1533,7 +1785,7 @@ func (x *WorkerBuildLog) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkerBuildLog.ProtoReflect.Descriptor instead.
 func (*WorkerBuildLog) Descriptor() ([]byte, []int) {
-	return file_platform_v1_worker_proto_rawDescGZIP(), []int{13}
+	return file_platform_v1_worker_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *WorkerBuildLog) GetAttemptId() string {
@@ -1590,7 +1842,7 @@ type WorkerDeploymentObservation struct {
 
 func (x *WorkerDeploymentObservation) Reset() {
 	*x = WorkerDeploymentObservation{}
-	mi := &file_platform_v1_worker_proto_msgTypes[14]
+	mi := &file_platform_v1_worker_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1602,7 +1854,7 @@ func (x *WorkerDeploymentObservation) String() string {
 func (*WorkerDeploymentObservation) ProtoMessage() {}
 
 func (x *WorkerDeploymentObservation) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_worker_proto_msgTypes[14]
+	mi := &file_platform_v1_worker_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1615,7 +1867,7 @@ func (x *WorkerDeploymentObservation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkerDeploymentObservation.ProtoReflect.Descriptor instead.
 func (*WorkerDeploymentObservation) Descriptor() ([]byte, []int) {
-	return file_platform_v1_worker_proto_rawDescGZIP(), []int{14}
+	return file_platform_v1_worker_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *WorkerDeploymentObservation) GetWorkspaceId() string {
@@ -1767,7 +2019,7 @@ type WorkerRuntimeLog struct {
 
 func (x *WorkerRuntimeLog) Reset() {
 	*x = WorkerRuntimeLog{}
-	mi := &file_platform_v1_worker_proto_msgTypes[15]
+	mi := &file_platform_v1_worker_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1779,7 +2031,7 @@ func (x *WorkerRuntimeLog) String() string {
 func (*WorkerRuntimeLog) ProtoMessage() {}
 
 func (x *WorkerRuntimeLog) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_worker_proto_msgTypes[15]
+	mi := &file_platform_v1_worker_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1792,7 +2044,7 @@ func (x *WorkerRuntimeLog) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkerRuntimeLog.ProtoReflect.Descriptor instead.
 func (*WorkerRuntimeLog) Descriptor() ([]byte, []int) {
-	return file_platform_v1_worker_proto_rawDescGZIP(), []int{15}
+	return file_platform_v1_worker_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *WorkerRuntimeLog) GetWorkspaceId() string {
@@ -1898,7 +2150,7 @@ type WorkerRuntimeMetric struct {
 
 func (x *WorkerRuntimeMetric) Reset() {
 	*x = WorkerRuntimeMetric{}
-	mi := &file_platform_v1_worker_proto_msgTypes[16]
+	mi := &file_platform_v1_worker_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1910,7 +2162,7 @@ func (x *WorkerRuntimeMetric) String() string {
 func (*WorkerRuntimeMetric) ProtoMessage() {}
 
 func (x *WorkerRuntimeMetric) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_worker_proto_msgTypes[16]
+	mi := &file_platform_v1_worker_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1923,7 +2175,7 @@ func (x *WorkerRuntimeMetric) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkerRuntimeMetric.ProtoReflect.Descriptor instead.
 func (*WorkerRuntimeMetric) Descriptor() ([]byte, []int) {
-	return file_platform_v1_worker_proto_rawDescGZIP(), []int{16}
+	return file_platform_v1_worker_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *WorkerRuntimeMetric) GetWorkspaceId() string {
@@ -2002,7 +2254,7 @@ type WorkerAck struct {
 
 func (x *WorkerAck) Reset() {
 	*x = WorkerAck{}
-	mi := &file_platform_v1_worker_proto_msgTypes[17]
+	mi := &file_platform_v1_worker_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2014,7 +2266,7 @@ func (x *WorkerAck) String() string {
 func (*WorkerAck) ProtoMessage() {}
 
 func (x *WorkerAck) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_worker_proto_msgTypes[17]
+	mi := &file_platform_v1_worker_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2027,7 +2279,7 @@ func (x *WorkerAck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkerAck.ProtoReflect.Descriptor instead.
 func (*WorkerAck) Descriptor() ([]byte, []int) {
-	return file_platform_v1_worker_proto_rawDescGZIP(), []int{17}
+	return file_platform_v1_worker_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *WorkerAck) GetChannel() string {
@@ -2077,7 +2329,7 @@ type WorkerRejection struct {
 
 func (x *WorkerRejection) Reset() {
 	*x = WorkerRejection{}
-	mi := &file_platform_v1_worker_proto_msgTypes[18]
+	mi := &file_platform_v1_worker_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2089,7 +2341,7 @@ func (x *WorkerRejection) String() string {
 func (*WorkerRejection) ProtoMessage() {}
 
 func (x *WorkerRejection) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_worker_proto_msgTypes[18]
+	mi := &file_platform_v1_worker_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2102,7 +2354,7 @@ func (x *WorkerRejection) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkerRejection.ProtoReflect.Descriptor instead.
 func (*WorkerRejection) Descriptor() ([]byte, []int) {
-	return file_platform_v1_worker_proto_rawDescGZIP(), []int{18}
+	return file_platform_v1_worker_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *WorkerRejection) GetChannel() string {
@@ -2147,7 +2399,7 @@ type WorkerGenerationRequest struct {
 
 func (x *WorkerGenerationRequest) Reset() {
 	*x = WorkerGenerationRequest{}
-	mi := &file_platform_v1_worker_proto_msgTypes[19]
+	mi := &file_platform_v1_worker_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2159,7 +2411,7 @@ func (x *WorkerGenerationRequest) String() string {
 func (*WorkerGenerationRequest) ProtoMessage() {}
 
 func (x *WorkerGenerationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_worker_proto_msgTypes[19]
+	mi := &file_platform_v1_worker_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2172,7 +2424,7 @@ func (x *WorkerGenerationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkerGenerationRequest.ProtoReflect.Descriptor instead.
 func (*WorkerGenerationRequest) Descriptor() ([]byte, []int) {
-	return file_platform_v1_worker_proto_rawDescGZIP(), []int{19}
+	return file_platform_v1_worker_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *WorkerGenerationRequest) GetWorkspaceId() string {
@@ -2226,7 +2478,7 @@ type WorkerGenerationResponse struct {
 
 func (x *WorkerGenerationResponse) Reset() {
 	*x = WorkerGenerationResponse{}
-	mi := &file_platform_v1_worker_proto_msgTypes[20]
+	mi := &file_platform_v1_worker_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2238,7 +2490,7 @@ func (x *WorkerGenerationResponse) String() string {
 func (*WorkerGenerationResponse) ProtoMessage() {}
 
 func (x *WorkerGenerationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_worker_proto_msgTypes[20]
+	mi := &file_platform_v1_worker_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2251,7 +2503,7 @@ func (x *WorkerGenerationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkerGenerationResponse.ProtoReflect.Descriptor instead.
 func (*WorkerGenerationResponse) Descriptor() ([]byte, []int) {
-	return file_platform_v1_worker_proto_rawDescGZIP(), []int{20}
+	return file_platform_v1_worker_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *WorkerGenerationResponse) GetCurrent() bool {
@@ -2274,7 +2526,7 @@ type WorkerCleanupLease struct {
 
 func (x *WorkerCleanupLease) Reset() {
 	*x = WorkerCleanupLease{}
-	mi := &file_platform_v1_worker_proto_msgTypes[21]
+	mi := &file_platform_v1_worker_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2286,7 +2538,7 @@ func (x *WorkerCleanupLease) String() string {
 func (*WorkerCleanupLease) ProtoMessage() {}
 
 func (x *WorkerCleanupLease) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_worker_proto_msgTypes[21]
+	mi := &file_platform_v1_worker_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2299,7 +2551,7 @@ func (x *WorkerCleanupLease) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkerCleanupLease.ProtoReflect.Descriptor instead.
 func (*WorkerCleanupLease) Descriptor() ([]byte, []int) {
-	return file_platform_v1_worker_proto_rawDescGZIP(), []int{21}
+	return file_platform_v1_worker_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *WorkerCleanupLease) GetCleanupId() string {
@@ -2344,7 +2596,7 @@ type WorkerCleanupCommand struct {
 
 func (x *WorkerCleanupCommand) Reset() {
 	*x = WorkerCleanupCommand{}
-	mi := &file_platform_v1_worker_proto_msgTypes[22]
+	mi := &file_platform_v1_worker_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2356,7 +2608,7 @@ func (x *WorkerCleanupCommand) String() string {
 func (*WorkerCleanupCommand) ProtoMessage() {}
 
 func (x *WorkerCleanupCommand) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_worker_proto_msgTypes[22]
+	mi := &file_platform_v1_worker_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2369,7 +2621,7 @@ func (x *WorkerCleanupCommand) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkerCleanupCommand.ProtoReflect.Descriptor instead.
 func (*WorkerCleanupCommand) Descriptor() ([]byte, []int) {
-	return file_platform_v1_worker_proto_rawDescGZIP(), []int{22}
+	return file_platform_v1_worker_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *WorkerCleanupCommand) GetLease() *WorkerCleanupLease {
@@ -2426,7 +2678,7 @@ type WorkerCleanupResult struct {
 
 func (x *WorkerCleanupResult) Reset() {
 	*x = WorkerCleanupResult{}
-	mi := &file_platform_v1_worker_proto_msgTypes[23]
+	mi := &file_platform_v1_worker_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2438,7 +2690,7 @@ func (x *WorkerCleanupResult) String() string {
 func (*WorkerCleanupResult) ProtoMessage() {}
 
 func (x *WorkerCleanupResult) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_worker_proto_msgTypes[23]
+	mi := &file_platform_v1_worker_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2451,7 +2703,7 @@ func (x *WorkerCleanupResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkerCleanupResult.ProtoReflect.Descriptor instead.
 func (*WorkerCleanupResult) Descriptor() ([]byte, []int) {
-	return file_platform_v1_worker_proto_rawDescGZIP(), []int{23}
+	return file_platform_v1_worker_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *WorkerCleanupResult) GetLease() *WorkerCleanupLease {
@@ -2486,7 +2738,7 @@ var File_platform_v1_worker_proto protoreflect.FileDescriptor
 
 const file_platform_v1_worker_proto_rawDesc = "" +
 	"\n" +
-	"\x18platform/v1/worker.proto\x12\vplatform.v1\x1a platform/v1/runtime_config.proto\x1a\x1bplatform/v1/inventory.proto\"\xa5\x05\n" +
+	"\x18platform/v1/worker.proto\x12\vplatform.v1\x1a platform/v1/runtime_config.proto\x1a\x1bplatform/v1/inventory.proto\"\xfd\x05\n" +
 	"\x0eWorkerEnvelope\x120\n" +
 	"\x05hello\x18\x01 \x01(\v2\x18.platform.v1.WorkerHelloH\x00R\x05hello\x12<\n" +
 	"\theartbeat\x18\x02 \x01(\v2\x1c.platform.v1.WorkerHeartbeatH\x00R\theartbeat\x12H\n" +
@@ -2498,15 +2750,18 @@ const file_platform_v1_worker_proto_rawDesc = "" +
 	"\vruntime_log\x18\a \x01(\v2\x1d.platform.v1.WorkerRuntimeLogH\x00R\n" +
 	"runtimeLog\x12I\n" +
 	"\x0eruntime_metric\x18\b \x01(\v2 .platform.v1.WorkerRuntimeMetricH\x00R\rruntimeMetric\x12`\n" +
-	"\x1aapplication_cleanup_result\x18\t \x01(\v2 .platform.v1.WorkerCleanupResultH\x00R\x18applicationCleanupResultB\t\n" +
-	"\apayload\"\xb3\x03\n" +
+	"\x1aapplication_cleanup_result\x18\t \x01(\v2 .platform.v1.WorkerCleanupResultH\x00R\x18applicationCleanupResult\x12V\n" +
+	"\x13system_log_response\x18\n" +
+	" \x01(\v2$.platform.v1.WorkerSystemLogResponseH\x00R\x11systemLogResponseB\t\n" +
+	"\apayload\"\x88\x04\n" +
 	"\x0fControlEnvelope\x126\n" +
 	"\awelcome\x18\x01 \x01(\v2\x1a.platform.v1.WorkerWelcomeH\x00R\awelcome\x12F\n" +
 	"\rbuild_command\x18\x02 \x01(\v2\x1f.platform.v1.WorkerBuildCommandH\x00R\fbuildCommand\x12U\n" +
 	"\x12deployment_command\x18\x03 \x01(\v2$.platform.v1.WorkerDeploymentCommandH\x00R\x11deploymentCommand\x12*\n" +
 	"\x03ack\x18\x04 \x01(\v2\x16.platform.v1.WorkerAckH\x00R\x03ack\x12<\n" +
 	"\trejection\x18\x05 \x01(\v2\x1c.platform.v1.WorkerRejectionH\x00R\trejection\x12T\n" +
-	"\x13application_cleanup\x18\x06 \x01(\v2!.platform.v1.WorkerCleanupCommandH\x00R\x12applicationCleanupB\t\n" +
+	"\x13application_cleanup\x18\x06 \x01(\v2!.platform.v1.WorkerCleanupCommandH\x00R\x12applicationCleanup\x12S\n" +
+	"\x12system_log_request\x18\a \x01(\v2#.platform.v1.WorkerSystemLogRequestH\x00R\x10systemLogRequestB\t\n" +
 	"\apayload\"\x8e\x01\n" +
 	"\vWorkerHello\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x17\n" +
@@ -2518,17 +2773,41 @@ const file_platform_v1_worker_proto_rawDesc = "" +
 	"\anode_id\x18\x02 \x01(\tR\x06nodeId\x12\x1b\n" +
 	"\tserver_id\x18\x03 \x01(\tR\bserverId\x12)\n" +
 	"\x10connection_epoch\x18\x04 \x01(\x03R\x0fconnectionEpoch\x12/\n" +
-	"\x13qualification_nonce\x18\x05 \x01(\tR\x12qualificationNonce\"\xae\x01\n" +
+	"\x13qualification_nonce\x18\x05 \x01(\tR\x12qualificationNonce\"\x80\x02\n" +
 	"\x0fWorkerHeartbeat\x12(\n" +
 	"\x10cluster_node_uid\x18\x01 \x01(\tR\x0eclusterNodeUid\x12\x0e\n" +
 	"\x02os\x18\x02 \x01(\tR\x02os\x12\x12\n" +
 	"\x04arch\x18\x03 \x01(\tR\x04arch\x12M\n" +
-	"\x10cluster_machines\x18\x04 \x01(\v2\".platform.v1.ClusterMachinesReportR\x0fclusterMachines\"\x8d\x01\n" +
+	"\x10cluster_machines\x18\x04 \x01(\v2\".platform.v1.ClusterMachinesReportR\x0fclusterMachines\x12P\n" +
+	"\x11system_components\x18\x05 \x01(\v2#.platform.v1.SystemComponentsReportR\x10systemComponents\"\x8d\x01\n" +
 	"\x15ClusterMachinesReport\x127\n" +
 	"\bmachines\x18\x01 \x03(\v2\x1b.platform.v1.ClusterMachineR\bmachines\x12\x1c\n" +
 	"\ttruncated\x18\x02 \x01(\bR\ttruncated\x12\x1d\n" +
 	"\n" +
-	"error_code\x18\x03 \x01(\tR\terrorCode\"\x8c\x03\n" +
+	"error_code\x18\x03 \x01(\tR\terrorCode\"\x93\x01\n" +
+	"\x16SystemComponentsReport\x12<\n" +
+	"\n" +
+	"components\x18\x01 \x03(\v2\x1c.platform.v1.SystemComponentR\n" +
+	"components\x12\x1c\n" +
+	"\ttruncated\x18\x02 \x01(\bR\ttruncated\x12\x1d\n" +
+	"\n" +
+	"error_code\x18\x03 \x01(\tR\terrorCode\"\xc9\x01\n" +
+	"\x16WorkerSystemLogRequest\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x01 \x01(\tR\trequestId\x12\x1c\n" +
+	"\tnamespace\x18\x02 \x01(\tR\tnamespace\x12\x19\n" +
+	"\bpod_name\x18\x03 \x01(\tR\apodName\x12\x1c\n" +
+	"\tcontainer\x18\x04 \x01(\tR\tcontainer\x12\x1d\n" +
+	"\n" +
+	"tail_lines\x18\x05 \x01(\x05R\ttailLines\x12\x1a\n" +
+	"\bprevious\x18\x06 \x01(\bR\bprevious\"\x8f\x01\n" +
+	"\x17WorkerSystemLogResponse\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x01 \x01(\tR\trequestId\x12\x18\n" +
+	"\acontent\x18\x02 \x01(\fR\acontent\x12\x1c\n" +
+	"\ttruncated\x18\x03 \x01(\bR\ttruncated\x12\x1d\n" +
+	"\n" +
+	"error_code\x18\x04 \x01(\tR\terrorCode\"\x8c\x03\n" +
 	"\x13WorkerQualification\x12)\n" +
 	"\x10qualification_id\x18\x01 \x01(\tR\x0fqualificationId\x12\x14\n" +
 	"\x05nonce\x18\x02 \x01(\tR\x05nonce\x12(\n" +
@@ -2760,7 +3039,7 @@ func file_platform_v1_worker_proto_rawDescGZIP() []byte {
 	return file_platform_v1_worker_proto_rawDescData
 }
 
-var file_platform_v1_worker_proto_msgTypes = make([]protoimpl.MessageInfo, 27)
+var file_platform_v1_worker_proto_msgTypes = make([]protoimpl.MessageInfo, 30)
 var file_platform_v1_worker_proto_goTypes = []any{
 	(*WorkerEnvelope)(nil),              // 0: platform.v1.WorkerEnvelope
 	(*ControlEnvelope)(nil),             // 1: platform.v1.ControlEnvelope
@@ -2768,69 +3047,77 @@ var file_platform_v1_worker_proto_goTypes = []any{
 	(*WorkerWelcome)(nil),               // 3: platform.v1.WorkerWelcome
 	(*WorkerHeartbeat)(nil),             // 4: platform.v1.WorkerHeartbeat
 	(*ClusterMachinesReport)(nil),       // 5: platform.v1.ClusterMachinesReport
-	(*WorkerQualification)(nil),         // 6: platform.v1.WorkerQualification
-	(*WorkerRegistryCredential)(nil),    // 7: platform.v1.WorkerRegistryCredential
-	(*WorkerBuildSecret)(nil),           // 8: platform.v1.WorkerBuildSecret
-	(*WorkerSourceGrant)(nil),           // 9: platform.v1.WorkerSourceGrant
-	(*WorkerBuildCommand)(nil),          // 10: platform.v1.WorkerBuildCommand
-	(*WorkerDeploymentCommand)(nil),     // 11: platform.v1.WorkerDeploymentCommand
-	(*WorkerBuildEvent)(nil),            // 12: platform.v1.WorkerBuildEvent
-	(*WorkerBuildLog)(nil),              // 13: platform.v1.WorkerBuildLog
-	(*WorkerDeploymentObservation)(nil), // 14: platform.v1.WorkerDeploymentObservation
-	(*WorkerRuntimeLog)(nil),            // 15: platform.v1.WorkerRuntimeLog
-	(*WorkerRuntimeMetric)(nil),         // 16: platform.v1.WorkerRuntimeMetric
-	(*WorkerAck)(nil),                   // 17: platform.v1.WorkerAck
-	(*WorkerRejection)(nil),             // 18: platform.v1.WorkerRejection
-	(*WorkerGenerationRequest)(nil),     // 19: platform.v1.WorkerGenerationRequest
-	(*WorkerGenerationResponse)(nil),    // 20: platform.v1.WorkerGenerationResponse
-	(*WorkerCleanupLease)(nil),          // 21: platform.v1.WorkerCleanupLease
-	(*WorkerCleanupCommand)(nil),        // 22: platform.v1.WorkerCleanupCommand
-	(*WorkerCleanupResult)(nil),         // 23: platform.v1.WorkerCleanupResult
-	nil,                                 // 24: platform.v1.WorkerBuildCommand.BuildArgsEntry
-	nil,                                 // 25: platform.v1.WorkerDeploymentCommand.MaterializedVariablesEntry
-	nil,                                 // 26: platform.v1.WorkerDeploymentCommand.MaterializedFilesEntry
-	(*ClusterMachine)(nil),              // 27: platform.v1.ClusterMachine
-	(*RuntimeConfig)(nil),               // 28: platform.v1.RuntimeConfig
+	(*SystemComponentsReport)(nil),      // 6: platform.v1.SystemComponentsReport
+	(*WorkerSystemLogRequest)(nil),      // 7: platform.v1.WorkerSystemLogRequest
+	(*WorkerSystemLogResponse)(nil),     // 8: platform.v1.WorkerSystemLogResponse
+	(*WorkerQualification)(nil),         // 9: platform.v1.WorkerQualification
+	(*WorkerRegistryCredential)(nil),    // 10: platform.v1.WorkerRegistryCredential
+	(*WorkerBuildSecret)(nil),           // 11: platform.v1.WorkerBuildSecret
+	(*WorkerSourceGrant)(nil),           // 12: platform.v1.WorkerSourceGrant
+	(*WorkerBuildCommand)(nil),          // 13: platform.v1.WorkerBuildCommand
+	(*WorkerDeploymentCommand)(nil),     // 14: platform.v1.WorkerDeploymentCommand
+	(*WorkerBuildEvent)(nil),            // 15: platform.v1.WorkerBuildEvent
+	(*WorkerBuildLog)(nil),              // 16: platform.v1.WorkerBuildLog
+	(*WorkerDeploymentObservation)(nil), // 17: platform.v1.WorkerDeploymentObservation
+	(*WorkerRuntimeLog)(nil),            // 18: platform.v1.WorkerRuntimeLog
+	(*WorkerRuntimeMetric)(nil),         // 19: platform.v1.WorkerRuntimeMetric
+	(*WorkerAck)(nil),                   // 20: platform.v1.WorkerAck
+	(*WorkerRejection)(nil),             // 21: platform.v1.WorkerRejection
+	(*WorkerGenerationRequest)(nil),     // 22: platform.v1.WorkerGenerationRequest
+	(*WorkerGenerationResponse)(nil),    // 23: platform.v1.WorkerGenerationResponse
+	(*WorkerCleanupLease)(nil),          // 24: platform.v1.WorkerCleanupLease
+	(*WorkerCleanupCommand)(nil),        // 25: platform.v1.WorkerCleanupCommand
+	(*WorkerCleanupResult)(nil),         // 26: platform.v1.WorkerCleanupResult
+	nil,                                 // 27: platform.v1.WorkerBuildCommand.BuildArgsEntry
+	nil,                                 // 28: platform.v1.WorkerDeploymentCommand.MaterializedVariablesEntry
+	nil,                                 // 29: platform.v1.WorkerDeploymentCommand.MaterializedFilesEntry
+	(*ClusterMachine)(nil),              // 30: platform.v1.ClusterMachine
+	(*SystemComponent)(nil),             // 31: platform.v1.SystemComponent
+	(*RuntimeConfig)(nil),               // 32: platform.v1.RuntimeConfig
 }
 var file_platform_v1_worker_proto_depIdxs = []int32{
 	2,  // 0: platform.v1.WorkerEnvelope.hello:type_name -> platform.v1.WorkerHello
 	4,  // 1: platform.v1.WorkerEnvelope.heartbeat:type_name -> platform.v1.WorkerHeartbeat
-	6,  // 2: platform.v1.WorkerEnvelope.qualification:type_name -> platform.v1.WorkerQualification
-	12, // 3: platform.v1.WorkerEnvelope.build_event:type_name -> platform.v1.WorkerBuildEvent
-	13, // 4: platform.v1.WorkerEnvelope.build_log:type_name -> platform.v1.WorkerBuildLog
-	14, // 5: platform.v1.WorkerEnvelope.deployment_observation:type_name -> platform.v1.WorkerDeploymentObservation
-	15, // 6: platform.v1.WorkerEnvelope.runtime_log:type_name -> platform.v1.WorkerRuntimeLog
-	16, // 7: platform.v1.WorkerEnvelope.runtime_metric:type_name -> platform.v1.WorkerRuntimeMetric
-	23, // 8: platform.v1.WorkerEnvelope.application_cleanup_result:type_name -> platform.v1.WorkerCleanupResult
-	3,  // 9: platform.v1.ControlEnvelope.welcome:type_name -> platform.v1.WorkerWelcome
-	10, // 10: platform.v1.ControlEnvelope.build_command:type_name -> platform.v1.WorkerBuildCommand
-	11, // 11: platform.v1.ControlEnvelope.deployment_command:type_name -> platform.v1.WorkerDeploymentCommand
-	17, // 12: platform.v1.ControlEnvelope.ack:type_name -> platform.v1.WorkerAck
-	18, // 13: platform.v1.ControlEnvelope.rejection:type_name -> platform.v1.WorkerRejection
-	22, // 14: platform.v1.ControlEnvelope.application_cleanup:type_name -> platform.v1.WorkerCleanupCommand
-	5,  // 15: platform.v1.WorkerHeartbeat.cluster_machines:type_name -> platform.v1.ClusterMachinesReport
-	27, // 16: platform.v1.ClusterMachinesReport.machines:type_name -> platform.v1.ClusterMachine
-	24, // 17: platform.v1.WorkerBuildCommand.build_args:type_name -> platform.v1.WorkerBuildCommand.BuildArgsEntry
-	9,  // 18: platform.v1.WorkerBuildCommand.source_grant:type_name -> platform.v1.WorkerSourceGrant
-	7,  // 19: platform.v1.WorkerBuildCommand.registry:type_name -> platform.v1.WorkerRegistryCredential
-	8,  // 20: platform.v1.WorkerBuildCommand.secrets:type_name -> platform.v1.WorkerBuildSecret
-	28, // 21: platform.v1.WorkerDeploymentCommand.config:type_name -> platform.v1.RuntimeConfig
-	25, // 22: platform.v1.WorkerDeploymentCommand.materialized_variables:type_name -> platform.v1.WorkerDeploymentCommand.MaterializedVariablesEntry
-	26, // 23: platform.v1.WorkerDeploymentCommand.materialized_files:type_name -> platform.v1.WorkerDeploymentCommand.MaterializedFilesEntry
-	7,  // 24: platform.v1.WorkerDeploymentCommand.registry:type_name -> platform.v1.WorkerRegistryCredential
-	21, // 25: platform.v1.WorkerCleanupCommand.lease:type_name -> platform.v1.WorkerCleanupLease
-	21, // 26: platform.v1.WorkerCleanupResult.lease:type_name -> platform.v1.WorkerCleanupLease
-	0,  // 27: platform.v1.WorkerGateway.Connect:input_type -> platform.v1.WorkerEnvelope
-	19, // 28: platform.v1.WorkerGateway.CheckGeneration:input_type -> platform.v1.WorkerGenerationRequest
-	21, // 29: platform.v1.WorkerGateway.CheckApplicationCleanup:input_type -> platform.v1.WorkerCleanupLease
-	1,  // 30: platform.v1.WorkerGateway.Connect:output_type -> platform.v1.ControlEnvelope
-	20, // 31: platform.v1.WorkerGateway.CheckGeneration:output_type -> platform.v1.WorkerGenerationResponse
-	20, // 32: platform.v1.WorkerGateway.CheckApplicationCleanup:output_type -> platform.v1.WorkerGenerationResponse
-	30, // [30:33] is the sub-list for method output_type
-	27, // [27:30] is the sub-list for method input_type
-	27, // [27:27] is the sub-list for extension type_name
-	27, // [27:27] is the sub-list for extension extendee
-	0,  // [0:27] is the sub-list for field type_name
+	9,  // 2: platform.v1.WorkerEnvelope.qualification:type_name -> platform.v1.WorkerQualification
+	15, // 3: platform.v1.WorkerEnvelope.build_event:type_name -> platform.v1.WorkerBuildEvent
+	16, // 4: platform.v1.WorkerEnvelope.build_log:type_name -> platform.v1.WorkerBuildLog
+	17, // 5: platform.v1.WorkerEnvelope.deployment_observation:type_name -> platform.v1.WorkerDeploymentObservation
+	18, // 6: platform.v1.WorkerEnvelope.runtime_log:type_name -> platform.v1.WorkerRuntimeLog
+	19, // 7: platform.v1.WorkerEnvelope.runtime_metric:type_name -> platform.v1.WorkerRuntimeMetric
+	26, // 8: platform.v1.WorkerEnvelope.application_cleanup_result:type_name -> platform.v1.WorkerCleanupResult
+	8,  // 9: platform.v1.WorkerEnvelope.system_log_response:type_name -> platform.v1.WorkerSystemLogResponse
+	3,  // 10: platform.v1.ControlEnvelope.welcome:type_name -> platform.v1.WorkerWelcome
+	13, // 11: platform.v1.ControlEnvelope.build_command:type_name -> platform.v1.WorkerBuildCommand
+	14, // 12: platform.v1.ControlEnvelope.deployment_command:type_name -> platform.v1.WorkerDeploymentCommand
+	20, // 13: platform.v1.ControlEnvelope.ack:type_name -> platform.v1.WorkerAck
+	21, // 14: platform.v1.ControlEnvelope.rejection:type_name -> platform.v1.WorkerRejection
+	25, // 15: platform.v1.ControlEnvelope.application_cleanup:type_name -> platform.v1.WorkerCleanupCommand
+	7,  // 16: platform.v1.ControlEnvelope.system_log_request:type_name -> platform.v1.WorkerSystemLogRequest
+	5,  // 17: platform.v1.WorkerHeartbeat.cluster_machines:type_name -> platform.v1.ClusterMachinesReport
+	6,  // 18: platform.v1.WorkerHeartbeat.system_components:type_name -> platform.v1.SystemComponentsReport
+	30, // 19: platform.v1.ClusterMachinesReport.machines:type_name -> platform.v1.ClusterMachine
+	31, // 20: platform.v1.SystemComponentsReport.components:type_name -> platform.v1.SystemComponent
+	27, // 21: platform.v1.WorkerBuildCommand.build_args:type_name -> platform.v1.WorkerBuildCommand.BuildArgsEntry
+	12, // 22: platform.v1.WorkerBuildCommand.source_grant:type_name -> platform.v1.WorkerSourceGrant
+	10, // 23: platform.v1.WorkerBuildCommand.registry:type_name -> platform.v1.WorkerRegistryCredential
+	11, // 24: platform.v1.WorkerBuildCommand.secrets:type_name -> platform.v1.WorkerBuildSecret
+	32, // 25: platform.v1.WorkerDeploymentCommand.config:type_name -> platform.v1.RuntimeConfig
+	28, // 26: platform.v1.WorkerDeploymentCommand.materialized_variables:type_name -> platform.v1.WorkerDeploymentCommand.MaterializedVariablesEntry
+	29, // 27: platform.v1.WorkerDeploymentCommand.materialized_files:type_name -> platform.v1.WorkerDeploymentCommand.MaterializedFilesEntry
+	10, // 28: platform.v1.WorkerDeploymentCommand.registry:type_name -> platform.v1.WorkerRegistryCredential
+	24, // 29: platform.v1.WorkerCleanupCommand.lease:type_name -> platform.v1.WorkerCleanupLease
+	24, // 30: platform.v1.WorkerCleanupResult.lease:type_name -> platform.v1.WorkerCleanupLease
+	0,  // 31: platform.v1.WorkerGateway.Connect:input_type -> platform.v1.WorkerEnvelope
+	22, // 32: platform.v1.WorkerGateway.CheckGeneration:input_type -> platform.v1.WorkerGenerationRequest
+	24, // 33: platform.v1.WorkerGateway.CheckApplicationCleanup:input_type -> platform.v1.WorkerCleanupLease
+	1,  // 34: platform.v1.WorkerGateway.Connect:output_type -> platform.v1.ControlEnvelope
+	23, // 35: platform.v1.WorkerGateway.CheckGeneration:output_type -> platform.v1.WorkerGenerationResponse
+	23, // 36: platform.v1.WorkerGateway.CheckApplicationCleanup:output_type -> platform.v1.WorkerGenerationResponse
+	34, // [34:37] is the sub-list for method output_type
+	31, // [31:34] is the sub-list for method input_type
+	31, // [31:31] is the sub-list for extension type_name
+	31, // [31:31] is the sub-list for extension extendee
+	0,  // [0:31] is the sub-list for field type_name
 }
 
 func init() { file_platform_v1_worker_proto_init() }
@@ -2850,6 +3137,7 @@ func file_platform_v1_worker_proto_init() {
 		(*WorkerEnvelope_RuntimeLog)(nil),
 		(*WorkerEnvelope_RuntimeMetric)(nil),
 		(*WorkerEnvelope_ApplicationCleanupResult)(nil),
+		(*WorkerEnvelope_SystemLogResponse)(nil),
 	}
 	file_platform_v1_worker_proto_msgTypes[1].OneofWrappers = []any{
 		(*ControlEnvelope_Welcome)(nil),
@@ -2858,6 +3146,7 @@ func file_platform_v1_worker_proto_init() {
 		(*ControlEnvelope_Ack)(nil),
 		(*ControlEnvelope_Rejection)(nil),
 		(*ControlEnvelope_ApplicationCleanup)(nil),
+		(*ControlEnvelope_SystemLogRequest)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -2865,7 +3154,7 @@ func file_platform_v1_worker_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_platform_v1_worker_proto_rawDesc), len(file_platform_v1_worker_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   27,
+			NumMessages:   30,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -60,3 +60,5 @@ worker-addr: "127.0.0.1:8443"        # worker mTLS 网关
 # ---- 开发开关（生产禁止开启） ----
 # allow-local-http: false
 # behind-tls-proxy: false
+# 托管控制面版（控制面与客户集群分离）可设为 true 关闭「全局管理 → 系统状态」入口：
+# disable-system-status: false

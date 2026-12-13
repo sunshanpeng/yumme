@@ -82,7 +82,7 @@ CLI 解析用户授权的本地根路径、构建上下文与忽略规则，预�
 ### 投递、恢复与输出
 
 - 构建受理以幂等键去重。调度根据节点资格、在线、暂停状态与占用情况选择执行目标。策略、源码、构建方式以及自动发布所需的配置和并发条件在受理时快照。
-- worker 登记使用一次性注册码并签发 mTLS 身份（容器内启动支持 `--register-token` / `--register-token-file` 自动引导登记，并可通过 `--state-secret <ns>/<name>` 将 mTLS 证书与 7 天轮换结果持久化在 Kubernetes Secret，实现 0 PVC 真无状态跨节点漂移）；安装资格与集群/节点身份、架构及能力逐项核对。心跳和连接代次用于状态与投递。构建阶段覆盖归档下载、规划或构建、推送、镜像校验。集群级模式下（未指定 `--node-name`，推荐默认）**一个 k3s 集群仅需运行一个 `yumme-worker` 容器**，以不可变的 `kube-system` 命名空间 UID 作为集群身份，通过容器内 `buildctl` + `railpack` 直连集群内无状态 rootless BuildKit 服务（`tcp://yumme-buildkit:1234`），同时向后保留显式 `--node-name` 单节点与宿主机 `unix://` BuildKit 兼容模式。
+- worker 登记使用一次性注册码并签发 mTLS 身份（容器内启动支持 `--register-token` / `--register-token-file` 自动引导登记，并可通过 `--state-secret <ns>/<name>` 将 mTLS 证书与 7 天轮换结果持久化在 Kubernetes Secret，实现 0 PVC 真无状态跨节点漂移）；安装资格与集群/节点身份、架构及能力逐项核对。心跳和连接代次用于状态与投递；心跳同时上报只读集群机器清单与白名单系统组件状态（`yumme-system` 及 `kube-system` 下的 `traefik`），控制面另经活跃 worker mTLS 流按需转发 `ReadSystemComponentLogs`（严格白名单 + 128 KiB 有界尾部日志，不读取 Secret/环境变量；托管控制面可通过 `--disable-system-status` 关闭该入口与接口）。构建阶段覆盖归档下载、规划或构建、推送、镜像校验。集群级模式下（未指定 `--node-name`，推荐默认）**一个 k3s 集群仅需运行一个 `yumme-worker` 容器**，以不可变的 `kube-system` 命名空间 UID 作为集群身份，通过容器内 `buildctl` + `railpack` 直连集群内无状态 rootless BuildKit 服务（`tcp://yumme-buildkit:1234`），同时向后保留显式 `--node-name` 单节点与宿主机 `unix://` BuildKit 兼容模式。
 - 执行消息按任务或尝试标识、连接约束和事件序号验收。worker 的持久 journal 支持断线后重发；控制面以已确认状态恢复。取消或超时先处理在途任务，最终状态取决于执行确认。
 - 输出仓库由平台统一配置、校验并加密保存凭据；每应用按不可变 ID 生成专用镜像路径。构建校验输出镜像的摘要与目标架构，发布按 digest 拉取。构建日志按块收集并截断，外部仓库管理镜像保留。
 

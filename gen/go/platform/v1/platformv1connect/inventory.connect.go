@@ -99,6 +99,12 @@ const (
 	// InventoryServiceSetWorkspaceSelfCreateProcedure is the fully-qualified name of the
 	// InventoryService's SetWorkspaceSelfCreate RPC.
 	InventoryServiceSetWorkspaceSelfCreateProcedure = "/platform.v1.InventoryService/SetWorkspaceSelfCreate"
+	// InventoryServiceListSystemComponentsProcedure is the fully-qualified name of the
+	// InventoryService's ListSystemComponents RPC.
+	InventoryServiceListSystemComponentsProcedure = "/platform.v1.InventoryService/ListSystemComponents"
+	// InventoryServiceReadSystemComponentLogsProcedure is the fully-qualified name of the
+	// InventoryService's ReadSystemComponentLogs RPC.
+	InventoryServiceReadSystemComponentLogsProcedure = "/platform.v1.InventoryService/ReadSystemComponentLogs"
 )
 
 // InventoryServiceClient is a client for the platform.v1.InventoryService service.
@@ -131,6 +137,9 @@ type InventoryServiceClient interface {
 	// 实例设置：登录身份均可读（控制台据此决定入口展示），写入仅限全局管理员。
 	GetInstanceSettings(context.Context, *connect.Request[v1.GetInstanceSettingsRequest]) (*connect.Response[v1.GetInstanceSettingsResponse], error)
 	SetWorkspaceSelfCreate(context.Context, *connect.Request[v1.SetWorkspaceSelfCreateRequest]) (*connect.Response[v1.SetWorkspaceSelfCreateResponse], error)
+	// 平台自身系统组件只读状态与容器日志（仅全局管理员可读，托管版可通过启动配置关闭）。
+	ListSystemComponents(context.Context, *connect.Request[v1.ListSystemComponentsRequest]) (*connect.Response[v1.ListSystemComponentsResponse], error)
+	ReadSystemComponentLogs(context.Context, *connect.Request[v1.ReadSystemComponentLogsRequest]) (*connect.Response[v1.ReadSystemComponentLogsResponse], error)
 }
 
 // NewInventoryServiceClient constructs a client for the platform.v1.InventoryService service. By
@@ -276,6 +285,18 @@ func NewInventoryServiceClient(httpClient connect.HTTPClient, baseURL string, op
 			connect.WithSchema(inventoryServiceMethods.ByName("SetWorkspaceSelfCreate")),
 			connect.WithClientOptions(opts...),
 		),
+		listSystemComponents: connect.NewClient[v1.ListSystemComponentsRequest, v1.ListSystemComponentsResponse](
+			httpClient,
+			baseURL+InventoryServiceListSystemComponentsProcedure,
+			connect.WithSchema(inventoryServiceMethods.ByName("ListSystemComponents")),
+			connect.WithClientOptions(opts...),
+		),
+		readSystemComponentLogs: connect.NewClient[v1.ReadSystemComponentLogsRequest, v1.ReadSystemComponentLogsResponse](
+			httpClient,
+			baseURL+InventoryServiceReadSystemComponentLogsProcedure,
+			connect.WithSchema(inventoryServiceMethods.ByName("ReadSystemComponentLogs")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -303,6 +324,8 @@ type inventoryServiceClient struct {
 	verifyRegistry            *connect.Client[v1.VerifyRegistryRequest, v1.VerifyRegistryResponse]
 	getInstanceSettings       *connect.Client[v1.GetInstanceSettingsRequest, v1.GetInstanceSettingsResponse]
 	setWorkspaceSelfCreate    *connect.Client[v1.SetWorkspaceSelfCreateRequest, v1.SetWorkspaceSelfCreateResponse]
+	listSystemComponents      *connect.Client[v1.ListSystemComponentsRequest, v1.ListSystemComponentsResponse]
+	readSystemComponentLogs   *connect.Client[v1.ReadSystemComponentLogsRequest, v1.ReadSystemComponentLogsResponse]
 }
 
 // ListClusterMachines calls platform.v1.InventoryService.ListClusterMachines.
@@ -415,6 +438,16 @@ func (c *inventoryServiceClient) SetWorkspaceSelfCreate(ctx context.Context, req
 	return c.setWorkspaceSelfCreate.CallUnary(ctx, req)
 }
 
+// ListSystemComponents calls platform.v1.InventoryService.ListSystemComponents.
+func (c *inventoryServiceClient) ListSystemComponents(ctx context.Context, req *connect.Request[v1.ListSystemComponentsRequest]) (*connect.Response[v1.ListSystemComponentsResponse], error) {
+	return c.listSystemComponents.CallUnary(ctx, req)
+}
+
+// ReadSystemComponentLogs calls platform.v1.InventoryService.ReadSystemComponentLogs.
+func (c *inventoryServiceClient) ReadSystemComponentLogs(ctx context.Context, req *connect.Request[v1.ReadSystemComponentLogsRequest]) (*connect.Response[v1.ReadSystemComponentLogsResponse], error) {
+	return c.readSystemComponentLogs.CallUnary(ctx, req)
+}
+
 // InventoryServiceHandler is an implementation of the platform.v1.InventoryService service.
 type InventoryServiceHandler interface {
 	// 只读取当前运行集群中 worker 上报的机器清单。
@@ -445,6 +478,9 @@ type InventoryServiceHandler interface {
 	// 实例设置：登录身份均可读（控制台据此决定入口展示），写入仅限全局管理员。
 	GetInstanceSettings(context.Context, *connect.Request[v1.GetInstanceSettingsRequest]) (*connect.Response[v1.GetInstanceSettingsResponse], error)
 	SetWorkspaceSelfCreate(context.Context, *connect.Request[v1.SetWorkspaceSelfCreateRequest]) (*connect.Response[v1.SetWorkspaceSelfCreateResponse], error)
+	// 平台自身系统组件只读状态与容器日志（仅全局管理员可读，托管版可通过启动配置关闭）。
+	ListSystemComponents(context.Context, *connect.Request[v1.ListSystemComponentsRequest]) (*connect.Response[v1.ListSystemComponentsResponse], error)
+	ReadSystemComponentLogs(context.Context, *connect.Request[v1.ReadSystemComponentLogsRequest]) (*connect.Response[v1.ReadSystemComponentLogsResponse], error)
 }
 
 // NewInventoryServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -586,6 +622,18 @@ func NewInventoryServiceHandler(svc InventoryServiceHandler, opts ...connect.Han
 		connect.WithSchema(inventoryServiceMethods.ByName("SetWorkspaceSelfCreate")),
 		connect.WithHandlerOptions(opts...),
 	)
+	inventoryServiceListSystemComponentsHandler := connect.NewUnaryHandler(
+		InventoryServiceListSystemComponentsProcedure,
+		svc.ListSystemComponents,
+		connect.WithSchema(inventoryServiceMethods.ByName("ListSystemComponents")),
+		connect.WithHandlerOptions(opts...),
+	)
+	inventoryServiceReadSystemComponentLogsHandler := connect.NewUnaryHandler(
+		InventoryServiceReadSystemComponentLogsProcedure,
+		svc.ReadSystemComponentLogs,
+		connect.WithSchema(inventoryServiceMethods.ByName("ReadSystemComponentLogs")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/platform.v1.InventoryService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case InventoryServiceListClusterMachinesProcedure:
@@ -632,6 +680,10 @@ func NewInventoryServiceHandler(svc InventoryServiceHandler, opts ...connect.Han
 			inventoryServiceGetInstanceSettingsHandler.ServeHTTP(w, r)
 		case InventoryServiceSetWorkspaceSelfCreateProcedure:
 			inventoryServiceSetWorkspaceSelfCreateHandler.ServeHTTP(w, r)
+		case InventoryServiceListSystemComponentsProcedure:
+			inventoryServiceListSystemComponentsHandler.ServeHTTP(w, r)
+		case InventoryServiceReadSystemComponentLogsProcedure:
+			inventoryServiceReadSystemComponentLogsHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -727,4 +779,12 @@ func (UnimplementedInventoryServiceHandler) GetInstanceSettings(context.Context,
 
 func (UnimplementedInventoryServiceHandler) SetWorkspaceSelfCreate(context.Context, *connect.Request[v1.SetWorkspaceSelfCreateRequest]) (*connect.Response[v1.SetWorkspaceSelfCreateResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("platform.v1.InventoryService.SetWorkspaceSelfCreate is not implemented"))
+}
+
+func (UnimplementedInventoryServiceHandler) ListSystemComponents(context.Context, *connect.Request[v1.ListSystemComponentsRequest]) (*connect.Response[v1.ListSystemComponentsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("platform.v1.InventoryService.ListSystemComponents is not implemented"))
+}
+
+func (UnimplementedInventoryServiceHandler) ReadSystemComponentLogs(context.Context, *connect.Request[v1.ReadSystemComponentLogsRequest]) (*connect.Response[v1.ReadSystemComponentLogsResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("platform.v1.InventoryService.ReadSystemComponentLogs is not implemented"))
 }

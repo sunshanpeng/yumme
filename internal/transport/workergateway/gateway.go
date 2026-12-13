@@ -34,6 +34,9 @@ type session struct {
 	queue              chan *platformv1.ControlEnvelope
 	clusterMachines    *platformv1.ClusterMachinesReport
 	machinesObservedAt time.Time
+	systemComponents   *platformv1.SystemComponentsReport
+	systemObservedAt   time.Time
+	systemLogWaiters   map[string]chan *platformv1.WorkerSystemLogResponse
 	applicationCleanup bool
 }
 type Gateway struct {

@@ -30,6 +30,9 @@ service InventoryService {
   // 实例设置：登录身份均可读（控制台据此决定入口展示），写入仅限全局管理员。
   rpc GetInstanceSettings(GetInstanceSettingsRequest) returns (GetInstanceSettingsResponse);
   rpc SetWorkspaceSelfCreate(SetWorkspaceSelfCreateRequest) returns (SetWorkspaceSelfCreateResponse);
+  // 平台自身系统组件只读状态与容器日志（仅全局管理员可读，托管版可通过启动配置关闭）。
+  rpc ListSystemComponents(ListSystemComponentsRequest) returns (ListSystemComponentsResponse);
+  rpc ReadSystemComponentLogs(ReadSystemComponentLogsRequest) returns (ReadSystemComponentLogsResponse);
 }
 message ExecutionNode {
   string id = 1; string name = 2; string worker_id = 3; string status = 4; string cluster_node_uid = 5;
@@ -116,7 +119,11 @@ message VerifyRegistryResponse {
 }
 
 message GetInstanceSettingsRequest {}
-message GetInstanceSettingsResponse { bool workspace_self_create = 1; }
+message GetInstanceSettingsResponse {
+  bool workspace_self_create = 1;
+  // 控制面是否启用「全局管理 → 系统状态」预设只读观测（自部署默认开启，托管控制面版可关闭）。
+  bool system_status_enabled = 2;
+}
 message SetWorkspaceSelfCreateRequest { bool enabled = 1; }
 message SetWorkspaceSelfCreateResponse { bool workspace_self_create = 1; }
 message ClusterMachine {
@@ -130,4 +137,36 @@ message ListClusterMachinesResponse {
   string observed_at = 2;
   bool truncated = 3;
   string reason = 4;
+}
+message SystemComponent {
+  string uid = 1;
+  string namespace = 2;
+  string name = 3;
+  string pod_name = 4;
+  string container = 5;
+  string image = 6;
+  string phase = 7;
+  bool ready = 8;
+  int32 restarts = 9;
+  string node_name = 10;
+  string started_at = 11;
+}
+message ListSystemComponentsRequest {}
+message ListSystemComponentsResponse {
+  repeated SystemComponent components = 1;
+  string observed_at = 2;
+  bool truncated = 3;
+  string reason = 4;
+}
+message ReadSystemComponentLogsRequest {
+  string namespace = 1;
+  string pod_name = 2;
+  string container = 3;
+  int32 tail_lines = 4;
+  bool previous = 5;
+}
+message ReadSystemComponentLogsResponse {
+  string content = 1;
+  bool truncated = 2;
+  string reason = 3;
 }

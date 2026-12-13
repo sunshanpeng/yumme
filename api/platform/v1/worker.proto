@@ -23,6 +23,7 @@ message WorkerEnvelope {
     WorkerRuntimeLog runtime_log = 7;
     WorkerRuntimeMetric runtime_metric = 8;
     WorkerCleanupResult application_cleanup_result = 9;
+    WorkerSystemLogResponse system_log_response = 10;
   }
 }
 message ControlEnvelope {
@@ -33,6 +34,7 @@ message ControlEnvelope {
     WorkerAck ack = 4;
     WorkerRejection rejection = 5;
     WorkerCleanupCommand application_cleanup = 6;
+    WorkerSystemLogRequest system_log_request = 7;
   }
 }
 message WorkerHello { string worker_id = 1; string node_id = 2; string version = 3; bool application_cleanup = 4; }
@@ -40,8 +42,24 @@ message WorkerWelcome { string worker_id = 1; string node_id = 2; string server_
 message WorkerHeartbeat {
   string cluster_node_uid = 1; string os = 2; string arch = 3;
   ClusterMachinesReport cluster_machines = 4;
+  SystemComponentsReport system_components = 5;
 }
 message ClusterMachinesReport { repeated ClusterMachine machines = 1; bool truncated = 2; string error_code = 3; }
+message SystemComponentsReport { repeated SystemComponent components = 1; bool truncated = 2; string error_code = 3; }
+message WorkerSystemLogRequest {
+  string request_id = 1;
+  string namespace = 2;
+  string pod_name = 3;
+  string container = 4;
+  int32 tail_lines = 5;
+  bool previous = 6;
+}
+message WorkerSystemLogResponse {
+  string request_id = 1;
+  bytes content = 2;
+  bool truncated = 3;
+  string error_code = 4;
+}
 // 所有资格由控制面注入的验证器核对管理员登记的qualification_id；自报布尔值不是资格。
 message WorkerQualification {
   string qualification_id = 1; string nonce = 2; string cluster_node_uid = 3;

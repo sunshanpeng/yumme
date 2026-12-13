@@ -54,6 +54,7 @@ OAuth、worker TLS、可观测性），键名与命令行 flag 一致，完整�
 | `--worker-ca-cert` / `--worker-ca-key` | worker 登记签发 CA；留空禁用登记与 worker 网关 |
 | `--worker-cert` / `--worker-key` / `--worker-addr` | worker mTLS 监听的服务端证书与地址（默认 127.0.0.1:8443） |
 | `--allow-local-http` | 仅开发：允许回环 HTTP（控制台与对象存储端点都适用）；生产必须 HTTPS |
+| `--disable-system-status` | 可选关闭「全局管理 → 系统状态」预设只读观测与组件日志入口（适用于控制面与客户集群分离的托管控制面形态；开源自部署默认开启） |
 
 产品冒烟：`make smoke`（临时库自动清理，验证迁移→管理员→启动→登录→建空间→OAuth 元数据）。
 

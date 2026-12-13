@@ -11,17 +11,26 @@ import (
 	"github.com/sunshanpeng/yumme/gen/go/platform/v1/platformv1connect"
 	"github.com/sunshanpeng/yumme/internal/domains/authorization"
 	"github.com/sunshanpeng/yumme/internal/domains/inventory"
+	"github.com/sunshanpeng/yumme/internal/lib/workerprotocol"
 	"go.uber.org/zap"
 )
 
-type InventoryHandler struct {
-	Service             *inventory.Service
-	Log                 *zap.Logger
-	ReadClusterMachines func(string) (*platformv1.ClusterMachinesReport, time.Time)
+// ClusterObserver 聚合控制面从 worker 网关只读获取的集群机器、系统组件与系统容器日志能力。
+type ClusterObserver struct {
+	ReadClusterMachines     func(string) (*platformv1.ClusterMachinesReport, time.Time)
+	ReadSystemComponents    func(string) (*platformv1.SystemComponentsReport, time.Time)
+	ReadSystemComponentLogs func(context.Context, string, *platformv1.WorkerSystemLogRequest) (*platformv1.WorkerSystemLogResponse, error)
+	SystemStatusEnabled     bool
 }
 
-func NewInventoryHandler(service *inventory.Service, log *zap.Logger, readClusterMachines func(string) (*platformv1.ClusterMachinesReport, time.Time), opts ...connect.HandlerOption) (string, http.Handler) {
-	return platformv1connect.NewInventoryServiceHandler(&InventoryHandler{Service: service, Log: log, ReadClusterMachines: readClusterMachines}, append(opts, connect.WithCodec(StrictJSONCodec{}), connect.WithReadMaxBytes(256<<10), connect.WithInterceptors(ValidationInterceptor()))...)
+type InventoryHandler struct {
+	Service  *inventory.Service
+	Log      *zap.Logger
+	Observer ClusterObserver
+}
+
+func NewInventoryHandler(service *inventory.Service, log *zap.Logger, observer ClusterObserver, opts ...connect.HandlerOption) (string, http.Handler) {
+	return platformv1connect.NewInventoryServiceHandler(&InventoryHandler{Service: service, Log: log, Observer: observer}, append(opts, connect.WithCodec(StrictJSONCodec{}), connect.WithReadMaxBytes(256<<10), connect.WithInterceptors(ValidationInterceptor()))...)
 }
 func inventoryError(log *zap.Logger, err error) error {
 	if errors.Is(err, inventory.ErrNotReady) {
@@ -67,11 +76,11 @@ func (h *InventoryHandler) ListClusterMachines(ctx context.Context, _ *connect.R
 	if err != nil {
 		return nil, inventoryError(h.Log, err)
 	}
-	if h.ReadClusterMachines == nil {
+	if h.Observer.ReadClusterMachines == nil {
 		result.Reason = "控制面尚未启用 worker 网关。"
 		return connect.NewResponse(result), nil
 	}
-	report, observed := h.ReadClusterMachines(policy.RuntimeNodeID)
+	report, observed := h.Observer.ReadClusterMachines(policy.RuntimeNodeID)
 	switch {
 	case report == nil:
 		result.Reason = "等待策略运行节点的 worker 上报集群机器。"
@@ -347,7 +356,98 @@ func (h *InventoryHandler) GetInstanceSettings(ctx context.Context, _ *connect.R
 	if e != nil {
 		return nil, inventoryError(h.Log, e)
 	}
-	return connect.NewResponse(&platformv1.GetInstanceSettingsResponse{WorkspaceSelfCreate: enabled}), nil
+	return connect.NewResponse(&platformv1.GetInstanceSettingsResponse{
+		WorkspaceSelfCreate: enabled,
+		SystemStatusEnabled: h.Observer.SystemStatusEnabled,
+	}), nil
+}
+
+func (h *InventoryHandler) ListSystemComponents(ctx context.Context, _ *connect.Request[platformv1.ListSystemComponentsRequest]) (*connect.Response[platformv1.ListSystemComponentsResponse], error) {
+	principal, err := authorization.FromContext(ctx)
+	if err != nil {
+		return nil, inventoryError(h.Log, err)
+	}
+	policy, err := h.Service.GetPolicy(ctx, principal, 0)
+	result := &platformv1.ListSystemComponentsResponse{}
+	if !h.Observer.SystemStatusEnabled && (err == nil || errors.Is(err, authorization.ErrNotFound)) {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("当前实例已关闭系统组件观测"))
+	}
+	if errors.Is(err, authorization.ErrNotFound) {
+		result.Reason = "请先配置平台运行节点。"
+		return connect.NewResponse(result), nil
+	}
+	if err != nil {
+		return nil, inventoryError(h.Log, err)
+	}
+	if h.Observer.ReadSystemComponents == nil {
+		result.Reason = "控制面尚未启用 worker 网关。"
+		return connect.NewResponse(result), nil
+	}
+	report, observed := h.Observer.ReadSystemComponents(policy.RuntimeNodeID)
+	switch {
+	case report == nil:
+		result.Reason = "等待策略运行节点的 worker 上报系统组件状态。"
+	case report.ErrorCode == "FORBIDDEN":
+		result.Reason = "worker 缺少读取系统组件 Pod 列表的只读权限。"
+	case report.ErrorCode == "UNAVAILABLE":
+		result.Reason = "worker 暂时无法读取系统组件 Pod 列表。"
+	default:
+		result.Components, result.Truncated = report.Components, report.Truncated
+		result.ObservedAt = timestamp(observed)
+	}
+	return connect.NewResponse(result), nil
+}
+
+func (h *InventoryHandler) ReadSystemComponentLogs(ctx context.Context, r *connect.Request[platformv1.ReadSystemComponentLogsRequest]) (*connect.Response[platformv1.ReadSystemComponentLogsResponse], error) {
+	principal, err := authorization.FromContext(ctx)
+	if err != nil {
+		return nil, inventoryError(h.Log, err)
+	}
+	policy, err := h.Service.GetPolicy(ctx, principal, 0)
+	if !h.Observer.SystemStatusEnabled && (err == nil || errors.Is(err, authorization.ErrNotFound)) {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("当前实例已关闭系统组件观测"))
+	}
+	if errors.Is(err, authorization.ErrNotFound) {
+		return connect.NewResponse(&platformv1.ReadSystemComponentLogsResponse{Reason: "请先配置平台运行节点。"}), nil
+	}
+	if err != nil {
+		return nil, inventoryError(h.Log, err)
+	}
+	if !workerprotocol.AllowedSystemNamespace(r.Msg.Namespace) || !workerprotocol.ValidKubeObjectName(r.Msg.PodName) {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("仅允许查看平台白名单系统组件的日志"))
+	}
+	if r.Msg.Container != "" && !workerprotocol.ValidKubeObjectName(r.Msg.Container) {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("容器名格式无效"))
+	}
+	if h.Observer.ReadSystemComponentLogs == nil {
+		return connect.NewResponse(&platformv1.ReadSystemComponentLogsResponse{Reason: "控制面尚未启用 worker 网关。"}), nil
+	}
+	resp, err := h.Observer.ReadSystemComponentLogs(ctx, policy.RuntimeNodeID, &platformv1.WorkerSystemLogRequest{
+		Namespace: r.Msg.Namespace,
+		PodName:   r.Msg.PodName,
+		Container: r.Msg.Container,
+		TailLines: r.Msg.TailLines,
+		Previous:  r.Msg.Previous,
+	})
+	if err != nil {
+		return connect.NewResponse(&platformv1.ReadSystemComponentLogsResponse{Reason: "当前运行节点的 worker 尚未在线或读取超时，请稍后重试。"}), nil
+	}
+	switch resp.GetErrorCode() {
+	case "FORBIDDEN":
+		return connect.NewResponse(&platformv1.ReadSystemComponentLogsResponse{Reason: "目标组件不在只读日志白名单内，或 worker 缺少 pods/log 只读权限。"}), nil
+	case "NOT_FOUND":
+		if r.Msg.Previous {
+			return connect.NewResponse(&platformv1.ReadSystemComponentLogsResponse{Reason: "该容器尚无上次退出的历史日志。"}), nil
+		}
+		return connect.NewResponse(&platformv1.ReadSystemComponentLogsResponse{Reason: "目标 Pod 或容器不存在（可能已重建，请刷新组件列表）。"}), nil
+	case "UNAVAILABLE":
+		return connect.NewResponse(&platformv1.ReadSystemComponentLogsResponse{Reason: "暂时无法读取该组件日志，请稍后重试。"}), nil
+	default:
+		return connect.NewResponse(&platformv1.ReadSystemComponentLogsResponse{
+			Content:   string(resp.GetContent()),
+			Truncated: resp.GetTruncated(),
+		}), nil
+	}
 }
 
 func (h *InventoryHandler) SetWorkspaceSelfCreate(ctx context.Context, r *connect.Request[platformv1.SetWorkspaceSelfCreateRequest]) (*connect.Response[platformv1.SetWorkspaceSelfCreateResponse], error) {

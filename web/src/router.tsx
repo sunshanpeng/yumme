@@ -97,6 +97,11 @@ const globalRegistries = createRoute({
   validateSearch: search,
   component: lazyRouteComponent(() => import("./pages/platform"), "PlatformRegistriesRoute"),
 });
+const globalSystem = createRoute({
+  getParentRoute: () => authenticated,
+  path: "/platform/system",
+  component: lazyRouteComponent(() => import("./pages/platform"), "PlatformSystemRoute"),
+});
 const globalPolicy = createRoute({
   getParentRoute: () => authenticated,
   path: "/platform/policy",
@@ -233,6 +238,7 @@ const routeTree = root.addChildren([
     globalUsers,
     globalNodes,
     globalRegistries,
+    globalSystem,
     globalPolicy,
     globalAllocations,
     globalOAuthClients,

@@ -23,6 +23,8 @@ func (g *Gateway) receive(ctx context.Context, s *session, message *platformv1.W
 	switch payload := message.Payload.(type) {
 	case *platformv1.WorkerEnvelope_ApplicationCleanupResult:
 		return g.receiveCleanup(ctx, s, payload.ApplicationCleanupResult)
+	case *platformv1.WorkerEnvelope_SystemLogResponse:
+		return g.receiveSystemLogResponse(s, payload.SystemLogResponse)
 	case *platformv1.WorkerEnvelope_Heartbeat:
 		return g.heartbeat(ctx, s, payload.Heartbeat)
 	case *platformv1.WorkerEnvelope_Qualification:

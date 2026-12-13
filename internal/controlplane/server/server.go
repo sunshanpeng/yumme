@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	platformv1 "github.com/sunshanpeng/yumme/gen/go/platform/v1"
 	bffconsole "github.com/sunshanpeng/yumme/internal/bff/console"
 	"github.com/sunshanpeng/yumme/internal/bff/mcp"
 	"github.com/sunshanpeng/yumme/internal/domains/application"
@@ -57,6 +56,9 @@ type Config struct {
 	RegistryDeniedHosts     []string
 	AllowLocalHTTP          bool
 	BehindTLSProxy          bool
+	// DisableSystemStatus 为 true 时关闭「全局管理 → 系统状态」预设只读观测与组件日志入口
+	// （用于控制面与客户集群分离的托管控制面形态；开源自部署默认为 false 即开启）。
+	DisableSystemStatus bool
 	// TrustedProxyCIDRs 声明可信反向代理网段；命中时登录与匿名端点频控按
 	// X-Forwarded-For 右起第一个不可信地址计数（docs/operations.md §4、§5）。
 	TrustedProxyCIDRs []string
@@ -251,7 +253,7 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 	mount := func(path string, handler http.Handler) {
 		router.Any("/api"+path+"*method", gin.WrapH(http.StripPrefix("/api", handler)))
 	}
-	mount(transport.NewIdentityHandler(identityService, sessions, log, rpcOptions...))
+	mount(transport.NewIdentityHandlerWithSystemStatus(identityService, sessions, log, config.DisableSystemStatus, rpcOptions...))
 	// 工作空间服务共用前面创建的数据密钥环：按空间加载数据密钥并缓存派生加密器，
 	// 供空间内可搜索加密字段与等值查询使用。
 	workspaceService := workspace.NewService(db, access, workspaceKeys)
@@ -263,11 +265,15 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 	mount(transport.NewAuditHandler(auditService, identityService, log, rpcOptions...))
 	mount(transport.NewRuntimeConfigHandler(configService, log, rpcOptions...))
 	mount(transport.NewSourceHandler(sources, log, rpcOptions...))
-	var readClusterMachines func(string) (*platformv1.ClusterMachinesReport, time.Time)
-	if gateway != nil {
-		readClusterMachines = gateway.ClusterMachines
+	observer := transport.ClusterObserver{
+		SystemStatusEnabled: !config.DisableSystemStatus,
 	}
-	mount(transport.NewInventoryHandler(inventoryService, log, readClusterMachines, rpcOptions...))
+	if gateway != nil {
+		observer.ReadClusterMachines = gateway.ClusterMachines
+		observer.ReadSystemComponents = gateway.SystemComponents
+		observer.ReadSystemComponentLogs = gateway.ReadSystemComponentLogs
+	}
+	mount(transport.NewInventoryHandler(inventoryService, log, observer, rpcOptions...))
 	mount(transport.NewBuildHandler(buildService, log, rpcOptions...))
 	mount(transport.NewBuildSecretHandler(secretService, log, rpcOptions...))
 	mount(transport.NewDeploymentHandler(deploymentService, log, rpcOptions...))

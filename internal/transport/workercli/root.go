@@ -247,11 +247,15 @@ func newRoot(settings map[string]any) *cobra.Command {
 			Cleanup: func(ctx context.Context, request *platformv1.WorkerCleanupCommand, check func(context.Context) error) (bool, bool, string) {
 				return cleanupApplication(ctx, adapter, node, request, check)
 			},
+			SystemLogs: func(ctx context.Context, request *platformv1.WorkerSystemLogRequest) *platformv1.WorkerSystemLogResponse {
+				return workerexec.ReadSystemComponentLogs(ctx, client, request)
+			},
 			Heartbeat: func() *platformv1.WorkerHeartbeat {
 				probeContext, cancel := context.WithTimeout(cmd.Context(), 2*time.Second)
 				defer cancel()
 				report := workerexec.ReadClusterMachines(probeContext, client)
-				return &platformv1.WorkerHeartbeat{ClusterNodeUid: facts.UID, Os: facts.OS, Arch: facts.Arch, ClusterMachines: report}
+				systemReport := workerexec.ReadSystemComponents(probeContext, client)
+				return &platformv1.WorkerHeartbeat{ClusterNodeUid: facts.UID, Os: facts.OS, Arch: facts.Arch, ClusterMachines: report, SystemComponents: systemReport}
 			},
 			Qualification: func(nonce string) *platformv1.WorkerQualification {
 				// TODO(资格发放流程): probe_artifact_digest/registry_id/credential_version

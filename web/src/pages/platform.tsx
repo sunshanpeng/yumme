@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  Activity,
   Container,
   FileClock,
   FolderKanban,
@@ -50,15 +51,18 @@ import { CreateWorkspaceDialog, useCursor } from "./workspaces";
 import { AuditEvents } from "./audit";
 import { PlatformSetup } from "./platform-setup";
 import { AllocationsPage, NodesPage, PolicyPage, RegistriesPage } from "./inventory";
+import { SystemStatusPage } from "./system-status";
 
 export function PlatformPage({
   users = false,
   tab,
 }: {
   users?: boolean;
-  tab?: "nodes" | "registries" | "policy" | "allocations" | "oauth-clients" | "audit";
+  tab?: "nodes" | "registries" | "system" | "policy" | "allocations" | "oauth-clients" | "audit";
 }) {
   const user = useUser();
+  const session = useQuery(sessionOptions);
+  const showSystemStatus = session.data?.systemStatusDisabled !== true;
   if (!user.instanceAdmin) {
     return (
       <div className="page">
@@ -67,6 +71,14 @@ export function PlatformPage({
     );
   }
   const activeKey = users ? "users" : tab ?? "workspaces";
+
+  const infraItems = [
+    { to: "/platform/nodes", label: "执行节点", icon: Server, active: activeKey === "nodes" },
+    { to: "/platform/registries", label: "输出仓库", icon: Container, active: activeKey === "registries" },
+    ...(showSystemStatus
+      ? [{ to: "/platform/system", label: "系统状态", icon: Activity, active: activeKey === "system" }]
+      : []),
+  ];
 
   return (
     <SidebarLayout
@@ -88,10 +100,7 @@ export function PlatformPage({
         },
         {
           title: "基础设施",
-          items: [
-            { to: "/platform/nodes", label: "执行节点", icon: Server, active: activeKey === "nodes" },
-            { to: "/platform/registries", label: "输出仓库", icon: Container, active: activeKey === "registries" },
-          ],
+          items: infraItems,
         },
         {
           title: "策略与合规",
@@ -109,6 +118,8 @@ export function PlatformPage({
         <NodesPage />
       ) : tab === "registries" ? (
         <RegistriesPage />
+      ) : tab === "system" ? (
+        <SystemStatusPage />
       ) : tab === "policy" ? (
         <PolicyPage />
       ) : tab === "allocations" ? (
@@ -128,6 +139,7 @@ export const PlatformWorkspacesRoute = () => <PlatformPage />;
 export const PlatformUsersRoute = () => <PlatformPage users />;
 export const PlatformNodesRoute = () => <PlatformPage tab="nodes" />;
 export const PlatformRegistriesRoute = () => <PlatformPage tab="registries" />;
+export const PlatformSystemRoute = () => <PlatformPage tab="system" />;
 export const PlatformPolicyRoute = () => <PlatformPage tab="policy" />;
 export const PlatformAllocationsRoute = () => <PlatformPage tab="allocations" />;
 export const PlatformOAuthClientsRoute = () => <PlatformPage tab="oauth-clients" />;

@@ -33,6 +33,7 @@ type WorkerConfig struct {
 	Journal                                               *Journal
 	Executor                                              Executor
 	Cleanup                                               func(context.Context, *platformv1.WorkerCleanupCommand, func(context.Context) error) (done, hasVolumes bool, errorCode string)
+	SystemLogs                                            func(context.Context, *platformv1.WorkerSystemLogRequest) *platformv1.WorkerSystemLogResponse
 	Heartbeat                                             func() *platformv1.WorkerHeartbeat
 	Qualification                                         func(string) *platformv1.WorkerQualification
 	HeartbeatInterval, ReconnectDelay, RetransmitInterval time.Duration
@@ -43,13 +44,14 @@ type WorkerConfig struct {
 	Instrumentation []connect.ClientOption
 }
 type WorkerClient struct {
-	config    WorkerConfig
-	http      *http.Client
-	transport *http.Transport
-	mu        sync.Mutex
-	active    map[string]bool
-	running   bool
-	ctx       context.Context
+	config       WorkerConfig
+	http         *http.Client
+	transport    *http.Transport
+	mu           sync.Mutex
+	active       map[string]bool
+	systemLogSem chan struct{}
+	running      bool
+	ctx          context.Context
 }
 
 func NewWorkerClient(config WorkerConfig) (*WorkerClient, error) {
@@ -210,6 +212,8 @@ func (c *WorkerClient) runOnce(parent context.Context) error {
 					receiveErrors <- err
 					return
 				}
+			case *platformv1.ControlEnvelope_SystemLogRequest:
+				c.handleSystemLogRequest(ctx, value.SystemLogRequest, outbound)
 			default:
 				receiveErrors <- workerprotocol.ErrProtocol
 				return

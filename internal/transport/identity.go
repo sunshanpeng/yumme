@@ -20,13 +20,18 @@ import (
 )
 
 type IdentityHandler struct {
-	Service  *identity.Service
-	Sessions *session.Manager
-	Log      *zap.Logger
+	Service             *identity.Service
+	Sessions            *session.Manager
+	Log                 *zap.Logger
+	DisableSystemStatus bool
 }
 
 func NewIdentityHandler(service *identity.Service, sessions *session.Manager, log *zap.Logger, opts ...connect.HandlerOption) (string, http.Handler) {
-	h := &IdentityHandler{Service: service, Sessions: sessions, Log: log}
+	return NewIdentityHandlerWithSystemStatus(service, sessions, log, false, opts...)
+}
+
+func NewIdentityHandlerWithSystemStatus(service *identity.Service, sessions *session.Manager, log *zap.Logger, disableSystemStatus bool, opts ...connect.HandlerOption) (string, http.Handler) {
+	h := &IdentityHandler{Service: service, Sessions: sessions, Log: log, DisableSystemStatus: disableSystemStatus}
 	return platformv1connect.NewIdentityServiceHandler(h, append(opts, connect.WithCodec(StrictJSONCodec{}), connect.WithReadMaxBytes(128<<10), connect.WithInterceptors(ValidationInterceptor()))...)
 }
 
@@ -152,6 +157,7 @@ func (h *IdentityHandler) GetSession(ctx context.Context, _ *connect.Request[pla
 	// 自由建空间能力位：全局管理员恒真；非全局管理员取决于实例开关（前端据此
 	// 展示入口，授权仍由 CreateWorkspace 服务端判定）。以数据库最新身份为准。
 	response.WorkspaceSelfCreate = user.InstanceAdmin || h.Service.WorkspaceSelfCreateEnabled(ctx)
+	response.SystemStatusDisabled = h.DisableSystemStatus
 	response.User = userMessage(user)
 	return connect.NewResponse(response), nil
 }
