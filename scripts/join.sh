@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Yumme 集群节点加入脚本（AI Agent 友好，用于向已有 k3s 集群扩容算力节点）。
+# Yumme cluster node join script (AI Agent friendly; adds compute capacity to an existing k3s cluster).
 #
-# 说明：
-#   - Yumme 一个 k3s 集群只需要运行一个集群级 yumme-worker；
-#   - 新节点只需作为 k3s agent 加入集群即可被 kube-scheduler 自动调度并纳入全集群 Kubelet 指标采集；
-#   - 本脚本自动处理国内外镜像源、主节点连通性预检、以及主节点内置私有镜像仓库 CA/registries.yaml 同步；
-#   - 支持 --non-interactive、--dry-run、--json（stdout 仅输出严格 JSON，日志全部走 stderr）。
+# Notes:
+#   - A Yumme k3s cluster only needs a single cluster-level yumme-worker;
+#   - A new node only joins as a k3s agent: kube-scheduler schedules workloads onto it automatically and it is included in cluster-wide Kubelet metrics collection;
+#   - This script handles China/global image mirrors, server connectivity preflight, and syncing the server's built-in private registry CA/registries.yaml;
+#   - Supports --non-interactive, --dry-run, --json (stdout emits strict JSON only; all logs go to stderr).
 
 set -euo pipefail
 
@@ -30,11 +30,11 @@ EXIT_REPORTED=false
 usage() {
   cat >&2 <<'EOF'
 用法：
-  # 免 git clone 远程执行（国内示例）：
+  # Remote execution without git clone (China example):
   curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/sunshanpeng/yumme/main/scripts/join.sh | sudo bash -s -- \
     --server-url https://<主节点IP>:6443 --token <k3s-node-token> --region cn [选项]
 
-  # 或在仓库目录执行：
+  # Or run from a repo checkout:
   sudo bash scripts/join.sh --server-url https://<主节点IP>:6443 --token <k3s-node-token> [选项]
 
 必填参数：
@@ -108,12 +108,12 @@ on_unexpected_exit() {
 }
 trap on_unexpected_exit EXIT
 
-# ---------- 数据存储路径（--data-dir / 环境变量 YUMME_DATA_DIR，默认 /var/lib/rancher/k3s） ----------
+# ---------- Data storage paths (--data-dir / YUMME_DATA_DIR env var, default /var/lib/rancher/k3s) ----------
 _normalized_data_dir=""
 
-# 校验并归一化数据目录（与 install.sh 同规则）：去除末尾多余 /（结果为空则回退 /）；
-# 必须是绝对路径、不能等于根目录 /、不能含空白字符、不能含 .. 路径段。
-# 合法时把归一化结果写入全局 _normalized_data_dir 并返回 0；非法返回 1。
+# Validate and normalize a data directory (same rules as install.sh): strip trailing slashes (fall back to / when the result is empty);
+# must be an absolute path, must not be the root directory /, and must contain no whitespace or ".." path segments.
+# On success writes the normalized result into the global _normalized_data_dir and returns 0; on invalid input returns 1.
 validate_data_dir() {
   local p="${1:-}"
   local dotdot_re='(^|/)\.\.(/|$)'
@@ -131,8 +131,8 @@ validate_data_dir() {
   return 0
 }
 
-# 依据 DATA_DIR 解析生效路径：默认 /var/lib/rancher/k3s；自定义 <P> 时 k3s 运行态与
-# 容器镜像落 <P>/k3s（PVC 存储路径由主节点 install.sh 的 --default-local-storage-path 统一决定，agent 端无需设置）。
+# Resolve effective paths from DATA_DIR: default /var/lib/rancher/k3s; with a custom <P>, k3s runtime state and
+# container images go to <P>/k3s (the PVC storage path is decided uniformly by the server's install.sh --default-local-storage-path, so agents need not set it).
 resolve_data_dirs() {
   local p="${1:-}"
   while [[ "${p}" == */ ]]; do
@@ -186,7 +186,7 @@ if [[ -n "${REGISTRY_CA_FILE}" && ! -f "${REGISTRY_CA_FILE}" ]]; then
   emit_error 2 "指定的 --registry-ca-file 不存在: ${REGISTRY_CA_FILE}" ""
 fi
 
-# 校验可选 --data-dir（非法立即退出），并解析生效路径
+# Validate the optional --data-dir (exit immediately if invalid), then resolve effective paths
 if [[ -n "${DATA_DIR}" ]]; then
   if ! validate_data_dir "${DATA_DIR}"; then
     emit_error 2 "无效的 --data-dir: ${DATA_DIR}" "必须是绝对路径（以 / 开头）、不能为根目录 /、不能包含空白字符或 .. 路径段，例如 --data-dir /data/yumme"
@@ -245,7 +245,7 @@ if [[ "${MEM_MIB}" -lt 900 && "${FORCE}" != "true" ]]; then
   emit_error 11 "可用内存过低（${MEM_MIB} MiB），建议工作节点至少 1 GiB 内存" "使用 --force 可强制继续"
 fi
 
-# 检查主节点 6443 连通性（仅在非 dry-run 或可连通时校验）
+# Check connectivity to the server node on 6443 (only enforced outside dry-run, or when reachable)
 SERVER_HOSTPORT="${SERVER_URL#https://}"
 SERVER_HOSTPORT="${SERVER_HOSTPORT%%/*}"
 SERVER_HOST="${SERVER_HOSTPORT%:*}"
@@ -279,7 +279,7 @@ if [[ "${REACHABLE}" != "true" && "${FORCE}" != "true" ]]; then
   emit_error 12 "无法访问主节点 ${SERVER_URL}（TCP ${SERVER_PORT}）" "请检查内网连通性与安全组是否放行 6443/tcp 与 8472/udp（Flannel VXLAN）"
 fi
 
-# 配置镜像加速与内置私有仓库信任（防止新节点拉不到主节点内置仓库镜像）
+# Configure image mirror acceleration and trust for the built-in private registry (so the new node can pull images from the server's built-in registry)
 CURRENT_STAGE="configure-registries"
 mkdir -p /etc/rancher/k3s
 CA_DST="/etc/rancher/k3s/yumme-internal-ca.crt"
@@ -307,7 +307,7 @@ if [[ "${RESOLVED_REGION}" == "cn" ]]; then
     fi
     DEFAULT_DOCKER_MIRRORS="${_cn_docker_mirrors}https://docker.m.daocloud.io,https://docker.1ms.run"
   fi
-  # ghcr.io 优先走实测层吞吐最快的镜像源，失败按序回退，全部失败仍回源 ghcr.io
+  # For ghcr.io prefer the mirror with the fastest measured throughput; fall back in order on failure, and ultimately to ghcr.io itself
   DEFAULT_GHCR_MIRRORS="https://ghcr.dockerproxy.net,https://ghcr.nju.edu.cn,https://ghcr.m.daocloud.io"
 else
   K3S_INSTALL_URL="https://get.k3s.io"
@@ -347,9 +347,9 @@ fi
   fi
 } > /etc/rancher/k3s/registries.yaml
 
-# 安装并启动 k3s-agent
+# Install and start k3s-agent
 CURRENT_STAGE="install-k3s-agent"
-# 自定义 --data-dir 时先建目录，再让 k3s-agent 安装器与运行态都落该目录
+# With a custom --data-dir, create the directory first so both the k3s-agent installer and its runtime state live there
 mkdir -p "${K3S_DATA_DIR}"
 AGENT_EXEC="agent --node-name=${EFFECTIVE_NODE_NAME} --data-dir=${K3S_DATA_DIR}"
 if [[ -n "${NODE_IP}" ]]; then
@@ -365,7 +365,7 @@ else
     emit_error 20 "k3s-agent 安装失败" "国内主机请使用 --region cn"
 fi
 
-# 等待 k3s-agent 活跃
+# Wait for k3s-agent to become active
 CURRENT_STAGE="verify-agent"
 for _ in $(seq 1 30); do
   if systemctl is-active --quiet k3s-agent 2>/dev/null; then

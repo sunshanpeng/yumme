@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# Yumme 单机 All-in-One 一键安装脚本（先装 k3s，全组件容器化部署）。
+# Yumme single-node All-in-One one-shot installer (installs k3s first, then deploys all components containerized).
 #
-# 特性：
-#   - 最低支持 2 核 4G（--profile auto 自动启用 2c4g 轻量调优与 Swap 建议/配置）；
-#   - 一个集群只运行一个集群级 yumme-worker，后续加机器仅需 scripts/join.sh（或原生 k3s agent）；
-#   - 默认内置轻量私有镜像仓库（registry:2），可通过 --external-registry 关闭；
-#   - 原生区分国内与国外网络环境（--region cn|global|auto）；
-#   - 对 AI Agent 友好：支持 --non-interactive、--dry-run、--json（stdout 仅输出 JSON，日志走 stderr）。
+# Features:
+#   - Works on as little as 2 cores / 4 GiB (--profile auto enables 2c4g lightweight tuning plus Swap advice/setup);
+#   - Each cluster runs a single cluster-level yumme-worker; adding machines later only needs scripts/join.sh (or a native k3s agent);
+#   - Ships a lightweight built-in private image registry (registry:2) by default, disable via --external-registry;
+#   - Natively distinguishes China vs. global network environments (--region cn|global|auto);
+#   - AI Agent friendly: supports --non-interactive, --dry-run, --json (stdout emits JSON only; logs go to stderr).
 
 set -euo pipefail
 
-# 支持本地仓库执行与 `curl -fsSL ... | sudo bash -s -- ...` 免 git clone 远程管道执行
+# Supports running from a local repo checkout or via git-clone-free remote pipe execution (`curl -fsSL ... | sudo bash -s -- ...`)
 SCRIPT_PATH="${BASH_SOURCE[0]:-}"
 SCRIPT_DIR=""
 REPO_ROOT=""
@@ -24,7 +24,7 @@ if [[ -z "${ALL_IN_ONE_DIR}" && -n "${REPO_ROOT}" && -d "${REPO_ROOT}/deploy/all
 fi
 TEMP_BUNDLE_DIR=""
 
-# 默认参数（均支持同名环境变量覆盖）
+# Default parameters (each overridable via the identically named environment variable)
 CONSOLE_DOMAIN="${YUMME_CONSOLE_DOMAIN:-}"
 APP_DOMAIN="${YUMME_APP_DOMAIN:-}"
 REGION="${YUMME_REGION:-auto}"
@@ -64,11 +64,11 @@ STAGE_WORKER_S=0
 usage() {
   cat >&2 <<'EOF'
 用法：
-  # 方式 1（免 git clone 单行远程安装，国内示例）：
+  # Method 1 (single-line remote install without git clone; China example):
   curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/sunshanpeng/yumme/main/scripts/install.sh | sudo bash -s -- \
     --console-domain <控制台域名> --app-domain <应用根域名> --region cn [选项]
 
-  # 方式 2（国外或本地仓库执行）：
+  # Method 2 (global network, or running from a local repo):
   sudo bash scripts/install.sh --console-domain <控制台域名> --app-domain <应用根域名> [选项]
 
 必填参数：
@@ -156,12 +156,13 @@ on_exit() {
 }
 trap on_exit EXIT
 
-# ---------- 数据存储路径（--data-dir / 环境变量 YUMME_DATA_DIR，默认 /var/lib/rancher/k3s） ----------
+# ---------- Data storage paths (--data-dir / YUMME_DATA_DIR env var, default /var/lib/rancher/k3s) ----------
 _normalized_data_dir=""
 
-# 校验并归一化数据目录：去除末尾多余 /（结果为空则回退 /）；必须是绝对路径、
-# 不能等于根目录 /、不能含空白字符、不能含 .. 路径段。合法时把归一化结果写入
-# 全局 _normalized_data_dir 并返回 0；非法返回 1（是否报错退出由调用方决定）。
+# Validate and normalize a data directory: strip trailing slashes (fall back to / when the result is empty); it must be an
+# absolute path, must not be the root directory /, and must contain no whitespace or ".." path segments. On success writes
+# the normalized result into the global _normalized_data_dir and returns 0; on invalid input returns 1 (whether to error
+# out is left to the caller).
 validate_data_dir() {
   local p="${1:-}"
   local dotdot_re='(^|/)\.\.(/|$)'
@@ -179,10 +180,10 @@ validate_data_dir() {
   return 0
 }
 
-# 依据 DATA_DIR 解析生效路径：
-#   默认或传入 /var/lib/rancher/k3s：k3s 运行态与 PVC 均在默认位置；
-#   自定义 <P>（已去除末尾 /）：k3s 运行态与容器镜像落 <P>/k3s，全部持久卷 PVC
-#   落 <P>/storage（与 k3s 目录分离，k3s-uninstall.sh 清理 <P>/k3s 时不会误删业务数据）。
+# Resolve effective paths from DATA_DIR:
+#   Default or /var/lib/rancher/k3s passed in: k3s runtime state and PVCs both stay at the default locations;
+#   Custom <P> (trailing / stripped): k3s runtime state and container images go to <P>/k3s, and all persistent-volume
+#   PVCs go to <P>/storage (kept apart from the k3s directory so k3s-uninstall.sh removing <P>/k3s never deletes business data).
 resolve_data_dirs() {
   local p="${1:-}"
   while [[ "${p}" == */ ]]; do
@@ -199,13 +200,13 @@ resolve_data_dirs() {
   fi
 }
 
-# 读取 /etc/yumme/install.env 中的单行单引号键值（幂等重跑复用数据存储路径）
+# Read a single-line single-quoted key from /etc/yumme/install.env (idempotent reruns reuse the data storage paths)
 read_install_env_key() {
   local key="$1"
   sed -n "s/^${key}='\(.*\)'$/\1/p" /etc/yumme/install.env 2>/dev/null | head -n 1
 }
 
-# 解析参数
+# Parse arguments
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --console-domain) CONSOLE_DOMAIN="${2:-}"; shift 2 ;;
@@ -237,7 +238,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-# 校验基础参数
+# Validate basic arguments
 CURRENT_STAGE="validate-args"
 if [[ -z "${CONSOLE_DOMAIN}" ]]; then
   emit_error 2 "缺少必填参数 --console-domain" "请指定控制台域名，例如 --console-domain control.example.com"
@@ -284,7 +285,7 @@ if [[ -n "${YUMME_ALL_IN_ONE_DIR:-}" && ! -d "${ALL_IN_ONE_DIR}/manifests" ]]; t
   emit_error 2 "显式指定的 YUMME_ALL_IN_ONE_DIR 缺少 manifests 目录: ${ALL_IN_ONE_DIR}" "请检查路径或取消该环境变量以自动远程拉取"
 fi
 
-# 校验可选 --data-dir（非法立即退出）
+# Validate the optional --data-dir (exit immediately if invalid)
 if [[ -n "${DATA_DIR}" ]]; then
   if ! validate_data_dir "${DATA_DIR}"; then
     emit_error 2 "无效的 --data-dir: ${DATA_DIR}" "必须是绝对路径（以 / 开头）、不能为根目录 /、不能包含空白字符或 .. 路径段，例如 --data-dir /data/yumme"
@@ -292,7 +293,7 @@ if [[ -n "${DATA_DIR}" ]]; then
   DATA_DIR="${_normalized_data_dir}"
 fi
 
-# 幂等重跑复用：未显式指定数据目录时，优先读取既有安装记录，避免路径漂移
+# Idempotent rerun reuse: when no data directory is given explicitly, prefer the existing install record to avoid path drift
 if [[ -z "${DATA_DIR}" && -r /etc/yumme/install.env ]]; then
   _saved_data_dir="$(read_install_env_key DATA_DIR)"
   _saved_k3s_data_dir="$(read_install_env_key K3S_DATA_DIR)"
@@ -311,7 +312,7 @@ fi
 
 resolve_data_dirs "${DATA_DIR}"
 
-# 检测宿主机系统、硬件与网络
+# Detect host OS, hardware, and network
 CURRENT_STAGE="preflight"
 OS_NAME="$(uname -s | tr '[:upper:]' '[:lower:]')"
 ARCH_RAW="$(uname -m)"
@@ -350,7 +351,7 @@ detect_swap_mib() {
 }
 
 detect_disk_avail_gib() {
-  # 测量目标路径所在分区的可用空间（GiB）：目标目录尚不存在时向上查找最近已存在的父目录；缺省测 /
+  # Measure free space (GiB) on the partition containing the target path: walk up to the nearest existing parent when the directory does not exist yet; defaults to /
   local target="${1:-/}"
   local dir="${target%/}"
   if [[ -z "${dir}" ]]; then
@@ -382,7 +383,7 @@ detect_region() {
     printf '%s' "${REGION}"
     return
   fi
-  # 自动探测：若直连 GitHub 超时但可连阿里云/rancher.cn，则判定为国内网络
+  # Auto-detection: classify as a China network when direct GitHub access times out but Aliyun/rancher.cn is reachable
   if command -v curl >/dev/null 2>&1; then
     if curl -fsS --connect-timeout 3 --max-time 5 -o /dev/null https://get.k3s.io 2>/dev/null; then
       printf 'global'
@@ -415,10 +416,10 @@ if [[ "${RESOLVED_PROFILE}" == "auto" ]]; then
   fi
 fi
 
-# 按数据存储路径实际所在分区重新测量可用磁盘（自定义 --data-dir 指向独立数据盘时更准确）
+# Re-measure free disk on the partition actually holding the data storage path (more accurate when --data-dir points at a dedicated data disk)
 DISK_AVAIL_GIB="$(detect_disk_avail_gib "${RESOLVED_DATA_DIR}")"
 
-# 当通过 `curl | sudo bash` 远程执行且本机没有 deploy/all-in-one 时，自动拉取对应版本清单包（单次 HTTP 请求）
+# When executed remotely via `curl | sudo bash` and deploy/all-in-one is absent locally, fetch the matching manifests bundle automatically (single HTTP request)
 ensure_all_in_one_bundle() {
   if [[ -n "${ALL_IN_ONE_DIR}" && -d "${ALL_IN_ONE_DIR}/manifests" && -f "${ALL_IN_ONE_DIR}/profiles/${RESOLVED_PROFILE}.env" ]]; then
     return 0
@@ -431,10 +432,10 @@ ensure_all_in_one_bundle() {
   fi
   TEMP_BUNDLE_DIR="$(mktemp -d)"
 
-  # 按优先级构建单文件压缩包候选地址：
-  # 1) 显式 --bundle-url；
-  # 2) Release 轻量部署包 yumme-deploy-<tag>.tar.gz（约 15KB，支持 SHA256SUMS.txt 严格校验）；
-  # 3) GitHub 分支/标签归档压缩包（约 1.2MB，单次请求，覆盖 main / latest / 早期 rc）。
+  # Build the candidate single-file tarball URLs in priority order:
+  # 1) explicit --bundle-url;
+  # 2) the lightweight Release bundle yumme-deploy-<tag>.tar.gz (~15KB, strictly verifiable via SHA256SUMS.txt);
+  # 3) the GitHub branch/tag archive tarball (~1.2MB, one request, covering main / latest / early rc).
   local tarball_urls=()
   if [[ -n "${BUNDLE_URL}" ]]; then
     tarball_urls+=("${BUNDLE_URL}")
@@ -473,7 +474,7 @@ ensure_all_in_one_bundle() {
     if ! curl -fsSL --connect-timeout 5 --max-time 20 -o "${tar_file}" "${url}" 2>/dev/null; then
       continue
     fi
-    # 若拉取的是 Release yumme-deploy-<tag>.tar.gz 且同源存在 SHA256SUMS.txt，则严格校验摘要
+    # If the fetched file is the Release yumme-deploy-<tag>.tar.gz and a same-origin SHA256SUMS.txt exists, verify the digest strictly
     if [[ -z "${BUNDLE_URL}" && "${url}" == *"/releases/download/"*"/yumme-deploy-"*".tar.gz" ]]; then
       local sums_url="${url%/*}/SHA256SUMS.txt"
       local sums_file="${TEMP_BUNDLE_DIR}/SHA256SUMS.txt"
@@ -523,11 +524,11 @@ ensure_all_in_one_bundle() {
 }
 ensure_all_in_one_bundle
 
-# 载入档位调优参数
+# Load profile tuning parameters
 # shellcheck source=/dev/null
 source "${ALL_IN_ONE_DIR}/profiles/${RESOLVED_PROFILE}.env"
 
-# 按国内外网络配置默认镜像源与加速地址
+# Configure default image registries and accelerator addresses for China vs. global networks
 configure_images_for_region() {
   if [[ "${RESOLVED_REGION}" == "cn" ]]; then
     K3S_INSTALL_URL="https://rancher-mirror.rancher.cn/k3s/k3s-install.sh"
@@ -535,7 +536,7 @@ configure_images_for_region() {
     if [[ -n "${REGISTRY_MIRROR}" ]]; then
       DEFAULT_DOCKER_MIRRORS="${REGISTRY_MIRROR}"
     else
-      # 自动探测云厂商内网免鉴权加速源（如腾讯云内网 30+ MB/s），非对应云 2 秒内跳过并回退公网加速源
+      # Auto-detect the cloud provider's intranet auth-free accelerator mirror (e.g. 30+ MB/s on Tencent Cloud intranet); skip within 2s on other clouds and fall back to public accelerators
       _cn_docker_mirrors=""
       _tc_code="$(curl -sS --connect-timeout 2 --max-time 3 -o /dev/null -w '%{http_code}' https://mirror.ccs.tencentyun.com/v2/ 2>/dev/null || true)"
       if [[ "${_tc_code}" == "200" || "${_tc_code}" == "401" ]]; then
@@ -543,7 +544,7 @@ configure_images_for_region() {
       fi
       DEFAULT_DOCKER_MIRRORS="${_cn_docker_mirrors}https://docker.m.daocloud.io,https://docker.1ms.run"
     fi
-    # ghcr.io 优先走实测层吞吐最快的镜像源（~1.8 MB/s），失败按序回退，全部失败仍回源 ghcr.io
+    # For ghcr.io prefer the mirror with the fastest measured throughput (~1.8 MB/s); fall back in order on failure, and ultimately to ghcr.io itself
     DEFAULT_GHCR_MIRRORS="https://ghcr.dockerproxy.net,https://ghcr.nju.edu.cn,https://ghcr.m.daocloud.io"
   else
     K3S_INSTALL_URL="https://get.k3s.io"
@@ -599,7 +600,7 @@ done
 log "环境检测完成: os=${OS_NAME}/${ARCH} cpu=${CPU_CORES}C mem=${MEM_MIB}MiB swap=${SWAP_MIB}MiB disk=${DISK_AVAIL_GIB}GiB ip=${DETECTED_IP}"
 log "生效方案: region=${RESOLVED_REGION} profile=${RESOLVED_PROFILE} internal_registry=${ENABLE_INTERNAL_REGISTRY} server_image=${IMAGE_YUMME_SERVER}"
 
-# dry-run 模式：直接输出结构化预检结果并退出
+# Dry-run mode: print the structured preflight result directly and exit
 if [[ "${DRY_RUN}" == "true" ]]; then
   EXIT_REPORTED=true
   if [[ "${JSON_OUTPUT}" == "true" ]]; then
@@ -629,8 +630,8 @@ if [[ "${DRY_RUN}" == "true" ]]; then
   exit 0
 fi
 
-# 交互模式下的数据存储路径与 Let's Encrypt 邮箱确认。
-# 兼容 `curl | sudo bash` 场景（stdin 是管道时经 /dev/tty 交互）；--non-interactive 或无控制终端时绝不阻塞。
+# Interactive confirmation of the data storage path and Let's Encrypt email.
+# Compatible with the `curl | sudo bash` scenario (prompt via /dev/tty when stdin is a pipe); never blocks under --non-interactive or without a controlling terminal.
 _prompt_tty=""
 if [[ -t 0 ]]; then
   _prompt_tty="/dev/stdin"
@@ -638,7 +639,7 @@ elif [[ -t 2 && -r /dev/tty ]]; then
   _prompt_tty="/dev/tty"
 fi
 
-# 数据存储路径确认（k3s 已安装的幂等重跑不再询问；既有安装记录已在参数校验阶段自动复用）。
+# Data storage path confirmation (not asked again on idempotent reruns with k3s installed; existing install records were reused during argument validation).
 if [[ "${NON_INTERACTIVE}" != "true" && -z "${DATA_DIR}" && -n "${_prompt_tty}" ]] && ! command -v k3s >/dev/null 2>&1; then
   cat >&2 <<EOF
 
@@ -697,13 +698,13 @@ EOF
   done
 fi
 
-# 准备配置目录与 Swap
+# Prepare the configuration directory and Swap
 CURRENT_STAGE="host-prepare"
 YUMME_ETC="/etc/yumme"
 mkdir -p "${YUMME_ETC}/certs" "${YUMME_ETC}/rendered"
 chmod 0700 "${YUMME_ETC}"
 
-# 持久化数据存储路径（0600）：幂等重跑时自动复用，避免路径漂移；同时创建 k3s 数据与 PVC 存储目录
+# Persist the data storage paths (0600): reused automatically on idempotent reruns to avoid path drift; also creates the k3s data and PVC storage directories
 cat > "${YUMME_ETC}/install.env" <<EOF
 DATA_DIR='${RESOLVED_DATA_DIR}'
 K3S_DATA_DIR='${K3S_DATA_DIR}'
@@ -728,14 +729,14 @@ if [[ "${SETUP_SWAP}" == "true" && "${SWAP_MIB}" -lt 1024 ]]; then
   log "Swap 已就绪: ${SWAP_MIB} MiB"
 fi
 
-# 生成内部自签 CA 与服务证书（幂等：已存在则复用）
+# Generate the internal self-signed CA and service certificates (idempotent: reuse when already present)
 CURRENT_STAGE="certs-and-secrets"
 CA_KEY="${YUMME_ETC}/certs/internal-ca.key"
 CA_CRT="${YUMME_ETC}/certs/internal-ca.crt"
 if [[ ! -f "${CA_KEY}" || ! -f "${CA_CRT}" ]]; then
   openssl genrsa -out "${CA_KEY}" 2048 2>/dev/null
-  # 显式声明 keyUsage=keyCertSign：yumme-server 启动时校验节点签发 CA 必须
-  # 含 KeyUsageCertSign（openssl req -x509 默认不写 keyUsage 扩展）。
+  # Declare keyUsage=keyCertSign explicitly: yumme-server requires the node-issuing CA to include
+  # KeyUsageCertSign at startup (openssl req -x509 does not write the keyUsage extension by default).
   openssl req -x509 -new -nodes -key "${CA_KEY}" -sha256 -days 3650 \
     -subj "/CN=yumme-internal-ca" \
     -addext "basicConstraints=critical,CA:TRUE" \
@@ -787,7 +788,7 @@ if [[ "${TLS_MODE}" == "self-signed" ]]; then
   TLS_KEY_FILE="${YUMME_ETC}/certs/console.key"
 fi
 
-# 生成或复用随机密钥与初始凭据
+# Generate or reuse random keys and initial credentials
 CRED_FILE="${YUMME_ETC}/credentials.env"
 if [[ -f "${CRED_FILE}" ]]; then
   # shellcheck source=/dev/null
@@ -822,7 +823,7 @@ EOF
   chmod 0600 "${CRED_FILE}"
 fi
 
-# 生成 k3s registries.yaml（区分国内/国外镜像加速，并自动信任内置私有仓库 CA）
+# Generate k3s registries.yaml (region-specific mirror acceleration plus automatic trust for the built-in private registry CA)
 CURRENT_STAGE="install-k3s"
 _t_k3s_start="$(date +%s)"
 mkdir -p /etc/rancher/k3s
@@ -861,8 +862,8 @@ REGISTRY_ENDPOINT="${DETECTED_IP}:${REGISTRY_NODE_PORT}"
   fi
 } > /etc/rancher/k3s/registries.yaml
 
-# 关闭 servicelb 后无 klipper-lb 绑定宿主端口，必须显式给 Traefik 配置 hostPort 80/443，
-# 否则控制台与应用入口从公网不可达；ACME 模式在此配置上叠加 Let's Encrypt 参数。
+# With servicelb disabled there is no klipper-lb binding host ports, so Traefik must configure hostPort 80/443 explicitly,
+# otherwise the console and app entry points are unreachable from the public internet; ACME mode layers Let's Encrypt arguments on top of this config.
 log "正在写入 k3s Traefik 配置（hostPort 80/443）..."
 mkdir -p "${K3S_DATA_DIR}/server/manifests"
 {
@@ -900,8 +901,8 @@ EOF
 
 if ! command -v k3s >/dev/null 2>&1; then
   log "正在安装 k3s（region=${RESOLVED_REGION}，关闭 servicelb 与 metrics-server 以适配 2C4G）..."
-  # --data-dir 与 --default-local-storage-path 指向自定义数据盘；管道传入 K3S_DATA_DIR 确保生成的
-  # k3s-uninstall.sh 卸载时只清理 <P>/k3s，不误碰同级的 <P>/storage 业务数据目录。
+  # --data-dir and --default-local-storage-path point at the custom data disk; piping K3S_DATA_DIR in ensures the generated
+  # k3s-uninstall.sh only cleans up <P>/k3s on uninstall and never touches the sibling <P>/storage business data directory.
   K3S_ARGS="--disable=servicelb --disable=metrics-server --write-kubeconfig-mode=0600 --tls-san=${DETECTED_IP} --tls-san=${CONSOLE_DOMAIN} --data-dir=${K3S_DATA_DIR} --default-local-storage-path=${STORAGE_PATH}"
   if [[ -n "${K3S_INSTALL_MIRROR}" ]]; then
     curl -sfL "${K3S_INSTALL_URL}" | INSTALL_K3S_MIRROR="${K3S_INSTALL_MIRROR}" INSTALL_K3S_EXEC="${K3S_ARGS}" K3S_DATA_DIR="${K3S_DATA_DIR}" sh - >&2 || \
@@ -929,8 +930,8 @@ fi
 STAGE_K3S_S=$(( $(date +%s) - _t_k3s_start ))
 log "k3s 节点已就绪（耗时 ${STAGE_K3S_S}s）"
 
-# 并行预拉取全部平台镜像与 k3s local-path helper 镜像（经 k3s crictl 走 registries.yaml 加速与故障转移），
-# 避免后续 PVC 供给与各 Deployment 串行拉镜像拖慢冷启动。
+# Pre-pull all platform images and the k3s local-path helper image in parallel (via k3s crictl using registries.yaml acceleration and failover),
+# so later PVC provisioning and per-Deployment serial image pulls do not slow down cold start.
 CURRENT_STAGE="prepull-images"
 _t_prepull_start="$(date +%s)"
 LOCAL_PATH_HELPER_IMAGE=""
@@ -943,7 +944,7 @@ done
 if [[ -z "${LOCAL_PATH_HELPER_IMAGE}" ]]; then
   LOCAL_PATH_HELPER_IMAGE="rancher/mirrored-library-busybox:1.38.0"
 fi
-# 补全 docker.io 前缀以命中 registries.yaml 的 docker.io 镜像加速规则
+# Add the docker.io prefix so the image matches the docker.io mirror rules in registries.yaml
 if [[ "${LOCAL_PATH_HELPER_IMAGE}" != *.*/* ]]; then
   LOCAL_PATH_HELPER_IMAGE="docker.io/${LOCAL_PATH_HELPER_IMAGE}"
 fi
@@ -982,7 +983,7 @@ prepull_one_image() {
 }
 
 log "正在并行预拉取 $(( ${#PREPULL_IMAGES[@]} + 1 )) 个镜像（yumme-worker 后台异步预拉，其余 4 并发）..."
-# yumme-worker 在最后阶段才部署且体积较大，独立后台预拉，与数据面/控制面启动完全重叠，不阻塞主链路。
+# yumme-worker is large and only deployed in the final stage, so pre-pull it in a separate background job that fully overlaps data-plane/control-plane startup without blocking the main path.
 prepull_one_image "${IMAGE_YUMME_WORKER}" &
 _worker_prepull_pid="$!"
 
@@ -1000,7 +1001,7 @@ done
 STAGE_PREPULL_S=$(( $(date +%s) - _t_prepull_start ))
 log "前置镜像并行预拉完成（耗时 ${STAGE_PREPULL_S}s，yumme-worker 若未完将在后台继续）"
 
-# 渲染清单模板的纯 POSIX/awk 替换（不依赖 envsubst）
+# Pure POSIX/awk substitution for rendering manifest templates (no envsubst dependency)
 render_template() {
   local src="$1"
   local dst="$2"
@@ -1024,12 +1025,12 @@ with open(dst, "w", encoding="utf-8") as f:
 PY
 }
 
-# 创建命名空间、RBAC、Secrets 与 ConfigMaps
+# Create namespaces, RBAC, Secrets, and ConfigMaps
 CURRENT_STAGE="deploy-infra"
 _t_infra_start="$(date +%s)"
 k3s kubectl apply -f "${ALL_IN_ONE_DIR}/manifests/00-namespace-rbac.yaml" >&2
 
-# 组合系统 CA + 内部 CA
+# Combine the system CA bundle with the internal CA
 CA_BUNDLE="${YUMME_ETC}/certs/ca-bundle.crt"
 if [[ -f /etc/ssl/certs/ca-certificates.crt ]]; then
   cat /etc/ssl/certs/ca-certificates.crt "${CA_CRT}" > "${CA_BUNDLE}"
@@ -1039,8 +1040,8 @@ fi
 
 k3s kubectl -n yumme-system create secret generic yumme-internal-ca \
   --from-file=ca.crt="${CA_CRT}" --dry-run=client -o yaml | k3s kubectl apply -f - >&2
-# 系统信任捆绑包约 220KB：kubectl apply 客户端会把完整输入写入 last-applied-configuration 注解，
-# 超过 Kubernetes 256KiB 注解上限，故改用 replace --force（删除重建、不落该注解，幂等不受影响）。
+# The system trust bundle is ~220KB: the kubectl apply client writes the full input into the last-applied-configuration annotation,
+# which exceeds the Kubernetes 256KiB annotation limit, so use replace --force instead (delete-and-recreate, no such annotation, idempotency unaffected).
 k3s kubectl -n yumme-system create secret generic yumme-ca-bundle \
   --from-file=ca.crt="${CA_CRT}" --from-file=ca-bundle.crt="${CA_BUNDLE}" \
   --dry-run=client -o yaml \
@@ -1086,11 +1087,11 @@ k3s kubectl -n yumme-system create secret generic yumme-bootstrap-admin \
   --from-literal=ADMIN_PASSWORD="${ADMIN_PASSWORD}" \
   --dry-run=client -o yaml | k3s kubectl apply -f - >&2
 
-# 生成控制面只读配置文件（信任 k3s 集群 Pod 网段 10.42.0.0/16 作为可信 Traefik 代理）
+# Generate the control-plane read-only config file (trust the k3s cluster Pod CIDR 10.42.0.0/16 as a trusted Traefik proxy)
 cat > "${YUMME_ETC}/rendered/control.yaml" <<EOF
 public-addr: "0.0.0.0:8080"
-# 全容器化部署下健康探针与 Prometheus 抓取来自集群内（Pod IP），admin 必须监听全部网卡；
-# /healthz 与 /metrics 只出现在 admin 监听，公网入口（Traefik Ingress）不转发该端口。
+# In a fully containerized deployment health probes and Prometheus scraping come from inside the cluster (Pod IPs), so admin must listen on all interfaces;
+# /healthz and /metrics are only exposed on the admin listener; the public entry (Traefik Ingress) does not forward this port.
 admin-addr: "0.0.0.0:8082"
 worker-addr: "0.0.0.0:8443"
 public-base-url: "https://${CONSOLE_DOMAIN}"
@@ -1111,7 +1112,7 @@ k3s kubectl -n yumme-system create configmap yumme-server-config \
   --from-file=control.yaml="${YUMME_ETC}/rendered/control.yaml" \
   --dry-run=client -o yaml | k3s kubectl apply -f - >&2
 
-# 生成 BuildKit 配置（按区域写加速源、按档位限并发与 GC、并信任内置仓库 CA）
+# Generate the BuildKit config (region-specific mirrors, profile-based concurrency and GC limits, plus trust for the built-in registry CA)
 {
   echo "[worker.oci]"
   echo "  max-parallelism = ${BUILDKIT_MAX_PARALLELISM}"
@@ -1160,8 +1161,8 @@ k3s kubectl -n yumme-system create configmap yumme-buildkit-config \
   --from-file=buildkitd.toml="${YUMME_ETC}/rendered/buildkitd.toml" \
   --dry-run=client -o yaml | k3s kubectl apply -f - >&2
 
-# 部署基础容器（PG / Redis / RustFS / BuildKit）
-# rustfs-init Job 模板不可变，重复安装/升级前先删除旧 Job（建桶本身对 409 幂等）。
+# Deploy the base containers (PG / Redis / RustFS / BuildKit)
+# The rustfs-init Job template is immutable; delete the old Job before repeat installs/upgrades (bucket creation itself is idempotent on 409).
 k3s kubectl -n yumme-system delete job yumme-rustfs-init --ignore-not-found >/dev/null 2>&1 || true
 for tpl in 10-postgres.yaml 20-redis.yaml 30-rustfs.yaml 50-buildkit.yaml; do
   render_template "${ALL_IN_ONE_DIR}/manifests/${tpl}" "${YUMME_ETC}/rendered/${tpl}"
@@ -1169,7 +1170,7 @@ for tpl in 10-postgres.yaml 20-redis.yaml 30-rustfs.yaml 50-buildkit.yaml; do
 done
 
 log "等待 PostgreSQL、Redis 与 RustFS 就绪..."
-# 镜像已并行预拉，基础数据面就绪后即刻并行启动内置仓库与控制面，减少串行等待
+# Images are pre-pulled in parallel; start the built-in registry and control plane concurrently as soon as the base data plane is ready to cut serial waiting
 k3s kubectl -n yumme-system rollout status deployment/yumme-postgres --timeout=600s >&2 || emit_error 30 "PostgreSQL 启动超时" "执行 kubectl -n yumme-system describe pod -l app.kubernetes.io/name=yumme-postgres 排查"
 k3s kubectl -n yumme-system rollout status deployment/yumme-redis --timeout=600s >&2 || emit_error 30 "Redis 启动超时" ""
 k3s kubectl -n yumme-system rollout status deployment/yumme-rustfs --timeout=600s >&2 || emit_error 30 "RustFS 启动超时" ""
@@ -1177,7 +1178,7 @@ k3s kubectl -n yumme-system wait --for=condition=complete job/yumme-rustfs-init 
 STAGE_INFRA_S=$(( $(date +%s) - _t_infra_start ))
 log "基础数据面已就绪（耗时 ${STAGE_INFRA_S}s）"
 
-# 并行部署内置私有镜像仓库（如开启）与控制面（含数据库迁移/管理员初始化）
+# Deploy the built-in private image registry (when enabled) and the control plane (including DB migration / admin initialization) in parallel
 CURRENT_STAGE="deploy-controlplane"
 _t_cp_start="$(date +%s)"
 if [[ "${ENABLE_INTERNAL_REGISTRY}" == "true" ]]; then
@@ -1193,8 +1194,8 @@ if [[ "${ENABLE_INTERNAL_REGISTRY}" == "true" ]]; then
 fi
 
 render_template "${ALL_IN_ONE_DIR}/manifests/60-yumme-server.yaml" "${YUMME_ETC}/rendered/60-yumme-server.yaml"
-# Job 模板不可变更（Pod 模板字段 immutable）：重复安装/升级时先删旧 bootstrap Job 再重新创建，
-# 迁移与 admin init 均为幂等操作，删除重建不影响结果。
+# The Job template is immutable (Pod template fields are immutable): on repeat installs/upgrades delete the old bootstrap Job first, then recreate it;
+# migration and admin init are both idempotent, so delete-and-recreate does not change the result.
 k3s kubectl -n yumme-system delete job yumme-server-bootstrap --ignore-not-found >/dev/null 2>&1 || true
 k3s kubectl apply -f "${YUMME_ETC}/rendered/60-yumme-server.yaml" >&2
 if [[ "${TLS_MODE}" == "acme" ]]; then
@@ -1213,7 +1214,7 @@ k3s kubectl -n yumme-system rollout status deployment/yumme-buildkit --timeout=6
 STAGE_CONTROLPLANE_S=$(( $(date +%s) - _t_cp_start ))
 log "控制面、内置仓库与 BuildKit 已就绪（耗时 ${STAGE_CONTROLPLANE_S}s）"
 
-# 全自动闭环引导：创建集群执行节点、签发注册码、登记并校验内置仓库、保存平台策略与默认工作空间
+# Fully automated closed-loop bootstrap: create the cluster worker node, issue the registration token, register and verify the built-in registry, and persist the platform policy and default workspace
 CURRENT_STAGE="bootstrap-cluster"
 _t_boot_start="$(date +%s)"
 CLUSTER_UID="$(k3s kubectl get namespace kube-system -o jsonpath='{.metadata.uid}')"
@@ -1240,7 +1241,7 @@ if [[ "${ENABLE_INTERNAL_REGISTRY}" == "true" ]]; then
   )
 fi
 log "正在自动完成集群节点、资格、仓库、平台策略与默认工作空间闭环初始化..."
-# 内置仓库 Pod 刚 Ready 时 kube-proxy NodePort 规则可能存在 1-2 秒同步窗口；bootstrap-cluster 完全幂等，短重试即可消除竞态。
+# Right after the registry Pod turns Ready, kube-proxy NodePort rules may lag by 1-2 seconds; bootstrap-cluster is fully idempotent, so short retries remove the race.
 BOOTSTRAP_JSON=""
 _boot_ok=false
 for _boot_try in 1 2 3 4 5; do
@@ -1270,7 +1271,7 @@ if [[ -n "${REG_TOKEN}" ]]; then
 fi
 STAGE_BOOTSTRAP_S=$(( $(date +%s) - _t_boot_start ))
 
-# 部署集群级无状态 worker（一个集群仅一个 worker，0 PVC）
+# Deploy the cluster-level stateless worker (one worker per cluster, 0 PVCs)
 CURRENT_STAGE="deploy-worker"
 _t_worker_start="$(date +%s)"
 if [[ -n "${_worker_prepull_pid:-}" ]]; then
@@ -1296,7 +1297,7 @@ k3s kubectl apply -f "${YUMME_ETC}/rendered/70-yumme-worker.yaml" >&2
 k3s kubectl -n yumme-system rollout status deployment/yumme-worker --timeout=600s >&2 || \
   emit_error 30 "yumme-worker 启动超时" "执行 kubectl -n yumme-system logs deployment/yumme-worker 排查"
 
-# 等待 worker 自动完成首次登记并将 mTLS 证书写入 Secret 后，清理临时一次性注册码 Secret
+# Once the worker completes its first registration and writes the mTLS certificate into the Secret, clean up the temporary one-time registration-token Secret
 if [[ -n "${REG_TOKEN}" ]]; then
   for _ in $(seq 1 30); do
     if k3s kubectl -n yumme-system get secret yumme-worker-identity >/dev/null 2>&1; then
@@ -1309,12 +1310,12 @@ fi
 STAGE_WORKER_S=$(( $(date +%s) - _t_worker_start ))
 ELAPSED_SECONDS=$(( $(date +%s) - INSTALL_START_TS ))
 
-# 生成可供后续节点直接执行的免 git clone 单行 join 命令（AI Agent 友好）
+# Generate a git-clone-free single-line join command that later nodes can run directly (AI Agent friendly)
 K3S_NODE_TOKEN=""
 if [[ -r "${K3S_DATA_DIR}/server/node-token" ]]; then
   K3S_NODE_TOKEN="$(tr -d '\r\n' < "${K3S_DATA_DIR}/server/node-token")"
 elif [[ -r /var/lib/rancher/k3s/server/node-token ]]; then
-  # 兼容旧安装：k3s 数据仍在默认路径
+  # Compatibility with older installs: k3s data is still at the default path
   K3S_NODE_TOKEN="$(tr -d '\r\n' < /var/lib/rancher/k3s/server/node-token)"
 fi
 CA_B64="$(base64 < "${CA_CRT}" | tr -d '\r\n')"
