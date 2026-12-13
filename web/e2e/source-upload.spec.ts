@@ -16,6 +16,10 @@ const slug = `e2e-src-${run}`;
 const appName = `e2e-src-app-${run}`;
 // 执行节点未注册、平台执行策略未配置时，控制面对执行资格查询返回的具体前置文案。
 const executionNotReady = "实例尚未配置执行策略";
+// YUMME_E2E_CLUSTER_READY=1 targets a live bootstrapped cluster (worker,
+// verified registry, and execution policy already active), where build
+// qualification must pass instead of showing the not-ready notice.
+const clusterReady = process.env.YUMME_E2E_CLUSTER_READY === "1";
 
 // 按 ustar 规范编码单个普通文件成员：512 字节头 + 内容 + 512 对齐填充。
 function tarEntry(name: string, body: Buffer): Buffer {
@@ -109,6 +113,7 @@ async function upload(page: Page, archive: { buffer: Buffer }, fileName: string,
 }
 
 test("源码安全上传、快照核对与恶意包真实拒绝", async ({ page }) => {
+  test.setTimeout(90_000);
   test.skip(!username || !password, "由父级提供真实实例的 E2E 用户环境变量");
   await login(page);
 
@@ -166,8 +171,17 @@ test("源码安全上传、快照核对与恶意包真实拒绝", async ({ page 
   await expect(page.getByRole("heading", { name: "创建构建", exact: true })).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`builds/new\\?snapshotId=${snapshotId}$`));
   await expect(page.getByLabel("源码快照")).toContainText(snapshotId);
-  await expect(page.getByText(executionNotReady)).toBeVisible();
-  await expect(page.getByText("当前构建资格通过")).toHaveCount(0);
+  if (clusterReady) {
+    // Live cluster: the execution policy is configured, so the page shows
+    // qualification passed and never the not-ready notice.
+    await expect(page.getByText(/当前构建资格通过/)).toBeVisible();
+    await expect(page.getByText(executionNotReady)).toHaveCount(0);
+  } else {
+    // Bare local E2E server: no execution policy, so the not-ready notice
+    // shows and qualification never passes.
+    await expect(page.getByText(executionNotReady)).toBeVisible();
+    await expect(page.getByText("当前构建资格通过")).toHaveCount(0);
+  }
 
   // 恶意包 1（路径逃逸）：服务端在 complete 阶段真实拒绝，展示原始拒绝文案。
   await page.getByRole("link", { name: "源码快照", exact: true }).click();

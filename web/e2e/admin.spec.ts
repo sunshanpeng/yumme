@@ -11,6 +11,8 @@ const run = Date.now().toString(36);
 // 测试数据跨运行累积且列表按 id ASC 每页 24 条；目标行可能落在后续页。
 // 逐页（最多 12 页）查找目标行，找不到时以明确错误失败而不是误报元素不存在。
 async function findRow(page: Page, pattern: RegExp, label: string) {
+  // Wait for the table data rows to finish loading after reload or navigation over WAN.
+  await page.locator("table tbody tr").first().waitFor({ state: "visible", timeout: 10000 });
   for (let index = 0; index < 12; index++) {
     const row = page.getByRole("row", { name: pattern });
     if (await row.count()) {
@@ -136,6 +138,7 @@ test("实例管理员经账户菜单进入全局管理并切换全部页签", as
 });
 
 test("OAuth 客户端注册、停用、重新启用、再次停用均真实持久化", async ({ page }) => {
+  test.setTimeout(90_000);
   test.skip(!username || !password, "由父级提供真实实例的 E2E 用户环境变量");
   await login(page);
   const clientName = `e2e 客户端 ${run}`;

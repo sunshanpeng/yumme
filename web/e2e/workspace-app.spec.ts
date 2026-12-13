@@ -12,6 +12,10 @@ const appName = `e2e-app-${run}`;
 const tokenName = `e2e-token-${run}`;
 // 执行节点未注册、平台执行策略未配置时，控制面对执行资格查询返回的具体前置文案。
 const executionNotReady = "实例尚未配置执行策略";
+// YUMME_E2E_CLUSTER_READY=1 targets a live bootstrapped cluster (worker,
+// verified registry, and execution policy already active), where build
+// qualification must pass instead of showing the not-ready notice.
+const clusterReady = process.env.YUMME_E2E_CLUSTER_READY === "1";
 
 async function login(page: Page) {
   await page.goto("/login");
@@ -28,6 +32,8 @@ async function expectNoHorizontalOverflow(page: Page, width: number) {
 
 // 工作空间/令牌等列表随运行累积且分页每页 24 条；目标行可能落在后续页，逐页查找。
 async function findRow(page: Page, pattern: RegExp, label: string) {
+  // Wait for the table data rows to finish loading after reload or navigation over WAN.
+  await page.locator("table tbody tr").first().waitFor({ state: "visible", timeout: 10000 });
   for (let index = 0; index < 12; index++) {
     const row = page.getByRole("row", { name: pattern });
     if (await row.count()) {
@@ -56,6 +62,7 @@ async function findRow(page: Page, pattern: RegExp, label: string) {
 }
 
 test("工作空间、应用、运行配置、构建前置与个人令牌的真实跨页流程", async ({ page }) => {
+  test.setTimeout(90_000);
   test.skip(!username || !password, "由父级提供真实实例的 E2E 用户环境变量");
   await login(page);
 
@@ -93,7 +100,14 @@ test("工作空间、应用、运行配置、构建前置与个人令牌的真�
   // 保存与部署生效分离：保存前给出明确文案。
   await expect(page.getByText("当前为系统建议值，尚未保存。保存仅创建配置版本，不会自动构建或部署。")).toBeVisible();
   // 执行资格前置：平台策略/节点未就绪时如实展示控制面错误，而不是暗示可以部署。
-  await expect(page.getByText(executionNotReady)).toBeVisible();
+  if (clusterReady) {
+    // Live cluster: the policy is configured, so the not-ready notice is
+    // gone and a platform policy revision (e.g. v3) is shown instead.
+    await expect(page.getByText(executionNotReady)).toHaveCount(0);
+    await expect(page.getByText(/v\d+/).first()).toBeVisible();
+  } else {
+    await expect(page.getByText(executionNotReady)).toBeVisible();
+  }
 
   await page.getByRole("button", { name: "保存并确认配置" }).click();
   await expect(page.getByText(/最新已保存配置 v1。保存配置与部署生效相互独立/)).toBeVisible({ timeout: 10000 });
@@ -110,8 +124,17 @@ test("工作空间、应用、运行配置、构建前置与个人令牌的真�
   await expect(page.getByText("先上传源码快照并确认构建配置，再预览执行资源并创建镜像构建。")).toBeVisible();
   await page.getByRole("link", { name: "创建构建" }).first().click();
   await expect(page.getByRole("heading", { name: "创建构建", exact: true })).toBeVisible();
-  await expect(page.getByText(executionNotReady)).toBeVisible();
-  await expect(page.getByText("当前构建资格通过")).toHaveCount(0);
+  if (clusterReady) {
+    // Live cluster: the execution policy is configured, so the page shows
+    // qualification passed and never the not-ready notice.
+    await expect(page.getByText(/当前构建资格通过/)).toBeVisible();
+    await expect(page.getByText(executionNotReady)).toHaveCount(0);
+  } else {
+    // Bare local E2E server: no execution policy, so the not-ready notice
+    // shows and qualification never passes.
+    await expect(page.getByText(executionNotReady)).toBeVisible();
+    await expect(page.getByText("当前构建资格通过")).toHaveCount(0);
+  }
 
   // 响应式抽查：375/1440 两档无横向溢出（应用详情页）。
   await expectNoHorizontalOverflow(page, 375);

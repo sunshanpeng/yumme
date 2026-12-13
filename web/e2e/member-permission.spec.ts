@@ -29,6 +29,8 @@ async function login(page: Page, username?: string, password?: string) {
 
 // 列表随运行累积且分页每页 24 条；目标行可能落在后续页，逐页查找。
 async function findRow(page: Page, pattern: RegExp, label: string) {
+  // Wait for the table data rows to finish loading after reload or navigation over WAN.
+  await page.locator("table tbody tr").first().waitFor({ state: "visible", timeout: 10000 });
   for (let index = 0; index < 12; index++) {
     const row = page.getByRole("row", { name: pattern });
     if (await row.count()) {
