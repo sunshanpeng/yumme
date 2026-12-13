@@ -31,3 +31,19 @@ func TestDeploymentCommandMapsTLSFact(t *testing.T) {
 		t.Fatalf("未绑定不得伪造TLS字段: %+v", command)
 	}
 }
+
+// Direct image deployments must preserve ImageRef on the wire command so the
+// worker routes them through Release.DirectImage instead of requiring a digest.
+func TestDeploymentCommandMapsDirectImageRef(t *testing.T) {
+	value := deployment.Dispatch{
+		Artifact: deployment.ArtifactSnapshot{
+			Repository: "docker.io/nginxinc/nginx-unprivileged",
+			ImageRef:   "docker.io/nginxinc/nginx-unprivileged:1.27-alpine",
+			Platform:   "linux/amd64",
+		},
+	}
+	command := deploymentCommand(value)
+	if command.ImageRef != value.Artifact.ImageRef || command.Digest != "" {
+		t.Fatalf("direct image ref not mapped on WorkerDeploymentCommand: %+v", command)
+	}
+}

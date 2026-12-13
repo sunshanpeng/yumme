@@ -30,10 +30,10 @@ type Release struct {
 	SpaceSlug, AppName string
 	ConfigRevision     int64
 	Placement          NodeTarget
-	// DirectImage 标记外部提供的镜像引用（如 nginx:alpine、ghcr.io/org/app:v1）：
-	// 控制面未在事务外核实 manifest，标签引用无法预先钉住摘要，校验放宽为
-	// 合法 OCI 引用即可；摘要钉住的直接引用仍按 digest 证据链核对。
-	DirectImage bool
+	// DirectImage marks externally supplied OCI image references (e.g. nginx:alpine).
+	// Tagged with omitempty so existing v0.1.0 build-artifact releases keep the
+	// exact same JSON snapshot fingerprint across upgrades.
+	DirectImage bool `json:"directImage,omitempty"`
 	// 拉取凭据只供受限worker内部使用，不参与快照公开序列化。
 	RegistryDockerConfig      []byte `json:"-"`
 	RegistryCredentialVersion int64

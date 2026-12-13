@@ -64,7 +64,11 @@ func (m *workerMaterials) MaterializeBuild(ctx context.Context, identity enrollm
 			if err != nil {
 				return err
 			}
-			result.GitSource = &platformv1.WorkerGitSource{RepoUrl: credentials.RepoURL, Branch: credentials.Branch, CommitSha: dispatch.GitCommitSHA, Username: credentials.Username, Token: []byte(credentials.Token)}
+			branch := dispatch.GitBranch
+			if branch == "" {
+				branch = credentials.Branch
+			}
+			result.GitSource = &platformv1.WorkerGitSource{RepoUrl: credentials.RepoURL, Branch: branch, CommitSha: dispatch.GitCommitSHA, Username: credentials.Username, Token: []byte(credentials.Token)}
 		} else {
 			grant, err := m.source.GrantForBuild(tx, m.box, build.WorkerIdentity{NodeID: identity.NodeID, WorkerID: identity.WorkerID, CertificateSerial: identity.Serial}, dispatch.AttemptID)
 			if err != nil {
