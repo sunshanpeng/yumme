@@ -81,7 +81,13 @@ func (s *Service) eligible(tx *gorm.DB, b buildRecord) (bool, error) {
 		return false, nil
 	}
 	p := authorization.Principal{UserID: user.ID, AuthVersion: user.AuthVersion, InstanceAdmin: user.InstanceAdmin}
-	for _, action := range []authorization.Action{authorization.BuildWrite, authorization.SourceRead} {
+	// GIT builds clone from the repository instead of consuming a source
+	// snapshot, so SourceRead is only required for SNAPSHOT builds.
+	actions := []authorization.Action{authorization.BuildWrite}
+	if b.SourceType != SourceTypeGit {
+		actions = append(actions, authorization.SourceRead)
+	}
+	for _, action := range actions {
 		if _, _, err := s.access.Application(tx, p, b.WorkspaceID, b.ApplicationID, action); err != nil {
 			if errors.Is(err, authorization.ErrNotFound) || errors.Is(err, authorization.ErrDenied) {
 				return false, nil
@@ -129,18 +135,22 @@ func (s *Service) Claim(ctx context.Context, w WorkerIdentity) (Dispatch, error)
 				}
 				continue
 			}
-			var src sourceRecord
-			if err := tx.Where("id = ? AND workspace_id = ? AND application_id = ?", b.SourceSnapshotID, b.WorkspaceID, b.ApplicationID).Take(&src).Error; err != nil {
-				return err
-			}
-			if src.State != "READY" || !src.ExpiresAt.After(time.Now()) {
-				if err := finish(tx, b, Failed, "SOURCE_EXPIRED"); err != nil {
+			// GIT builds carry their own repo/branch/commit and skip the source
+			// snapshot freshness gate entirely (source_snapshot_id is NULL).
+			if b.SourceType != SourceTypeGit {
+				var src sourceRecord
+				if err := tx.Where("id = ? AND workspace_id = ? AND application_id = ?", *b.SourceSnapshotID, b.WorkspaceID, b.ApplicationID).Take(&src).Error; err != nil {
 					return err
 				}
-				if err := audit.Record(tx, b.ActorID, "build.source_expired", "build", b.ID, &b.WorkspaceID, &b.ApplicationID); err != nil {
-					return err
+				if src.State != "READY" || !src.ExpiresAt.After(time.Now()) {
+					if err := finish(tx, b, Failed, "SOURCE_EXPIRED"); err != nil {
+						return err
+					}
+					if err := audit.Record(tx, b.ActorID, "build.source_expired", "build", b.ID, &b.WorkspaceID, &b.ApplicationID); err != nil {
+						return err
+					}
+					continue
 				}
-				continue
 			}
 			var allocation allocationRecord
 			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("workspace_id = ? AND instance_id = ?", b.WorkspaceID, b.InstanceID).Take(&allocation).Error; err != nil {
@@ -240,7 +250,15 @@ func dispatch(b buildRecord, a attemptRecord, spaceSlug string) Dispatch {
 	} else if a.JobUID == "" && b.State == Starting {
 		command = "RUN"
 	}
-	return Dispatch{BuildID: b.ID, AttemptID: a.ID, WorkspaceID: b.WorkspaceID, ApplicationID: b.ApplicationID, SpaceSlug: spaceSlug, NodeID: a.NodeID, WorkerID: a.WorkerID, JobName: a.JobName, JobUID: a.JobUID, Command: command, SourceSnapshotID: b.SourceSnapshotID, SourceSHA256: b.SourceSHA256, Config: b.ConfigSnapshot, RegistryID: b.RegistryID, CredentialVersion: b.CredentialVersion, Repository: b.Repository, Tag: b.Tag, Platform: b.Platform, Execution: b.ExecutionSnapshot, DeadlineAt: b.DeadlineAt}
+	return Dispatch{BuildID: b.ID, AttemptID: a.ID, WorkspaceID: b.WorkspaceID, ApplicationID: b.ApplicationID, SpaceSlug: spaceSlug, NodeID: a.NodeID, WorkerID: a.WorkerID, JobName: a.JobName, JobUID: a.JobUID, Command: command, SourceType: b.SourceType, GitRepoURL: b.GitRepoURL, GitBranch: b.GitBranch, GitCommitSHA: b.GitCommitSHA, Config: b.ConfigSnapshot, RegistryID: b.RegistryID, CredentialVersion: b.CredentialVersion, Repository: b.Repository, Tag: b.Tag, Platform: b.Platform, Execution: b.ExecutionSnapshot, DeadlineAt: b.DeadlineAt, SourceSHA256: b.SourceSHA256, SourceSnapshotID: snapshotID(b)}
+}
+
+// snapshotID dereferences the nullable source_snapshot_id; GIT builds yield "".
+func snapshotID(b buildRecord) string {
+	if b.SourceSnapshotID != nil {
+		return *b.SourceSnapshotID
+	}
+	return ""
 }
 
 // PendingDispatch 从 PG 恢复同一个 attempt；发送失败不会创建新 Job 身份。

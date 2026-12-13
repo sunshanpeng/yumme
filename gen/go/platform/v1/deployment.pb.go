@@ -165,6 +165,7 @@ type ReleaseArtifact struct {
 	Repository        string                 `protobuf:"bytes,4,opt,name=repository,proto3" json:"repository,omitempty"`
 	Digest            string                 `protobuf:"bytes,5,opt,name=digest,proto3" json:"digest,omitempty"`
 	Platform          string                 `protobuf:"bytes,6,opt,name=platform,proto3" json:"platform,omitempty"`
+	ImageRef          string                 `protobuf:"bytes,7,opt,name=image_ref,json=imageRef,proto3" json:"image_ref,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
@@ -237,6 +238,13 @@ func (x *ReleaseArtifact) GetDigest() string {
 func (x *ReleaseArtifact) GetPlatform() string {
 	if x != nil {
 		return x.Platform
+	}
+	return ""
+}
+
+func (x *ReleaseArtifact) GetImageRef() string {
+	if x != nil {
+		return x.ImageRef
 	}
 	return ""
 }
@@ -706,8 +714,12 @@ type PreviewDeploymentRequest struct {
 	ExpectedPolicyRevision int64                  `protobuf:"varint,5,opt,name=expected_policy_revision,json=expectedPolicyRevision,proto3" json:"expected_policy_revision,omitempty"`
 	Expected               *ExpectedRuntime       `protobuf:"bytes,6,opt,name=expected,proto3" json:"expected,omitempty"`
 	TargetReleaseId        string                 `protobuf:"bytes,7,opt,name=target_release_id,json=targetReleaseId,proto3" json:"target_release_id,omitempty"`
-	unknownFields          protoimpl.UnknownFields
-	sizeCache              protoimpl.SizeCache
+	// Direct image deployment: when image_ref is set, the preview targets that image
+	// instead of a build artifact; registry_id selects the registry credential to verify it.
+	ImageRef      string `protobuf:"bytes,8,opt,name=image_ref,json=imageRef,proto3" json:"image_ref,omitempty"`
+	RegistryId    string `protobuf:"bytes,9,opt,name=registry_id,json=registryId,proto3" json:"registry_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *PreviewDeploymentRequest) Reset() {
@@ -789,6 +801,20 @@ func (x *PreviewDeploymentRequest) GetTargetReleaseId() string {
 	return ""
 }
 
+func (x *PreviewDeploymentRequest) GetImageRef() string {
+	if x != nil {
+		return x.ImageRef
+	}
+	return ""
+}
+
+func (x *PreviewDeploymentRequest) GetRegistryId() string {
+	if x != nil {
+		return x.RegistryId
+	}
+	return ""
+}
+
 type PreviewDeploymentResponse struct {
 	state                 protoimpl.MessageState `protogen:"open.v1"`
 	ArtifactDigest        string                 `protobuf:"bytes,1,opt,name=artifact_digest,json=artifactDigest,proto3" json:"artifact_digest,omitempty"`
@@ -796,8 +822,10 @@ type PreviewDeploymentResponse struct {
 	RuntimeConfigRevision int64                  `protobuf:"varint,3,opt,name=runtime_config_revision,json=runtimeConfigRevision,proto3" json:"runtime_config_revision,omitempty"`
 	Domains               []string               `protobuf:"bytes,4,rep,name=domains,proto3" json:"domains,omitempty"`
 	TlsStatus             string                 `protobuf:"bytes,5,opt,name=tls_status,json=tlsStatus,proto3" json:"tls_status,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	// Resolved image reference when the preview targets an externally provided image.
+	ImageRef      string `protobuf:"bytes,6,opt,name=image_ref,json=imageRef,proto3" json:"image_ref,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *PreviewDeploymentResponse) Reset() {
@@ -865,6 +893,13 @@ func (x *PreviewDeploymentResponse) GetTlsStatus() string {
 	return ""
 }
 
+func (x *PreviewDeploymentResponse) GetImageRef() string {
+	if x != nil {
+		return x.ImageRef
+	}
+	return ""
+}
+
 type CreateDeploymentRequest struct {
 	state                  protoimpl.MessageState `protogen:"open.v1"`
 	WorkspaceId            string                 `protobuf:"bytes,1,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
@@ -874,8 +909,12 @@ type CreateDeploymentRequest struct {
 	ExpectedPolicyRevision int64                  `protobuf:"varint,5,opt,name=expected_policy_revision,json=expectedPolicyRevision,proto3" json:"expected_policy_revision,omitempty"`
 	Expected               *ExpectedRuntime       `protobuf:"bytes,6,opt,name=expected,proto3" json:"expected,omitempty"`
 	IdempotencyKey         string                 `protobuf:"bytes,7,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
-	unknownFields          protoimpl.UnknownFields
-	sizeCache              protoimpl.SizeCache
+	// Direct image deployment: when image_ref is set, the release deploys that image
+	// instead of a build artifact; registry_id selects the registry credential to pull it.
+	ImageRef      string `protobuf:"bytes,8,opt,name=image_ref,json=imageRef,proto3" json:"image_ref,omitempty"`
+	RegistryId    string `protobuf:"bytes,9,opt,name=registry_id,json=registryId,proto3" json:"registry_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CreateDeploymentRequest) Reset() {
@@ -953,6 +992,20 @@ func (x *CreateDeploymentRequest) GetExpected() *ExpectedRuntime {
 func (x *CreateDeploymentRequest) GetIdempotencyKey() string {
 	if x != nil {
 		return x.IdempotencyKey
+	}
+	return ""
+}
+
+func (x *CreateDeploymentRequest) GetImageRef() string {
+	if x != nil {
+		return x.ImageRef
+	}
+	return ""
+}
+
+func (x *CreateDeploymentRequest) GetRegistryId() string {
+	if x != nil {
+		return x.RegistryId
 	}
 	return ""
 }
@@ -2110,7 +2163,7 @@ const file_platform_v1_deployment_proto_rawDesc = "" +
 	"\fruntime_type\x18\x03 \x01(\tR\vruntimeType\x12%\n" +
 	"\x0edefault_domain\x18\x04 \x01(\tR\rdefaultDomain\x12\x1d\n" +
 	"\n" +
-	"created_at\x18\x05 \x01(\tR\tcreatedAt\"\xc5\x01\n" +
+	"created_at\x18\x05 \x01(\tR\tcreatedAt\"\xe2\x01\n" +
 	"\x0fReleaseArtifact\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1f\n" +
 	"\vregistry_id\x18\x02 \x01(\tR\n" +
@@ -2120,7 +2173,8 @@ const file_platform_v1_deployment_proto_rawDesc = "" +
 	"repository\x18\x04 \x01(\tR\n" +
 	"repository\x12\x16\n" +
 	"\x06digest\x18\x05 \x01(\tR\x06digest\x12\x1a\n" +
-	"\bplatform\x18\x06 \x01(\tR\bplatform\"\xc8\x03\n" +
+	"\bplatform\x18\x06 \x01(\tR\bplatform\x12\x1b\n" +
+	"\timage_ref\x18\a \x01(\tR\bimageRef\"\xc8\x03\n" +
 	"\aRelease\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12!\n" +
 	"\fworkspace_id\x18\x02 \x01(\tR\vworkspaceId\x12%\n" +
@@ -2178,7 +2232,7 @@ const file_platform_v1_deployment_proto_rawDesc = "" +
 	"\x13active_operation_id\x18\n" +
 	" \x01(\tR\x11activeOperationId\x12(\n" +
 	"\x10last_observed_at\x18\v \x01(\tR\x0elastObservedAt\x126\n" +
-	"\x17serving_config_revision\x18\f \x01(\x03R\x15servingConfigRevision\"\xdd\x02\n" +
+	"\x17serving_config_revision\x18\f \x01(\x03R\x15servingConfigRevision\"\x9b\x03\n" +
 	"\x18PreviewDeploymentRequest\x12!\n" +
 	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12%\n" +
 	"\x0eapplication_id\x18\x02 \x01(\tR\rapplicationId\x12\x1f\n" +
@@ -2187,14 +2241,18 @@ const file_platform_v1_deployment_proto_rawDesc = "" +
 	"\x17runtime_config_revision\x18\x04 \x01(\x03R\x15runtimeConfigRevision\x128\n" +
 	"\x18expected_policy_revision\x18\x05 \x01(\x03R\x16expectedPolicyRevision\x128\n" +
 	"\bexpected\x18\x06 \x01(\v2\x1c.platform.v1.ExpectedRuntimeR\bexpected\x12*\n" +
-	"\x11target_release_id\x18\a \x01(\tR\x0ftargetReleaseId\"\xd1\x01\n" +
+	"\x11target_release_id\x18\a \x01(\tR\x0ftargetReleaseId\x12\x1b\n" +
+	"\timage_ref\x18\b \x01(\tR\bimageRef\x12\x1f\n" +
+	"\vregistry_id\x18\t \x01(\tR\n" +
+	"registryId\"\xee\x01\n" +
 	"\x19PreviewDeploymentResponse\x12'\n" +
 	"\x0fartifact_digest\x18\x01 \x01(\tR\x0eartifactDigest\x12\x1a\n" +
 	"\bplatform\x18\x02 \x01(\tR\bplatform\x126\n" +
 	"\x17runtime_config_revision\x18\x03 \x01(\x03R\x15runtimeConfigRevision\x12\x18\n" +
 	"\adomains\x18\x04 \x03(\tR\adomains\x12\x1d\n" +
 	"\n" +
-	"tls_status\x18\x05 \x01(\tR\ttlsStatus\"\xd9\x02\n" +
+	"tls_status\x18\x05 \x01(\tR\ttlsStatus\x12\x1b\n" +
+	"\timage_ref\x18\x06 \x01(\tR\bimageRef\"\x97\x03\n" +
 	"\x17CreateDeploymentRequest\x12!\n" +
 	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12%\n" +
 	"\x0eapplication_id\x18\x02 \x01(\tR\rapplicationId\x12\x1f\n" +
@@ -2203,7 +2261,10 @@ const file_platform_v1_deployment_proto_rawDesc = "" +
 	"\x17runtime_config_revision\x18\x04 \x01(\x03R\x15runtimeConfigRevision\x128\n" +
 	"\x18expected_policy_revision\x18\x05 \x01(\x03R\x16expectedPolicyRevision\x128\n" +
 	"\bexpected\x18\x06 \x01(\v2\x1c.platform.v1.ExpectedRuntimeR\bexpected\x12'\n" +
-	"\x0fidempotency_key\x18\a \x01(\tR\x0eidempotencyKey\"S\n" +
+	"\x0fidempotency_key\x18\a \x01(\tR\x0eidempotencyKey\x12\x1b\n" +
+	"\timage_ref\x18\b \x01(\tR\bimageRef\x12\x1f\n" +
+	"\vregistry_id\x18\t \x01(\tR\n" +
+	"registryId\"S\n" +
 	"\x18CreateDeploymentResponse\x127\n" +
 	"\n" +
 	"deployment\x18\x01 \x01(\v2\x17.platform.v1.DeploymentR\n" +

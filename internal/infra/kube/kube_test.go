@@ -557,3 +557,99 @@ func TestNewFromRESTConfigSeparatesUnlimitedStreamClient(t *testing.T) {
 		t.Fatalf("日志跟随客户端不得设置全局 http.Client.Timeout，避免 30s 周期断流: %v", streamClient.Timeout)
 	}
 }
+
+// 直接镜像发布（标签引用）放宽 digest 钉住校验为合法 OCI 引用；非直接镜像
+// 仍拒绝未钉住镜像。观察侧 imageID 证据接受任一已解析 sha256 摘要或空值。
+func TestDirectImageReleaseValidateAndObserve(t *testing.T) {
+	t.Run("validate", func(t *testing.T) {
+		_, _, c, _ := runtimeFixture(t)
+		c.Release.DirectImage = true
+		for _, image := range []string{"nginx:alpine", "ghcr.io/org/app:v1", "registry.example/app@sha256:" + strings.Repeat("b", 64)} {
+			c.Release.Image = image
+			if err := c.validate(); err != nil {
+				t.Fatalf("直接镜像引用 %s 应通过校验: %v", image, err)
+			}
+		}
+		for _, image := range []string{"", "UPPER/Repo:tag", "not a ref!"} {
+			c.Release.Image = image
+			if err := c.validate(); err == nil {
+				t.Fatalf("非法直接镜像引用必须拒绝: %q", image)
+			}
+		}
+	})
+	t.Run("non-direct-still-requires-pinned", func(t *testing.T) {
+		_, _, c, _ := runtimeFixture(t)
+		for _, image := range []string{"nginx:alpine", "registry.example/app:latest", "registry.example/app"} {
+			c.Release.Image = image
+			if err := c.validate(); err == nil {
+				t.Fatalf("非直接镜像不得接受未钉住引用: %s", image)
+			}
+		}
+	})
+	t.Run("observe-tag-image", func(t *testing.T) {
+		r, client, c, m := runtimeFixture(t)
+		c.Release.Image = "nginx:alpine"
+		c.Release.DirectImage = true
+		m = materialized(c, true)
+		route := Route{Hosts: []string{"app.example.com"}}
+		if _, err := r.Apply(ctx, c, m, route); err != nil {
+			t.Fatal(err)
+		}
+		d, _ := client.AppsV1().Deployments("runtime").Get(ctx, AppName(c.Release.ApplicationID), metav1.GetOptions{})
+		if d.Spec.Template.Spec.Containers[0].Image != "nginx:alpine" {
+			t.Fatalf("Deployment 必须使用直接镜像引用: %s", d.Spec.Template.Spec.Containers[0].Image)
+		}
+		d.Status = appsv1.DeploymentStatus{ObservedGeneration: 1, Replicas: 1, ReadyReplicas: 1, UpdatedReplicas: 1, AvailableReplicas: 1}
+		_, _ = client.AppsV1().Deployments("runtime").UpdateStatus(ctx, d, metav1.UpdateOptions{})
+		rs := &appsv1.ReplicaSet{ObjectMeta: metav1.ObjectMeta{Name: "rs", Namespace: "runtime", UID: "rs-uid", Labels: runtimeLabels(c), OwnerReferences: []metav1.OwnerReference{{Kind: "Deployment", Name: d.Name, UID: d.UID, Controller: ptr(true)}}}}
+		_ = client.Tracker().Add(rs)
+		pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "app-pod", Namespace: "runtime", UID: "app-pod-uid", Labels: runtimeLabels(c), Annotations: d.Spec.Template.Annotations, OwnerReferences: []metav1.OwnerReference{{Kind: "ReplicaSet", Name: rs.Name, UID: rs.UID, Controller: ptr(true)}}}, Spec: d.Spec.Template.Spec, Status: corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}, ContainerStatuses: []corev1.ContainerStatus{{Name: "app", ImageID: "docker-pullable://nginx@sha256:" + strings.Repeat("f", 64)}}}}
+		_ = client.Tracker().Add(pod)
+		service, _ := client.CoreV1().Services("runtime").Get(ctx, d.Name, metav1.GetOptions{})
+		slice := &discoveryv1.EndpointSlice{ObjectMeta: metav1.ObjectMeta{Name: "slice", Namespace: "runtime", Labels: map[string]string{discoveryv1.LabelServiceName: d.Name}, OwnerReferences: []metav1.OwnerReference{{Kind: "Service", UID: service.UID}}}, AddressType: discoveryv1.AddressTypeIPv4, Endpoints: []discoveryv1.Endpoint{{Addresses: []string{"10.0.0.1"}, Conditions: discoveryv1.EndpointConditions{Ready: ptr(true)}, TargetRef: &corev1.ObjectReference{Kind: "Pod", Namespace: "runtime", UID: pod.UID}}}}
+		_ = client.Tracker().Add(slice)
+		e, err := r.Observe(ctx, c, true)
+		if err != nil || !e.KubernetesReady {
+			t.Fatalf("标签直接镜像应收敛: %+v %v", e, err)
+		}
+		// containerd 形态（无 @ 前缀）同样构成摘要证据。
+		pod.Status.ContainerStatuses[0].ImageID = "containerd://sha256:" + strings.Repeat("e", 64)
+		_, _ = client.CoreV1().Pods("runtime").UpdateStatus(ctx, pod, metav1.UpdateOptions{})
+		if e, err := r.Observe(ctx, c, true); err != nil || !e.KubernetesReady {
+			t.Fatalf("containerd 摘要证据应收敛: %+v %v", e, err)
+		}
+		// kubelet 尚未写入 imageID 的空值中间态不阻断收敛。
+		pod.Status.ContainerStatuses[0].ImageID = ""
+		_, _ = client.CoreV1().Pods("runtime").UpdateStatus(ctx, pod, metav1.UpdateOptions{})
+		if e, err := r.Observe(ctx, c, true); err != nil || !e.KubernetesReady {
+			t.Fatalf("空 imageID 中间态应收敛: %+v %v", e, err)
+		}
+	})
+	t.Run("observe-digest-pinned-rejects-mismatch", func(t *testing.T) {
+		r, client, c, m := runtimeFixture(t)
+		c.Release.Image = "nginx@sha256:" + strings.Repeat("f", 64)
+		c.Release.DirectImage = true
+		if err := c.validate(); err != nil {
+			t.Fatal(err)
+		}
+		m = materialized(c, false)
+		if _, err := r.Apply(ctx, c, m, Route{}); err != nil {
+			t.Fatal(err)
+		}
+		d, _ := client.AppsV1().Deployments("runtime").Get(ctx, AppName(c.Release.ApplicationID), metav1.GetOptions{})
+		d.Status = appsv1.DeploymentStatus{ObservedGeneration: 1, Replicas: 1, ReadyReplicas: 1, UpdatedReplicas: 1, AvailableReplicas: 1}
+		_, _ = client.AppsV1().Deployments("runtime").UpdateStatus(ctx, d, metav1.UpdateOptions{})
+		rs := &appsv1.ReplicaSet{ObjectMeta: metav1.ObjectMeta{Name: "rs", Namespace: "runtime", UID: "rs-uid", Labels: runtimeLabels(c), OwnerReferences: []metav1.OwnerReference{{Kind: "Deployment", Name: d.Name, UID: d.UID, Controller: ptr(true)}}}}
+		_ = client.Tracker().Add(rs)
+		pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "app-pod", Namespace: "runtime", UID: "app-pod-uid", Labels: runtimeLabels(c), Annotations: d.Spec.Template.Annotations, OwnerReferences: []metav1.OwnerReference{{Kind: "ReplicaSet", Name: rs.Name, UID: rs.UID, Controller: ptr(true)}}}, Spec: d.Spec.Template.Spec, Status: corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}, ContainerStatuses: []corev1.ContainerStatus{{Name: "app", ImageID: "containerd://sha256:" + strings.Repeat("e", 64)}}}}
+		_ = client.Tracker().Add(pod)
+		if e, err := r.Observe(ctx, c, false); err != nil || e.KubernetesReady {
+			t.Fatalf("摘要不一致不得收敛: %+v %v", e, err)
+		}
+		pod.Status.ContainerStatuses[0].ImageID = "containerd://sha256:" + strings.Repeat("f", 64)
+		_, _ = client.CoreV1().Pods("runtime").UpdateStatus(ctx, pod, metav1.UpdateOptions{})
+		if e, err := r.Observe(ctx, c, false); err != nil || !e.KubernetesReady {
+			t.Fatalf("摘要一致应收敛: %+v %v", e, err)
+		}
+	})
+}

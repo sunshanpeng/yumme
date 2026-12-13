@@ -24,6 +24,10 @@ message WorkerEnvelope {
     WorkerRuntimeMetric runtime_metric = 8;
     WorkerCleanupResult application_cleanup_result = 9;
     WorkerSystemLogResponse system_log_response = 10;
+    // Managed database observed state, reported by the worker reconciler.
+    WorkerDatabaseObservation database_observation = 11;
+    // Web terminal exec stream output (STDOUT / EXIT) and session lifecycle acks.
+    WorkerExecOutput exec_output = 12;
   }
 }
 message ControlEnvelope {
@@ -35,6 +39,10 @@ message ControlEnvelope {
     WorkerRejection rejection = 5;
     WorkerCleanupCommand application_cleanup = 6;
     WorkerSystemLogRequest system_log_request = 7;
+    // Managed database desired-state command (apply/start/stop/restart/delete).
+    WorkerDatabaseCommand database_command = 8;
+    // Web terminal exec stream command (OPEN / STDIN / RESIZE / CLOSE).
+    WorkerExecCommand exec_command = 9;
   }
 }
 message WorkerHello { string worker_id = 1; string node_id = 2; string version = 3; bool application_cleanup = 4; }
@@ -69,6 +77,9 @@ message WorkerQualification {
 message WorkerRegistryCredential { string origin = 1; string username = 2; bytes password = 3; int64 version = 4; }
 message WorkerBuildSecret { string name = 1; bytes value = 2; }
 message WorkerSourceGrant { string url = 1; string token = 2; string sha256 = 3; int64 expires_unix = 4; }
+// Git repository credential for GIT builds; token travels only on the
+// certificate-authenticated worker channel and is never logged or audited.
+message WorkerGitSource { string repo_url = 1; string branch = 2; string commit_sha = 3; string username = 4; bytes token = 5; }
 // 凭据只发给冻结node的认证连接；禁止作为公共DTO、日志或审计正文。
 message WorkerBuildCommand {
   string build_id = 1; string attempt_id = 2; string workspace_id = 3; string application_id = 4;
@@ -83,6 +94,8 @@ message WorkerBuildCommand {
   // 由 worker 在构建任务内调用本机固定版本的 Railpack 生成计划；Railpack 的 BuildKit
   // 前端镜像只取 worker 安装配置中 digest 钉住的值，控制面不能下发。
   string build_method = 24;
+  // Present for GIT builds: the worker clones/pulls from this repository at commit_sha.
+  WorkerGitSource git_source = 25;
 }
 message WorkerDeploymentCommand {
   string workspace_id = 1; string application_id = 2; string operation_id = 3; string release_id = 4;
@@ -96,6 +109,9 @@ message WorkerDeploymentCommand {
   // 空间标识与应用名（统一命名规范）：worker 据此派生运行命名空间 prod-<space_slug>
   // 与 Deployment/Service 名称 <应用名>-default。
   string space_slug = 20; string app_name = 21;
+  // Direct image deployment: when set, the worker deploys this image reference
+  // instead of repository/digest; registry (field 17) supplies pull credentials.
+  string image_ref = 22;
 }
 message WorkerBuildEvent { string attempt_id = 1; int64 seq = 2; string kind = 3; string job_uid = 4; string stage = 5; string digest = 6; string error_code = 7; bool logs_complete = 8; }
 message WorkerBuildLog { string attempt_id = 1; int64 seq = 2; bytes content = 3; bool truncated = 4; }
@@ -135,3 +151,32 @@ message WorkerCleanupCommand {
   bool delete_volumes = 6;
 }
 message WorkerCleanupResult { WorkerCleanupLease lease = 1; bool done = 2; bool has_volumes = 3; string error_code = 4; }
+
+// Managed database desired-state command; generation orders commands against the
+// same database and password/delete_volume are only meaningful for apply/delete actions.
+message WorkerDatabaseCommand {
+  string workspace_id = 1; string database_id = 2; string space_slug = 3; string name = 4;
+  string engine = 5; string version = 6; string action = 7; int64 generation = 8;
+  int32 storage_size_gib = 9; int32 cpu_millis = 10; int32 memory_mib = 11;
+  string username = 12; string database_name = 13; bytes password = 14;
+  bool delete_volume = 15; string cluster_node_uid = 16; string restart_marker = 17;
+}
+// Managed database observed state; error_code is empty when state is healthy.
+message WorkerDatabaseObservation {
+  string workspace_id = 1; string database_id = 2; int64 generation = 3; string state = 4;
+  string service_host = 5; int32 service_port = 6; string error_code = 7;
+  bool deleted = 8; int64 collected_unix_milli = 9;
+}
+// Web terminal exec stream command; kind is one of OPEN, STDIN, RESIZE, CLOSE.
+// OPEN starts the session (pod/container/command/cols/rows), STDIN carries input
+// bytes, RESIZE carries cols/rows, CLOSE terminates the session.
+message WorkerExecCommand {
+  string session_id = 1; string kind = 2; string workspace_id = 3; string application_id = 4;
+  string space_slug = 5; string app_name = 6; string pod_name = 7; string container = 8;
+  repeated string command = 9; bytes stdin = 10; uint32 cols = 11; uint32 rows = 12;
+}
+// Web terminal exec stream output; kind is one of OPENED, STDOUT, EXIT.
+// data carries STDOUT bytes; exit_code and error_code are filled on EXIT.
+message WorkerExecOutput {
+  string session_id = 1; string kind = 2; bytes data = 3; int32 exit_code = 4; string error_code = 5;
+}

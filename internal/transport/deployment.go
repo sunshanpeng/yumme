@@ -37,7 +37,7 @@ func deploymentMessage(v deployment.Result) *platformv1.Deployment {
 	return &platformv1.Deployment{
 		Release: &platformv1.Release{
 			Id: r.ID, WorkspaceId: r.WorkspaceID, ApplicationId: r.ApplicationID,
-			Artifact:              &platformv1.ReleaseArtifact{Id: r.Artifact.ID, RegistryId: r.Artifact.RegistryID, CredentialVersion: r.Artifact.CredentialVersion, Repository: r.Artifact.Repository, Digest: r.Artifact.Digest, Platform: r.Artifact.Platform},
+			Artifact:              &platformv1.ReleaseArtifact{Id: r.Artifact.ID, RegistryId: r.Artifact.RegistryID, CredentialVersion: r.Artifact.CredentialVersion, Repository: r.Artifact.Repository, Digest: r.Artifact.Digest, Platform: r.Artifact.Platform, ImageRef: r.Artifact.ImageRef},
 			RuntimeConfigRevision: r.RuntimeConfigRevision,
 			Placement:             &platformv1.Placement{NodeId: r.Placement.NodeID, PolicyRevision: r.Placement.PolicyRevision, RuntimeType: r.Placement.RuntimeType, DefaultDomain: r.Placement.DefaultDomain, CreatedAt: timestamp(r.Placement.CreatedAt)},
 			Domains:               r.Domains, PreviousServingId: r.PreviousServingID, RollbackOf: r.RollbackOf, Source: r.Source, ActorId: r.ActorID, CreatedAt: timestamp(r.CreatedAt),
@@ -64,14 +64,14 @@ func (h *DeploymentHandler) PreviewDeployment(ctx context.Context, r *connect.Re
 		return nil, deploymentError(h.Log, err)
 	}
 	preview, err := h.Service.Preview(ctx, principal, msg.WorkspaceId, msg.ApplicationId, deployment.CreateInput{
-		ArtifactID: msg.ArtifactId, RuntimeConfigRevision: msg.RuntimeConfigRevision, ExpectedPolicyRevision: msg.ExpectedPolicyRevision, Expected: expected,
+		ArtifactID: msg.ArtifactId, ImageRef: msg.ImageRef, RegistryID: msg.RegistryId, RuntimeConfigRevision: msg.RuntimeConfigRevision, ExpectedPolicyRevision: msg.ExpectedPolicyRevision, Expected: expected,
 	}, msg.TargetReleaseId)
 	if err != nil {
 		return nil, deploymentError(h.Log, err)
 	}
 	return connect.NewResponse(&platformv1.PreviewDeploymentResponse{
 		ArtifactDigest: preview.Artifact.Digest, Platform: preview.Artifact.Platform, RuntimeConfigRevision: preview.RuntimeConfigRevision,
-		Domains: preview.Domains, TlsStatus: preview.TLSStatus,
+		Domains: preview.Domains, TlsStatus: preview.TLSStatus, ImageRef: preview.Artifact.ImageRef,
 	}), nil
 }
 
@@ -84,7 +84,7 @@ func (h *DeploymentHandler) CreateDeployment(ctx context.Context, r *connect.Req
 	if err != nil {
 		return nil, deploymentError(h.Log, err)
 	}
-	v, err := h.Service.CreateDeployment(ctx, p, r.Msg.WorkspaceId, r.Msg.ApplicationId, deployment.CreateInput{ArtifactID: r.Msg.ArtifactId, RuntimeConfigRevision: r.Msg.RuntimeConfigRevision, ExpectedPolicyRevision: r.Msg.ExpectedPolicyRevision, Expected: expected, IdempotencyKey: r.Msg.IdempotencyKey})
+	v, err := h.Service.CreateDeployment(ctx, p, r.Msg.WorkspaceId, r.Msg.ApplicationId, deployment.CreateInput{ArtifactID: r.Msg.ArtifactId, ImageRef: r.Msg.ImageRef, RegistryID: r.Msg.RegistryId, RuntimeConfigRevision: r.Msg.RuntimeConfigRevision, ExpectedPolicyRevision: r.Msg.ExpectedPolicyRevision, Expected: expected, IdempotencyKey: r.Msg.IdempotencyKey})
 	if err != nil {
 		return nil, deploymentError(h.Log, err)
 	}

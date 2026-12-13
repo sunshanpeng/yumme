@@ -24,6 +24,7 @@ import (
 
 	platformv1 "github.com/sunshanpeng/yumme/gen/go/platform/v1"
 	"github.com/sunshanpeng/yumme/internal/infra/buildrunner"
+	"github.com/sunshanpeng/yumme/internal/infra/gitclone"
 	"github.com/sunshanpeng/yumme/internal/infra/kube"
 )
 
@@ -38,6 +39,13 @@ const HostBuildFixedMetadataPath = "/workspace/buildkit-metadata.json"
 // hostBuildWorkspace 是宿主构建的固定工作根：源码由 worker(root) 准备
 // （世界可读），metadata 由守护（专用用户）写入。
 const hostBuildWorkspace = "/workspace"
+
+// hostSourceAuthDir 是宿主构建源码授权的固定契约目录：快照构建令牌位于
+// hostSourceAuthDir/source-token，GIT 克隆的临时 askpass 脚本也写入其中。
+const hostSourceAuthDir = "/run/source-auth"
+
+// hostBuildSourceDir 是宿主构建的固定源码目录：快照解包与 GIT 克隆共用。
+const hostBuildSourceDir = hostBuildWorkspace + "/source"
 
 type hostBuildExecution struct {
 	cancel context.CancelFunc
@@ -254,6 +262,89 @@ func (w hostLogWriter) Write(p []byte) (int, error) {
 }
 
 func (e *Executor) hostBuildRun(ctx context.Context, command *platformv1.WorkerBuildCommand, task kube.BuildTask, jobUID string, emitter Emitter) error {
+	// Fail-closed pre-check for builds already frozen to Railpack before touching
+	// host filesystem paths (GIT auto-detected Railpack is re-checked post-clone).
+	if task.Method == kube.MethodRailpack && !e.hostRailpackReady() {
+		return e.railpackUnavailable(command, jobUID, emitter)
+	}
+
+	// Fixed workspace root: worker prepares world-readable source; daemon writes metadata.
+	if err := os.MkdirAll(hostBuildWorkspace, 0755); err != nil {
+		return err
+	}
+	_ = os.Remove(HostBuildFixedMetadataPath)
+
+	// RECONCILE may omit the source grant token (e.g. recovery after worker restart):
+	// if no live process or metadata exists, report the error truthfully without faking completion.
+	// GIT builds carry GitSource instead of a snapshot token and follow the clone branch below.
+	if command.GitSource == nil && (task.Source.Token == nil || len(task.Source.Token) == 0) {
+		if _, err := os.Stat(HostBuildFixedMetadataPath); err == nil {
+			data, err := os.ReadFile(HostBuildFixedMetadataPath)
+			if err == nil {
+				if digest, err := buildrunner.HostBuildDigest(data); err == nil && digest != "" {
+					return emitter.BuildEvent(&platformv1.WorkerBuildEvent{AttemptId: command.AttemptId, Kind: "SUCCEEDED", JobUid: jobUID, Digest: digest, LogsComplete: true})
+				}
+			}
+		}
+		return fmt.Errorf("workerexec: RECONCILE 缺少源码授权令牌且无可信 metadata")
+	}
+	// Clear previous source tree: both archive extraction and git clone expect an empty target.
+	if err := os.RemoveAll(hostBuildSourceDir); err != nil {
+		return err
+	}
+	if command.GitSource != nil {
+		// GIT build: shallow clone via ephemeral GIT_ASKPASS so credentials never appear
+		// in repository URLs, command arguments, or build logs.
+		if err := os.MkdirAll(hostSourceAuthDir, 0700); err != nil {
+			return err
+		}
+		if _, err := gitclone.Clone(ctx, gitclone.Options{
+			RepoURL:   command.GitSource.RepoUrl,
+			Branch:    command.GitSource.Branch,
+			CommitSHA: command.GitSource.CommitSha,
+			Username:  command.GitSource.Username,
+			Token:     string(command.GitSource.Token),
+			DestDir:   hostBuildSourceDir,
+			AuthDir:   hostSourceAuthDir,
+		}); err != nil {
+			return err
+		}
+		if command.BuildMethod == "" {
+			// Auto-detect Dockerfile vs Railpack against the cloned tree, matching
+			// internal/domains/build/method.go resolveMethod.
+			dockerfile, railpack := detectGitBuildMethod(hostBuildSourceDir, task.Context)
+			if railpack {
+				task.Method, task.Dockerfile = kube.MethodRailpack, ""
+			} else {
+				task.Method, task.Dockerfile = "", dockerfile
+			}
+		}
+	} else {
+		// Prepare uploaded source snapshot: token file must sit at the fixed contract path.
+		if err := os.MkdirAll(hostSourceAuthDir, 0700); err != nil {
+			return err
+		}
+		const hostTokenPath = hostSourceAuthDir + "/source-token"
+		if err := os.WriteFile(hostTokenPath, task.Source.Token, 0600); err != nil {
+			return err
+		}
+		defer os.Remove(hostTokenPath)
+		if err := buildrunner.PrepareSource(ctx, buildrunner.PrepareOptions{
+			URI: task.Source.URI, TokenFile: hostTokenPath,
+			ArchiveSHA256: task.Source.ArchiveSHA256,
+			MaxBytes:      task.Source.MaxBytes,
+			Destination:   hostBuildSourceDir,
+			Dockerfile:    task.Dockerfile,
+		}); err != nil {
+			return err
+		}
+	}
+	// Make prepared source readable by the dedicated BuildKit daemon user.
+	if err := hostWorldReadable(hostBuildSourceDir); err != nil {
+		return err
+	}
+
+	// Re-check Railpack availability after GIT auto-detection may have selected Railpack.
 	railpack := task.Method == kube.MethodRailpack
 	if railpack && !e.hostRailpackReady() {
 		return e.railpackUnavailable(command, jobUID, emitter)
@@ -287,54 +378,6 @@ func (e *Executor) hostBuildRun(ctx context.Context, command *platformv1.WorkerB
 	redactionSecrets, err := hostRedactionSecrets(task)
 	if err != nil {
 		return fmt.Errorf("workerexec: 构建输出脱敏表生成失败: %w", err)
-	}
-
-	// 固定工作根：worker(root) 准备源码（世界可读供守护读取），守护写 metadata。
-	if err := os.MkdirAll(hostBuildWorkspace, 0755); err != nil {
-		return err
-	}
-	_ = os.Remove(HostBuildFixedMetadataPath)
-
-	// RECONCILE 可能不携带源码授权令牌（如 worker 重启后的恢复重投）：
-	// 无在飞进程且无已落盘 metadata 时无法恢复证据，如实报错，不伪造终态。
-	if task.Source.Token == nil || len(task.Source.Token) == 0 {
-		if _, err := os.Stat(HostBuildFixedMetadataPath); err == nil {
-			data, err := os.ReadFile(HostBuildFixedMetadataPath)
-			if err == nil {
-				if digest, err := buildrunner.HostBuildDigest(data); err == nil && digest != "" {
-					return emitter.BuildEvent(&platformv1.WorkerBuildEvent{AttemptId: command.AttemptId, Kind: "SUCCEEDED", JobUid: jobUID, Digest: digest, LogsComplete: true})
-				}
-			}
-		}
-		return fmt.Errorf("workerexec: RECONCILE 缺少源码授权令牌且无可信 metadata")
-	}
-	// 清理上一次构建残留：PrepareSource 要求解包目标为空目录。
-	if err := os.RemoveAll("/workspace/source"); err != nil {
-		return err
-	}
-	// 源码准备：令牌必须落在固定契约路径（prepareSource 强校验 TokenFile ==
-	// /run/source-auth/source-token）；目录由 worker(root) 创建，0700 保护令牌。
-	if err := os.MkdirAll("/run/source-auth", 0700); err != nil {
-		return err
-	}
-	const hostTokenPath = "/run/source-auth/source-token"
-	if err := os.WriteFile(hostTokenPath, task.Source.Token, 0600); err != nil {
-		return err
-	}
-	defer os.Remove(hostTokenPath)
-	tokenFile := hostTokenPath
-	if err := buildrunner.PrepareSource(ctx, buildrunner.PrepareOptions{
-		URI: task.Source.URI, TokenFile: tokenFile,
-		ArchiveSHA256: task.Source.ArchiveSHA256,
-		MaxBytes:      task.Source.MaxBytes,
-		Destination:   "/workspace/source",
-		Dockerfile:    task.Dockerfile,
-	}); err != nil {
-		return err
-	}
-	// 守护（专用用户）需读取源码上下文：目录 0755、文件 0644。
-	if err := hostWorldReadable("/workspace/source"); err != nil {
-		return err
 	}
 
 	// registry 凭据：0600 临时目录，仅 buildctl 进程经 DOCKER_CONFIG 读取。
@@ -477,6 +520,23 @@ func hostWorldReadable(root string) error {
 		}
 		return os.Chmod(path, 0644)
 	})
+}
+
+// detectGitBuildMethod implements GIT build method auto-detection against the
+// cloned tree, mirroring internal/domains/build/method.go resolveMethod: a
+// plain-file Dockerfile at the build context root selects a Dockerfile build
+// (path relative to the source root); anything else falls back to Railpack.
+// It returns the Dockerfile path relative to the source root plus a railpack
+// flag, so callers can freeze task.Method/task.Dockerfile from it.
+func detectGitBuildMethod(sourceDir, contextPath string) (dockerfile string, railpack bool) {
+	candidate := filepath.Join(sourceDir, filepath.FromSlash(contextPath), "Dockerfile")
+	if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() {
+		if filepath.FromSlash(contextPath) == "." {
+			return "Dockerfile", false
+		}
+		return filepath.Join(filepath.FromSlash(contextPath), "Dockerfile"), false
+	}
+	return "", true
 }
 
 func sortedBuildArgKeys(args map[string]string) []string {

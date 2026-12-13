@@ -7,11 +7,18 @@ import (
 )
 
 type buildRecord struct {
-	ID                                                             string `gorm:"column:id;primaryKey;autoIncrement"`
-	WorkspaceID, ApplicationID, ActorID                            string
-	ActorAuthVersion                                               int64
-	TokenID                                                        *string
-	IdempotencyKey, Fingerprint, SourceSnapshotID, SourceSHA256    string
+	ID                                  string `gorm:"column:id;primaryKey;autoIncrement"`
+	WorkspaceID, ApplicationID, ActorID string
+	ActorAuthVersion                    int64
+	TokenID                             *string
+	IdempotencyKey, Fingerprint         string
+	// SourceSnapshotID is NULL for GIT builds (source_origin_check constraint).
+	SourceSnapshotID                                               *string
+	SourceSHA256                                                   string
+	SourceType                                                     string `gorm:"column:source_type"`
+	GitRepoURL                                                     string `gorm:"column:git_repo_url"`
+	GitBranch                                                      string `gorm:"column:git_branch"`
+	GitCommitSHA                                                   string `gorm:"column:git_commit_sha"`
 	ConfigRevision                                                 int64
 	ConfigSnapshot                                                 Config `gorm:"serializer:json;type:jsonb"`
 	InstanceID                                                     string

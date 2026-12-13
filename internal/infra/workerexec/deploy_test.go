@@ -336,3 +336,60 @@ func TestDeployReconcileActionResumesObservationWithoutRegistryOrApply(t *testin
 	}
 	executor.stopRuntimeCollector(testWorkspace, testApplication)
 }
+
+// 直接镜像发布：命令携带完整引用与标签引用时，worker 不要求 digest，
+// 观察证据按标签引用收敛；摘要钉住引用照旧回传 digest。
+func TestDeployDirectImageCommandTranslatesAndConverges(t *testing.T) {
+	executor, client, generation, emitter := newExecutorFixture(t)
+	command := deployCommand("DEPLOY", "operation-1", 1, true)
+	command.ImageRef = "nginx:alpine"
+	command.Repository, command.Digest = "", ""
+	done := make(chan error, 1)
+	go func() { done <- executor.Deploy(context.Background(), command, false, emitter) }()
+	deploymentName := kube.AppName(testApplication)
+	waitFor(t, 2*time.Second, func() bool {
+		_, err := client.AppsV1().Deployments(testRuntimeNamespace).Get(context.Background(), deploymentName, metav1.GetOptions{})
+		return err == nil
+	})
+	deployment, err := client.AppsV1().Deployments(testRuntimeNamespace).Get(context.Background(), deploymentName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if deployment.Spec.Template.Spec.Containers[0].Image != "nginx:alpine" {
+		t.Fatalf("Deployment 必须使用命令下发的直接镜像引用: %s", deployment.Spec.Template.Spec.Containers[0].Image)
+	}
+	completeHTTPReadiness(t, client)
+	waitObservationOrDone(t, 2*time.Second, done, emitter, client)
+	observations := emitter.observationsList()
+	last := observations[len(observations)-1]
+	if last.Kind != observationKindObserved {
+		t.Fatalf("标签直接镜像应收敛为 OBSERVED: %+v", last)
+	}
+	if last.Digest != "" {
+		t.Fatalf("标签直接镜像不得回传 digest: %+v", last)
+	}
+	if generation.callCount() == 0 {
+		t.Fatal("写入前必须调用generation守卫")
+	}
+
+	// 摘要钉住的直接镜像引用：观察在证据匹配时照旧回传 digest。
+	executor2, client2, _, emitter2 := newExecutorFixture(t)
+	pinned := deployCommand("DEPLOY", "operation-2", 1, true)
+	pinned.ImageRef = "ghcr.io/org/app@" + testAppDigest
+	pinned.Repository, pinned.Digest = "ghcr.io/org/app", testAppDigest
+	done2 := make(chan error, 1)
+	go func() { done2 <- executor2.Deploy(context.Background(), pinned, false, emitter2) }()
+	waitFor(t, 2*time.Second, func() bool {
+		_, err := client2.AppsV1().Deployments(testRuntimeNamespace).Get(context.Background(), kube.AppName(testApplication), metav1.GetOptions{})
+		return err == nil
+	})
+	completeHTTPReadiness(t, client2)
+	waitObservationOrDone(t, 2*time.Second, done2, emitter2, client2)
+	last2 := emitter2.observationsList()
+	observed2 := last2[len(last2)-1]
+	if observed2.Kind != observationKindObserved || observed2.Digest != testAppDigest {
+		t.Fatalf("摘要钉住直接镜像应回传 digest 并收敛: %+v", observed2)
+	}
+	executor.stopRuntimeCollector(testWorkspace, testApplication)
+	executor2.stopRuntimeCollector(testWorkspace, testApplication)
+}

@@ -9,7 +9,7 @@ import { platform } from "../lib/platform";
 import { sessionOptions } from "../session";
 import { GetSessionResponseSchema } from "../gen/platform/v1/identity_pb";
 import { PreviewBuildResponseSchema, ReadBuildLogsResponseSchema, SaveBuildConfigResponseSchema } from "../gen/platform/v1/build_pb";
-import { GetRuntimeStatusResponseSchema } from "../gen/platform/v1/deployment_pb";
+import { CreateDeploymentResponseSchema, GetRuntimeStatusResponseSchema, PreviewDeploymentResponseSchema } from "../gen/platform/v1/deployment_pb";
 import { GetRuntimeConfigResponseSchema } from "../gen/platform/v1/runtime_config_pb";
 import { ResolveExecutionResponseSchema } from "../gen/platform/v1/inventory_pb";
 
@@ -165,5 +165,111 @@ describe("构建与发布冻结交互", () => {
     const dockerfile = (await screen.findByLabelText("Dockerfile 相对路径（选填）")) as HTMLInputElement;
     expect(dockerfile.value).toBe("");
     expect(dockerfile.placeholder).toContain("留空时自动检测");
+  });
+});
+
+describe("直接镜像部署与 Git 自动部署", () => {
+  it("直接镜像部署切到「直接部署镜像」后提交空 artifactId 与 imageRef，确认前不发送部署", async () => {
+    transport();
+    vi.spyOn(platform.inventory, "resolveExecution").mockResolvedValue(create(ResolveExecutionResponseSchema, { summary: { policyRevision: 8n, ready: true } }));
+    const preview = vi.spyOn(platform.deployments, "previewDeployment").mockResolvedValue(create(PreviewDeploymentResponseSchema, { imageRef: "nginx:alpine", platform: "linux/amd64", runtimeConfigRevision: 5n, tlsStatus: "PENDING" }));
+    const deploy = vi.spyOn(platform.deployments, "createDeployment").mockRejectedValue(new Error("暂时断线"));
+    // deploy must be a non-numeric string: TanStack JSON-parses search values and
+    // deploySearch drops non-string payloads, so "1" would never open the dialog.
+    mount("/w/w1/apps/a1/deployments?deploy=open"); const user = userEvent.setup();
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("tab", { name: "直接部署镜像" }));
+    await user.type(within(dialog).getByLabelText("镜像引用"), "nginx:alpine");
+    expect(within(dialog).getByRole("button", { name: "确认部署此版本" })).toHaveProperty("disabled", true);
+    await user.click(within(dialog).getByRole("button", { name: "检查部署更改" }));
+    expect(await within(dialog).findByText("nginx:alpine")).toBeTruthy();
+    expect(within(dialog).getByText("直接镜像")).toBeTruthy();
+    expect(preview.mock.calls[0][0]).toEqual(expect.objectContaining({ artifactId: "", imageRef: "nginx:alpine", registryId: "", runtimeConfigRevision: 5n, expectedPolicyRevision: 8n }));
+    expect(deploy).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole("button", { name: "确认部署此版本" }));
+    await waitFor(() => expect(deploy).toHaveBeenCalled());
+    expect(deploy.mock.calls[0][0]).toEqual(expect.objectContaining({ artifactId: "", imageRef: "nginx:alpine", registryId: "", expected: { generation: 3n, servingReleaseId: "release-old", configRevision: 5n }, idempotencyKey: expect.any(String) }));
+  });
+  it("直接镜像部署可填私有仓库 ID 并随预检与部署提交", async () => {
+    transport();
+    vi.spyOn(platform.inventory, "resolveExecution").mockResolvedValue(create(ResolveExecutionResponseSchema, { summary: { policyRevision: 8n, ready: true } }));
+    const preview = vi.spyOn(platform.deployments, "previewDeployment").mockResolvedValue(create(PreviewDeploymentResponseSchema, { imageRef: "ghcr.io/org/app:v1.2.3", platform: "linux/amd64", runtimeConfigRevision: 5n }));
+    const deploy = vi.spyOn(platform.deployments, "createDeployment").mockRejectedValue(new Error("暂时断线"));
+    mount("/w/w1/apps/a1/deployments?deploy=open"); const user = userEvent.setup();
+    const dialog = await screen.findByRole("dialog");
+    await user.click(within(dialog).getByRole("tab", { name: "直接部署镜像" }));
+    await user.type(within(dialog).getByLabelText("镜像引用"), "ghcr.io/org/app:v1.2.3");
+    await user.type(within(dialog).getByLabelText("私有镜像仓库 ID（可选）"), "reg-1");
+    await user.click(within(dialog).getByRole("button", { name: "检查部署更改" }));
+    await within(dialog).findByText("ghcr.io/org/app:v1.2.3");
+    expect(preview.mock.calls[0][0]).toEqual(expect.objectContaining({ imageRef: "ghcr.io/org/app:v1.2.3", registryId: "reg-1", artifactId: "" }));
+    await user.click(within(dialog).getByRole("button", { name: "确认部署此版本" }));
+    await waitFor(() => expect(deploy).toHaveBeenCalled());
+    expect(deploy.mock.calls[0][0]).toEqual(expect.objectContaining({ imageRef: "ghcr.io/org/app:v1.2.3", registryId: "reg-1", artifactId: "" }));
+  });
+  it("发布记录对直接镜像发布展示镜像引用与「直接镜像」标签", async () => {
+    transport({ ListDeployments: { deployments: [{ operation: { id: "op1", state: "SUCCEEDED", action: "DEPLOY", createdAt: "2025-01-01T00:00:00Z" }, release: { id: "r-img", workspaceId: "w1", applicationId: "a1", runtimeConfigRevision: 5n, artifact: { imageRef: "ghcr.io/org/app:v1.2.3" } } }] } });
+    mount("/w/w1/apps/a1/deployments/releases");
+    expect(await screen.findByText("ghcr.io/org/app:v1.2.3")).toBeTruthy();
+    expect(screen.getByText("直接镜像")).toBeTruthy();
+    expect(screen.queryByText("无镜像摘要")).toBeNull();
+  });
+  it("构建记录为 Git 构建展示 GIT 徽标、分支与短提交 SHA", async () => {
+    transport({ ListBuilds: { builds: [{ id: "b-git", workspaceId: "w1", applicationId: "a1", state: "SUCCEEDED", sourceType: "GIT", gitRepoUrl: "https://github.com/org/repo.git", gitBranch: "main", gitCommitSha: "deadbeef1234567890", configRevision: 2n, policyRevision: 7n }], nextCursor: "" } });
+    mount("/w/w1/apps/a1/builds");
+    expect(await screen.findByText("GIT")).toBeTruthy();
+    expect(screen.getByText("main")).toBeTruthy();
+    expect(screen.getByText("deadbeef")).toBeTruthy();
+  });
+  it("Git 仓库配置保存仓库/分支/令牌，一次性展示 Webhook 密钥，支持轮换与从 Git 构建", async () => {
+    const webhookUrl = "https://yumme.example.com/webhooks/git/wt-abc";
+    const gitSource = { workspaceId: "w1", applicationId: "a1", repoUrl: "https://github.com/org/repo.git", branch: "main", authType: "NONE", username: "", hasToken: false, autoDeploy: true, webhookEnabled: true, webhookUrl, lastCommitSha: "abc1234567890" };
+    const unary = transport({
+      GetGitSource: { source: gitSource },
+      ListBuildSecrets: { secrets: [] },
+      SaveGitSource: { source: gitSource, webhookSecret: "whsec-one-time" },
+      RotateWebhookSecret: { source: gitSource, webhookSecret: "whsec-rotated" },
+      TriggerGitBuild: { build: { id: "b-git", workspaceId: "w1", applicationId: "a1", state: "PENDING", sourceType: "GIT", gitBranch: "main", gitCommitSha: "abcdef123456" } },
+    });
+    mount("/w/w1/apps/a1/builds/settings"); const user = userEvent.setup();
+    const repoInput = (await screen.findByLabelText("仓库地址")) as HTMLInputElement;
+    expect(repoInput.value).toBe("https://github.com/org/repo.git");
+    expect(screen.getByText("Webhook 回调地址")).toBeTruthy();
+    // Switch to token auth and save repo/branch/token; the token must reach the save request.
+    await user.click(screen.getByLabelText("认证方式"));
+    await user.click(await screen.findByRole("option", { name: "访问令牌" }));
+    await user.type(screen.getByLabelText("用户名"), "git");
+    await user.type(screen.getByLabelText("访问令牌（只写）"), "tok-123");
+    const branchInput = screen.getByLabelText("分支") as HTMLInputElement;
+    await user.clear(branchInput);
+    await user.type(branchInput, "dev");
+    await user.click(screen.getByRole("button", { name: "保存 Git 配置" }));
+    const saveCall = unary.mock.calls.find(([method]) => method.name === "SaveGitSource");
+    expect(saveCall?.[4]).toEqual(expect.objectContaining({ repoUrl: "https://github.com/org/repo.git", branch: "dev", authType: "TOKEN", username: "git", token: "tok-123", autoDeploy: true, webhookEnabled: true }));
+    // The webhook secret is shown exactly once together with the callback URL.
+    expect(await screen.findByText("whsec-one-time")).toBeTruthy();
+    expect((await screen.findAllByText(webhookUrl)).length).toBeGreaterThan(0);
+    // Rotating issues a fresh one-time secret through RotateWebhookSecret.
+    await user.click(screen.getByRole("button", { name: "轮换 Webhook 密钥" }));
+    expect(await screen.findByText("whsec-rotated")).toBeTruthy();
+    expect(unary.mock.calls.some(([method]) => method.name === "RotateWebhookSecret")).toBe(true);
+    // Manual git build pins the configured branch and a confirmed runtime revision.
+    await user.click(screen.getByRole("button", { name: "从 Git 构建" }));
+    const buildCall = unary.mock.calls.find(([method]) => method.name === "TriggerGitBuild");
+    expect(buildCall?.[4]).toEqual(expect.objectContaining({ workspaceId: "w1", applicationId: "a1", branch: "main", commitSha: "abc1234567890", autoDeploy: true, runtimeConfigRevision: 5n, expectedPolicyRevision: 7n, idempotencyKey: expect.any(String) }));
+    expect(await screen.findByText("构建详情")).toBeTruthy();
+  });
+  it("无 Git 配置时展示空表单，缺少令牌时阻止保存", async () => {
+    const unary = transport({ GetGitSource: {}, ListBuildSecrets: { secrets: [] } });
+    mount("/w/w1/apps/a1/builds/settings"); const user = userEvent.setup();
+    const repoInput = (await screen.findByLabelText("仓库地址")) as HTMLInputElement;
+    expect(repoInput.value).toBe("");
+    expect(screen.queryByText("Webhook 回调地址")).toBeNull();
+    await user.type(repoInput, "https://github.com/org/new.git");
+    await user.click(screen.getByLabelText("认证方式"));
+    await user.click(await screen.findByRole("option", { name: "访问令牌" }));
+    await user.click(screen.getByRole("button", { name: "保存 Git 配置" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("访问令牌认证需要填写令牌");
+    expect(unary.mock.calls.some(([method]) => method.name === "SaveGitSource")).toBe(false);
   });
 });

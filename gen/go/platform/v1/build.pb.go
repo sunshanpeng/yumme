@@ -379,8 +379,14 @@ type Build struct {
 	CreatedAt             string                 `protobuf:"bytes,23,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
 	FinishedAt            string                 `protobuf:"bytes,24,opt,name=finished_at,json=finishedAt,proto3" json:"finished_at,omitempty"`
 	Artifact              *Artifact              `protobuf:"bytes,25,opt,name=artifact,proto3" json:"artifact,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	// Git source provenance: source_type distinguishes UPLOAD and GIT builds;
+	// git_* fields are filled only for builds created from a connected git repository.
+	SourceType    string `protobuf:"bytes,26,opt,name=source_type,json=sourceType,proto3" json:"source_type,omitempty"`
+	GitRepoUrl    string `protobuf:"bytes,27,opt,name=git_repo_url,json=gitRepoUrl,proto3" json:"git_repo_url,omitempty"`
+	GitBranch     string `protobuf:"bytes,28,opt,name=git_branch,json=gitBranch,proto3" json:"git_branch,omitempty"`
+	GitCommitSha  string `protobuf:"bytes,29,opt,name=git_commit_sha,json=gitCommitSha,proto3" json:"git_commit_sha,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Build) Reset() {
@@ -586,6 +592,34 @@ func (x *Build) GetArtifact() *Artifact {
 		return x.Artifact
 	}
 	return nil
+}
+
+func (x *Build) GetSourceType() string {
+	if x != nil {
+		return x.SourceType
+	}
+	return ""
+}
+
+func (x *Build) GetGitRepoUrl() string {
+	if x != nil {
+		return x.GitRepoUrl
+	}
+	return ""
+}
+
+func (x *Build) GetGitBranch() string {
+	if x != nil {
+		return x.GitBranch
+	}
+	return ""
+}
+
+func (x *Build) GetGitCommitSha() string {
+	if x != nil {
+		return x.GitCommitSha
+	}
+	return ""
 }
 
 type BuildPreview struct {
@@ -1923,7 +1957,7 @@ const file_platform_v1_build_proto_rawDesc = "" +
 	"\bplatform\x18\a \x01(\tR\bplatform\x12\x14\n" +
 	"\x05state\x18\b \x01(\tR\x05state\x12\x1f\n" +
 	"\vverified_at\x18\t \x01(\tR\n" +
-	"verifiedAt\"\x84\a\n" +
+	"verifiedAt\"\x8c\b\n" +
 	"\x05Build\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12!\n" +
 	"\fworkspace_id\x18\x02 \x01(\tR\vworkspaceId\x12%\n" +
@@ -1956,7 +1990,14 @@ const file_platform_v1_build_proto_rawDesc = "" +
 	"created_at\x18\x17 \x01(\tR\tcreatedAt\x12\x1f\n" +
 	"\vfinished_at\x18\x18 \x01(\tR\n" +
 	"finishedAt\x121\n" +
-	"\bartifact\x18\x19 \x01(\v2\x15.platform.v1.ArtifactR\bartifactB\x1a\n" +
+	"\bartifact\x18\x19 \x01(\v2\x15.platform.v1.ArtifactR\bartifact\x12\x1f\n" +
+	"\vsource_type\x18\x1a \x01(\tR\n" +
+	"sourceType\x12 \n" +
+	"\fgit_repo_url\x18\x1b \x01(\tR\n" +
+	"gitRepoUrl\x12\x1d\n" +
+	"\n" +
+	"git_branch\x18\x1c \x01(\tR\tgitBranch\x12$\n" +
+	"\x0egit_commit_sha\x18\x1d \x01(\tR\fgitCommitShaB\x1a\n" +
 	"\x18_runtime_config_revision\"\xf3\x02\n" +
 	"\fBuildPreview\x12,\n" +
 	"\x12source_snapshot_id\x18\x01 \x01(\tR\x10sourceSnapshotId\x12#\n" +

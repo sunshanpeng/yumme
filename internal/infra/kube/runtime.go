@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/sunshanpeng/yumme/internal/lib/runtimeconfig"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -29,6 +30,10 @@ type Release struct {
 	SpaceSlug, AppName string
 	ConfigRevision     int64
 	Placement          NodeTarget
+	// DirectImage 标记外部提供的镜像引用（如 nginx:alpine、ghcr.io/org/app:v1）：
+	// 控制面未在事务外核实 manifest，标签引用无法预先钉住摘要，校验放宽为
+	// 合法 OCI 引用即可；摘要钉住的直接引用仍按 digest 证据链核对。
+	DirectImage bool
 	// 拉取凭据只供受限worker内部使用，不参与快照公开序列化。
 	RegistryDockerConfig      []byte `json:"-"`
 	RegistryCredentialVersion int64
@@ -61,7 +66,15 @@ func (c RuntimeChange) validate() error {
 			return ErrInvalid
 		}
 	}
-	if c.ExpectedGeneration < 1 || c.Release.ConfigRevision < 1 || !pinnedImage(c.Release.Image) {
+	if c.ExpectedGeneration < 1 || c.Release.ConfigRevision < 1 {
+		return fmt.Errorf("%w: generation/revision", ErrInvalid)
+	}
+	if c.Release.DirectImage {
+		// 直接镜像发布放宽为合法 OCI 引用：引用在集群侧解析，不要求 digest 钉住。
+		if _, err := name.ParseReference(c.Release.Image); err != nil {
+			return fmt.Errorf("%w: 直接镜像引用不合法", ErrInvalid)
+		}
+	} else if !pinnedImage(c.Release.Image) {
 		return fmt.Errorf("%w: generation/revision/镜像digest", ErrInvalid)
 	}
 	if len(c.Release.RegistryDockerConfig) > 0 && c.Release.RegistryCredentialVersion < 1 {
@@ -563,6 +576,28 @@ func correctImageID(id, image string) bool {
 	// 不匹配。此处回退为摘要等价：两边 @sha256 摘要一致即视为同一镜像证据。
 	if i := strings.LastIndex(id, "@sha256:"); i >= 0 {
 		return id[i+1:] == parts[1]
+	}
+	return false
+}
+
+// releaseImageIDMatches 校验 Pod imageID 是否构成目标镜像的运行证据。
+// digest 钉住镜像按 correctImageID 要求摘要一致；直接镜像发布（标签引用，
+// 无 @ 摘要）无法预先钉住摘要，引用由集群侧解析，接受任一已解析的 sha256
+// 摘要证据（docker-pullable://repo@sha256:… 与 containerd://sha256:… 两种
+// 形态），以及 kubelet 尚未写入 imageID 的空值中间态；容器镜像引用本身仍
+// 必须与命令完全一致（见 Observe 的镜像比对）。
+func releaseImageIDMatches(release Release, id string) bool {
+	if !release.DirectImage || strings.Contains(release.Image, "@") {
+		return correctImageID(id, release.Image)
+	}
+	if id == "" {
+		return true
+	}
+	if i := strings.LastIndex(id, "@sha256:"); i >= 0 {
+		return digestPattern.MatchString(id[i+1:])
+	}
+	if i := strings.LastIndex(id, "://sha256:"); i >= 0 {
+		return digestPattern.MatchString(id[i+3:])
 	}
 	return false
 }

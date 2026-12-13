@@ -85,7 +85,7 @@ func TestAutoPublishCreatesReleaseAndOperationThenIdempotent(t *testing.T) {
 	if err := e.db.First(&release, "application_id = '302'").Error; err != nil {
 		t.Fatal(err)
 	}
-	if release.ArtifactID != "302" || release.RuntimeConfigRevision != 1 || release.Source != Deploy || release.ActorID != "101" {
+	if text(release.ArtifactID) != "302" || release.RuntimeConfigRevision != 1 || release.Source != Deploy || release.ActorID != "101" {
 		t.Fatalf("release 绑定错误:%#v", release)
 	}
 	var op operationRecord
@@ -183,7 +183,7 @@ func TestAutoPublishExpectedServingMismatchSkipsWithoutRollback(t *testing.T) {
 	if err := e.db.Order("created_at DESC").First(&latest, "application_id = '301'").Error; err != nil {
 		t.Fatal(err)
 	}
-	if latest.ArtifactID != artifact || text(latest.PreviousServingID) != serving.Release.ID {
+	if text(latest.ArtifactID) != artifact || text(latest.PreviousServingID) != serving.Release.ID {
 		t.Fatalf("自动发布未正确衔接 serving:%#v", latest)
 	}
 	if v := status(t, e); v.Generation != 2 || v.ServingReleaseID != serving.Release.ID {
@@ -613,7 +613,7 @@ func TestAutoPublishProcessesNewerCandidateBehindDeferredOldest(t *testing.T) {
 		t.Fatalf("退避中的最老候选占满名额:%d %v", published, err)
 	}
 	var release releaseRecord
-	if err := e.db.Order("created_at DESC").First(&release, "application_id = '301'").Error; err != nil || release.ArtifactID != artifact {
+	if err := e.db.Order("created_at DESC").First(&release, "application_id = '301'").Error; err != nil || text(release.ArtifactID) != artifact {
 		t.Fatalf("未发布新候选: %+v %v", release, err)
 	}
 }

@@ -258,3 +258,38 @@ func TestHostRedactionSecretsWithoutRegistryConfig(t *testing.T) {
 		t.Fatal("凭据 helper 形态未被拒绝")
 	}
 }
+
+// GIT 构建的方式自动选择：上下文根目录存在普通文件 Dockerfile 用 DOCKERFILE
+// （路径相对源码根），否则交给 Railpack；目录形态的 Dockerfile 不算普通文件。
+func TestDetectGitBuildMethod(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "services", "api"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "services", "api", "Dockerfile"), []byte("FROM scratch\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	dockerfile, railpack := detectGitBuildMethod(root, "services/api")
+	if railpack || dockerfile != filepath.FromSlash("services/api/Dockerfile") {
+		t.Fatalf("子目录上下文应选择 DOCKERFILE: dockerfile=%q railpack=%v", dockerfile, railpack)
+	}
+	if _, railpack := detectGitBuildMethod(root, "."); !railpack {
+		t.Fatal("上下文根目录没有 Dockerfile 应选择 RAILPACK")
+	}
+	if err := os.WriteFile(filepath.Join(root, "Dockerfile"), []byte("FROM scratch\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	dockerfile, railpack = detectGitBuildMethod(root, ".")
+	if railpack || dockerfile != "Dockerfile" {
+		t.Fatalf("根上下文应选择 DOCKERFILE: dockerfile=%q railpack=%v", dockerfile, railpack)
+	}
+	if err := os.Remove(filepath.Join(root, "Dockerfile")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "Dockerfile"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if _, railpack := detectGitBuildMethod(root, "."); !railpack {
+		t.Fatal("目录形态的 Dockerfile 不能按 DOCKERFILE 构建")
+	}
+}

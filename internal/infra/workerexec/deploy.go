@@ -111,6 +111,13 @@ func (e *Executor) runtimeChange(command *platformv1.WorkerDeploymentCommand) (k
 			}
 		}
 	}
+	// Direct image releases: the control plane sends the full reference (tag or
+	// digest) and digest pinning is no longer required. Public images carry no
+	// Registry credential; the image is resolved and pulled on the cluster side.
+	image, directImage := command.Repository+"@"+command.Digest, false
+	if command.ImageRef != "" {
+		image, directImage = command.ImageRef, true
+	}
 	change := kube.RuntimeChange{
 		Release: kube.Release{
 			ID:            command.ReleaseId,
@@ -118,8 +125,12 @@ func (e *Executor) runtimeChange(command *platformv1.WorkerDeploymentCommand) (k
 			ApplicationID: command.ApplicationId,
 			SpaceSlug:     command.SpaceSlug,
 			AppName:       command.AppName,
-			// 控制面只发布 digest 钉住镜像；repository@digest 形态由 kube 适配器复核。
-			Image:                     command.Repository + "@" + command.Digest,
+			// Digest-pinned images keep the repository@digest form; direct image
+			// releases use the full reference sent by the control plane. The kube
+			// adapter relaxes validation for DirectImage and re-verifies the
+			// reference syntax.
+			Image:                     image,
+			DirectImage:               directImage,
 			ConfigRevision:            config.GetRevision(),
 			Placement:                 e.options.Node,
 			RegistryDockerConfig:      registry,

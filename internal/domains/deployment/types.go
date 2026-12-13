@@ -61,7 +61,14 @@ type Expected struct {
 }
 
 type CreateInput struct {
-	ArtifactID             string   `json:"artifactId"`
+	ArtifactID string `json:"artifactId"`
+	// ImageRef accepts a user-supplied OCI image reference (e.g. nginx:alpine,
+	// ghcr.io/org/app:v1.2.3) for direct image deployment; mutually exclusive
+	// with ArtifactID.
+	ImageRef string `json:"imageRef"`
+	// RegistryID optionally selects a Yumme-managed registry credential for
+	// pulling the ImageRef; ignored for build-artifact deployments.
+	RegistryID             string   `json:"registryId"`
 	RuntimeConfigRevision  int64    `json:"runtimeConfigRevision"`
 	ExpectedPolicyRevision int64    `json:"expectedPolicyRevision"`
 	Expected               Expected `json:"expected"`
@@ -122,6 +129,9 @@ type ArtifactSnapshot struct {
 	Repository        string `json:"repository"`
 	Digest            string `json:"digest"`
 	Platform          string `json:"platform"`
+	// ImageRef is the normalized user-supplied reference for direct image
+	// releases; empty for build-artifact releases.
+	ImageRef string `json:"imageRef"`
 }
 
 // Verifier 独立检查仓库 manifest/config 和冻结凭据可读性，调用始终在业务事务外。

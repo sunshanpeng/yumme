@@ -153,6 +153,9 @@ func (f *fakeBuild) CreateBuild(_ context.Context, _ authorization.Principal, _,
 	f.last = v
 	return build.View{ID: "bld_1", State: build.Queued}, nil
 }
+func (*fakeBuild) CreateGitBuild(context.Context, authorization.Principal, string, string, build.GitBuildInput) (build.View, error) {
+	return build.View{ID: "bld_git", State: build.Queued}, nil
+}
 func (*fakeBuild) Get(_ context.Context, _ authorization.Principal, _, _, id string) (build.View, error) {
 	if id != "bld_1" {
 		return build.View{}, authorization.ErrNotFound

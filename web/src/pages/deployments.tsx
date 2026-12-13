@@ -1,5 +1,5 @@
 import type { MessageInitShape } from "@bufbuild/protobuf";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -13,6 +13,7 @@ import {
   RotateCcw,
   SlidersHorizontal,
   Square,
+  SquareTerminal,
 } from "lucide-react";
 import { toast } from "sonner";
 import { BuildService } from "../gen/platform/v1/build_pb";
@@ -41,6 +42,7 @@ import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../components/ui/dialog";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs";
 import { DataTable, Empty, Notice, Pager, QueryState } from "../components/console-kit";
 import { CopyableValue } from "../components/copyable-value";
 import { RelativeTime } from "../components/relative-time";
@@ -48,6 +50,12 @@ import { TableSkeleton } from "../components/skeletons";
 import { StatusFromMeta } from "../components/status-badge";
 import { RuntimeObservation } from "../components/runtime-observation";
 import { RuntimeChanges } from "../components/runtime-changes";
+import { isRuntimeActive } from "../lib/runtime";
+
+// Lazy-load xterm.js container terminal so the default observation bundle stays lean.
+const LazyRuntimeTerminal = lazy(() =>
+  import("../components/runtime-terminal").then((mod) => ({ default: mod.RuntimeTerminal })),
+);
 
 export const deploymentState = (state: string) => deploymentStateMeta(state).label;
 
@@ -138,7 +146,31 @@ export function DeploymentsPage() {
           <QueryState query={status}>
             {status.data?.status && <RuntimeControlBar status={status.data.status} />}
           </QueryState>
-          <RuntimeObservation status={status.data?.status} statusPending={status.isPending} />
+          <Tabs defaultValue="telemetry" className="space-y-4">
+            <TabsList>
+              <TabsTrigger value="telemetry">
+                <Activity className="size-3.5" aria-hidden="true" />
+                运行日志与监控
+              </TabsTrigger>
+              <TabsTrigger value="terminal">
+                <SquareTerminal className="size-3.5" aria-hidden="true" />
+                容器终端
+              </TabsTrigger>
+            </TabsList>
+            <TabsContent value="telemetry" className="mt-0">
+              <RuntimeObservation status={status.data?.status} statusPending={status.isPending} />
+            </TabsContent>
+            <TabsContent value="terminal" className="mt-0">
+              <Suspense fallback={<Notice tone="info">正在加载容器终端…</Notice>}>
+                <LazyRuntimeTerminal
+                  workspaceId={app.workspaceId}
+                  applicationId={app.id}
+                  canExec={can(app, "runtime:write")}
+                  running={isRuntimeActive(status.data?.status)}
+                />
+              </Suspense>
+            </TabsContent>
+          </Tabs>
         </>
       ) : (
         <Notice>当前账户无运行观察权限，可切换上方「发布记录」查看历史发布。</Notice>
@@ -236,7 +268,12 @@ export function DeploymentReleasesPage() {
                       <p className="tabular-nums font-medium">
                         运行配置 v{deployment.release?.runtimeConfigRevision?.toString() ?? "—"}
                       </p>
-                      {deployment.release?.artifact?.digest ? (
+                      {deployment.release?.artifact?.imageRef ? (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Badge variant="secondary">直接镜像</Badge>
+                          <CopyableValue value={deployment.release.artifact.imageRef} label="镜像引用" head={22} tail={8} />
+                        </div>
+                      ) : deployment.release?.artifact?.digest ? (
                         <CopyableValue
                           value={deployment.release.artifact.digest}
                           label="镜像 Digest"
@@ -531,6 +568,9 @@ function DeployModal({
 
   const [manualMode, setManualMode] = useState(false);
   const [artifactId, setArtifactId] = useState(initialArtifactId ?? "");
+  const [sourceMode, setSourceMode] = useState<"artifact" | "image">("artifact");
+  const [imageRef, setImageRef] = useState("");
+  const [registryId, setRegistryId] = useState("");
   const [checking, setChecking] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
@@ -545,6 +585,8 @@ function DeployModal({
     setRequest(undefined);
     setPreflight(undefined);
     setComparison(undefined);
+    setImageRef("");
+    setRegistryId("");
     if (initialArtifactId) {
       setArtifactId(initialArtifactId);
     } else if (verifiedBuilds[0]?.artifact?.id) {
@@ -552,10 +594,16 @@ function DeployModal({
     }
   }, [open, initialArtifactId, verifiedBuilds]);
 
-  async function runPreflight(targetArtifactId: string) {
-    const trimmed = targetArtifactId.trim();
-    if (!trimmed) {
+  async function runPreflight() {
+    const trimmedArtifact = artifactId.trim();
+    const trimmedImage = imageRef.trim();
+    const trimmedRegistry = registryId.trim();
+    if (sourceMode === "artifact" && !trimmedArtifact) {
       setError("请选择或填写已验证的镜像产物 ID。");
+      return;
+    }
+    if (sourceMode === "image" && !trimmedImage) {
+      setError("请填写要直接部署的镜像引用，例如 nginx:alpine。");
       return;
     }
     setChecking(true);
@@ -593,7 +641,11 @@ function DeployModal({
       const payload = {
         workspaceId: app.workspaceId,
         applicationId: app.id,
-        artifactId: trimmed,
+        // Direct image mode sends an empty artifactId plus the image/registry pair;
+        // artifact mode keeps image fields empty so the server treats it as a build artifact.
+        artifactId: sourceMode === "artifact" ? trimmedArtifact : "",
+        imageRef: sourceMode === "image" ? trimmedImage : "",
+        registryId: sourceMode === "image" ? trimmedRegistry : "",
         runtimeConfigRevision: config.config.revision,
         expectedPolicyRevision: execution.summary.policyRevision,
         expected: {
@@ -663,7 +715,8 @@ function DeployModal({
         <DialogHeader>
           <DialogTitle>部署新版本 · {app.name}</DialogTitle>
           <DialogDescription>
-            选择本应用已验证的镜像产物，并绑定最新已确认运行配置（v{config?.revision?.toString() ?? "0"}）执行发布预检。
+            选择本应用已验证的镜像产物，或直接填写外部镜像引用，并绑定最新已确认运行配置（v
+            {config?.revision?.toString() ?? "0"}）执行发布预检。
           </DialogDescription>
         </DialogHeader>
 
@@ -697,69 +750,124 @@ function DeployModal({
             </Notice>
           )}
 
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <Label htmlFor="deploy-artifact">镜像版本（已验证构建产物）</Label>
-              {verifiedBuilds.length > 0 && (
-                <button
-                  type="button"
-                  className="text-link text-xs"
-                  onClick={() => {
-                    setManualMode((v) => !v);
+          <Tabs
+            value={sourceMode}
+            onValueChange={(value) => {
+              setSourceMode(value as "artifact" | "image");
+              setRequest(undefined);
+              setPreflight(undefined);
+              setComparison(undefined);
+              setError("");
+            }}
+          >
+            <TabsList aria-label="部署来源">
+              <TabsTrigger value="artifact">构建产物</TabsTrigger>
+              <TabsTrigger value="image">直接部署镜像</TabsTrigger>
+            </TabsList>
+            <TabsContent value="artifact" className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor="deploy-artifact">镜像版本（已验证构建产物）</Label>
+                {verifiedBuilds.length > 0 && (
+                  <button
+                    type="button"
+                    className="text-link text-xs"
+                    onClick={() => {
+                      setManualMode((v) => !v);
+                      setRequest(undefined);
+                    }}
+                  >
+                    {manualMode ? "从最近构建中选择" : "手动输入产物 ID"}
+                  </button>
+                )}
+              </div>
+
+              {!manualMode && verifiedBuilds.length > 0 ? (
+                <Select
+                  value={artifactId}
+                  onValueChange={(nextValue) => {
+                    setArtifactId(nextValue);
                     setRequest(undefined);
+                    setPreflight(undefined);
                   }}
                 >
-                  {manualMode ? "从最近构建中选择" : "手动输入产物 ID"}
-                </button>
+                  <SelectTrigger id="deploy-artifact">
+                    <SelectValue placeholder="请选择已验证产物…" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {verifiedBuilds.map((b) => (
+                      <SelectItem key={b.artifact!.id} value={b.artifact!.id}>
+                        {formatRelativeTime(b.createdAt)} · {shortValue(b.artifact!.digest, 14, 6)}（产物{" "}
+                        {shortValue(b.artifact!.id, 8, 4)}）
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              ) : (
+                <Input
+                  id="deploy-artifact"
+                  value={artifactId}
+                  placeholder="输入本应用成功构建的 Artifact ID"
+                  className="font-mono text-xs"
+                  onChange={(event) => {
+                    setArtifactId(event.target.value);
+                    setRequest(undefined);
+                    setPreflight(undefined);
+                  }}
+                />
               )}
-            </div>
-
-            {!manualMode && verifiedBuilds.length > 0 ? (
-              <Select
-                value={artifactId}
-                onValueChange={(nextValue) => {
-                  setArtifactId(nextValue);
-                  setRequest(undefined);
-                  setPreflight(undefined);
-                }}
-              >
-                <SelectTrigger id="deploy-artifact">
-                  <SelectValue placeholder="请选择已验证产物…" />
-                </SelectTrigger>
-                <SelectContent>
-                  {verifiedBuilds.map((b) => (
-                    <SelectItem key={b.artifact!.id} value={b.artifact!.id}>
-                      {formatRelativeTime(b.createdAt)} · {shortValue(b.artifact!.digest, 14, 6)}（产物{" "}
-                      {shortValue(b.artifact!.id, 8, 4)}）
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            ) : (
-              <Input
-                id="deploy-artifact"
-                value={artifactId}
-                placeholder="输入本应用成功构建的 Artifact ID"
-                className="font-mono text-xs"
-                onChange={(event) => {
-                  setArtifactId(event.target.value);
-                  setRequest(undefined);
-                  setPreflight(undefined);
-                }}
-              />
-            )}
-            <p className="text-xs text-muted-foreground">
-              仅支持本应用构建并通过平台校验的镜像产物；配置、变量、文件与卷将在本次发布中一并生效。
-            </p>
-          </div>
+              <p className="text-xs text-muted-foreground">
+                仅支持本应用构建并通过平台校验的镜像产物；配置、变量、文件与卷将在本次发布中一并生效。
+              </p>
+            </TabsContent>
+            <TabsContent value="image" className="space-y-3">
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-1">
+                  <Label htmlFor="deploy-image-ref">镜像引用</Label>
+                  <span aria-hidden="true" className="text-sm leading-none text-destructive">
+                    *
+                  </span>
+                </div>
+                <Input
+                  id="deploy-image-ref"
+                  aria-required="true"
+                  value={imageRef}
+                  placeholder="例如：nginx:alpine 或 ghcr.io/org/app:v1.2.3"
+                  className="font-mono text-xs"
+                  onChange={(event) => {
+                    setImageRef(event.target.value);
+                    setRequest(undefined);
+                    setPreflight(undefined);
+                  }}
+                />
+                <p className="text-xs text-muted-foreground">
+                  直接部署外部 OCI/Docker 镜像，无需本平台构建；本次发布按已确认运行配置启动该镜像。
+                </p>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="deploy-registry-id">私有镜像仓库 ID（可选）</Label>
+                <Input
+                  id="deploy-registry-id"
+                  value={registryId}
+                  placeholder="留空使用公共镜像"
+                  className="font-mono text-xs"
+                  onChange={(event) => {
+                    setRegistryId(event.target.value);
+                    setRequest(undefined);
+                    setPreflight(undefined);
+                  }}
+                />
+                <p className="text-xs text-muted-foreground">公共镜像留空即可；私有镜像可选填已配置仓库 ID。</p>
+              </div>
+            </TabsContent>
+          </Tabs>
 
           <div className="flex items-center gap-2">
             <Button
               type="button"
               variant={request ? "outline" : "default"}
               size="sm"
-              disabled={checking || !artifactId.trim()}
-              onClick={() => void runPreflight(artifactId)}
+              disabled={checking || (sourceMode === "artifact" ? !artifactId.trim() : !imageRef.trim())}
+              onClick={() => void runPreflight()}
             >
               {checking ? (
                 <>
@@ -898,9 +1006,14 @@ export function DeploymentDetailPage() {
                   <dd>{deployment.operation?.errorCode || "无错误"}</dd>
                 </div>
                 <div className="sm:col-span-2">
-                  <dt>镜像 Digest</dt>
-                  <dd>
-                    {deployment.release?.artifact ? (
+                  <dt>镜像来源</dt>
+                  <dd className="flex flex-wrap items-center gap-2">
+                    {deployment.release?.artifact?.imageRef ? (
+                      <>
+                        <Badge variant="secondary">直接镜像</Badge>
+                        <CopyableValue value={deployment.release.artifact.imageRef} label="镜像引用" truncate={false} />
+                      </>
+                    ) : deployment.release?.artifact ? (
                       <CopyableValue
                         value={`${deployment.release.artifact.repository}@${deployment.release.artifact.digest}`}
                         label="镜像 Digest"
@@ -1093,12 +1206,23 @@ function DeploymentPreflight({ preview }: { preview: PreviewDeploymentResponse }
   return (
     <section aria-label="发布预检" className="space-y-3">
       <dl className="metadata">
-        <div>
-          <dt>已验证镜像摘要</dt>
-          <dd>
-            <CopyableValue value={preview.artifactDigest} label="镜像摘要" head={14} tail={6} />
-          </dd>
-        </div>
+        {preview.imageRef && (
+          <div className="sm:col-span-2">
+            <dt>镜像引用</dt>
+            <dd className="flex flex-wrap items-center gap-2">
+              <Badge variant="secondary">直接镜像</Badge>
+              <CopyableValue value={preview.imageRef} label="镜像引用" truncate={false} />
+            </dd>
+          </div>
+        )}
+        {preview.artifactDigest && (
+          <div>
+            <dt>已验证镜像摘要</dt>
+            <dd>
+              <CopyableValue value={preview.artifactDigest} label="镜像摘要" head={14} tail={6} />
+            </dd>
+          </div>
+        )}
         <div>
           <dt>目标架构</dt>
           <dd>{preview.platform}</dd>

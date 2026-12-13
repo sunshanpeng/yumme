@@ -10,6 +10,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/sunshanpeng/yumme/internal/domains/authorization"
 	"github.com/sunshanpeng/yumme/internal/domains/build"
+	"github.com/sunshanpeng/yumme/internal/domains/database"
 	"github.com/sunshanpeng/yumme/internal/domains/deployment"
 	"github.com/sunshanpeng/yumme/internal/domains/inventory"
 	"github.com/sunshanpeng/yumme/internal/domains/oauth"
@@ -62,7 +63,7 @@ func failure(err error) *sdk.CallToolResult {
 		return toolError("SOURCE_EXPIRED", "源码快照已过期")
 	case errors.Is(err, source.ErrNotReady), errors.Is(err, build.ErrSourceInvalid):
 		return toolError("SOURCE_NOT_READY", "源码快照尚不可用")
-	case errors.Is(err, inventory.ErrNotReady), errors.Is(err, deployment.ErrNotReady):
+	case errors.Is(err, inventory.ErrNotReady), errors.Is(err, deployment.ErrNotReady), errors.Is(err, database.ErrNoReadyNode):
 		return toolError("NOT_READY", "执行资源尚未就绪，请联系管理员")
 	case errors.Is(err, deployment.ErrVerification), errors.Is(err, deployment.ErrArtifactInvalid), errors.Is(err, build.ErrVerification):
 		return toolError("VERIFICATION_FAILED", "产物校验未通过")
@@ -108,6 +109,12 @@ func newServer(s scope) *sdk.Server {
 	}
 	if s.services.Deployments != nil {
 		registerDeploymentTools(server, s)
+	}
+	if s.services.GitSources != nil {
+		registerGitSourceTools(server, s)
+	}
+	if s.services.Databases != nil {
+		registerDatabaseTools(server, s)
 	}
 	registerPlatformTools(server, s)
 	return server

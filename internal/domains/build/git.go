@@ -1,0 +1,213 @@
+package build
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/url"
+	"regexp"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/sunshanpeng/yumme/internal/domains/audit"
+	"github.com/sunshanpeng/yumme/internal/domains/authorization"
+	"github.com/sunshanpeng/yumme/internal/infra/store"
+	"github.com/sunshanpeng/yumme/internal/infra/store/model"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+// gitCommitSHA accepts an optional short/full lowercase hex commit SHA.
+var gitCommitRE = regexp.MustCompile(`^[0-9a-f]{7,64}$`)
+
+const (
+	maxGitRepoURLBytes = 1024
+	maxGitBranchBytes  = 255
+)
+
+// GitBuildInput requests a build whose source is cloned from a Git repository
+// instead of an uploaded snapshot. The worker performs the shallow clone at
+// dispatch time; the control plane never fetches the repository itself.
+type GitBuildInput struct {
+	RepoURL                string `json:"repoUrl"`
+	Branch                 string `json:"branch"`
+	CommitSHA              string `json:"commitSha"`
+	AutoDeploy             bool   `json:"autoDeploy"`
+	RuntimeConfigRevision  int64  `json:"runtimeConfigRevision"`
+	ExpectedPolicyRevision int64  `json:"expectedPolicyRevision"`
+	IdempotencyKey         string `json:"idempotencyKey"`
+}
+
+// validateGitBuildInput enforces GitBuildInput invariants before any database
+// work: an http(s) repo URL without embedded credentials, a safe branch name,
+// an optional commit SHA, and the usual idempotency/policy revision bounds.
+func validateGitBuildInput(in GitBuildInput) error {
+	if in.RepoURL == "" || len(in.RepoURL) > maxGitRepoURLBytes || !utf8.ValidString(in.RepoURL) || strings.ContainsAny(in.RepoURL, " \t\r\n\x00") {
+		return authorization.ErrInvalid
+	}
+	parsed, err := url.Parse(in.RepoURL)
+	if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Host == "" || parsed.User != nil || strings.Contains(parsed.Host, "@") {
+		return authorization.ErrInvalid
+	}
+	if in.Branch == "" || len(in.Branch) > maxGitBranchBytes || !utf8.ValidString(in.Branch) || strings.ContainsAny(in.Branch, " \t\r\n\x00") || strings.Contains(in.Branch, "..") || strings.HasPrefix(in.Branch, "-") {
+		return authorization.ErrInvalid
+	}
+	if in.CommitSHA != "" && !gitCommitRE.MatchString(in.CommitSHA) {
+		return authorization.ErrInvalid
+	}
+	if in.ExpectedPolicyRevision < 1 || (!in.AutoDeploy && in.RuntimeConfigRevision != 0) || len(in.IdempotencyKey) < 1 || len(in.IdempotencyKey) > 200 || !utf8.ValidString(in.IdempotencyKey) || strings.ContainsRune(in.IdempotencyKey, 0) {
+		return authorization.ErrInvalid
+	}
+	return nil
+}
+
+// latestGitConfig reads the newest saved build config revision; applications
+// without any saved config build with the default context.
+func latestGitConfig(tx *gorm.DB, ws, app string) (Config, error) {
+	var record configRecord
+	err := tx.Where("workspace_id = ? AND application_id = ?", ws, app).Order("revision DESC").Take(&record).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return Config{Context: "."}, nil
+	}
+	if err != nil {
+		return Config{}, err
+	}
+	return record.Spec, nil
+}
+
+// resolveGitMethod freezes the build method for a Git build: an explicitly
+// configured Dockerfile is authoritative; otherwise the method stays empty and
+// the worker detects Dockerfile vs Railpack from the cloned repository.
+func resolveGitMethod(c Config) Config {
+	if c.Dockerfile != "" {
+		c.Method = MethodDockerfile
+		return c
+	}
+	c.Method = ""
+	return c
+}
+
+// resolveAutoDeployRevision validates the requested runtime config revision,
+// or auto-selects the latest confirmed one when requested is zero so webhook
+// callers do not need to know the current revision.
+func (s *Service) resolveAutoDeployRevision(tx *gorm.DB, ws, app string, requested int64) (int64, error) {
+	revision, confirmed, err := s.latestRevision(tx, ws, app)
+	if err != nil {
+		return 0, err
+	}
+	if revision == 0 {
+		// Application has no runtime config revision yet; mirror ErrNotFound semantics.
+		return 0, authorization.ErrNotFound
+	}
+	if requested != 0 && requested != revision {
+		return 0, authorization.ErrConflict
+	}
+	if !confirmed {
+		return 0, invalid("运行配置尚未确认")
+	}
+	return revision, nil
+}
+
+// CreateGitBuild accepts a GIT build: the worker clones RepoURL at Branch
+// (optionally pinned to CommitSHA) during dispatch instead of pulling a source
+// snapshot. Requires BuildWrite, plus DeploymentWrite and ConfigRead when
+// auto-deploying. Snapshot builds (CreateBuild) are unaffected.
+func (s *Service) CreateGitBuild(ctx context.Context, p authorization.Principal, ws, app string, in GitBuildInput) (View, error) {
+	var out View
+	if err := validateGitBuildInput(in); err != nil {
+		return out, err
+	}
+	raw, _ := json.Marshal(struct {
+		App   string
+		Input GitBuildInput
+	}{app, in})
+	fingerprint := hash(raw)
+	err := s.access.Do(ctx, p, true, func(tx *gorm.DB, current authorization.Principal) error {
+		actions := []authorization.Action{authorization.BuildWrite}
+		if in.AutoDeploy {
+			actions = append(actions, authorization.DeploymentWrite, authorization.ConfigRead)
+		}
+		for _, action := range actions {
+			if _, _, err := s.access.Application(tx, current, ws, app, action); err != nil {
+				return err
+			}
+		}
+		// Serialize cross-application requests sharing the same actor/idempotency key.
+		key, _ := json.Marshal([]string{ws, current.UserID, in.IdempotencyKey})
+		if err := lockIdempotencyKey(tx, string(key)); err != nil {
+			return err
+		}
+		var previous buildRecord
+		err := tx.Where("workspace_id = ? AND actor_id = ? AND idempotency_key = ?", ws, current.UserID, in.IdempotencyKey).Take(&previous).Error
+		if err == nil {
+			if previous.Fingerprint != fingerprint {
+				return authorization.ErrConflict
+			}
+			out, err = s.view(tx, previous)
+			return err
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return err
+		}
+		var application model.Application
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&application, "workspace_id = ? AND id = ? AND status = ?", ws, app, model.ResourceActive).Error; err != nil {
+			return missing(err)
+		}
+		config, err := latestGitConfig(tx, ws, app)
+		if err != nil {
+			return err
+		}
+		// Method resolution differs from snapshot builds: without a configured
+		// Dockerfile the worker detects Dockerfile vs Railpack after cloning,
+		// so the frozen method stays empty here (never pre-set to RAILPACK).
+		config = resolveGitMethod(config)
+		config, err = validateConfig(config)
+		if err != nil {
+			return err
+		}
+		config.SecretRefs, err = s.resolveSecrets(tx, ws, app, config.SecretRefs)
+		if err != nil {
+			return err
+		}
+		var runtimeRevision *int64
+		if in.AutoDeploy {
+			revision, err := s.resolveAutoDeployRevision(tx, ws, app, in.RuntimeConfigRevision)
+			if err != nil {
+				return err
+			}
+			runtimeRevision = &revision
+		}
+		settings, policy, registry, execution, err := s.prepareExecution(tx, ws, app, in.ExpectedPolicyRevision)
+		if err != nil {
+			return err
+		}
+		id, err := store.NextID(tx, "builds")
+		if err != nil {
+			return err
+		}
+		now := time.Now().UTC()
+		record := buildRecord{ID: id, WorkspaceID: ws, ApplicationID: app, ActorID: current.UserID, ActorAuthVersion: current.AuthVersion, IdempotencyKey: in.IdempotencyKey, Fingerprint: fingerprint, SourceType: SourceTypeGit, SourceSnapshotID: nil, SourceSHA256: "", GitRepoURL: in.RepoURL, GitBranch: in.Branch, GitCommitSHA: in.CommitSHA, ConfigRevision: 0, ConfigSnapshot: config, InstanceID: settings.ID, PolicyRevision: policy.Revision, NodeID: policy.BuildNodeID, RegistryID: registry.ID, CredentialVersion: registry.CredentialVersion, Repository: execution.ImageRepository, Tag: id, Platform: Platform, ExecutionSnapshot: execution, AutoDeploy: in.AutoDeploy, RuntimeConfigRevision: runtimeRevision, State: Queued, DesiredState: "RUN", Version: 1, CreatedAt: now, UpdatedAt: now, DeadlineAt: now.Add(time.Hour)}
+		if current.TokenID != "" {
+			token := current.TokenID
+			record.TokenID = &token
+		}
+		if err := tx.Create(&record).Error; err != nil {
+			return err
+		}
+		for _, ref := range record.ConfigSnapshot.SecretRefs {
+			if err := tx.Create(&secretReferenceRecord{WorkspaceID: ws, ApplicationID: app, BuildID: id, SecretID: ref.SecretID, Version: ref.Version, Name: ref.Name}).Error; err != nil {
+				return err
+			}
+		}
+		if err := audit.Record(tx, current.UserID, "build.create_git", "build", id, &ws, &app); err != nil {
+			return err
+		}
+		out, err = s.view(tx, record)
+		return err
+	})
+	if err != nil {
+		return View{}, err
+	}
+	return out, nil
+}

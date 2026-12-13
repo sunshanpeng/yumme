@@ -217,4 +217,4 @@ docker compose exec redis redis-cli --scan --pattern 'session:*'
 
 ## 许可证
 
-本项目采用 **Functional Source License, Version 1.1, ALv2 Future License（`FSL-1.1-ALv2`）**，详见 [LICENSE](LICENSE)：个人与企业可免费用于内部部署、学习研究及非竞品用途，禁止将本软件作为商业竞品或托管服务对外提供；各发布版本在公开满两年后自动转为 Apache License 2.0。
+本项目采用 **Apache License, Version 2.0（`Apache-2.0`）**，详见 [LICENSE](LICENSE)：可自由使用、修改和分发，包括个人与企业内部部署、学习研究及商业用途，惟须遵守许可证中的版权声明与专利授权条款。

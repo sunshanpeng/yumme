@@ -1,0 +1,42 @@
+syntax = "proto3";
+package platform.v1;
+option go_package = "github.com/sunshanpeng/yumme/gen/go/platform/v1;platformv1";
+import "platform/v1/build.proto";
+// Connected git repository per application: pulls source for builds and receives
+// webhook push events to trigger auto-deploys. Tokens are write-only and are
+// never returned by reads; has_token only reports whether a credential is stored.
+service GitSourceService {
+  rpc GetGitSource(GetGitSourceRequest) returns (GetGitSourceResponse);
+  rpc SaveGitSource(SaveGitSourceRequest) returns (SaveGitSourceResponse);
+  rpc DeleteGitSource(DeleteGitSourceRequest) returns (DeleteGitSourceResponse);
+  rpc RotateWebhookSecret(RotateWebhookSecretRequest) returns (RotateWebhookSecretResponse);
+  rpc TriggerGitBuild(TriggerGitBuildRequest) returns (TriggerGitBuildResponse);
+}
+message GitSource {
+  string workspace_id = 1; string application_id = 2; string repo_url = 3; string branch = 4;
+  string auth_type = 5; string username = 6; bool has_token = 7;
+  bool auto_deploy = 8; bool webhook_enabled = 9; string webhook_url = 10;
+  string last_commit_sha = 11; string last_triggered_at = 12; string updated_at = 13;
+}
+message GetGitSourceRequest { string workspace_id = 1; string application_id = 2; }
+message GetGitSourceResponse { GitSource source = 1; }
+// token is write-only: it replaces the stored credential when set and is never returned.
+message SaveGitSourceRequest {
+  string workspace_id = 1; string application_id = 2; string repo_url = 3; string branch = 4;
+  string auth_type = 5; string username = 6; optional string token = 7;
+  bool auto_deploy = 8; bool webhook_enabled = 9;
+}
+// webhook_secret is returned only on initial creation; rotate it via RotateWebhookSecret.
+message SaveGitSourceResponse { GitSource source = 1; string webhook_secret = 2; }
+message DeleteGitSourceRequest { string workspace_id = 1; string application_id = 2; }
+message DeleteGitSourceResponse {}
+message RotateWebhookSecretRequest { string workspace_id = 1; string application_id = 2; }
+message RotateWebhookSecretResponse { GitSource source = 1; string webhook_secret = 2; }
+// Webhook handler entry: the control plane verifies the webhook signature before
+// calling this; auto_deploy mirrors the stored GitSource switch of the webhook event.
+message TriggerGitBuildRequest {
+  string workspace_id = 1; string application_id = 2; string branch = 3; string commit_sha = 4;
+  bool auto_deploy = 5; int64 runtime_config_revision = 6; int64 expected_policy_revision = 7;
+  string idempotency_key = 8;
+}
+message TriggerGitBuildResponse { Build build = 1; }

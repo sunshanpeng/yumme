@@ -160,6 +160,20 @@ func (g *Gateway) Revoke(nodeID, serial string) {
 	}
 }
 
+// SendExecCommand relays one container web terminal exec command onto the
+// node's live control stream, implementing terminal.ExecTransport. Offline
+// or unknown nodes fail closed; the broker surfaces the failure to the browser.
+func (g *Gateway) SendExecCommand(_ context.Context, nodeID string, command *platformv1.WorkerExecCommand) error {
+	g.mu.Lock()
+	s := g.sessions[nodeID]
+	closed := g.closed
+	g.mu.Unlock()
+	if closed || s == nil || command == nil {
+		return workerprotocol.ErrIdentity
+	}
+	return g.enqueue(s, &platformv1.ControlEnvelope{Payload: &platformv1.ControlEnvelope_ExecCommand{ExecCommand: command}})
+}
+
 // Close 阻止后续认证流并取消现有流；调用 Wait 等待异步数据库清理完成。
 func (g *Gateway) Close() {
 	g.mu.Lock()

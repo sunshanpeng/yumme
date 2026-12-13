@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	platformv1 "github.com/sunshanpeng/yumme/gen/go/platform/v1"
 	bffconsole "github.com/sunshanpeng/yumme/internal/bff/console"
 	"github.com/sunshanpeng/yumme/internal/bff/mcp"
 	"github.com/sunshanpeng/yumme/internal/domains/application"
@@ -18,8 +19,10 @@ import (
 	"github.com/sunshanpeng/yumme/internal/domains/authorization"
 	"github.com/sunshanpeng/yumme/internal/domains/build"
 	"github.com/sunshanpeng/yumme/internal/domains/buildsecret"
+	"github.com/sunshanpeng/yumme/internal/domains/database"
 	"github.com/sunshanpeng/yumme/internal/domains/deployment"
 	"github.com/sunshanpeng/yumme/internal/domains/enrollment"
+	"github.com/sunshanpeng/yumme/internal/domains/gitsource"
 	"github.com/sunshanpeng/yumme/internal/domains/identity"
 	"github.com/sunshanpeng/yumme/internal/domains/inventory"
 	"github.com/sunshanpeng/yumme/internal/domains/oauth"
@@ -34,6 +37,7 @@ import (
 	"github.com/sunshanpeng/yumme/internal/lib/observability"
 	"github.com/sunshanpeng/yumme/internal/lib/security"
 	"github.com/sunshanpeng/yumme/internal/transport"
+	"github.com/sunshanpeng/yumme/internal/transport/terminal"
 	"github.com/sunshanpeng/yumme/internal/transport/workergateway"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
@@ -90,6 +94,8 @@ type Server struct {
 	BuildSecrets     *buildsecret.Service
 	RuntimeConfigs   *runtimeconfig.Service
 	Deployments      *deployment.Service
+	GitSources       *gitsource.Service
+	Databases        *database.Service
 	Enrollment       *enrollment.Service
 	OAuth            *oauth.Service
 	artifactVerifier buildArtifactVerifier
@@ -102,6 +108,8 @@ type Server struct {
 	ownObs           bool // 未注入 Obs 而由本包自建时，Close 负责回收
 	// ownedStore 是按 ObjectStore* 配置自建的对象存储客户端，Close 负责释放；注入的 SourceStore 不在此列。
 	ownedStore *objectstore.S3
+	// terminalBroker 是容器 Web 终端的会话中枢；Close 时先终结全部会话再关网关。
+	terminalBroker *terminal.Broker
 }
 
 func Open(ctx context.Context, config Config, assets fs.FS) (*Server, error) {
@@ -174,6 +182,9 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 	buildVerifier := buildArtifactVerifier{reader: reader}
 	deploymentService := deployment.NewService(db, access, configService, buildService, deploymentArtifactVerifier{reader: reader})
 	applicationService := application.NewService(db, access, deploymentService, buildService)
+	// Git 源与托管数据库域：均为 db+access+box 纯构造，webhook URL 以 PUBLIC_BASE_URL 渲染。
+	gitSourceService := gitsource.NewService(db, access, box, strings.TrimRight(config.PublicBaseURL, "/"))
+	databaseService := database.NewService(db, access, box)
 	var oauthService *oauth.Service
 	var authenticateOAuth session.BearerAuthenticator
 	if config.OAuthKey != "" {
@@ -214,10 +225,12 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 		_ = store.Close(db)
 		return nil, err
 	}
-	materials := &workerMaterials{db: db, box: box, source: sources, secrets: secretService, inventory: inventoryService, baseURL: strings.TrimRight(config.PublicBaseURL, "/")}
+	materials := &workerMaterials{db: db, box: box, source: sources, secrets: secretService, inventory: inventoryService, gitsource: gitSourceService, baseURL: strings.TrimRight(config.PublicBaseURL, "/")}
 	var enrollmentService *enrollment.Service
 	var gateway *workergateway.Gateway
 	var workerHTTP http.Handler
+	var terminalBroker *terminal.Broker
+	var terminalHandler *terminal.Handler
 	if config.WorkerCACertificatePath != "" || config.WorkerCAPrivateKeyPath != "" {
 		enrollmentService, err = enrollment.NewService(db, access, enrollment.Config{CACertificatePath: config.WorkerCACertificatePath, CAPrivateKeyPath: config.WorkerCAPrivateKeyPath, OnRevoke: func(identity enrollment.Identity) {
 			if gateway != nil {
@@ -231,7 +244,14 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 			_ = store.Close(db)
 			return nil, err
 		}
-		gateway, err = newWorkerGateway(workergateway.Config{DB: db, Peers: enrollmentService, Builds: buildService, BuildMaterial: materials, Deployments: deploymentService, DeploymentMaterial: materials, Guard: workerGenerationGuard{service: deploymentService}, ApplicationCleanup: applicationService, Capabilities: qualification.NewVerifier(db), OnError: func(error) { log.Error("worker 网关调度或状态更新失败") }})
+		// OnExecOutput 先注册占位闭包，终端 Broker 在网关构造完成后回填；
+		// 终端未装配时（不可能出现在本分支）静默丢弃输出帧。
+		gateway, err = newWorkerGateway(workergateway.Config{DB: db, Peers: enrollmentService, Builds: buildService, BuildMaterial: materials, Deployments: deploymentService, DeploymentMaterial: materials, Guard: workerGenerationGuard{service: deploymentService}, ApplicationCleanup: applicationService, Capabilities: qualification.NewVerifier(db), Databases: databaseService, OnExecOutput: func(out *platformv1.WorkerExecOutput) error {
+			if terminalBroker == nil {
+				return nil
+			}
+			return terminalBroker.HandleWorkerOutput(out)
+		}, OnError: func(error) { log.Error("worker 网关调度或状态更新失败") }})
 		if err != nil {
 			_ = sources.Close()
 			closeOwnedStore()
@@ -239,6 +259,18 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 			_ = store.Close(db)
 			return nil, err
 		}
+		terminalTargets := terminalTargets{db: db, access: access}
+		var handlerErr error
+		terminalHandler, handlerErr = terminal.NewHandler(terminal.Config{PublicBaseURL: config.PublicBaseURL, Resolver: terminalTargets, Transport: gateway, Auditor: terminalAuditor{db: db}})
+		if handlerErr != nil {
+			gateway.Close()
+			_ = sources.Close()
+			closeOwnedStore()
+			_ = sessions.Close()
+			_ = store.Close(db)
+			return nil, handlerErr
+		}
+		terminalBroker = terminalHandler.Broker()
 		workerHTTP = workerHandler(enrollmentService, gateway)
 	}
 	router := gin.New()
@@ -277,12 +309,17 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 	mount(transport.NewBuildHandler(buildService, log, rpcOptions...))
 	mount(transport.NewBuildSecretHandler(secretService, log, rpcOptions...))
 	mount(transport.NewDeploymentHandler(deploymentService, log, rpcOptions...))
+	mount(transport.NewGitSourceHandler(gitSourceService, buildService, log, rpcOptions...))
+	mount(transport.NewDatabaseHandler(databaseService, log, rpcOptions...))
 	mount(transport.NewEnrollmentHandler(enrollmentService, log, rpcOptions...))
 	if oauthService != nil {
 		// 全局管理员专用 OAuth 客户端管理；oauthService 未装配（未配置 OAuthKey）时失败关闭不注册。
 		mount(transport.NewOAuthAdminHandler(oauthService, log, rpcOptions...))
 	}
 	oidcLogin := transport.NewOIDCLogin(oauthService, sessions, strings.HasPrefix(config.PublicBaseURL, "https://"), len(oidcProviders) != 0)
+	// Git webhook 公共入口：token+HMAC 即凭证，运行在 Cookie 会话与 CSRF 之外，
+	// 由入口分流器在受保护路由之前直接接住（见下方 entry handler）。
+	gitWebhook := transport.NewGitWebhookHandler(gitSourceService, buildService, db, log)
 	router.GET("/auth/oidc/status", gin.WrapF(oidcLogin.Status))
 	router.POST("/auth/oidc/start", gin.WrapF(oidcLogin.Start))
 	router.GET(transport.OIDCCallbackPath, gin.WrapF(oidcLogin.Callback))
@@ -303,6 +340,8 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 		Sources:        sources,
 		Builds:         buildService,
 		Deployments:    deploymentService,
+		GitSources:     gitSourceService,
+		Databases:      databaseService,
 		Inventory:      inventoryService,
 		Audit:          auditService,
 	}
@@ -355,10 +394,16 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 		})
 	}
 	protected := sessions.Middleware(router)
-	// token/revoke 为无 Cookie 的 OAuth 协议端点；MCP 为无 Cookie 的实例级 Bearer 入口（PAT 与 OAuth）。
+	// token/revoke are cookie-less OAuth protocol endpoints; MCP is the instance-level Bearer endpoint.
 	// 同意页仍通过会话、同源与 CSRF 中间件，不允许协议端点借用浏览器身份。
 	publicHost := strings.TrimPrefix(strings.TrimPrefix(strings.TrimRight(config.PublicBaseURL, "/"), "https://"), "http://")
 	entry := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Git webhook 先于会话/CSRF 中间件分流：POST /webhooks/git/:token 只凭
+		// token+HMAC 鉴权，浏览器会话与 CSRF 不适用于提供商服务器调用。
+		if r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, gitsource.WebhookURLPath) {
+			gitWebhook.ServeHTTP(w, r)
+			return
+		}
 		if r.Host == publicHost {
 			if oauthService != nil {
 				switch r.URL.Path {
@@ -405,6 +450,11 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 	// 传输不再被业务超时截断，业务请求也保留慢速请求防护。
 	public := http.NewServeMux()
 	public.Handle("/transfer/", transfer)
+	if terminalHandler != nil {
+		// Mount WebSocket terminal outside http.TimeoutHandler so gorilla/websocket
+		// can hijack the underlying connection; idle limits are enforced by terminal.Broker.
+		public.Handle("/ws/", observability.TraceResponseHeader(sessions.Middleware(terminalHandler)))
+	}
 	public.Handle("/", http.TimeoutHandler(handler, 30*time.Second, "请求处理超时"))
 	// 管理入口与业务分离：healthz 与 /metrics 只在管理监听暴露，公网不可达；
 	// Prometheus 抓取走管理端口或由运维侧代理并做访问控制。
@@ -416,7 +466,7 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 	if obs.MetricsHandler != nil {
 		admin.Handle("/metrics", obs.MetricsHandler)
 	}
-	product := &Server{Handler: public, AdminHandler: admin, WorkerHandler: workerHTTP, WorkerGateway: gateway, Sources: sources, Inventory: inventoryService, Builds: buildService, BuildSecrets: secretService, RuntimeConfigs: configService, Deployments: deploymentService, Enrollment: enrollmentService, OAuth: oauthService, artifactVerifier: buildVerifier, DB: db, Identity: identityService, Access: access, Sessions: sessions, Log: log, obs: obs, ownObs: ownObs, ownedStore: ownedStore}
+	product := &Server{Handler: public, AdminHandler: admin, WorkerHandler: workerHTTP, WorkerGateway: gateway, Sources: sources, Inventory: inventoryService, Builds: buildService, BuildSecrets: secretService, RuntimeConfigs: configService, Deployments: deploymentService, GitSources: gitSourceService, Databases: databaseService, Enrollment: enrollmentService, OAuth: oauthService, artifactVerifier: buildVerifier, DB: db, Identity: identityService, Access: access, Sessions: sessions, Log: log, obs: obs, ownObs: ownObs, ownedStore: ownedStore, terminalBroker: terminalBroker}
 	// 请求外后台循环与 Server 同生命周期；Close 时先停循环再释放数据库与会话。
 	product.lifecycle = product.startLifecycle()
 	return product, nil
@@ -444,6 +494,10 @@ func openSourceStore(config Config) (objectstore.Store, *objectstore.S3, error) 
 
 func (s *Server) Close() error {
 	s.lifecycle.Close()
+	// 先终结终端会话再关网关：会话拆除要经网关给 worker 发 CLOSE。
+	if s.terminalBroker != nil {
+		s.terminalBroker.CloseAll()
+	}
 	if s.WorkerGateway != nil {
 		s.WorkerGateway.Close()
 		s.WorkerGateway.Wait()

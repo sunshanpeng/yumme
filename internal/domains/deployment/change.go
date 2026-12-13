@@ -100,8 +100,12 @@ func (s *Service) change(ctx context.Context, p authorization.Principal, ws, app
 			return err
 		}
 		if action != Stop {
-			if _, err = s.builds.VerifiedArtifact(tx, ws, app, selected.ArtifactID); err != nil {
-				return err
+			// 直接镜像发布没有构建产物事实可查，凭据/引用已在受理时冻结；
+			// Restart/Start 不做控制面到镜像仓库的网络核实。
+			if text(selected.ArtifactID) != "" {
+				if _, err = s.builds.VerifiedArtifact(tx, ws, app, text(selected.ArtifactID)); err != nil {
+					return err
+				}
 			}
 			_, err = s.materialize(tx, ws, app, selected.RuntimeConfigRevision)
 		}
@@ -114,7 +118,8 @@ func (s *Service) change(ctx context.Context, p authorization.Principal, ws, app
 		return result, nil
 	}
 	verified := selected.ID
-	if action != Stop {
+	// 直接镜像发布跳过仓库核实：引用与凭据已在受理时冻结，控制面不做网络验证。
+	if action != Stop && text(selected.ArtifactID) != "" {
 		if s.verifier == nil {
 			return Result{}, ErrVerification
 		}

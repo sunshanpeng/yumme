@@ -207,6 +207,16 @@ func (c *WorkerClient) runOnce(parent context.Context) error {
 					receiveErrors <- err
 					return
 				}
+			case *platformv1.ControlEnvelope_DatabaseCommand:
+				if err := c.handleDatabaseCommand(ctx, value.DatabaseCommand, outbound); err != nil {
+					receiveErrors <- err
+					return
+				}
+			case *platformv1.ControlEnvelope_ExecCommand:
+				if err := c.handleExecCommand(ctx, value.ExecCommand, outbound); err != nil {
+					receiveErrors <- err
+					return
+				}
 			case *platformv1.ControlEnvelope_ApplicationCleanup:
 				if err := c.startCleanup(ctx, client, welcome.ConnectionEpoch, value.ApplicationCleanup, outbound); err != nil {
 					receiveErrors <- err

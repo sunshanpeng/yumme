@@ -5,6 +5,7 @@ import {
   Activity,
   ArrowRight,
   Box,
+  Database,
   ExternalLink,
   FileClock,
   FolderKanban,
@@ -393,6 +394,12 @@ export function ApplicationsPage() {
         description={`${workspace.name}（${workspace.slug}）下的所有应用与交付入口。`}
         action={
           <>
+            <Button variant="outline" size="sm" asChild>
+              <Link to="/w/$workspaceSlug/databases" params={{ workspaceSlug: workspace.slug }}>
+                <Database />
+                托管数据库
+              </Link>
+            </Button>
             {isAdmin && (
               <Button variant="outline" size="sm" asChild>
                 <Link to="/w/$workspaceSlug/manage/settings" params={{ workspaceSlug: workspace.slug }}>

@@ -53,6 +53,14 @@ const (
 	MethodRailpack = "RAILPACK"
 )
 
+// Build source types (migrations/02_v0_2_0_core_features.sql builds.source_type).
+const (
+	// SourceTypeSnapshot marks builds from an uploaded, verified source snapshot.
+	SourceTypeSnapshot = "SNAPSHOT"
+	// SourceTypeGit marks builds whose source is cloned from a Git repository.
+	SourceTypeGit = "GIT"
+)
+
 // Config 的 Dockerfile 为空表示不显式指定：保存的应用配置与单次构建覆盖都允许为空，
 // 受理时按上下文根目录自动选择。Method 只在受理冻结后的配置快照中出现，保存配置时忽略。
 // 冻结后 Dockerfile 为实际使用的文件路径（相对源码归档根），Railpack 构建为空。
@@ -117,6 +125,10 @@ type View struct {
 	ApplicationID          string     `json:"applicationId"`
 	ActorID                string     `json:"actorId"`
 	SourceSnapshotID       string     `json:"sourceSnapshotId"`
+	SourceType             string     `json:"sourceType"`
+	GitRepoURL             string     `json:"gitRepoUrl"`
+	GitBranch              string     `json:"gitBranch"`
+	GitCommitSHA           string     `json:"gitCommitSha"`
 	ConfigRevision         int64      `json:"configRevision"`
 	Config                 Config     `json:"config"`
 	PolicyRevision         int64      `json:"policyRevision"`
@@ -154,12 +166,17 @@ type Dispatch struct {
 	NodeID, WorkerID, JobName, JobUID string
 	Command                           string
 	SourceSnapshotID, SourceSHA256    string
-	Config                            Config
-	RegistryID                        string
-	CredentialVersion                 int64
-	Repository, Tag, Platform         string
-	Execution                         inventory.ExecutionSummary
-	DeadlineAt                        time.Time
+	// Git provenance: populated for SourceTypeGit builds only; for snapshot
+	// builds all four stay empty and the worker pulls the source snapshot.
+	SourceType                string
+	GitRepoURL, GitBranch     string
+	GitCommitSHA              string
+	Config                    Config
+	RegistryID                string
+	CredentialVersion         int64
+	Repository, Tag, Platform string
+	Execution                 inventory.ExecutionSummary
+	DeadlineAt                time.Time
 }
 type Event struct {
 	AttemptID    string `json:"attemptId"`

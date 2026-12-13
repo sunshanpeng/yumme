@@ -3,12 +3,17 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -16,16 +21,20 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
+	"github.com/gorilla/websocket"
 	platformv1 "github.com/sunshanpeng/yumme/gen/go/platform/v1"
 	"github.com/sunshanpeng/yumme/gen/go/platform/v1/platformv1connect"
 	"github.com/sunshanpeng/yumme/internal/domains/authorization"
 	"github.com/sunshanpeng/yumme/internal/domains/build"
+	"github.com/sunshanpeng/yumme/internal/domains/database"
 	"github.com/sunshanpeng/yumme/internal/domains/deployment"
 	"github.com/sunshanpeng/yumme/internal/domains/enrollment"
 	"github.com/sunshanpeng/yumme/internal/infra/sourcearchive"
@@ -412,5 +421,448 @@ func TestProductHTTPSourceConfigurationBuildAndDeploymentBoundaries(t *testing.T
 	auditJSON, _ := json.Marshal(hashes)
 	if bytes.Contains(auditJSON, []byte("sensitive-build-token")) || bytes.Contains(auditJSON, []byte("registry-password")) {
 		t.Fatal("审计泄露秘密")
+	}
+}
+
+// —— v0.2.0 wiring：直发镜像、Git 源与 webhook 自动部署、托管数据库、容器终端 ——
+
+type wiringFixture struct {
+	product   *Server
+	base      string
+	client    *http.Client
+	csrf      connect.ClientOption
+	masterKey string
+	ws, app   string
+}
+
+// openWiringFixture 与正式装配共享完整装配（真实 PG/Redis、内存对象存储），
+// withWorkerCA 时生成自签 worker CA 以装配 mTLS 网关与终端路由，并完成管理员
+// 登录、工作空间与应用创建。
+func openWiringFixture(t *testing.T, withWorkerCA bool) wiringFixture {
+	t.Helper()
+	redis := os.Getenv("TEST_REDIS_ADDR")
+	if redis == "" {
+		t.Skip("未设置TEST_REDIS_ADDR")
+	}
+	db := testkit.OpenDatabase(t)
+	web := httptest.NewUnstartedServer(nil)
+	base := "http://" + web.Listener.Addr().String()
+	key := func(b byte) string { return base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{b}, 32)) }
+	config := Config{RedisAddress: redis, PublicBaseURL: base, SessionKey: key(41), CSRFKey: key(42), MasterKey: key(43), SourceStore: testkit.NewMemoryObjectStore(), AllowLocalHTTP: true}
+	if withWorkerCA {
+		caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.Now().UTC()
+		template := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "wiring-test-ca"}, NotBefore: now.Add(-time.Hour), NotAfter: now.Add(365 * 24 * time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature}
+		der, err := x509.CreateCertificate(rand.Reader, template, template, &caKey.PublicKey, caKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		keyDER, err := x509.MarshalPKCS8PrivateKey(caKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		directory := t.TempDir()
+		caPath, keyPath := filepath.Join(directory, "ca.pem"), filepath.Join(directory, "ca-key.pem")
+		if err := os.WriteFile(caPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), 0600); err != nil {
+			t.Fatal(err)
+		}
+		config.WorkerCACertificatePath, config.WorkerCAPrivateKeyPath = caPath, keyPath
+	}
+	product, err := openWithDatabase(context.Background(), db, config, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = product.Close() })
+	var suffix [4]byte
+	if _, err := rand.Read(suffix[:]); err != nil {
+		t.Fatal(err)
+	}
+	username := fmt.Sprintf("wiring-%x", suffix)
+	remoteAddr := fmt.Sprintf("[2001:db8:beef::%x:%x]:5000", suffix[:2], suffix[2:])
+	if _, err = product.Identity.InitializeAdmin(context.Background(), username, "safe-integration-password"); err != nil {
+		t.Fatal(err)
+	}
+	web.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.RemoteAddr = remoteAddr
+		product.Handler.ServeHTTP(w, r)
+	})
+	web.Start()
+	t.Cleanup(web.Close)
+	jar, _ := cookiejar.New(nil)
+	client := &http.Client{Jar: jar}
+	response, err := client.Get(base + "/auth/csrf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bootstrap struct {
+		CSRFToken string `json:"csrfToken"`
+	}
+	if err = json.NewDecoder(response.Body).Decode(&bootstrap); err != nil {
+		t.Fatal(err)
+	}
+	_ = response.Body.Close()
+	csrf := connect.WithInterceptors(connect.UnaryInterceptorFunc(func(next connect.UnaryFunc) connect.UnaryFunc {
+		return func(ctx context.Context, r connect.AnyRequest) (connect.AnyResponse, error) {
+			r.Header().Set("X-CSRF-Token", bootstrap.CSRFToken)
+			return next(ctx, r)
+		}
+	}))
+	identity := platformv1connect.NewIdentityServiceClient(client, base+"/api", csrf)
+	if _, err = identity.Login(context.Background(), connect.NewRequest(&platformv1.LoginRequest{Username: username, Password: "safe-integration-password"})); err != nil {
+		t.Fatal(err)
+	}
+	workspaces := platformv1connect.NewWorkspaceServiceClient(client, base+"/api", csrf)
+	createdSpace, err := workspaces.CreateWorkspace(context.Background(), connect.NewRequest(&platformv1.CreateWorkspaceRequest{Name: "接线空间", Slug: "wiring"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	applications := platformv1connect.NewApplicationServiceClient(client, base+"/api", csrf)
+	createdApp, err := applications.CreateApplication(context.Background(), connect.NewRequest(&platformv1.CreateApplicationRequest{WorkspaceId: createdSpace.Msg.Workspace.Id, Name: "wiring-app", IdempotencyKey: "create-wiring"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return wiringFixture{product: product, base: base, client: client, csrf: csrf, masterKey: key(43), ws: createdSpace.Msg.Workspace.Id, app: createdApp.Msg.Application.Id}
+}
+
+// seedExecutionFixture 保存已确认运行配置，并搭建节点/仓库/执行策略/空间配额 fixture，
+// 再按测试事实直接 UPDATE 节点资格与仓库验证（绝不代表真实推拉或认证）。
+func seedExecutionFixture(t *testing.T, f wiringFixture, runtimeReady bool) string {
+	t.Helper()
+	ctx := context.Background()
+	configs := platformv1connect.NewRuntimeConfigServiceClient(f.client, f.base+"/api", f.csrf)
+	suggested, err := configs.GetRuntimeConfig(ctx, connect.NewRequest(&platformv1.GetRuntimeConfigRequest{WorkspaceId: f.ws, ApplicationId: f.app}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := suggested.Msg.Config
+	if _, err = configs.SaveRuntimeConfig(ctx, connect.NewRequest(&platformv1.SaveRuntimeConfigRequest{WorkspaceId: f.ws, ApplicationId: f.app, Type: cfg.Type, Port: cfg.Port, Probe: cfg.Probe, Resources: cfg.Resources, Confirmed: true, IdempotencyKey: "config-wiring"})); err != nil {
+		t.Fatal(err)
+	}
+	inventory := platformv1connect.NewInventoryServiceClient(f.client, f.base+"/api", f.csrf)
+	node, err := inventory.CreateNode(ctx, connect.NewRequest(&platformv1.CreateNodeRequest{Name: "接线节点", WorkerId: "wiring-worker", Capacity: 1}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := inventory.CreateRegistry(ctx, connect.NewRequest(&platformv1.CreateRegistryRequest{Name: "接线仓库", Url: "https://registry.example.com", Username: "robot", Password: "registry-password"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = inventory.SaveExecutionPolicy(ctx, connect.NewRequest(&platformv1.SaveExecutionPolicyRequest{BuildNodeId: node.Msg.Node.Id, RuntimeNodeId: node.Msg.Node.Id, RegistryId: registry.Msg.Registry.Id, BaseDomain: "apps.example.com", ResourceDefault: &platformv1.ExecutionResources{CpuMillis: 100, MemoryMib: 128}, ResourceLimits: &platformv1.ExecutionResources{CpuMillis: 1000, MemoryMib: 1024}})); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = inventory.SetWorkspaceAllocation(ctx, connect.NewRequest(&platformv1.SetWorkspaceAllocationRequest{WorkspaceId: f.ws, AllowedNodeIds: []string{node.Msg.Node.Id}, MaxApplications: 10, BuildConcurrency: 1, CpuMillis: 2000, MemoryMib: 2048})); err != nil {
+		t.Fatal(err)
+	}
+	runtimeReadySQL := "FALSE"
+	if runtimeReady {
+		runtimeReadySQL = "TRUE"
+	}
+	if err = f.product.DB.Exec("UPDATE execution_nodes SET cluster_node_uid='test-node-uid',os='linux',arch='amd64',last_seen=NOW(),build_ready=TRUE,runtime_ready="+runtimeReadySQL+",ingress_ready="+runtimeReadySQL+",metrics_ready="+runtimeReadySQL+" WHERE id=?", node.Msg.Node.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err = f.product.DB.Exec("UPDATE registries SET verified_at=NOW(),verified_revision=revision WHERE id=?", registry.Msg.Registry.Id).Error; err != nil {
+		t.Fatal(err)
+	}
+	return node.Msg.Node.Id
+}
+
+// insertPlacementFixture 插入测试放置行，供部署领取与终端目标解析使用。
+func insertPlacementFixture(t *testing.T, f wiringFixture, nodeID string) {
+	t.Helper()
+	if err := f.product.DB.Exec("INSERT INTO application_placements(application_id,workspace_id,instance_id,node_id,worker_id,cluster_node_uid,policy_revision,runtime_type,default_domain) SELECT ?, ?, instance_id, ?, ?, 'test-node-uid', revision, 'HTTP', 'test.apps.example.com' FROM instance_execution_policies WHERE revision=1", f.app, f.ws, nodeID, "wiring-worker").Error; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// insertWorkerCertificateFixture 插入登记证书测试事实并返回其哈希与伪造证书。
+func insertWorkerCertificateFixture(t *testing.T, f wiringFixture, nodeID string) (string, *x509.Certificate) {
+	t.Helper()
+	fakeCertificate := &x509.Certificate{SerialNumber: big.NewInt(0xa1), Raw: []byte("test-certificate")}
+	certificateHash := sha256.Sum256(fakeCertificate.Raw)
+	if err := f.product.DB.Exec("INSERT INTO worker_certificates(serial,node_id,worker_id,certificate_sha256,public_key_sha256,not_before,not_after) VALUES ('a1',?,?,?,?,NOW()-INTERVAL '1 minute',NOW()+INTERVAL '1 day')", nodeID, "wiring-worker", hex.EncodeToString(certificateHash[:]), strings.Repeat("2", 64)).Error; err != nil {
+		t.Fatal(err)
+	}
+	return hex.EncodeToString(certificateHash[:]), fakeCertificate
+}
+
+// 直发镜像：Preview/Create RPC 走 image_ref，领取派发携带镜像引用且物化器
+// 对公共镜像（无仓库凭据）返回 nil 而不失败。
+func TestProductDirectImageDeploymentWiring(t *testing.T) {
+	f := openWiringFixture(t, false)
+	nodeID := seedExecutionFixture(t, f, true)
+	ctx := context.Background()
+	deployments := platformv1connect.NewDeploymentServiceClient(f.client, f.base+"/api", f.csrf)
+	const ref = "registry.example.com/team/app:v1.2.3"
+	expected := &platformv1.ExpectedRuntime{Generation: 0, ConfigRevision: 1}
+	preview, err := deployments.PreviewDeployment(ctx, connect.NewRequest(&platformv1.PreviewDeploymentRequest{WorkspaceId: f.ws, ApplicationId: f.app, ImageRef: ref, RuntimeConfigRevision: 1, ExpectedPolicyRevision: 1, Expected: expected}))
+	if err != nil {
+		t.Fatalf("direct image preview failed: %v", err)
+	}
+	if preview.Msg.ImageRef != ref {
+		t.Fatalf("direct image preview ref = %q, want %q", preview.Msg.ImageRef, ref)
+	}
+	if _, err = deployments.CreateDeployment(ctx, connect.NewRequest(&platformv1.CreateDeploymentRequest{WorkspaceId: f.ws, ApplicationId: f.app, ArtifactId: "401", ImageRef: ref, RuntimeConfigRevision: 1, ExpectedPolicyRevision: 1, Expected: expected, IdempotencyKey: "direct-image-both"})); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("产物与镜像互斥未拒绝: %v", err)
+	}
+	created, err := deployments.CreateDeployment(ctx, connect.NewRequest(&platformv1.CreateDeploymentRequest{WorkspaceId: f.ws, ApplicationId: f.app, ImageRef: ref, RuntimeConfigRevision: 1, ExpectedPolicyRevision: 1, Expected: expected, IdempotencyKey: "direct-image-1"}))
+	if err != nil || created.Msg.Deployment.Operation.Id == "" {
+		t.Fatalf("direct image create failed: %v", err)
+	}
+	// CreateDeployment already froze application_placements on the ready node.
+	certificateHash, fakeCertificate := insertWorkerCertificateFixture(t, f, nodeID)
+	worker := deployment.WorkerIdentity{NodeID: nodeID, WorkerID: "wiring-worker", CertificateSerial: "a1", CertificateSHA256: certificateHash}
+	dispatch, err := f.product.Deployments.ClaimPending(ctx, worker)
+	if err != nil {
+		t.Fatalf("领取部署: %v", err)
+	}
+	if dispatch.Action != deployment.Deploy || dispatch.Artifact.ImageRef != ref || dispatch.Artifact.RegistryID != "" || dispatch.Artifact.CredentialVersion != 0 {
+		t.Fatalf("直发镜像派发不完整: %+v", dispatch)
+	}
+	box, err := security.NewSecretBox(f.masterKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	materials := workerMaterials{db: f.product.DB, box: box, source: f.product.Sources, secrets: f.product.BuildSecrets, inventory: f.product.Inventory, gitsource: f.product.GitSources, baseURL: f.base}
+	identityWorker := enrollment.Identity{NodeID: worker.NodeID, WorkerID: worker.WorkerID, Serial: worker.CertificateSerial}
+	credential, err := materials.MaterializeDeployment(ctx, identityWorker, fakeCertificate, dispatch)
+	if err != nil || credential != nil {
+		t.Fatalf("公共直发镜像不应物化仓库凭据: %v %v", credential, err)
+	}
+}
+
+// Git 源与 webhook 自动部署：保存返回一次性密钥，HMAC 校验通过才创建 GIT 构建，
+// 幂等重投折叠到同一构建，分支不符忽略；RPC 手动触发支持分支覆盖并记录触发。
+func TestProductGitSourceWebhookAutoDeployWiring(t *testing.T) {
+	f := openWiringFixture(t, false)
+	seedExecutionFixture(t, f, true)
+	ctx := context.Background()
+	sources := platformv1connect.NewGitSourceServiceClient(f.client, f.base+"/api", f.csrf)
+	save := &platformv1.SaveGitSourceRequest{WorkspaceId: f.ws, ApplicationId: f.app, RepoUrl: "https://git.example.com/org/repo.git", Branch: "main", AuthType: "NONE", AutoDeploy: true, WebhookEnabled: true}
+	saved, err := sources.SaveGitSource(ctx, connect.NewRequest(save))
+	if err != nil || saved.Msg.WebhookSecret == "" || saved.Msg.Source.WebhookUrl == "" {
+		t.Fatalf("Git 源保存: %v", err)
+	}
+	updated, err := sources.SaveGitSource(ctx, connect.NewRequest(save))
+	if err != nil || updated.Msg.WebhookSecret != "" {
+		t.Fatalf("Git 源更新不应重复发放密钥: %v", err)
+	}
+	token := strings.TrimPrefix(saved.Msg.Source.WebhookUrl, f.base+"/webhooks/git/")
+	commit := strings.Repeat("a1b2c3d4", 8)
+	body := []byte(`{"ref":"refs/heads/main","after":"` + commit + `"}`)
+	mac := hmac.New(sha256.New, []byte(saved.Msg.WebhookSecret))
+	mac.Write(body)
+	signature := "sha256=" + hex.EncodeToString(mac.Sum(nil))
+	post := func(payload []byte, header, hookToken string) *http.Response {
+		t.Helper()
+		request, requestErr := http.NewRequest(http.MethodPost, f.base+"/webhooks/git/"+hookToken, bytes.NewReader(payload))
+		if requestErr != nil {
+			t.Fatal(requestErr)
+		}
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("X-GitHub-Delivery", "del-1")
+		if header != "" {
+			request.Header.Set("X-Hub-Signature-256", header)
+		}
+		response, requestErr := http.DefaultClient.Do(request)
+		if requestErr != nil {
+			t.Fatal(requestErr)
+		}
+		return response
+	}
+	accepted := post(body, signature, token)
+	var payload struct {
+		BuildID string `json:"buildId"`
+		State   string `json:"state"`
+	}
+	if err = json.NewDecoder(accepted.Body).Decode(&payload); err != nil {
+		t.Fatal(err)
+	}
+	_ = accepted.Body.Close()
+	if accepted.StatusCode != http.StatusAccepted || payload.BuildID == "" || payload.State != "QUEUED" {
+		t.Fatalf("webhook 受理: %d %+v", accepted.StatusCode, payload)
+	}
+	builds := platformv1connect.NewBuildServiceClient(f.client, f.base+"/api", f.csrf)
+	created, err := builds.GetBuild(ctx, connect.NewRequest(&platformv1.GetBuildRequest{WorkspaceId: f.ws, ApplicationId: f.app, BuildId: payload.BuildID}))
+	if err != nil || created.Msg.Build.SourceType != "GIT" || created.Msg.Build.GitRepoUrl != "https://git.example.com/org/repo.git" || created.Msg.Build.GitBranch != "main" || created.Msg.Build.GitCommitSha != commit || !created.Msg.Build.AutoDeploy {
+		t.Fatalf("GIT 构建来源字段: %v %+v", err, created.Msg.Build)
+	}
+	// 同一投递重投：幂等键折叠到同一构建。
+	redelivered := post(body, signature, token)
+	var redeliveredPayload struct {
+		BuildID string `json:"buildId"`
+	}
+	_ = json.NewDecoder(redelivered.Body).Decode(&redeliveredPayload)
+	_ = redelivered.Body.Close()
+	if redelivered.StatusCode != http.StatusAccepted || redeliveredPayload.BuildID != payload.BuildID {
+		t.Fatalf("webhook 幂等重投: %d %q", redelivered.StatusCode, redeliveredPayload.BuildID)
+	}
+	// 签名不符与未知 token 一律 401。
+	if rejected := post(body, "sha256="+strings.Repeat("0", 64), token); rejected.StatusCode != http.StatusUnauthorized {
+		_ = rejected.Body.Close()
+		t.Fatalf("伪造签名未拒绝: %d", rejected.StatusCode)
+	}
+	if rejected := post(body, signature, "totally-unknown-token"); rejected.StatusCode != http.StatusUnauthorized {
+		_ = rejected.Body.Close()
+		t.Fatalf("未知 token 未拒绝: %d", rejected.StatusCode)
+	}
+	// Branch mismatch: authentic signature is accepted with ignored=true and no build created.
+	devBody := []byte(`{"ref":"refs/heads/dev","after":"` + commit + `"}`)
+	devMac := hmac.New(sha256.New, []byte(saved.Msg.WebhookSecret))
+	devMac.Write(devBody)
+	devSig := "sha256=" + hex.EncodeToString(devMac.Sum(nil))
+	ignored := post(devBody, devSig, token)
+	var ignoredPayload struct {
+		Ignored bool   `json:"ignored"`
+		Reason  string `json:"reason"`
+	}
+	_ = json.NewDecoder(ignored.Body).Decode(&ignoredPayload)
+	_ = ignored.Body.Close()
+	if ignored.StatusCode != http.StatusOK || !ignoredPayload.Ignored || ignoredPayload.Reason == "" {
+		t.Fatalf("分支不符应忽略: %d %+v", ignored.StatusCode, ignoredPayload)
+	}
+	// RPC 手动触发：分支覆盖 + 记录触发提交。
+	triggerCommit := strings.Repeat("0f9e8d7c", 8)
+	triggered, err := sources.TriggerGitBuild(ctx, connect.NewRequest(&platformv1.TriggerGitBuildRequest{WorkspaceId: f.ws, ApplicationId: f.app, Branch: "develop", CommitSha: triggerCommit, AutoDeploy: true, RuntimeConfigRevision: 1, ExpectedPolicyRevision: 1, IdempotencyKey: "rpc-trigger"}))
+	if err != nil || triggered.Msg.Build.SourceType != "GIT" || triggered.Msg.Build.GitBranch != "develop" || triggered.Msg.Build.GitCommitSha != triggerCommit {
+		t.Fatalf("手动触发: %v", err)
+	}
+	viewed, err := sources.GetGitSource(ctx, connect.NewRequest(&platformv1.GetGitSourceRequest{WorkspaceId: f.ws, ApplicationId: f.app}))
+	if err != nil || viewed.Msg.Source.LastCommitSha != triggerCommit {
+		t.Fatalf("触发记录: %v %q", err, viewed.Msg.Source.GetLastCommitSha())
+	}
+}
+
+// 托管数据库：CRUD RPC 全链路（就绪节点放置、凭据仅凭 Reveal 暴露、状态调整、
+// 确认名删除、worker 观察完成删除）。
+func TestProductManagedDatabaseWiring(t *testing.T) {
+	f := openWiringFixture(t, false)
+	nodeID := seedExecutionFixture(t, f, true)
+	ctx := context.Background()
+	databases := platformv1connect.NewDatabaseServiceClient(f.client, f.base+"/api", f.csrf)
+	created, err := databases.CreateDatabase(ctx, connect.NewRequest(&platformv1.CreateDatabaseRequest{WorkspaceId: f.ws, Name: "orders-db", Engine: "POSTGRES", Version: "17", StorageSizeGib: 5, CpuMillis: 250, MemoryMib: 256}))
+	if err != nil || created.Msg.Database.Id == "" {
+		t.Fatalf("数据库创建: %v", err)
+	}
+	id := created.Msg.Database.Id
+	if created.Msg.Database.Engine != "POSTGRES" || created.Msg.Database.WorkspaceId != f.ws {
+		t.Fatalf("数据库视图不完整: %+v", created.Msg.Database)
+	}
+	if _, err = databases.CreateDatabase(ctx, connect.NewRequest(&platformv1.CreateDatabaseRequest{WorkspaceId: f.ws, Name: "orders-db", Engine: "POSTGRES", Version: "17"})); connect.CodeOf(err) != connect.CodeAborted {
+		t.Fatalf("duplicate database name not rejected with conflict: %v", err)
+	}
+	viewed, err := databases.GetDatabase(ctx, connect.NewRequest(&platformv1.GetDatabaseRequest{WorkspaceId: f.ws, DatabaseId: id}))
+	if err != nil || viewed.Msg.Database.Name != "orders-db" || bytes.Contains([]byte(viewed.Msg.Database.String()), []byte("password")) {
+		t.Fatalf("数据库读取: %v", err)
+	}
+	listed, err := databases.ListDatabases(ctx, connect.NewRequest(&platformv1.ListDatabasesRequest{WorkspaceId: f.ws}))
+	if err != nil || len(listed.Msg.Databases) != 1 {
+		t.Fatalf("数据库列表: %v", err)
+	}
+	revealed, err := databases.RevealDatabaseCredentials(ctx, connect.NewRequest(&platformv1.RevealDatabaseCredentialsRequest{WorkspaceId: f.ws, DatabaseId: id}))
+	if err != nil || revealed.Msg.Password == "" || revealed.Msg.ConnectionUrl == "" {
+		t.Fatalf("凭据揭示: %v", err)
+	}
+	stopped, err := databases.ChangeDatabaseState(ctx, connect.NewRequest(&platformv1.ChangeDatabaseStateRequest{WorkspaceId: f.ws, DatabaseId: id, Action: "STOP"}))
+	if err != nil || stopped.Msg.Database.DesiredState != "STOPPED" {
+		t.Fatalf("停止: %v %+v", err, stopped.Msg.Database)
+	}
+	if _, err = databases.ChangeDatabaseState(ctx, connect.NewRequest(&platformv1.ChangeDatabaseStateRequest{WorkspaceId: f.ws, DatabaseId: id, Action: "PAUSE"})); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("任意状态未拒绝: %v", err)
+	}
+	if _, err = databases.DeleteDatabase(ctx, connect.NewRequest(&platformv1.DeleteDatabaseRequest{WorkspaceId: f.ws, DatabaseId: id, DeleteVolume: true, ConfirmName: "wrong-name"})); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("确认名不符未拒绝: %v", err)
+	}
+	deleted, err := databases.DeleteDatabase(ctx, connect.NewRequest(&platformv1.DeleteDatabaseRequest{WorkspaceId: f.ws, DatabaseId: id, DeleteVolume: true, ConfirmName: "orders-db"}))
+	if err != nil || deleted.Msg.Database.DesiredState != "DELETING" {
+		t.Fatalf("删除: %v %+v", err, deleted.Msg.Database)
+	}
+	if err = f.product.Databases.ApplyObservation(ctx, nodeID, database.Observation{WorkspaceID: f.ws, DatabaseID: id, Generation: deleted.Msg.Database.Generation, Deleted: true, CollectedUnixMilli: time.Now().UnixMilli()}); err != nil {
+		t.Fatalf("删除观察: %v", err)
+	}
+	if _, err = databases.GetDatabase(ctx, connect.NewRequest(&platformv1.GetDatabaseRequest{WorkspaceId: f.ws, DatabaseId: id})); connect.CodeOf(err) != connect.CodeNotFound {
+		t.Fatalf("删除后应不存在: %v", err)
+	}
+}
+
+// 容器终端：路由挂在会话中间件之后，未登录 401、跨源 403、合法升级返回错误
+// 帧（无 worker 在线），且每次结果都写入 application.terminal 审计。
+func TestProductTerminalWiring(t *testing.T) {
+	f := openWiringFixture(t, true)
+	if f.product.WorkerGateway == nil {
+		t.Fatal("配置 worker CA 后网关必须装配")
+	}
+	nodeID := seedExecutionFixture(t, f, true)
+	insertPlacementFixture(t, f, nodeID)
+	terminalPath := f.base + "/ws/workspaces/" + f.ws + "/apps/" + f.app + "/terminal"
+	// 未登录：无 Cookie 无 Origin → 401。
+	anonymous, err := http.Get(terminalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = anonymous.Body.Close()
+	if anonymous.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("未登录终端应 401: %d", anonymous.StatusCode)
+	}
+	// 已登录但跨源 Origin → 403。
+	foreign, requestErr := http.NewRequest(http.MethodGet, terminalPath, nil)
+	if requestErr != nil {
+		t.Fatal(requestErr)
+	}
+	foreign.Header.Set("Origin", "https://evil.example.com")
+	rejected, err := f.client.Do(foreign)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = rejected.Body.Close()
+	if rejected.StatusCode != http.StatusForbidden {
+		t.Fatalf("跨源终端应 403: %d", rejected.StatusCode)
+	}
+	// 合法同源升级：WebSocket 握手成功后，无 worker 在线应收到 WORKER_OFFLINE 错误帧。
+	header := http.Header{}
+	header.Set("Origin", f.base)
+	parsed, err := url.Parse(f.base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cookie := range f.client.Jar.Cookies(parsed) {
+		header.Add("Cookie", cookie.Name+"="+cookie.Value)
+	}
+	wsURL := "ws" + strings.TrimPrefix(terminalPath, "http")
+	connection, _, dialErr := websocket.DefaultDialer.Dial(wsURL, header)
+	if dialErr != nil {
+		t.Fatalf("终端升级被拒: %v", dialErr)
+	}
+	defer connection.Close()
+	_, message, readErr := connection.ReadMessage()
+	if readErr != nil {
+		t.Fatalf("读取终端帧: %v", readErr)
+	}
+	var frame struct {
+		Type    string `json:"type"`
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(message, &frame) != nil || frame.Type != "error" || frame.Message != "WORKER_OFFLINE" {
+		t.Fatalf("终端首帧应报告 worker 离线: %s", message)
+	}
+	// Authenticated terminal session must emit an application.terminal audit record.
+	var audited int64
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if err = f.product.DB.Table("audit_events").Where("action = ?", "application.terminal").Count(&audited).Error; err != nil {
+			t.Fatal(err)
+		}
+		if audited >= 1 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if audited < 1 {
+		t.Fatalf("expected at least 1 application.terminal audit event, got %d", audited)
 	}
 }

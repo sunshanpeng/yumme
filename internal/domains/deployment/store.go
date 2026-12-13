@@ -17,6 +17,8 @@ func LockActiveApplicationForDispatch(tx *gorm.DB, workspaceID, applicationID st
 }
 
 // FrozenDeployment 是部署凭据材料化所需的最小冻结事实（六表 JOIN 的结果）。
+// 直接镜像发布的 registry_id/credential_version 为 NULL，SELECT 侧用 COALESCE
+// 归一为空值/零值，保持结构体字段形态与 Dispatch.Artifact 的公共投影一致。
 type FrozenDeployment struct {
 	RegistryID, Repository, Digest, Platform, Action string
 	CredentialVersion                                int64
@@ -30,7 +32,7 @@ type FrozenDeployment struct {
 func FrozenDeploymentForDispatch(tx *gorm.DB, dispatch Dispatch, worker WorkerIdentity, certificateSHA256 string) (FrozenDeployment, error) {
 	var frozen FrozenDeployment
 	err := tx.Table("application_runtime_states AS s").
-		Select("r.registry_id,r.credential_version,r.repository,r.digest,r.platform,o.action").
+		Select("COALESCE(CAST(r.registry_id AS TEXT), '') AS registry_id, COALESCE(r.credential_version, 0) AS credential_version, r.repository, r.digest, r.platform, o.action").
 		Joins("JOIN deployment_operations o ON o.id = s.active_operation_id AND o.workspace_id = s.workspace_id AND o.application_id = s.application_id").
 		Joins("JOIN application_releases r ON r.id = o.release_id AND r.workspace_id = o.workspace_id AND r.application_id = o.application_id").
 		Joins("JOIN application_placements p ON p.workspace_id = s.workspace_id AND p.application_id = s.application_id").

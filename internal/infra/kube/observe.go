@@ -175,12 +175,12 @@ func (r *Runtime) Observe(ctx context.Context, c RuntimeChange, http bool) (Runt
 			e.OldPodsExited = false
 			continue
 		}
-		if len(p.Spec.Containers) != 1 || p.Spec.Containers[0].Image != c.Release.Image || !correctImageID(pe.ImageID, c.Release.Image) {
+		if len(p.Spec.Containers) != 1 || p.Spec.Containers[0].Image != c.Release.Image || !releaseImageIDMatches(c.Release, pe.ImageID) {
 			// 可运维性：pod 级证据失败时输出三个子条件的事实值（引用/ID 均为公开形态）。
 			if p.Spec.Containers[0].Image != c.Release.Image {
 				e.Reasons = append(e.Reasons, "pod镜像与命令不一致: pod="+p.Spec.Containers[0].Image+" 命令="+c.Release.Image)
 			}
-			if !correctImageID(pe.ImageID, c.Release.Image) {
+			if !releaseImageIDMatches(c.Release, pe.ImageID) {
 				e.Reasons = append(e.Reasons, "pod imageID证据不足: id="+pe.ImageID+" 命令="+c.Release.Image)
 			}
 			if p.Annotations[annotationSnapshot] != fingerprint(c.Release) {

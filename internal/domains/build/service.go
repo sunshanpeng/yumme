@@ -171,11 +171,8 @@ func (s *Service) latestRevision(tx *gorm.DB, ws, app string) (int64, bool, erro
 }
 func (s *Service) prepare(tx *gorm.DB, ws, app string, in CreateInput) (Preview, settingsRecord, policyRecord, registryRecord, error) {
 	var out Preview
-	var settings settingsRecord
-	var policy policyRecord
-	var registry registryRecord
 	fail := func(err error) (Preview, settingsRecord, policyRecord, registryRecord, error) {
-		return out, settings, policy, registry, err
+		return out, settingsRecord{}, policyRecord{}, registryRecord{}, err
 	}
 	if in.ExpectedPolicyRevision < 1 || in.ConfigRevision < 0 || (!in.AutoDeploy && (in.RuntimeConfigRevision != 0 || in.ExpectedServingRelease != "")) || len(in.SourceSnapshotID) > 128 || strings.ContainsRune(in.SourceSnapshotID, 0) || !utf8.ValidString(in.SourceSnapshotID) || (in.ExpectedServingRelease != "" && !store.ValidID(in.ExpectedServingRelease)) {
 		return fail(authorization.ErrInvalid)
@@ -234,41 +231,58 @@ func (s *Service) prepare(tx *gorm.DB, ws, app string, in CreateInput) (Preview,
 		}
 		out.RuntimeConfigRevision = &revision
 	}
-	if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Where("singleton = TRUE").Take(&settings).Error; err != nil {
-		return fail(missing(err))
+	settings, policy, registry, execution, err := s.prepareExecution(tx, ws, app, in.ExpectedPolicyRevision)
+	if err != nil {
+		return fail(err)
 	}
-	if settings.PolicyRevision != in.ExpectedPolicyRevision {
-		return fail(authorization.ErrConflict)
+	out.Execution = execution
+	return out, settings, policy, registry, nil
+}
+
+// prepareExecution re-reads and re-verifies the frozen execution facts shared
+// by snapshot and Git build acceptance: instance settings, execution policy,
+// registry verification, workspace allocation, and build node eligibility.
+// expectedPolicyRevision keeps the caller's revision CAS against the current
+// instance settings; any mismatch is a conflict, never a silent fallback.
+func (s *Service) prepareExecution(tx *gorm.DB, ws, app string, expectedPolicyRevision int64) (settingsRecord, policyRecord, registryRecord, inventory.ExecutionSummary, error) {
+	var settings settingsRecord
+	var policy policyRecord
+	var registry registryRecord
+	if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Where("singleton = TRUE").Take(&settings).Error; err != nil {
+		return settings, policy, registry, inventory.ExecutionSummary{}, missing(err)
+	}
+	if settings.PolicyRevision != expectedPolicyRevision {
+		return settings, policy, registry, inventory.ExecutionSummary{}, authorization.ErrConflict
 	}
 	if err := tx.Where("instance_id = ? AND revision = ?", settings.ID, settings.PolicyRevision).Take(&policy).Error; err != nil {
-		return fail(err)
+		return settings, policy, registry, inventory.ExecutionSummary{}, err
 	}
 	var allocation allocationRecord
 	if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).Where("workspace_id = ? AND instance_id = ?", ws, settings.ID).Take(&allocation).Error; err != nil {
-		return fail(fmt.Errorf("%w: 分配不存在: %v", inventory.ErrNotReady, err))
+		return settings, policy, registry, inventory.ExecutionSummary{}, fmt.Errorf("%w: 分配不存在: %v", inventory.ErrNotReady, err)
 	}
 	var count int64
 	if err := tx.Table("workspace_allocation_nodes").Where("workspace_id = ? AND instance_id = ? AND node_id = ?", ws, settings.ID, policy.BuildNodeID).Count(&count).Error; err != nil {
-		return fail(err)
+		return settings, policy, registry, inventory.ExecutionSummary{}, err
 	}
 	if count != 1 {
-		return fail(fmt.Errorf("%w: 策略节点不在工作空间分配范围", inventory.ErrNotReady))
+		return settings, policy, registry, inventory.ExecutionSummary{}, fmt.Errorf("%w: 策略节点不在工作空间分配范围", inventory.ErrNotReady)
 	}
 	var node nodeRecord
 	if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).First(&node, "id = ? AND instance_id = ?", policy.BuildNodeID, settings.ID).Error; err != nil {
-		return fail(err)
+		return settings, policy, registry, inventory.ExecutionSummary{}, err
 	}
 	if !nodeReady(node, time.Now()) {
-		return fail(fmt.Errorf("%w: 构建节点资格未通过 (%s/%s, %s, buildReady=%t)", inventory.ErrNotReady, node.OS, node.Arch, node.Status, node.BuildReady))
+		return settings, policy, registry, inventory.ExecutionSummary{}, fmt.Errorf("%w: 构建节点资格未通过 (%s/%s, %s, buildReady=%t)", inventory.ErrNotReady, node.OS, node.Arch, node.Status, node.BuildReady)
 	}
 	if err := tx.Clauses(clause.Locking{Strength: "SHARE"}).First(&registry, "id = ? AND instance_id = ?", policy.RegistryID, settings.ID).Error; err != nil {
-		return fail(err)
+		return settings, policy, registry, inventory.ExecutionSummary{}, err
 	}
 	if registry.Status != "ACTIVE" || registry.VerifiedAt == nil || registry.VerifiedRevision == nil || *registry.VerifiedRevision != registry.Revision {
-		return fail(fmt.Errorf("%w: 输出仓库当前版本尚未验证", inventory.ErrNotReady))
+		return settings, policy, registry, inventory.ExecutionSummary{}, fmt.Errorf("%w: 输出仓库当前版本尚未验证", inventory.ErrNotReady)
 	}
 	if policy.ResourceDefault.CPUMillis > allocation.CPUMillis || policy.ResourceDefault.MemoryMiB > allocation.MemoryMiB {
-		return fail(fmt.Errorf("%w: 默认资源超过工作空间分配额度", inventory.ErrNotReady))
+		return settings, policy, registry, inventory.ExecutionSummary{}, fmt.Errorf("%w: 默认资源超过工作空间分配额度", inventory.ErrNotReady)
 	}
 	if policy.ResourceLimits.CPUMillis > allocation.CPUMillis {
 		policy.ResourceLimits.CPUMillis = allocation.CPUMillis
@@ -282,8 +296,8 @@ func (s *Service) prepare(tx *gorm.DB, ws, app string, in CreateInput) (Preview,
 		repo += prefix + "/"
 	}
 	repo += app
-	out.Execution = inventory.ExecutionSummary{PolicyRevision: policy.Revision, Platform: Platform, NodeID: node.ID, NodeName: node.Name, ImageRepository: repo, ResourceDefault: policy.ResourceDefault, ResourceLimits: policy.ResourceLimits, Ready: true}
-	return out, settings, policy, registry, nil
+	execution := inventory.ExecutionSummary{PolicyRevision: policy.Revision, Platform: Platform, NodeID: node.ID, NodeName: node.Name, ImageRepository: repo, ResourceDefault: policy.ResourceDefault, ResourceLimits: policy.ResourceLimits, Ready: true}
+	return settings, policy, registry, execution, nil
 }
 func nodeReady(node nodeRecord, now time.Time) bool {
 	return node.Status == "ACTIVE" && node.BuildReady && node.OS == "linux" && node.Arch == "amd64" && node.ClusterNodeUID != "" && node.LastSeen != nil && now.Sub(*node.LastSeen) <= 90*time.Second && !node.LastSeen.After(now.Add(30*time.Second))
@@ -355,7 +369,7 @@ func (s *Service) create(ctx context.Context, p authorization.Principal, ws, app
 			return err
 		}
 		now := time.Now().UTC()
-		record := buildRecord{ID: id, WorkspaceID: ws, ApplicationID: app, ActorID: current.UserID, ActorAuthVersion: current.AuthVersion, IdempotencyKey: in.IdempotencyKey, Fingerprint: fingerprint, SourceSnapshotID: preview.SourceSnapshotID, SourceSHA256: preview.SourceSHA256, ConfigRevision: in.ConfigRevision, ConfigSnapshot: preview.Config, InstanceID: settings.ID, PolicyRevision: policy.Revision, NodeID: policy.BuildNodeID, RegistryID: registry.ID, CredentialVersion: registry.CredentialVersion, Repository: preview.Execution.ImageRepository, Tag: id, Platform: Platform, ExecutionSnapshot: preview.Execution, AutoDeploy: in.AutoDeploy, RuntimeConfigRevision: preview.RuntimeConfigRevision, RetryOf: retry, State: Queued, DesiredState: "RUN", Version: 1, CreatedAt: now, UpdatedAt: now, DeadlineAt: now.Add(time.Hour)}
+		record := buildRecord{ID: id, WorkspaceID: ws, ApplicationID: app, ActorID: current.UserID, ActorAuthVersion: current.AuthVersion, IdempotencyKey: in.IdempotencyKey, Fingerprint: fingerprint, SourceType: SourceTypeSnapshot, SourceSnapshotID: &preview.SourceSnapshotID, SourceSHA256: preview.SourceSHA256, ConfigRevision: in.ConfigRevision, ConfigSnapshot: preview.Config, InstanceID: settings.ID, PolicyRevision: policy.Revision, NodeID: policy.BuildNodeID, RegistryID: registry.ID, CredentialVersion: registry.CredentialVersion, Repository: preview.Execution.ImageRepository, Tag: id, Platform: Platform, ExecutionSnapshot: preview.Execution, AutoDeploy: in.AutoDeploy, RuntimeConfigRevision: preview.RuntimeConfigRevision, RetryOf: retry, State: Queued, DesiredState: "RUN", Version: 1, CreatedAt: now, UpdatedAt: now, DeadlineAt: now.Add(time.Hour)}
 		if in.ExpectedServingRelease != "" {
 			record.ExpectedServingRelease = &in.ExpectedServingRelease
 		}
@@ -381,7 +395,10 @@ func (s *Service) create(ctx context.Context, p authorization.Principal, ws, app
 	return out, err
 }
 func (s *Service) view(tx *gorm.DB, b buildRecord) (View, error) {
-	out := View{ID: b.ID, WorkspaceID: b.WorkspaceID, ApplicationID: b.ApplicationID, ActorID: b.ActorID, SourceSnapshotID: b.SourceSnapshotID, ConfigRevision: b.ConfigRevision, Config: b.ConfigSnapshot, PolicyRevision: b.PolicyRevision, NodeID: b.NodeID, Repository: b.Repository, Platform: b.Platform, State: b.State, Stage: b.Stage, DesiredState: b.DesiredState, ErrorCode: b.ErrorCode, QueueReason: b.QueueReason, Version: b.Version, AutoDeploy: b.AutoDeploy, RuntimeConfigRevision: b.RuntimeConfigRevision, RetryOf: b.RetryOf, LogsComplete: b.LogsComplete, LogsTruncated: b.LogsTruncated, CreatedAt: b.CreatedAt, FinishedAt: b.FinishedAt}
+	out := View{ID: b.ID, WorkspaceID: b.WorkspaceID, ApplicationID: b.ApplicationID, ActorID: b.ActorID, SourceType: b.SourceType, GitRepoURL: b.GitRepoURL, GitBranch: b.GitBranch, GitCommitSHA: b.GitCommitSHA, ConfigRevision: b.ConfigRevision, Config: b.ConfigSnapshot, PolicyRevision: b.PolicyRevision, NodeID: b.NodeID, Repository: b.Repository, Platform: b.Platform, State: b.State, Stage: b.Stage, DesiredState: b.DesiredState, ErrorCode: b.ErrorCode, QueueReason: b.QueueReason, Version: b.Version, AutoDeploy: b.AutoDeploy, RuntimeConfigRevision: b.RuntimeConfigRevision, RetryOf: b.RetryOf, LogsComplete: b.LogsComplete, LogsTruncated: b.LogsTruncated, CreatedAt: b.CreatedAt, FinishedAt: b.FinishedAt}
+	if b.SourceSnapshotID != nil {
+		out.SourceSnapshotID = *b.SourceSnapshotID
+	}
 	if b.ExpectedServingRelease != nil {
 		out.ExpectedServingRelease = *b.ExpectedServingRelease
 	}

@@ -27,6 +27,9 @@ message Build {
   string desired_state = 14; string error_code = 15; string queue_reason = 16; int64 version = 17;
   bool auto_deploy = 18; optional int64 runtime_config_revision = 19; string retry_of = 20;
   bool logs_complete = 21; bool logs_truncated = 22; string created_at = 23; string finished_at = 24; Artifact artifact = 25;
+  // Git source provenance: source_type distinguishes UPLOAD and GIT builds;
+  // git_* fields are filled only for builds created from a connected git repository.
+  string source_type = 26; string git_repo_url = 27; string git_branch = 28; string git_commit_sha = 29;
 }
 message BuildPreview { string source_snapshot_id = 1; string source_sha256 = 2; int64 config_revision = 3; BuildConfig config = 4; ExecutionSummary execution = 5; bool auto_deploy = 6; optional int64 runtime_config_revision = 7; }
 message BuildInput {

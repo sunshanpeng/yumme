@@ -11,8 +11,10 @@ import (
 	"github.com/sunshanpeng/yumme/internal/domains/authorization"
 	"github.com/sunshanpeng/yumme/internal/domains/build"
 	"github.com/sunshanpeng/yumme/internal/domains/buildsecret"
+	"github.com/sunshanpeng/yumme/internal/domains/database"
 	"github.com/sunshanpeng/yumme/internal/domains/deployment"
 	"github.com/sunshanpeng/yumme/internal/domains/enrollment"
+	"github.com/sunshanpeng/yumme/internal/domains/gitsource"
 	"github.com/sunshanpeng/yumme/internal/domains/identity"
 	"github.com/sunshanpeng/yumme/internal/domains/inventory"
 	"github.com/sunshanpeng/yumme/internal/domains/oauth"
@@ -103,6 +105,7 @@ type Builds interface {
 	SaveConfig(context.Context, authorization.Principal, string, string, int64, build.Config) (int64, error)
 	CreatePreview(context.Context, authorization.Principal, string, string, build.CreateInput) (build.Preview, error)
 	CreateBuild(context.Context, authorization.Principal, string, string, build.CreateInput) (build.View, error)
+	CreateGitBuild(context.Context, authorization.Principal, string, string, build.GitBuildInput) (build.View, error)
 	Get(context.Context, authorization.Principal, string, string, string) (build.View, error)
 	List(context.Context, authorization.Principal, string, string, int, string) (build.Page, error)
 	ReadLogs(context.Context, authorization.Principal, string, string, string, int64, int) (build.Logs, error)
@@ -122,6 +125,26 @@ type Deployments interface {
 	Start(context.Context, authorization.Principal, string, string, deployment.ChangeInput) (deployment.Result, error)
 	Stop(context.Context, authorization.Principal, string, string, deployment.ChangeInput) (deployment.Result, error)
 	Restart(context.Context, authorization.Principal, string, string, deployment.ChangeInput) (deployment.Result, error)
+}
+
+// GitSources exposes the saved Git repository configuration plus trigger
+// bookkeeping; the token and webhook secret never round-trip through MCP.
+type GitSources interface {
+	Get(context.Context, authorization.Principal, string, string) (*gitsource.GitSource, error)
+	Save(context.Context, authorization.Principal, string, string, gitsource.SaveInput) (gitsource.GitSource, string, error)
+	Delete(context.Context, authorization.Principal, string, string) error
+	RotateWebhookSecret(context.Context, authorization.Principal, string, string) (gitsource.GitSource, string, error)
+	RecordTrigger(context.Context, string, string, string) error
+}
+
+// Databases exposes the managed database lifecycle; credentials only surface
+// through RevealCredentials and are not exposed as an MCP tool.
+type Databases interface {
+	Create(context.Context, authorization.Principal, string, database.CreateInput) (database.Database, error)
+	Get(context.Context, authorization.Principal, string, string) (database.Database, error)
+	List(context.Context, authorization.Principal, string, int, string) ([]database.Database, string, error)
+	ChangeState(context.Context, authorization.Principal, string, string, string) (database.Database, error)
+	Delete(context.Context, authorization.Principal, string, string, bool, string) (database.Database, error)
 }
 
 type Inventory interface {
@@ -177,6 +200,8 @@ type Services struct {
 	Sources        Sources
 	Builds         Builds
 	Deployments    Deployments
+	GitSources     GitSources
+	Databases      Databases
 	Inventory      Inventory
 	Enrollment     Enrollment
 	Audit          Audit

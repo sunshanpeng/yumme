@@ -110,11 +110,14 @@ OAuth、worker TLS、可观测性），键名与命令行 flag 一致，完整�
 
 「全局管理 → 执行节点」的集群机器清单读取默认运行节点 worker 的最新心跳。worker 服务账号需要 Kubernetes `nodes:list`，示例权限见 [RBAC 配置](../deploy/kubernetes/rbac.example.yaml)。单次最多 256 台，超过上限时标明截断。worker 离线、上报过期或权限不足时，页面显示原因；调度封锁一列反映节点的 `spec.unschedulable`。
 
+v0.2.0 起的 worker 能力边界：容器化 worker 镜像（[worker Dockerfile](../deploy/worker.Dockerfile)）已内置 `git`，用于集群内 Git 源码拉取构建；全容器化 All-in-One 清单（[00-namespace-rbac.yaml](../deploy/all-in-one/manifests/00-namespace-rbac.yaml)）中的 `yumme-cluster-worker` ClusterRole 新增 `pods/exec`（`create`、`get`），仅供容器 Web 终端使用——运行时由 worker 侧 `kubeexec` 严格限定为自有 `prod-<空间名>` 命名空间内、携带完整 `yumme.dev/*` 归属标签的应用 Pod，`yumme-system` 与 `kube-system` 显式拒绝，仍不授予 `nodes/proxy`、`pods/attach` 或 `delete namespaces`。
+
 使用 VS Code 调试时，`Go: Control` 读取常规启动配置，`Go: Worker` 按 [启动配置](../.vscode/launch.json) 将本机环境中的执行参数传入 `yumme-worker run`。
 
 ## 4. 反向代理与 HTTPS（生产必须）
 
-- 公网入口必须由可信反向代理以 HTTPS 终止，并把全部路径（包括 `/auth/`、`/api/`、`/transfer/`、`/oauth/`、`/mcp/`、`/.well-known/`）转发到 `--public-addr` 且保留原始 Host 头（传输与会话校验 Host 必须等于 `--public-base-url` host，防 DNS 重绑定）；`/transfer/` 的大文件上传需放宽反代的 body 上限（源码上限见运行配置）。管理监听 `--admin-addr`（/healthz、/metrics）不进反向代理，Prometheus 抓取走管理网络或带访问控制的内部通道。
+- 公网入口必须由可信反向代理以 HTTPS 终止，并把全部路径（包括 `/auth/`、`/api/`、`/transfer/`、`/oauth/`、`/mcp/`、`/.well-known/`、`/webhooks/git/`、`/ws/`）转发到 `--public-addr` 且保留原始 Host 头（传输与会话校验 Host 必须等于 `--public-base-url` host，防 DNS 重绑定）；`/transfer/` 的大文件上传需放宽反代的 body 上限（源码上限见运行配置）。管理监听 `--admin-addr`（/healthz、/metrics）不进反向代理，Prometheus 抓取走管理网络或带访问控制的内部通道。
+- **Webhook 与 WebSocket 透传（v0.2.0）**：Git Webhook（`/webhooks/git/:token`）与容器终端 WebSocket（`/ws/workspaces/:workspaceId/apps/:appId/terminal`）也走公网入口。反向代理必须支持 `Upgrade: websocket` / `Connection: Upgrade` 透传：Traefik 开箱即用；Nginx 需在对应 location 设置 `proxy_http_version 1.1`、`proxy_set_header Upgrade $http_upgrade`、`proxy_set_header Connection "upgrade"` 并放宽读写超时。终端的同源校验要求实际访问域名与 `--public-base-url` 一致，反代不得改写 Host。
 - 反向代理须设置 `X-Forwarded-For`，并用 `--trusted-proxy-cidrs`（配置文件键同名）把代理地址声明为可信：命中时登录与匿名端点频控按转发链右起第一个不可信地址计数。代理必须把对端地址追加到已有转发链（nginx 的 `$proxy_add_x_forwarded_for`；HAProxy `option forwardfor` 追加的独立头行会被合并成一条链处理），不能原样透传客户端自带的头。网段只列代理自身的地址，不要写客户端所在的网段，前缀长度 0 会被拒绝；还要用网络策略或安全组限制只有代理能访问 `--public-addr`，否则同网段的其他主机可以自带转发头。未配置时按直连对端地址计数：代理后全部请求共享同一计数器，登录成败、邀请接受、密码重置共用一个计数，`/oauth/authorize` 单独计数，各自在 15 分钟内第 21 次起被拒。代理未携带转发头或链路畸形时回退对端地址计数。解析结果只用于频控，不参与身份与授权判断。2026-12-05 已在 `tencent-sh` 真实 Traefik 与 Nginx（`$proxy_add_x_forwarded_for`）反代链路上实机验收来源解析、伪造头折叠、`/oauth/authorize` 独立计数及缺失网段时的连带拒绝；HAProxy 与云负载均衡链路仍待实机验证。
 - 应用 HTTPS：支持两种模式——① 在安装时传入 `--acme-email` 启用 Traefik Let's Encrypt ACME（worker 透传 `--ingress-cert-resolver=letsencrypt`），未绑定静态 Secret 的应用域名自动签发公网证书；② 管理员预置 TLS Secret 并通过 `SetDomainTLSSecret` 绑定到域名声明（优先级高于自动 ACME），发布领取时全部域名绑定同一非空 Secret 才下发静态 `spec.tls`，否则失败关闭。
 - 本地开发可用 `--allow-local-http`。
@@ -200,8 +203,9 @@ OAuth、worker TLS、可观测性），键名与命令行 flag 一致，完整�
 ### 7.4 剩余待验收与限制
 
 - 已在真实环境验证：PostgreSQL/Redis 集成测试全绿；真实控制面浏览器 6 组 Playwright e2e（登录/OAuth 全协议/上传/邀请权限/管理页/部署观测）；worker mTLS 登记与证书校验真实链路；`make smoke`；Linux/AMD64 实机上的 Dockerfile 与 Railpack 构建推拉、RustFS 对象存储、Traefik/Nginx 反代频控、公网 HTTPS 与自定义域名预置 TLS、运行日志、Kubelet 监控、回滚预检、停启保卷、确认删卷与名称释放、最小 RBAC、CNI 跨空间隔离、三位置灾备恢复，以及严格证书链下的 `yumme` CLI 与远程 `/mcp`。示例应用见 [部署示例](../examples/README.md)。
+- v0.2.0 新特性（镜像直接部署、Git 仓库拉取与 Webhook 自动部署、一键托管基础数据库、容器 Web 终端）已通过本地单测与集成测试，待在 `tencent-sh` 实机全链路验收后计入本节记录；验收前反代需满足 §4 的 Webhook 与 WebSocket 透传要求。
 - 发版前仍需验收：目标第三方远程 MCP 客户端（如 Cursor / Claude Code）的 OAuth 登录与实际应用操作、真实外部 OIDC 身份提供方登录、第二台机器 `scripts/join.sh` 跨节点调度及多节点指标抓取实机验证、HAProxy/云负载均衡反代链路、RustFS 生命周期规则到期后的实际清理与多节点/纠删码部署，以及控制台读屏和 WCAG AA。已有协议及浏览器自动化证据见 [技术验证清单](technical.md#8-测试与实机验收)。
 - Railpack Pod 模式目前通过日志查看规划阶段，任务失败对外仍使用通用构建失败码。
-- 第一期不含：多副本、跨节点自动迁移、Git 自动部署、多容器编排、托管数据库、复杂告警/APM/Trace、计费、跨实例自动迁移。
+- 第一期不含：多副本、跨节点自动迁移、多容器编排、托管数据库定时备份与公网暴露、Git PR 预览环境、复杂告警/APM/Trace、计费、跨实例自动迁移。
 - rootless BuildKit 不构成对任意陌生租户代码的强隔离承诺；节点权限最小 RBAC 与 NetworkPolicy 是否生效仍取决于安装侧 CNI 与集群配置。
 - 已知权衡：e2e 连续全量运行需管理登录频控窗口。

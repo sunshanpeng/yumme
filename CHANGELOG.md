@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+### 新增
+- **镜像直接部署**：预览与部署可跳过源码上传与构建，直接指定公网或私有 OCI/Docker 镜像引用（如 `nginx:alpine`、`ghcr.io/org/app:v1.2.3`），可选绑定受管仓库凭据拉取私有镜像；发布、回滚、启停与恢复同样适用，控制面无需访问镜像仓库网络。
+- **Git 仓库拉取与 Webhook 自动部署**：应用可配置 HTTPS Git 仓库地址、分支与可选加密令牌（`ENC(v1.…)` 密文存储），提供唯一 Webhook URL（`/webhooks/git/:token`）与加密签名密钥，支持 GitHub/Gitea/Forgejo `X-Hub-Signature-256`、通用 `X-Yumme-Signature-256` 与 GitLab `X-Gitlab-Token` 验签；Push 自动构建与手动「从 Git 构建」复用现有 Dockerfile/Railpack + BuildKit 流水线，构建记录保留仓库地址、分支与提交 SHA。
+- **一键托管基础数据库**：工作空间内一键创建并管理 PostgreSQL（18-alpine）、Redis（8-alpine）与 MySQL（8.4）单副本实例（含 PVC 持久化、集群内网 DNS `db-<名称>.prod-<空间标识>.svc.cluster.local:<端口>`、按需解密查看连接串并记入审计、启停/重启保卷、按名称确认删除含可选删卷）。
+- **容器 Web 终端**：应用维护者与管理员可在应用「运行观测」打开浏览器交互式容器终端（`/bin/sh` 或 `/bin/bash`），经同源校验、RBAC（`runtime:write`）与审计后，由无状态控制面经 worker mTLS 流桥接至目标应用容器；明确拒绝访问 `yumme-system` 与 `kube-system`。
+
+### 变更
+- **许可证由 `FSL-1.1-ALv2` 变更为 Apache License 2.0**；代码注释与 git 提交信息规范切换为英文（产品与技术文档仍为中文）。
+- **数据库增量迁移 `migrations/02_v0_2_0_core_features.sql`（Goose 版本 `2`）**：新增 `application_git_sources`、`managed_databases` 表，`builds` 新增 `source_type`（`SNAPSHOT`/`GIT`）与 `git_repo_url`/`git_branch`/`git_commit_sha`，`application_releases` 支持纯镜像发布（新增 `image_ref`，产物列放宽为可空）。
+
 ## [v0.1.0] - 2026-12-13
 
 ### 修复与优化（2026-12-12 全容器化实机验收与冷启动提速）

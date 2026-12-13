@@ -16,7 +16,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/sunshanpeng/yumme/internal/domains/audit"
 	"github.com/sunshanpeng/yumme/internal/domains/authorization"
-	"github.com/sunshanpeng/yumme/internal/domains/build"
 	"github.com/sunshanpeng/yumme/internal/infra/store/model"
 	"github.com/sunshanpeng/yumme/internal/lib/runtimeconfig"
 	"gorm.io/gorm"
@@ -127,7 +126,8 @@ func (s *Service) materialize(tx *gorm.DB, ws, app string, revision int64) (runt
 	return s.configs.MaterializeForDeployment(tx, ws, app, revision)
 }
 
-// CreateDeployment 先读取已授权快照、事务外独立验证镜像，再锁应用重验全部期望条件。
+// CreateDeployment 先读取已授权快照、事务外独立验证镜像（直接镜像发布跳过核实，
+// 不产生控制面到镜像仓库的网络依赖），再锁应用重验全部期望条件。
 func (s *Service) CreateDeployment(ctx context.Context, p authorization.Principal, ws, app string, in CreateInput) (Result, error) {
 	return s.create(ctx, p, ws, app, in, "", Deploy)
 }
@@ -141,12 +141,13 @@ func (s *Service) create(ctx context.Context, p authorization.Principal, ws, app
 	if err := validateChange(in.Expected, in.IdempotencyKey); err != nil {
 		return Result{}, err
 	}
-	if in.ExpectedPolicyRevision < 1 || (action == Deploy && (in.ArtifactID == "" || in.RuntimeConfigRevision < 1 || in.RuntimeConfigRevision != in.Expected.ConfigRevision)) {
+	// Deploy 必须二选一：构建产物 ID 或直接镜像引用；回滚从目标发布推导，不受此约束。
+	if in.ExpectedPolicyRevision < 1 || (action == Deploy && (in.RuntimeConfigRevision < 1 || in.RuntimeConfigRevision != in.Expected.ConfigRevision || (in.ArtifactID == "") == (strings.TrimSpace(in.ImageRef) == ""))) {
 		return Result{}, authorization.ErrInvalid
 	}
 	hash := fingerprint([]any{action, in, target})
 	var result Result
-	var snapshot build.VerifiedArtifact
+	var snapshot ArtifactSnapshot
 	var selected releaseRecord
 	var duplicate bool
 	read := func(tx *gorm.DB, current authorization.Principal) error {
@@ -170,7 +171,7 @@ func (s *Service) create(ctx context.Context, p authorization.Principal, ws, app
 	if duplicate {
 		return result, nil
 	}
-	if err := s.verifyArtifact(ctx, snapshot); err != nil {
+	if err := s.verifySnapshot(ctx, snapshot); err != nil {
 		return Result{}, err
 	}
 	err := s.access.Do(ctx, p, false, func(tx *gorm.DB, current authorization.Principal) error {
@@ -195,12 +196,24 @@ func (s *Service) create(ctx context.Context, p authorization.Principal, ws, app
 		if state.ActiveOperationID != nil {
 			return authorization.ErrConflict
 		}
-		artifact, err := s.builds.VerifiedArtifact(tx, ws, app, in.ArtifactID)
-		if err != nil {
-			return err
-		}
-		if artifact != snapshot {
-			return authorization.ErrConflict
+		// 构建产物在锁内重验当前事实；直接镜像重验仓库凭据版本未被轮换
+		// （已轮换的凭据按冲突处理，要求重新受理以冻结新版本）。
+		if snapshot.ImageRef == "" {
+			artifact, err := s.builds.VerifiedArtifact(tx, ws, app, snapshot.ID)
+			if err != nil {
+				return err
+			}
+			if verifiedArtifactSnapshot(artifact) != snapshot {
+				return authorization.ErrConflict
+			}
+		} else if snapshot.RegistryID != "" {
+			registry, err := resolveDirectImageRegistry(tx, snapshot.RegistryID, snapshot.Repository)
+			if err != nil {
+				return err
+			}
+			if registry.CredentialVersion != snapshot.CredentialVersion {
+				return authorization.ErrConflict
+			}
 		}
 		material, err := s.materialize(tx, ws, app, in.RuntimeConfigRevision)
 		if err != nil {
@@ -222,7 +235,7 @@ func (s *Service) create(ctx context.Context, p authorization.Principal, ws, app
 		if err = claimDomains(tx, ws, app, placement.DefaultDomain, domains); err != nil {
 			return err
 		}
-		release := releaseRecord{WorkspaceID: ws, ApplicationID: app, ArtifactID: artifact.ID, RuntimeConfigRevision: in.RuntimeConfigRevision, RegistryID: artifact.RegistryID, CredentialVersion: artifact.CredentialVersion, Repository: artifact.Repository, Digest: artifact.Digest, Platform: artifact.Platform, PlacementSnapshot: placement, Domains: domains, PreviousServingID: state.ServingReleaseID, RollbackOf: optional(target), Source: action, AutoRecoveryEnabled: policy.AutoRecoveryEnabled, ActorID: current.UserID}
+		release := releaseRecord{WorkspaceID: ws, ApplicationID: app, ArtifactID: optional(snapshot.ID), RuntimeConfigRevision: in.RuntimeConfigRevision, RegistryID: optional(snapshot.RegistryID), CredentialVersion: optionalInt64(snapshot.CredentialVersion), Repository: snapshot.Repository, Digest: snapshot.Digest, Platform: snapshot.Platform, ImageRef: snapshot.ImageRef, PlacementSnapshot: placement, Domains: domains, PreviousServingID: state.ServingReleaseID, RollbackOf: optional(target), Source: action, AutoRecoveryEnabled: policy.AutoRecoveryEnabled, ActorID: current.UserID}
 		if err = tx.Create(&release).Error; err != nil {
 			return err
 		}

@@ -15,6 +15,7 @@ import (
 	"github.com/sunshanpeng/yumme/internal/domains/buildsecret"
 	"github.com/sunshanpeng/yumme/internal/domains/deployment"
 	"github.com/sunshanpeng/yumme/internal/domains/enrollment"
+	"github.com/sunshanpeng/yumme/internal/domains/gitsource"
 	"github.com/sunshanpeng/yumme/internal/domains/inventory"
 	"github.com/sunshanpeng/yumme/internal/domains/source"
 	"github.com/sunshanpeng/yumme/internal/lib/security"
@@ -29,6 +30,7 @@ type workerMaterials struct {
 	source    *source.Service
 	secrets   *buildsecret.Service
 	inventory *inventory.Service
+	gitsource *gitsource.Service
 	baseURL   string
 }
 
@@ -37,14 +39,7 @@ func (m *workerMaterials) MaterializeBuild(ctx context.Context, identity enrollm
 		return result, authorization.ErrDenied
 	}
 	err = m.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		grant, err := m.source.GrantForBuild(tx, m.box, build.WorkerIdentity{NodeID: identity.NodeID, WorkerID: identity.WorkerID, CertificateSerial: identity.Serial}, dispatch.AttemptID)
-		if err != nil {
-			return err
-		}
-		if grant.BuildID != dispatch.BuildID || grant.WorkspaceID != dispatch.WorkspaceID || grant.ApplicationID != dispatch.ApplicationID || grant.SHA256 != dispatch.SourceSHA256 {
-			return authorization.ErrDenied
-		}
-		frozen, err := build.FrozenBuildMaterialForGrant(tx, grant.WorkspaceID, grant.ApplicationID, grant.BuildID)
+		frozen, err := build.FrozenBuildMaterialForGrant(tx, dispatch.WorkspaceID, dispatch.ApplicationID, dispatch.BuildID)
 		if err != nil {
 			return err
 		}
@@ -60,18 +55,37 @@ func (m *workerMaterials) MaterializeBuild(ctx context.Context, identity enrollm
 			return err
 		}
 		result.Registry = &platformv1.WorkerRegistryCredential{Origin: credential.URL, Username: credential.Username, Password: credential.Password, Version: frozen.CredentialVersion}
-		refs, err := buildsecret.SecretReferencesForBuild(tx, grant.WorkspaceID, grant.ApplicationID, grant.BuildID)
+		if dispatch.SourceType == build.SourceTypeGit {
+			// GIT builds carry no source_build_grant: the worker clones the
+			// repository itself, so resolve the saved Git source credentials
+			// instead of a snapshot download URL. The pinned commit travels on
+			// the dispatch, never from a concurrent row update.
+			credentials, err := m.gitsource.ResolveForBuild(ctx, dispatch.WorkspaceID, dispatch.ApplicationID)
+			if err != nil {
+				return err
+			}
+			result.GitSource = &platformv1.WorkerGitSource{RepoUrl: credentials.RepoURL, Branch: credentials.Branch, CommitSha: dispatch.GitCommitSHA, Username: credentials.Username, Token: []byte(credentials.Token)}
+		} else {
+			grant, err := m.source.GrantForBuild(tx, m.box, build.WorkerIdentity{NodeID: identity.NodeID, WorkerID: identity.WorkerID, CertificateSerial: identity.Serial}, dispatch.AttemptID)
+			if err != nil {
+				return err
+			}
+			if grant.BuildID != dispatch.BuildID || grant.WorkspaceID != dispatch.WorkspaceID || grant.ApplicationID != dispatch.ApplicationID || grant.SHA256 != dispatch.SourceSHA256 {
+				return authorization.ErrDenied
+			}
+			result.Source = &platformv1.WorkerSourceGrant{Url: m.baseURL + "/transfer/build-grants/" + grant.ID, Token: grant.Token, Sha256: "sha256:" + grant.SHA256, ExpiresUnix: grant.ExpiresAt.Unix()}
+		}
+		refs, err := buildsecret.SecretReferencesForBuild(tx, dispatch.WorkspaceID, dispatch.ApplicationID, dispatch.BuildID)
 		if err != nil {
 			return err
 		}
 		for _, ref := range refs {
-			material, err := m.secrets.ReadVersion(tx, grant.WorkspaceID, grant.ApplicationID, buildsecret.Ref{SecretID: ref.SecretID, Name: ref.Name, Version: ref.Version})
+			material, err := m.secrets.ReadVersion(tx, dispatch.WorkspaceID, dispatch.ApplicationID, buildsecret.Ref{SecretID: ref.SecretID, Name: ref.Name, Version: ref.Version})
 			if err != nil {
 				return err
 			}
 			result.Secrets = append(result.Secrets, &platformv1.WorkerBuildSecret{Name: material.Name, Value: material.Value})
 		}
-		result.Source = &platformv1.WorkerSourceGrant{Url: m.baseURL + "/transfer/build-grants/" + grant.ID, Token: grant.Token, Sha256: "sha256:" + grant.SHA256, ExpiresUnix: grant.ExpiresAt.Unix()}
 		return nil
 	})
 	if err != nil {
@@ -114,6 +128,12 @@ func (m *workerMaterials) MaterializeDeployment(ctx context.Context, identity en
 		}
 		if dispatch.Action != frozen.Action || dispatch.Placement.NodeID != identity.NodeID || dispatch.Placement.WorkerID != identity.WorkerID || dispatch.Artifact.RegistryID != frozen.RegistryID || dispatch.Artifact.CredentialVersion != frozen.CredentialVersion || dispatch.Artifact.Repository != frozen.Repository || dispatch.Artifact.Digest != frozen.Digest || dispatch.Artifact.Platform != frozen.Platform {
 			return authorization.ErrDenied
+		}
+		if frozen.RegistryID == "" {
+			// Public direct-image release: no registry credential exists and
+			// none may be materialized; the worker pulls the public image
+			// without pull credentials.
+			return nil
 		}
 		credential, err := m.inventory.GetCredential(tx, frozen.RegistryID, frozen.CredentialVersion)
 		if err != nil {

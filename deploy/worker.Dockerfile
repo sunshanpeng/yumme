@@ -38,7 +38,7 @@ RUN if [ "${TARGETARCH}" = "amd64" ]; then \
 FROM ${BUILDKIT_IMAGE} AS buildkit
 
 FROM ${RUNTIME_IMAGE}
-RUN apk add --no-cache ca-certificates tzdata \
+RUN apk add --no-cache ca-certificates tzdata git \
  && addgroup -S -g 10001 yumme \
  && adduser -S -D -H -u 10001 -G yumme yumme \
  && mkdir -p /workspace /run/source-auth /run/build-auth /var/lib/yumme-worker \

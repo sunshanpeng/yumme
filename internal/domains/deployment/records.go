@@ -7,20 +7,25 @@ import (
 	"github.com/sunshanpeng/yumme/internal/domains/inventory"
 )
 
+// releaseRecord maps application_releases. ArtifactID/RegistryID/CredentialVersion
+// are nullable since v0.2.0: direct image releases carry ImageRef instead and
+// keep the build-artifact columns NULL; build-artifact releases keep ImageRef empty.
 type releaseRecord struct {
-	ID                                     string `gorm:"column:id;primaryKey;autoIncrement"`
-	WorkspaceID, ApplicationID, ArtifactID string
-	RuntimeConfigRevision                  int64
-	RegistryID                             string
-	CredentialVersion                      int64
-	Repository, Digest, Platform           string
-	PlacementSnapshot                      Placement `gorm:"serializer:json;type:jsonb"`
-	Domains                                []string  `gorm:"serializer:json;type:jsonb"`
-	PreviousServingID, RollbackOf          *string
-	Source                                 string
-	AutoRecoveryEnabled                    bool
-	ActorID                                string
-	CreatedAt                              time.Time
+	ID                            string `gorm:"column:id;primaryKey;autoIncrement"`
+	WorkspaceID, ApplicationID    string
+	ArtifactID                    *string
+	RuntimeConfigRevision         int64
+	RegistryID                    *string
+	CredentialVersion             *int64
+	Repository, Digest, Platform  string
+	ImageRef                      string    `gorm:"column:image_ref"`
+	PlacementSnapshot             Placement `gorm:"serializer:json;type:jsonb"`
+	Domains                       []string  `gorm:"serializer:json;type:jsonb"`
+	PreviousServingID, RollbackOf *string
+	Source                        string
+	AutoRecoveryEnabled           bool
+	ActorID                       string
+	CreatedAt                     time.Time
 }
 
 func (releaseRecord) TableName() string { return "application_releases" }
@@ -199,6 +204,21 @@ func text(value *string) string {
 	return *value
 }
 
+// optionalInt64 stores zero values as NULL: a direct image release without a
+// managed registry has no credential version, matching the nullable columns.
+func optionalInt64(value int64) *int64 {
+	if value == 0 {
+		return nil
+	}
+	return &value
+}
+func number(value *int64) int64 {
+	if value == nil {
+		return 0
+	}
+	return *value
+}
+
 // verifiedArtifactSnapshot 把构建域产物事实映射为发布域的产物快照（可比结构，
 // 用于受理时冻结值与当前值的一致性比对）。
 func verifiedArtifactSnapshot(v build.VerifiedArtifact) ArtifactSnapshot {
@@ -208,7 +228,7 @@ func releaseView(v releaseRecord) ReleaseView {
 	// 持久快照和内部 Dispatch 保留 worker/集群身份，公共 DTO 只暴露业务可见节点摘要。
 	placement := v.PlacementSnapshot
 	placement.WorkerID, placement.ClusterNodeUID = "", ""
-	return ReleaseView{ID: v.ID, WorkspaceID: v.WorkspaceID, ApplicationID: v.ApplicationID, Artifact: ArtifactSnapshot{ID: v.ArtifactID, WorkspaceID: v.WorkspaceID, ApplicationID: v.ApplicationID, RegistryID: v.RegistryID, CredentialVersion: v.CredentialVersion, Repository: v.Repository, Digest: v.Digest, Platform: v.Platform}, RuntimeConfigRevision: v.RuntimeConfigRevision, Placement: placement, Domains: v.Domains, PreviousServingID: text(v.PreviousServingID), RollbackOf: text(v.RollbackOf), Source: v.Source, ActorID: v.ActorID, CreatedAt: v.CreatedAt}
+	return ReleaseView{ID: v.ID, WorkspaceID: v.WorkspaceID, ApplicationID: v.ApplicationID, Artifact: ArtifactSnapshot{ID: text(v.ArtifactID), WorkspaceID: v.WorkspaceID, ApplicationID: v.ApplicationID, RegistryID: text(v.RegistryID), CredentialVersion: number(v.CredentialVersion), Repository: v.Repository, Digest: v.Digest, Platform: v.Platform, ImageRef: v.ImageRef}, RuntimeConfigRevision: v.RuntimeConfigRevision, Placement: placement, Domains: v.Domains, PreviousServingID: text(v.PreviousServingID), RollbackOf: text(v.RollbackOf), Source: v.Source, ActorID: v.ActorID, CreatedAt: v.CreatedAt}
 }
 func operationView(v operationRecord) Operation {
 	return Operation{ID: v.ID, WorkspaceID: v.WorkspaceID, ApplicationID: v.ApplicationID, ReleaseID: v.ReleaseID, Generation: v.Generation, Action: v.Action, State: v.State, Active: v.Active, ActorID: v.ActorID, ErrorCode: v.ErrorCode, RecoveryOf: text(v.RecoveryOf), CreatedAt: v.CreatedAt, FinishedAt: v.FinishedAt}

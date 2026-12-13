@@ -23,9 +23,21 @@ func (e expectedInput) domain() deployment.Expected {
 	return deployment.Expected{Generation: e.Generation, ServingReleaseID: e.ServingReleaseID, ConfigRevision: e.ConfigRevision}
 }
 
+// validateArtifactOrImage enforces the artifact/image mutual exclusion shared
+// by deployment preview and create: a new release needs exactly one of a
+// verified artifact ID or a direct image reference.
+func validateArtifactOrImage(artifactID, imageRef, registryID string) bool {
+	if imageRef == "" {
+		return validID(artifactID) && registryID == ""
+	}
+	return artifactID == "" && (registryID == "" || validID(registryID))
+}
+
 type deployPreviewInput struct {
 	appTarget
 	ArtifactID             string        `json:"artifactId,omitempty" jsonschema:"新发布时传入已验证产物 ID；回滚预检可省略"`
+	ImageRef               string        `json:"imageRef,omitempty" jsonschema:"直发镜像引用（如 nginx:1.27、ghcr.io/org/app:v1）；与 artifactId 互斥"`
+	RegistryID             string        `json:"registryId,omitempty" jsonschema:"可选托管仓库凭据 ID，仅 imageRef 有效"`
 	RuntimeConfigRevision  int64         `json:"runtimeConfigRevision,omitempty" jsonschema:"新发布时传入要发布的运行配置版本"`
 	TargetReleaseID        string        `json:"targetReleaseId,omitempty" jsonschema:"回滚预检时传入目标历史 release ID"`
 	ExpectedPolicyRevision int64         `json:"expectedPolicyRevision"`
@@ -35,6 +47,8 @@ type deployPreviewInput struct {
 type deployInput struct {
 	appTarget
 	ArtifactID             string        `json:"artifactId"`
+	ImageRef               string        `json:"imageRef,omitempty" jsonschema:"直发镜像引用；与 artifactId 互斥"`
+	RegistryID             string        `json:"registryId,omitempty" jsonschema:"可选托管仓库凭据 ID，仅 imageRef 有效"`
 	RuntimeConfigRevision  int64         `json:"runtimeConfigRevision"`
 	ExpectedPolicyRevision int64         `json:"expectedPolicyRevision"`
 	Expected               expectedInput `json:"expected"`
@@ -88,6 +102,7 @@ type releaseView struct {
 	ArtifactID         string    `json:"artifactId"`
 	ArtifactDigest     string    `json:"artifactDigest"`
 	ArtifactRepository string    `json:"artifactRepository"`
+	ImageRef           string    `json:"imageRef,omitempty"`
 	Platform           string    `json:"platform"`
 	ConfigRevision     int64     `json:"configRevision"`
 	PreviousServingID  string    `json:"previousServingId"`
@@ -117,6 +132,7 @@ func safeDeployment(v deployment.Result) deploymentView {
 			ArtifactID:         v.Release.Artifact.ID,
 			ArtifactDigest:     v.Release.Artifact.Digest,
 			ArtifactRepository: v.Release.Artifact.Repository,
+			ImageRef:           v.Release.Artifact.ImageRef,
 			Platform:           v.Release.Artifact.Platform,
 			ConfigRevision:     v.Release.RuntimeConfigRevision,
 			PreviousServingID:  v.Release.PreviousServingID,
@@ -208,7 +224,7 @@ func registerDeploymentTools(server *sdk.Server, s scope) {
 		if !validApp(in.appTarget) || in.ExpectedPolicyRevision < 1 || !in.Expected.valid() {
 			return nil, toolError("INVALID_ARGUMENT", "应用定位、策略版本或预期运行状态无效")
 		}
-		if in.TargetReleaseID == "" && (!validID(in.ArtifactID) || in.RuntimeConfigRevision < 1 || in.Expected.ConfigRevision != in.RuntimeConfigRevision) {
+		if in.TargetReleaseID == "" && (!validateArtifactOrImage(in.ArtifactID, in.ImageRef, in.RegistryID) || in.RuntimeConfigRevision < 1 || in.Expected.ConfigRevision != in.RuntimeConfigRevision) {
 			return nil, toolError("INVALID_ARGUMENT", "产物或配置版本无效")
 		}
 		if in.TargetReleaseID != "" && !validID(in.TargetReleaseID) {
@@ -216,6 +232,8 @@ func registerDeploymentTools(server *sdk.Server, s scope) {
 		}
 		v, err := s.services.Deployments.Preview(ctx, s.principal, in.WorkspaceID, in.ApplicationID, deployment.CreateInput{
 			ArtifactID:             in.ArtifactID,
+			ImageRef:               in.ImageRef,
+			RegistryID:             in.RegistryID,
 			RuntimeConfigRevision:  in.RuntimeConfigRevision,
 			ExpectedPolicyRevision: in.ExpectedPolicyRevision,
 			Expected:               in.Expected.domain(),
@@ -225,6 +243,7 @@ func registerDeploymentTools(server *sdk.Server, s scope) {
 		}
 		return map[string]any{
 			"artifactDigest":        v.Artifact.Digest,
+			"imageRef":              v.Artifact.ImageRef,
 			"platform":              v.Artifact.Platform,
 			"runtimeConfigRevision": v.RuntimeConfigRevision,
 			"domains":               v.Domains,
@@ -235,11 +254,13 @@ func registerDeploymentTools(server *sdk.Server, s scope) {
 		if err := s.checkAuth(); err != nil {
 			return nil, err
 		}
-		if !validApp(in.appTarget) || !validID(in.ArtifactID) || in.RuntimeConfigRevision < 1 || in.ExpectedPolicyRevision < 1 || !in.Expected.valid() || in.Expected.ConfigRevision != in.RuntimeConfigRevision || !validKey(in.IdempotencyKey) {
+		if !validApp(in.appTarget) || in.RuntimeConfigRevision < 1 || in.ExpectedPolicyRevision < 1 || !in.Expected.valid() || in.Expected.ConfigRevision != in.RuntimeConfigRevision || !validKey(in.IdempotencyKey) || !validateArtifactOrImage(in.ArtifactID, in.ImageRef, in.RegistryID) {
 			return nil, toolError("INVALID_ARGUMENT", "应用定位、产物、版本或幂等键无效")
 		}
 		v, err := s.services.Deployments.CreateDeployment(ctx, s.principal, in.WorkspaceID, in.ApplicationID, deployment.CreateInput{
 			ArtifactID:             in.ArtifactID,
+			ImageRef:               in.ImageRef,
+			RegistryID:             in.RegistryID,
 			RuntimeConfigRevision:  in.RuntimeConfigRevision,
 			ExpectedPolicyRevision: in.ExpectedPolicyRevision,
 			Expected:               in.Expected.domain(),

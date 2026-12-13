@@ -17,6 +17,8 @@ import (
 	"github.com/spf13/cobra"
 	platformv1 "github.com/sunshanpeng/yumme/gen/go/platform/v1"
 	"github.com/sunshanpeng/yumme/internal/infra/kube"
+	"github.com/sunshanpeng/yumme/internal/infra/kubedb"
+	"github.com/sunshanpeng/yumme/internal/infra/kubeexec"
 	"github.com/sunshanpeng/yumme/internal/infra/workerexec"
 	"github.com/sunshanpeng/yumme/internal/lib/buildinfo"
 	"github.com/sunshanpeng/yumme/internal/lib/observability"
@@ -89,13 +91,13 @@ func newRoot(settings map[string]any) *cobra.Command {
 	var (
 		runServer, runStateDir, runStateSecret, kubeAPIServer, kubeCAFile, kubeTokenFile string
 		runServerCAFile, runRegisterToken, runRegisterTokenFile                          string
-		nodeName, buildNamespace, runtimeNamespace                       string
-		storageClass, ingressClass, ingressCertResolver, runnerImage, buildKitImage string
-		qualificationFile, journalDir                                    string
-		observeInterval, rotationCheckInterval                           time.Duration
-		buildKitAddr, hostBuildCtl, kubeletMetricsEndpoint               string
-		kubeletPort                                                      int
-		railpackFrontendImage, railpackPath                              string
+		nodeName, buildNamespace, runtimeNamespace                                       string
+		storageClass, ingressClass, ingressCertResolver, runnerImage, buildKitImage      string
+		qualificationFile, journalDir                                                    string
+		observeInterval, rotationCheckInterval                                           time.Duration
+		buildKitAddr, hostBuildCtl, kubeletMetricsEndpoint                               string
+		kubeletPort                                                                      int
+		railpackFrontendImage, railpackPath                                              string
 	)
 	run := &cobra.Command{Use: "run", Short: "以已登记身份运行worker执行内核（未指定--node-name时以集群级模式运行）", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		obs, err := observability.Start(cmd.Context(), observability.Options{ServiceName: "yumme-worker", OTLPEndpoint: config.GetString("otel-endpoint"), LogLevel: config.GetString("log-level")})
@@ -211,6 +213,21 @@ func newRoot(settings map[string]any) *cobra.Command {
 		}
 		guard := &generationClientHolder{}
 		runOptions := workerexec.Options{Adapter: adapter, Client: client, Node: node, BuildNamespace: buildNamespace, RuntimeNamespace: runtimeNamespace, Generation: workerexec.GenerationGuard(guard), ObserveInterval: observeInterval, Installed: capabilities, BuildKitAddr: buildKitAddr, HostBuildCtl: hostBuildCtl, RailpackPath: railpackPath}
+		// Managed databases and container web terminal both operate inside prod-<slug>
+		// namespaces; fail closed when runtime capability is not qualified.
+		var execManager *kubeexec.Manager
+		if capabilities.Runtime {
+			provisioner, err := kubedb.NewProvisioner(client, kubedb.Config{StorageClass: storageClass, ClusterMode: clusterMode})
+			if err != nil {
+				return err
+			}
+			runOptions.Databases = provisioner
+			execManager, err = kubeexec.NewManager(kubeexec.Options{Client: client, RESTConfig: restConfig})
+			if err != nil {
+				return err
+			}
+			runOptions.Exec = execManager
+		}
 		// 指标采集双重失败关闭：安装资格 metrics=true 且（单节点模式显式提供端点，或集群级模式自动按集群节点抓取）。
 		if capabilities.Metrics && (clusterMode || kubeletMetricsEndpoint != "") {
 			caData, err := os.ReadFile(kubeCAFile)
@@ -298,7 +315,12 @@ func newRoot(settings map[string]any) *cobra.Command {
 		go func() { _ = rotation.Run(rotationContext) }()
 		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "worker %s/%s 连接 %s（节点UID %s）\n", identity.NodeID, identity.WorkerID, runServer, facts.UID)
 		// ctx由进程信号控制；流断开由WorkerClient自动重连，Kubernetes长执行独立于流连接。
-		return workerClient.Run(cmd.Context())
+		err = workerClient.Run(cmd.Context())
+		// 进程退出/断开时终止全部终端会话；托管数据库 reconciliation 由控制面重投收敛。
+		if execManager != nil {
+			execManager.CloseAll()
+		}
+		return err
 	}}
 	run.Flags().StringVar(&runServer, "server", "", "控制面 worker 专用HTTPS入口地址（缺省用身份文件记录值）")
 	run.Flags().StringVar(&runStateDir, "state-dir", "", "worker状态目录（0700；启用 --state-secret 时可使用 emptyDir）")

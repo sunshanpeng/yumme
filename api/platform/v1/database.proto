@@ -1,0 +1,47 @@
+syntax = "proto3";
+package platform.v1;
+option go_package = "github.com/sunshanpeng/yumme/gen/go/platform/v1;platformv1";
+// One-click managed databases: desired-state records reconciled on user nodes by
+// the worker through the WorkerDatabaseCommand/WorkerDatabaseObservation channel.
+// Credentials are never returned by reads; only RevealDatabaseCredentials shows them.
+service DatabaseService {
+  rpc CreateDatabase(CreateDatabaseRequest) returns (CreateDatabaseResponse);
+  rpc GetDatabase(GetDatabaseRequest) returns (GetDatabaseResponse);
+  rpc ListDatabases(ListDatabasesRequest) returns (ListDatabasesResponse);
+  rpc RevealDatabaseCredentials(RevealDatabaseCredentialsRequest) returns (RevealDatabaseCredentialsResponse);
+  rpc ChangeDatabaseState(ChangeDatabaseStateRequest) returns (ChangeDatabaseStateResponse);
+  rpc DeleteDatabase(DeleteDatabaseRequest) returns (DeleteDatabaseResponse);
+}
+message ManagedDatabase {
+  string id = 1; string workspace_id = 2; string name = 3;
+  string engine = 4; string version = 5;
+  string desired_state = 6; string observed_state = 7;
+  int32 storage_size_gib = 8; int32 cpu_millis = 9; int32 memory_mib = 10;
+  string username = 11; string database_name = 12;
+  string service_host = 13; int32 service_port = 14;
+  int64 generation = 15; string last_error = 16; string last_observed_at = 17;
+  string created_at = 18; string updated_at = 19;
+}
+message CreateDatabaseRequest {
+  string workspace_id = 1; string name = 2; string engine = 3; string version = 4;
+  int32 storage_size_gib = 5; int32 cpu_millis = 6; int32 memory_mib = 7; string database_name = 8;
+}
+message CreateDatabaseResponse { ManagedDatabase database = 1; }
+message GetDatabaseRequest { string workspace_id = 1; string database_id = 2; }
+message GetDatabaseResponse { ManagedDatabase database = 1; }
+message ListDatabasesRequest { string workspace_id = 1; int32 limit = 2; string cursor = 3; }
+message ListDatabasesResponse { repeated ManagedDatabase databases = 1; string next_cursor = 2; }
+message RevealDatabaseCredentialsRequest { string workspace_id = 1; string database_id = 2; }
+message RevealDatabaseCredentialsResponse {
+  string username = 1; string password = 2; string database_name = 3;
+  string host = 4; int32 port = 5; string connection_url = 6;
+}
+// action is one of START, STOP, RESTART.
+message ChangeDatabaseStateRequest { string workspace_id = 1; string database_id = 2; string action = 3; }
+message ChangeDatabaseStateResponse { ManagedDatabase database = 1; }
+// confirm_name must match the database name; delete_volume controls whether the
+// data volume is removed with the database record.
+message DeleteDatabaseRequest {
+  string workspace_id = 1; string database_id = 2; bool delete_volume = 3; string confirm_name = 4;
+}
+message DeleteDatabaseResponse { ManagedDatabase database = 1; }

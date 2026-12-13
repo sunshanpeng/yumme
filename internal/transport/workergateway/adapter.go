@@ -8,6 +8,7 @@ import (
 
 	platformv1 "github.com/sunshanpeng/yumme/gen/go/platform/v1"
 	"github.com/sunshanpeng/yumme/internal/domains/build"
+	"github.com/sunshanpeng/yumme/internal/domains/database"
 	"github.com/sunshanpeng/yumme/internal/domains/deployment"
 	"github.com/sunshanpeng/yumme/internal/domains/enrollment"
 	"github.com/sunshanpeng/yumme/internal/lib/workerprotocol"
@@ -29,6 +30,24 @@ func (g *Gateway) receive(ctx context.Context, s *session, message *platformv1.W
 		return g.heartbeat(ctx, s, payload.Heartbeat)
 	case *platformv1.WorkerEnvelope_Qualification:
 		return g.qualification(ctx, s, payload.Qualification)
+	case *platformv1.WorkerEnvelope_DatabaseObservation:
+		if g.config.Databases == nil {
+			return workerprotocol.ErrProtocol
+		}
+		value := payload.DatabaseObservation
+		if value == nil || value.Generation < 1 {
+			return workerprotocol.ErrProtocol
+		}
+		// Observation failures are reported and swallowed: the schedule loop
+		// re-dispatches non-converged commands, so dropping one must never
+		// tear down the authenticated stream.
+		g.report(g.config.Databases.ApplyObservation(ctx, s.identity.NodeID, database.Observation{WorkspaceID: value.WorkspaceId, DatabaseID: value.DatabaseId, Generation: value.Generation, State: value.State, ServiceHost: value.ServiceHost, ServicePort: value.ServicePort, ErrorCode: value.ErrorCode, Deleted: value.Deleted, CollectedUnixMilli: value.CollectedUnixMilli}))
+		return nil
+	case *platformv1.WorkerEnvelope_ExecOutput:
+		if g.config.OnExecOutput == nil {
+			return workerprotocol.ErrProtocol
+		}
+		return g.config.OnExecOutput(payload.ExecOutput)
 	case *platformv1.WorkerEnvelope_BuildEvent:
 		if g.config.Builds == nil {
 			return workerprotocol.ErrProtocol
@@ -102,6 +121,21 @@ func (g *Gateway) receive(ctx context.Context, s *session, message *platformv1.W
 	default:
 		return workerprotocol.ErrProtocol
 	}
+}
+
+// sendDatabase dispatches one managed database desired-state command. The
+// schedule loop re-emits non-converged commands, so delivery is at-least-once
+// and the worker must apply idempotently; no journal ack channel exists for
+// this traffic.
+func (g *Gateway) sendDatabase(ctx context.Context, s *session, value database.Command) error {
+	if err := g.check(ctx, s); err != nil {
+		return err
+	}
+	message := &platformv1.WorkerDatabaseCommand{WorkspaceId: value.WorkspaceID, DatabaseId: value.DatabaseID, SpaceSlug: value.SpaceSlug, Name: value.Name, Engine: value.Engine, Version: value.Version, Action: value.Action, Generation: value.Generation, StorageSizeGib: value.StorageSizeGib, CpuMillis: value.CpuMillis, MemoryMib: value.MemoryMib, Username: value.Username, DatabaseName: value.DatabaseName, Password: value.Password, DeleteVolume: value.DeleteVolume, ClusterNodeUid: value.ClusterNodeUID, RestartMarker: value.RestartMarker}
+	if err := g.check(ctx, s); err != nil {
+		return err
+	}
+	return g.enqueue(s, &platformv1.ControlEnvelope{Payload: &platformv1.ControlEnvelope_DatabaseCommand{DatabaseCommand: message}})
 }
 func (g *Gateway) ack(s *session, channel, id string, seq int64, duplicate bool, state string) error {
 	return g.enqueue(s, &platformv1.ControlEnvelope{Payload: &platformv1.ControlEnvelope_Ack{Ack: &platformv1.WorkerAck{Channel: channel, ExecutionId: id, Seq: seq, Duplicate: duplicate, State: state}}})
@@ -196,7 +230,9 @@ func (g *Gateway) sendDeployment(ctx context.Context, s *session, value deployme
 		if err != nil {
 			return err
 		}
-		if credential == nil {
+		// Public direct-image releases carry no registry credential at all:
+		// nil is expected there. Anything else missing its credential fails closed.
+		if credential == nil && value.Artifact.RegistryID != "" {
 			return workerprotocol.ErrQualification
 		}
 		message.Registry = credential

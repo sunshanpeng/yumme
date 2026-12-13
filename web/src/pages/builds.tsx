@@ -1,4 +1,5 @@
 import type { MessageInitShape } from "@bufbuild/protobuf";
+import { Code, ConnectError, createClient } from "@connectrpc/connect";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
@@ -7,6 +8,7 @@ import {
   Check,
   Copy,
   FileArchive,
+  GitBranch,
   Hammer,
   KeyRound,
   LoaderCircle,
@@ -19,12 +21,14 @@ import {
   Settings2,
   Trash2,
   UploadCloud,
+  Webhook,
   XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
 import { z } from "zod";
 import { BuildService, BuildInputSchema, type BuildPreview, type BuildLogChunk } from "../gen/platform/v1/build_pb";
 import { BuildSecretService, type BuildSecret } from "../gen/platform/v1/build_secret_pb";
+import { GitSourceService, type GitSource } from "../gen/platform/v1/gitsource_pb";
 import { RuntimeConfigService } from "../gen/platform/v1/runtime_config_pb";
 import { DeploymentService } from "../gen/platform/v1/deployment_pb";
 import { InventoryService } from "../gen/platform/v1/inventory_pb";
@@ -174,14 +178,29 @@ export function BuildsPage() {
                 },
                 {
                   id: "source",
-                  title: "构建方式 / 源码快照",
+                  title: "构建方式 / 来源",
                   cell: (build) => (
                     <div className="space-y-1 text-xs">
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <Badge variant="outline">{buildMethodName(buildMethodOf(build.config))}</Badge>
+                        {build.sourceType === "GIT" && (
+                          <Badge variant="secondary" className="gap-1">
+                            <GitBranch className="size-3" aria-hidden="true" />
+                            GIT
+                          </Badge>
+                        )}
                         <span className="tabular-nums text-muted-foreground">配置 v{build.configRevision.toString()}</span>
                       </div>
-                      <CopyableValue value={build.sourceSnapshotId} label="快照 ID" head={10} tail={4} />
+                      {build.sourceType === "GIT" ? (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {build.gitBranch && <Badge variant="outline" className="font-normal">{build.gitBranch}</Badge>}
+                          {build.gitCommitSha && (
+                            <span className="font-mono tabular-nums text-muted-foreground">{build.gitCommitSha.slice(0, 8)}</span>
+                          )}
+                        </div>
+                      ) : (
+                        <CopyableValue value={build.sourceSnapshotId} label="快照 ID" head={10} tail={4} />
+                      )}
                     </div>
                   ),
                 },
@@ -732,6 +751,12 @@ export function BuildDetailPage() {
                     <h2 className="text-lg font-semibold">构建详情</h2>
                     <StatusFromMeta meta={buildStateMeta(build.state)} />
                     <Badge variant="outline">{buildMethodName(buildMethodOf(build.config))}</Badge>
+                    {build.sourceType === "GIT" && (
+                      <Badge variant="secondary" className="gap-1">
+                        <GitBranch className="size-3" aria-hidden="true" />
+                        GIT
+                      </Badge>
+                    )}
                   </div>
                   <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                     <CopyableValue value={build.id} label="构建 ID" head={14} tail={6} />
@@ -773,12 +798,25 @@ export function BuildDetailPage() {
               )}
 
               <dl className="metadata border-t pt-4">
-                <div>
-                  <dt>源码快照</dt>
-                  <dd>
-                    <CopyableValue value={build.sourceSnapshotId} label="快照 ID" head={12} tail={6} />
-                  </dd>
-                </div>
+                {build.sourceType === "GIT" ? (
+                  <div className="sm:col-span-2">
+                    <dt>Git 来源</dt>
+                    <dd className="flex flex-wrap items-center gap-2">
+                      {build.gitBranch && <Badge variant="outline" className="font-normal">{build.gitBranch}</Badge>}
+                      {build.gitCommitSha && (
+                        <span className="font-mono text-xs tabular-nums text-muted-foreground">{build.gitCommitSha.slice(0, 8)}</span>
+                      )}
+                      {build.gitRepoUrl && <CopyableValue value={build.gitRepoUrl} label="仓库地址" truncate={false} />}
+                    </dd>
+                  </div>
+                ) : (
+                  <div>
+                    <dt>源码快照</dt>
+                    <dd>
+                      <CopyableValue value={build.sourceSnapshotId} label="快照 ID" head={12} tail={6} />
+                    </dd>
+                  </div>
+                )}
                 <div>
                   <dt>配置 / 平台策略</dt>
                   <dd className="tabular-nums">
@@ -1049,7 +1087,417 @@ export function BuildSettingsPage() {
           />
         )}
       </QueryState>
+      {can(app, "config:read") && <GitSourcePanel />}
       {can(app, "secret:write") && <BuildSecrets />}
+    </div>
+  );
+}
+
+// Git repository & webhook auto-deploy panel inside Build Settings.
+// The read goes through useRPC (so standard invalidation works) while every
+// mutation runs on a memoized GitSourceService client built from platform.transport,
+// keeping platform.ts untouched. A NotFound error simply means "not configured yet".
+function GitSourcePanel() {
+  const app = useApplication();
+  const [reveal, setReveal] = useState<{ secret: string; url: string }>();
+  const query = useRPC(
+    GitSourceService.method.getGitSource,
+    { workspaceId: app.workspaceId, applicationId: app.id },
+    { enabled: can(app, "config:read") },
+  );
+  const unconfigured = query.isError && query.error instanceof ConnectError && query.error.code === Code.NotFound;
+
+  return (
+    <section className="section space-y-5">
+      <div>
+        <h2 className="section-title">Git 仓库与自动部署</h2>
+        <p className="mt-1 text-xs text-muted-foreground">
+          连接 HTTPS Git 仓库后可从指定分支发起构建，并通过 Push 事件 Webhook 自动部署。
+        </p>
+      </div>
+      {reveal && <WebhookSecretBanner secret={reveal.secret} url={reveal.url} onDismiss={() => setReveal(undefined)} />}
+      {query.isPending ? (
+        <p className="text-xs text-muted-foreground">正在读取 Git 仓库配置…</p>
+      ) : query.isError && !unconfigured ? (
+        <Notice tone="error">{errorMessage(query.error)}</Notice>
+      ) : (
+        <GitSourceEditor
+          key={query.data?.source?.updatedAt || "unconfigured"}
+          source={query.data?.source}
+          onSecretRevealed={setReveal}
+        />
+      )}
+    </section>
+  );
+}
+
+// One-time banner for a freshly created or rotated webhook secret. Both the URL and
+// the secret are copyable; the secret is never returned by the server again afterwards.
+function WebhookSecretBanner({ secret, url, onDismiss }: { secret: string; url: string; onDismiss: () => void }) {
+  return (
+    <div className="space-y-3 rounded-lg border border-warning-border bg-warning-surface p-4" aria-label="Webhook 密钥仅显示一次">
+      <div className="space-y-1">
+        <p className="text-sm font-medium text-warning">Webhook 密钥已生成，仅本次显示，请立即保存</p>
+        <p className="text-xs text-warning">离开或关闭后无法再次查看；如丢失请重新轮换密钥。</p>
+      </div>
+      <div className="space-y-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-medium">Webhook URL</span>
+          <CopyableValue value={url} label="Webhook URL" truncate={false} />
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-medium">Webhook Secret</span>
+          <CopyableValue value={secret} label="Webhook Secret" truncate={false} />
+        </div>
+      </div>
+      <ul className="space-y-1 text-[11px] text-muted-foreground">
+        <li>
+          GitHub / Gitea / Forgejo 的签名通过 <code className="inline-code">X-Hub-Signature-256</code> 头携带。
+        </li>
+        <li>
+          GitLab 的令牌通过 <code className="inline-code">X-Gitlab-Token</code> 头携带。
+        </li>
+        <li>
+          Gitee 及其他通用平台的签名通过 <code className="inline-code">X-Yumme-Signature-256</code> 头携带。
+        </li>
+      </ul>
+      <Button variant="outline" size="sm" onClick={onDismiss}>
+        已保存，关闭
+      </Button>
+    </div>
+  );
+}
+
+// Editor form for the application's connected Git repository. All mutations use the
+// memoized GitSourceService client; the token stays write-only (empty means "keep stored").
+function GitSourceEditor({
+  source,
+  onSecretRevealed,
+}: {
+  source?: GitSource;
+  onSecretRevealed: (reveal: { secret: string; url: string }) => void;
+}) {
+  const app = useApplication();
+  const client = useQueryClient();
+  const navigate = useNavigate();
+  const { workspaceSlug } = useParams({ strict: false }) as { workspaceSlug: string };
+  const gitSourceClient = useMemo(() => createClient(GitSourceService, platform.transport), [platform.transport]);
+
+  const readOnly = !can(app, "config:write");
+  const canTriggerBuild = can(app, "build:write");
+
+  const [repoUrl, setRepoUrl] = useState(source?.repoUrl ?? "");
+  const [branch, setBranch] = useState(source?.branch || "main");
+  const [authType, setAuthType] = useState(source?.authType === "TOKEN" ? "TOKEN" : "NONE");
+  const [username, setUsername] = useState(source?.username ?? "");
+  const [token, setToken] = useState("");
+  const [autoDeploy, setAutoDeploy] = useState(source?.autoDeploy ?? true);
+  const [webhookEnabled, setWebhookEnabled] = useState(source?.webhookEnabled ?? true);
+  const [saving, setSaving] = useState(false);
+  const [rotating, setRotating] = useState(false);
+  const [triggering, setTriggering] = useState(false);
+  const [error, setError] = useState("");
+
+  async function save(event?: React.FormEvent) {
+    event?.preventDefault();
+    if (readOnly || saving) return;
+    const repo = repoUrl.trim();
+    const branchName = branch.trim() || "main";
+    if (!repo) {
+      setError("请填写仓库地址，例如 https://github.com/org/repo.git");
+      return;
+    }
+    if (!repo.startsWith("https://")) {
+      setError("仓库地址必须以 https:// 开头，目前仅支持 HTTPS 仓库。");
+      return;
+    }
+    if (authType === "TOKEN" && !token.trim() && !source?.hasToken) {
+      setError("访问令牌认证需要填写令牌；若此前已保存令牌，留空即保持不变。");
+      return;
+    }
+    setSaving(true);
+    setError("");
+    try {
+      const response = await gitSourceClient.saveGitSource({
+        workspaceId: app.workspaceId,
+        applicationId: app.id,
+        repoUrl: repo,
+        branch: branchName,
+        authType,
+        username: authType === "TOKEN" ? username.trim() : "",
+        ...(authType === "TOKEN" && token.trim() ? { token: token.trim() } : {}),
+        autoDeploy,
+        webhookEnabled,
+      });
+      await invalidateMethods(client, ["GetGitSource"]);
+      if (response.webhookSecret) {
+        onSecretRevealed({ secret: response.webhookSecret, url: response.source?.webhookUrl || source?.webhookUrl || "" });
+      } else {
+        toast.success("Git 仓库配置已保存");
+      }
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function rotateSecret() {
+    if (readOnly || rotating) return;
+    setRotating(true);
+    setError("");
+    try {
+      const response = await gitSourceClient.rotateWebhookSecret({ workspaceId: app.workspaceId, applicationId: app.id });
+      await invalidateMethods(client, ["GetGitSource"]);
+      if (response.webhookSecret) {
+        onSecretRevealed({ secret: response.webhookSecret, url: response.source?.webhookUrl || source?.webhookUrl || "" });
+      } else {
+        toast.success("Webhook 密钥已轮换");
+      }
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setRotating(false);
+    }
+  }
+
+  async function triggerBuild() {
+    if (!source || triggering || !canTriggerBuild) return;
+    setTriggering(true);
+    setError("");
+    try {
+      let runtimeRevision = 0n;
+      if (source.autoDeploy) {
+        const [freshRuntime, freshStatus] = await Promise.all([
+          platform.runtime.getRuntimeConfig({ workspaceId: app.workspaceId, applicationId: app.id }),
+          platform.deployments.getRuntimeStatus({ workspaceId: app.workspaceId, applicationId: app.id }),
+        ]);
+        if (!freshRuntime.config?.revision || !freshRuntime.config.confirmed || !freshStatus.status) {
+          throw new Error("自动发布需要已确认的运行配置；请先在「运行配置」中保存并确认，或关闭自动部署。");
+        }
+        runtimeRevision = freshRuntime.config.revision;
+      }
+      const execution = await platform.inventory.resolveExecution({
+        workspaceId: app.workspaceId,
+        applicationId: app.id,
+        expectedPolicyRevision: 0n,
+        runtime: false,
+      });
+      if (!execution.summary?.ready) {
+        throw new Error(execution.summary?.reason || "构建资源尚未就绪，请检查平台执行策略与节点状态。");
+      }
+      const response = await gitSourceClient.triggerGitBuild({
+        workspaceId: app.workspaceId,
+        applicationId: app.id,
+        branch: source.branch,
+        commitSha: source.lastCommitSha,
+        autoDeploy: source.autoDeploy,
+        runtimeConfigRevision: runtimeRevision,
+        expectedPolicyRevision: execution.summary.policyRevision,
+        idempotencyKey: crypto.randomUUID(),
+      });
+      if (!response.build) throw new Error("未返回构建记录，请刷新构建记录确认。");
+      await invalidateMethods(client, ["ListBuilds", "GetGitSource"]);
+      toast.success("已触发 Git 构建");
+      await navigate({
+        to: "/w/$workspaceSlug/apps/$applicationSlug/builds/$buildId",
+        params: { workspaceSlug, applicationSlug: app.name, buildId: response.build.id },
+      });
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setTriggering(false);
+    }
+  }
+
+  return (
+    <div className="space-y-5">
+      <form id="git-source-form" className="space-y-5" onSubmit={(event) => void save(event)}>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="space-y-1.5 sm:col-span-2">
+            <div className="flex items-center gap-1">
+              <Label htmlFor="git-repo-url">仓库地址</Label>
+              <span aria-hidden="true" className="text-sm leading-none text-destructive">
+                *
+              </span>
+            </div>
+            <Input
+              id="git-repo-url"
+              aria-required="true"
+              value={repoUrl}
+              disabled={readOnly}
+              placeholder="https://github.com/org/repo.git"
+              className="font-mono text-xs"
+              onChange={(event) => setRepoUrl(event.target.value)}
+            />
+            <p className="text-[11px] text-muted-foreground">仅支持 HTTPS 协议的 Git 仓库地址。</p>
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="git-branch">分支</Label>
+            <Input
+              id="git-branch"
+              value={branch}
+              disabled={readOnly}
+              placeholder="main"
+              className="font-mono text-xs"
+              onChange={(event) => setBranch(event.target.value)}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="git-auth-type">认证方式</Label>
+            <Select value={authType} onValueChange={(next) => setAuthType(next)} disabled={readOnly}>
+              <SelectTrigger id="git-auth-type">
+                <SelectValue placeholder="选择认证方式…" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="NONE">公开仓库（匿名拉取）</SelectItem>
+                <SelectItem value="TOKEN">访问令牌</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          {authType === "TOKEN" && (
+            <>
+              <div className="space-y-1.5">
+                <Label htmlFor="git-username">用户名</Label>
+                <Input
+                  id="git-username"
+                  value={username}
+                  disabled={readOnly}
+                  placeholder="例如 git 或平台用户名"
+                  className="font-mono text-xs"
+                  autoComplete="off"
+                  onChange={(event) => setUsername(event.target.value)}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="git-token">访问令牌（只写）</Label>
+                <Input
+                  id="git-token"
+                  type="password"
+                  value={token}
+                  disabled={readOnly}
+                  autoComplete="new-password"
+                  placeholder={source?.hasToken ? "留空保持已保存令牌不变" : "输入仓库访问令牌"}
+                  className="font-mono text-xs"
+                  onChange={(event) => setToken(event.target.value)}
+                />
+                {source?.hasToken && <p className="text-[11px] text-muted-foreground">已保存令牌，留空保持不变。</p>}
+              </div>
+            </>
+          )}
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="flex items-center justify-between gap-4 rounded-lg border bg-surface-subtle/60 p-3.5 text-sm">
+            <div className="min-w-0">
+              <Label htmlFor="git-auto-deploy" className="cursor-pointer font-medium">
+                推送后自动部署
+              </Label>
+              <p className="mt-0.5 text-xs text-muted-foreground">Webhook 构建成功后自动发布到最新已确认运行配置。</p>
+            </div>
+            <Switch id="git-auto-deploy" disabled={readOnly} checked={autoDeploy} onCheckedChange={setAutoDeploy} />
+          </div>
+          <div className="flex items-center justify-between gap-4 rounded-lg border bg-surface-subtle/60 p-3.5 text-sm">
+            <div className="min-w-0">
+              <Label htmlFor="git-webhook-enabled" className="cursor-pointer font-medium">
+                启用 Webhook
+              </Label>
+              <p className="mt-0.5 text-xs text-muted-foreground">接收 Push 事件触发构建；关闭后不再响应仓库推送。</p>
+            </div>
+            <Switch
+              id="git-webhook-enabled"
+              disabled={readOnly}
+              checked={webhookEnabled}
+              onCheckedChange={setWebhookEnabled}
+            />
+          </div>
+        </div>
+
+        {source && (
+          <div className="space-y-2.5 rounded-lg border bg-surface-subtle/40 p-3.5 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <Webhook className="size-3.5 text-muted-foreground" aria-hidden="true" />
+              <span className="font-medium">Webhook 回调地址</span>
+              {source.webhookUrl ? <CopyableValue value={source.webhookUrl} label="Webhook URL" truncate={false} /> : "—"}
+              <Badge variant="outline">{source.webhookEnabled ? "已启用" : "已停用"}</Badge>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-muted-foreground">
+              <span>
+                最近同步提交：
+                <span className="font-mono tabular-nums">{source.lastCommitSha ? source.lastCommitSha.slice(0, 12) : "尚未触发"}</span>
+              </span>
+              <span>
+                最近触发：<RelativeTime value={source.lastTriggeredAt} fallback="尚未触发" />
+              </span>
+            </div>
+            <p className="text-muted-foreground">
+              在 Git 仓库设置中创建 Push 事件 Webhook 并粘贴上方地址；密钥仅在首次保存或轮换时展示一次。
+            </p>
+          </div>
+        )}
+
+        {error && <Notice tone="error">{error}</Notice>}
+      </form>
+
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
+        <div className="flex flex-wrap items-center gap-2">
+          {!readOnly && (
+            <Button type="submit" form="git-source-form" disabled={saving}>
+              {saving ? (
+                <>
+                  <LoaderCircle className="animate-spin" />
+                  保存中…
+                </>
+              ) : (
+                "保存 Git 配置"
+              )}
+            </Button>
+          )}
+          {source && !readOnly && (
+            <Button type="button" variant="outline" disabled={rotating} onClick={() => void rotateSecret()}>
+              {rotating ? (
+                <>
+                  <LoaderCircle className="animate-spin" />
+                  轮换中…
+                </>
+              ) : (
+                <>
+                  <KeyRound className="size-4" />
+                  轮换 Webhook 密钥
+                </>
+              )}
+            </Button>
+          )}
+          {source && canTriggerBuild && (
+            <Button type="button" variant="secondary" disabled={triggering} onClick={() => void triggerBuild()}>
+              {triggering ? (
+                <>
+                  <LoaderCircle className="animate-spin" />
+                  正在发起构建…
+                </>
+              ) : (
+                <>
+                  <GitBranch className="size-4" />
+                  从 Git 构建
+                </>
+              )}
+            </Button>
+          )}
+        </div>
+        {source && !readOnly && (
+          <ConfirmAction
+            label="移除 Git 配置"
+            destructive
+            confirmationText={app.name}
+            description={`移除后 Webhook 立即失效，自动部署停止；已产生的构建与发布记录会保留。需输入应用名「${app.name}」确认。`}
+            successToast="已移除 Git 仓库配置"
+            onConfirm={async () => {
+              await gitSourceClient.deleteGitSource({ workspaceId: app.workspaceId, applicationId: app.id });
+              await invalidateMethods(client, ["GetGitSource"]);
+            }}
+          />
+        )}
+      </div>
     </div>
   );
 }

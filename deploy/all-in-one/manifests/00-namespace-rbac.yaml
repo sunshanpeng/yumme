@@ -11,9 +11,14 @@ metadata:
   name: yumme-worker
   namespace: yumme-system
 ---
-# 集群级 worker 最小权限：一个 k3s 集群只需一个 yumme-worker。
-# 仅授权受管命名空间/工作负载管理、节点只读与各节点 Kubelet /metrics/resource 抓取；
-# 严禁 nodes/proxy、pods/exec、pods/attach、delete namespaces 与 cluster-admin。
+# Least privilege for the cluster-level worker: one yumme-worker per k3s
+# cluster. Grants managed namespace/workload management, read-only node
+# access, and per-node Kubelet /metrics/resource scraping. pods/exec exists
+# only for container web terminals: it is strictly restricted at the
+# application layer by workerexec to owned application pods in
+# prod-<space_slug> namespaces, and is explicitly denied for yumme-system
+# and kube-system. Never grant nodes/proxy, pods/attach, delete
+# namespaces, or cluster-admin.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -31,6 +36,11 @@ rules:
   - apiGroups: [""]
     resources: [pods]
     verbs: [get, list, delete]
+  # Exec into application pods only (web terminal); scope enforced by
+  # workerexec.
+  - apiGroups: [""]
+    resources: [pods/exec]
+    verbs: [create, get]
   - apiGroups: [""]
     resources: [events]
     verbs: [list]

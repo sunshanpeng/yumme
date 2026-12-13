@@ -65,7 +65,9 @@ func (s *Service) ClaimPending(ctx context.Context, worker WorkerIdentity) (Disp
 	if resumed {
 		return result, nil
 	}
-	if candidate.Action != Stop {
+	// 镜像/历史凭据检查在事务外；停止不依赖仓库或旧秘密仍然可读，直接镜像发布
+	// 不做控制面到镜像仓库的网络核实（集群侧自行拉取，标签/摘要均可被镜像代理）。
+	if candidate.Action != Stop && verifiedRelease.ImageRef == "" {
 		if s.verifier == nil {
 			return result, ErrVerification
 		}
@@ -114,12 +116,15 @@ func (s *Service) ClaimPending(ctx context.Context, worker WorkerIdentity) (Disp
 		}
 		var material runtimeconfig.Materialized
 		if op.Action != Stop {
-			artifact, err := s.builds.VerifiedArtifact(tx, op.WorkspaceID, op.ApplicationID, release.ArtifactID)
-			if err != nil {
-				return err
-			}
-			if verifiedArtifactSnapshot(artifact) != releaseView(verifiedRelease).Artifact {
-				return authorization.ErrConflict
+			// 直接镜像发布：引用与凭据已在受理时冻结，不回查构建产物事实。
+			if release.ImageRef == "" {
+				artifact, err := s.builds.VerifiedArtifact(tx, op.WorkspaceID, op.ApplicationID, text(release.ArtifactID))
+				if err != nil {
+					return err
+				}
+				if verifiedArtifactSnapshot(artifact) != releaseView(verifiedRelease).Artifact {
+					return authorization.ErrConflict
+				}
 			}
 			material, err = s.materialize(tx, op.WorkspaceID, op.ApplicationID, release.RuntimeConfigRevision)
 			if err != nil {
@@ -432,11 +437,22 @@ func (s *Service) ApplyObservation(ctx context.Context, worker WorkerIdentity, e
 	return ack, err
 }
 func observationReady(event Observation, release releaseRecord) bool {
-	ready := event.Kind == "OBSERVED" && event.CorrectGeneration && event.DeploymentUID != "" && event.PodUID != "" && event.Digest == release.Digest && event.Replicas == 1 && event.ReadyReplicas == 1 && event.OldPodsGone
+	ready := event.Kind == "OBSERVED" && event.CorrectGeneration && event.DeploymentUID != "" && event.PodUID != "" && imageDigestObserved(event, release) && event.Replicas == 1 && event.ReadyReplicas == 1 && event.OldPodsGone
 	if release.PlacementSnapshot.RuntimeType == runtimeconfig.TypeHTTP {
 		ready = ready && event.ServiceEndpoints
 	}
 	return ready
+}
+
+// imageDigestObserved 校验观察摘要与冻结发布一致：构建产物发布要求摘要完全一致；
+// 直接镜像发布（image_ref 且未携带摘要）预先无法钉住摘要——引用由集群侧解析，
+// 接受任一非空摘要或尚未解析出 imageID 的空值，部署仍能收敛到成功；
+// 摘要钉住的直接镜像发布仍要求摘要精确一致。
+func imageDigestObserved(event Observation, release releaseRecord) bool {
+	if release.ImageRef != "" && release.Digest == "" {
+		return true
+	}
+	return event.Digest == release.Digest
 }
 
 // convergeTLS 汇总发布全部域名的当前 TLS 绑定：同一非空 Secret 返回 HTTPS 事实，

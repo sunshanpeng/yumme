@@ -20,6 +20,7 @@ import (
 	platformv1 "github.com/sunshanpeng/yumme/gen/go/platform/v1"
 	"github.com/sunshanpeng/yumme/internal/infra/buildrunner"
 	"github.com/sunshanpeng/yumme/internal/infra/kube"
+	"github.com/sunshanpeng/yumme/internal/infra/kubeexec"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -30,6 +31,21 @@ import (
 // 在每次 Kubernetes 写入前查询控制面当前持久期望态。
 type GenerationClient interface {
 	CheckGeneration(ctx context.Context, request *platformv1.WorkerGenerationRequest) error
+}
+
+// DatabaseProvisioner applies managed database desired state on the node
+// cluster; it is satisfied by kubedb.Provisioner. Apply must be idempotent:
+// the gateway re-dispatches non-converged commands at-least-once.
+type DatabaseProvisioner interface {
+	Apply(ctx context.Context, command *platformv1.WorkerDatabaseCommand) (*platformv1.WorkerDatabaseObservation, error)
+}
+
+// ExecSessionManager runs interactive container exec sessions; it is
+// satisfied by kubeexec.Manager. Sessions live in memory only and must die
+// with the worker via CloseAll.
+type ExecSessionManager interface {
+	HandleCommand(ctx context.Context, command *platformv1.WorkerExecCommand, emit kubeexec.EmitFunc) error
+	CloseAll()
 }
 
 // generationGuard 适配 kube.GenerationGuard；不缓存任何校验结果。
@@ -93,6 +109,12 @@ type Options struct {
 	// nodes/metrics 受限凭据，形态即 kube.MetricsConfig）；MetricsEnabled 为真时
 	// 必填，构造失败直接拒绝启动，指标采集器与 Executor 同生命周期。
 	KubeletMetrics *kube.MetricsConfig
+	// Databases 托管数据库供给器（kubedb.Provisioner）。nil 表示本节点未开放
+	// 该能力，收到 WorkerDatabaseCommand 时失败关闭。
+	Databases DatabaseProvisioner
+	// Exec 容器 Web 终端会话管理器（kubeexec.Manager）。nil 表示本节点未开放
+	// 该能力，收到 WorkerExecCommand 时按 UNAVAILABLE 退出上报。
+	Exec ExecSessionManager
 }
 
 // Executor 实现 workerclient.Executor；生命周期独立于任何一次流连接，
@@ -556,5 +578,43 @@ func sleepContext(ctx context.Context, delay time.Duration) error {
 		return ctx.Err()
 	case <-timer.C:
 		return nil
+	}
+}
+
+// HandleDatabaseCommand applies one managed database command and returns the
+// worker observation for the control-plane reconcile loop. It runs outside
+// the journal path: observations travel directly on the Connect stream and
+// lost ones are recovered by gateway re-dispatch.
+func (e *Executor) HandleDatabaseCommand(ctx context.Context, command *platformv1.WorkerDatabaseCommand) (*platformv1.WorkerDatabaseObservation, error) {
+	if command == nil {
+		return nil, errors.New("workerexec: 数据库命令为空")
+	}
+	if e.options.Databases == nil {
+		return nil, errors.New("workerexec: 本节点未开放托管数据库能力")
+	}
+	return e.options.Databases.Apply(ctx, command)
+}
+
+// HandleExecCommand feeds one terminal exec command to the session manager.
+// Transient denials are relayed to the caller via an EXIT frame and a nil
+// error so the worker control stream stays healthy; only local protocol
+// failures return an error.
+func (e *Executor) HandleExecCommand(ctx context.Context, command *platformv1.WorkerExecCommand, emit kubeexec.EmitFunc) error {
+	if command == nil || emit == nil {
+		return errors.New("workerexec: 终端命令或发射器为空")
+	}
+	if e.options.Exec == nil {
+		// Capability disabled on this node: report a terminal exit instead of
+		// failing the stream, so the browser sees a clean terminal error.
+		return emit(&platformv1.WorkerExecOutput{SessionId: command.SessionId, Kind: "EXIT", ExitCode: -1, ErrorCode: "UNAVAILABLE"})
+	}
+	return e.options.Exec.HandleCommand(ctx, command, emit)
+}
+
+// CloseExecSessions terminates every live terminal exec session; called on
+// worker disconnect and shutdown.
+func (e *Executor) CloseExecSessions() {
+	if e.options.Exec != nil {
+		e.options.Exec.CloseAll()
 	}
 }
