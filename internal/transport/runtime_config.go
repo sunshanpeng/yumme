@@ -25,6 +25,9 @@ func runtimeMessage(v runtimeconfig.View) *platformv1.RuntimeConfig {
 	result := &platformv1.RuntimeConfig{WorkspaceId: v.WorkspaceID, ApplicationId: v.ApplicationID, Revision: v.Revision, Confirmed: v.Confirmed, Type: v.Type, Port: v.Port, Command: v.Command, Args: v.Args, Domains: v.Domains, CreatedAt: timestamp(v.CreatedAt),
 		Probe:     &platformv1.RuntimeProbe{Path: v.Probe.Path, InitialDelaySeconds: v.Probe.InitialDelaySeconds, PeriodSeconds: v.Probe.PeriodSeconds, TimeoutSeconds: v.Probe.TimeoutSeconds, FailureThreshold: v.Probe.FailureThreshold},
 		Resources: &platformv1.RuntimeResources{CpuRequestMilli: v.Resources.CPURequestMilli, CpuLimitMilli: v.Resources.CPULimitMilli, MemoryRequestMib: v.Resources.MemoryRequestMiB, MemoryLimitMib: v.Resources.MemoryLimitMiB}}
+	for _, extra := range v.ExtraPorts {
+		result.ExtraPorts = append(result.ExtraPorts, &platformv1.RuntimePort{Name: extra.Name, Port: extra.Port})
+	}
 	for _, variable := range v.Variables {
 		result.Variables = append(result.Variables, &platformv1.RuntimeVariable{Name: variable.Name, Value: variable.Value, Sensitive: variable.Sensitive, Configured: variable.Configured})
 	}
@@ -73,6 +76,11 @@ func (h *RuntimeConfigHandler) SaveRuntimeConfig(ctx context.Context, req *conne
 	}
 	for _, v := range msg.Volumes {
 		input.Volumes = append(input.Volumes, runtimeconfig.Volume{Name: v.Name, MountPath: v.MountPath, SizeGiB: v.SizeGib})
+	}
+	// ExtraPorts add internal ClusterIP TCP ports on the same Service
+	// (dual-port middleware); they never create public Ingress.
+	for _, extra := range msg.ExtraPorts {
+		input.ExtraPorts = append(input.ExtraPorts, runtimeconfig.ExtraPort{Name: extra.Name, Port: extra.Port})
 	}
 	value, err := h.Service.Save(ctx, p, msg.WorkspaceId, msg.ApplicationId, input)
 	if err != nil {

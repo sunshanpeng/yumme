@@ -12,6 +12,8 @@ service WorkerGateway {
   rpc CheckApplicationCleanup(WorkerCleanupLease) returns (WorkerGenerationResponse);
 }
 message WorkerEnvelope {
+  // Field 11 was previously database_observation (unified into applications).
+  reserved 11;
   oneof payload {
     WorkerHello hello = 1;
     WorkerHeartbeat heartbeat = 2;
@@ -24,13 +26,13 @@ message WorkerEnvelope {
     WorkerRuntimeMetric runtime_metric = 8;
     WorkerCleanupResult application_cleanup_result = 9;
     WorkerSystemLogResponse system_log_response = 10;
-    // Managed database observed state, reported by the worker reconciler.
-    WorkerDatabaseObservation database_observation = 11;
     // Web terminal exec stream output (STDOUT / EXIT) and session lifecycle acks.
     WorkerExecOutput exec_output = 12;
   }
 }
 message ControlEnvelope {
+  // Field 8 was previously database_command (unified into applications).
+  reserved 8;
   oneof payload {
     WorkerWelcome welcome = 1;
     WorkerBuildCommand build_command = 2;
@@ -39,8 +41,6 @@ message ControlEnvelope {
     WorkerRejection rejection = 5;
     WorkerCleanupCommand application_cleanup = 6;
     WorkerSystemLogRequest system_log_request = 7;
-    // Managed database desired-state command (apply/start/stop/restart/delete).
-    WorkerDatabaseCommand database_command = 8;
     // Web terminal exec stream command (OPEN / STDIN / RESIZE / CLOSE).
     WorkerExecCommand exec_command = 9;
   }
@@ -112,6 +112,11 @@ message WorkerDeploymentCommand {
   // Direct image deployment: when set, the worker deploys this image reference
   // instead of repository/digest; registry (field 17) supplies pull credentials.
   string image_ref = 22;
+  // Seeds stateless worker observation sequence numbers: on a fresh or resynced
+  // connection the worker restarts its event journal at this value instead of
+  // replaying local history, so the control plane can resume dedup without
+  // relying on worker-local persistent state.
+  int64 next_event_seq = 23;
 }
 message WorkerBuildEvent { string attempt_id = 1; int64 seq = 2; string kind = 3; string job_uid = 4; string stage = 5; string digest = 6; string error_code = 7; bool logs_complete = 8; }
 message WorkerBuildLog { string attempt_id = 1; int64 seq = 2; bytes content = 3; bool truncated = 4; }
@@ -139,7 +144,12 @@ message WorkerRuntimeMetric {
   int64 collected_unix_milli = 9;
 }
 message WorkerAck { string channel = 1; string execution_id = 2; int64 seq = 3; bool duplicate = 4; string state = 5; }
-message WorkerRejection { string channel = 1; string execution_id = 2; int64 seq = 3; string code = 4; }
+message WorkerRejection {
+  string channel = 1; string execution_id = 2; int64 seq = 3; string code = 4;
+  // On SEQUENCE_CONFLICT, hints the expected next sequence so stateless workers
+  // can resync their observation journal without local persistent state.
+  int64 expected_next_seq = 5;
+}
 message WorkerGenerationRequest { string workspace_id = 1; string application_id = 2; string operation_id = 3; int64 generation = 4; string release_id = 5; string cluster_node_uid = 6; }
 message WorkerGenerationResponse { bool current = 1; }
 // 清理命令绑定已登记 worker 的当前连接、租约代际和固定集群节点。
@@ -152,21 +162,6 @@ message WorkerCleanupCommand {
 }
 message WorkerCleanupResult { WorkerCleanupLease lease = 1; bool done = 2; bool has_volumes = 3; string error_code = 4; }
 
-// Managed database desired-state command; generation orders commands against the
-// same database and password/delete_volume are only meaningful for apply/delete actions.
-message WorkerDatabaseCommand {
-  string workspace_id = 1; string database_id = 2; string space_slug = 3; string name = 4;
-  string engine = 5; string version = 6; string action = 7; int64 generation = 8;
-  int32 storage_size_gib = 9; int32 cpu_millis = 10; int32 memory_mib = 11;
-  string username = 12; string database_name = 13; bytes password = 14;
-  bool delete_volume = 15; string cluster_node_uid = 16; string restart_marker = 17;
-}
-// Managed database observed state; error_code is empty when state is healthy.
-message WorkerDatabaseObservation {
-  string workspace_id = 1; string database_id = 2; int64 generation = 3; string state = 4;
-  string service_host = 5; int32 service_port = 6; string error_code = 7;
-  bool deleted = 8; int64 collected_unix_milli = 9;
-}
 // Web terminal exec stream command; kind is one of OPEN, STDIN, RESIZE, CLOSE.
 // OPEN starts the session (pod/container/command/cols/rows), STDIN carries input
 // bytes, RESIZE carries cols/rows, CLOSE terminates the session.

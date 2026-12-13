@@ -11,7 +11,6 @@ import (
 	"github.com/sunshanpeng/yumme/internal/domains/authorization"
 	"github.com/sunshanpeng/yumme/internal/domains/build"
 	"github.com/sunshanpeng/yumme/internal/domains/buildsecret"
-	"github.com/sunshanpeng/yumme/internal/domains/database"
 	"github.com/sunshanpeng/yumme/internal/domains/deployment"
 	"github.com/sunshanpeng/yumme/internal/domains/enrollment"
 	"github.com/sunshanpeng/yumme/internal/domains/gitsource"
@@ -137,19 +136,12 @@ type GitSources interface {
 	RecordTrigger(context.Context, string, string, string) error
 }
 
-// Databases exposes the managed database lifecycle; credentials only surface
-// through RevealCredentials and are not exposed as an MCP tool.
-type Databases interface {
-	Create(context.Context, authorization.Principal, string, database.CreateInput) (database.Database, error)
-	Get(context.Context, authorization.Principal, string, string) (database.Database, error)
-	List(context.Context, authorization.Principal, string, int, string) ([]database.Database, string, error)
-	ChangeState(context.Context, authorization.Principal, string, string, string) (database.Database, error)
-	Delete(context.Context, authorization.Principal, string, string, bool, string) (database.Database, error)
-}
-
 type Inventory interface {
 	ResolveBuild(context.Context, authorization.Principal, string, string, int64) (inventory.ExecutionSummary, error)
 	ResolveRuntime(context.Context, authorization.Principal, string, string, int64) (inventory.ExecutionSummary, error)
+	// CurrentBaseDomain exposes the platform default domain so template
+	// deploys can derive public HTTP addresses without direct policy reads.
+	CurrentBaseDomain(context.Context) (string, error)
 	GetInstanceSettings(context.Context, authorization.Principal) (bool, error)
 	SetWorkspaceSelfCreate(context.Context, authorization.Principal, bool) (bool, error)
 	ListNodes(context.Context, authorization.Principal, int, string) (inventory.NodePage, error)
@@ -201,7 +193,6 @@ type Services struct {
 	Builds         Builds
 	Deployments    Deployments
 	GitSources     GitSources
-	Databases      Databases
 	Inventory      Inventory
 	Enrollment     Enrollment
 	Audit          Audit

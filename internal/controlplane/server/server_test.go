@@ -34,7 +34,6 @@ import (
 	"github.com/sunshanpeng/yumme/gen/go/platform/v1/platformv1connect"
 	"github.com/sunshanpeng/yumme/internal/domains/authorization"
 	"github.com/sunshanpeng/yumme/internal/domains/build"
-	"github.com/sunshanpeng/yumme/internal/domains/database"
 	"github.com/sunshanpeng/yumme/internal/domains/deployment"
 	"github.com/sunshanpeng/yumme/internal/domains/enrollment"
 	"github.com/sunshanpeng/yumme/internal/infra/sourcearchive"
@@ -738,56 +737,158 @@ func TestProductGitSourceWebhookAutoDeployWiring(t *testing.T) {
 	}
 }
 
-// 托管数据库：CRUD RPC 全链路（就绪节点放置、凭据仅凭 Reveal 暴露、状态调整、
-// 确认名删除、worker 观察完成删除）。
-func TestProductManagedDatabaseWiring(t *testing.T) {
+// 模板目录：ListTemplates 全量目录、DeployTemplate 一键部署（TEMPLATE 应用 + 已确认
+// TCP 运行配置 + 直发镜像发布受理）、连接卡片掩码、审计揭示（明文仅凭揭示流程、
+// viewer 可读掩码但揭示被拒）。
+func TestProductCatalogServiceWiring(t *testing.T) {
 	f := openWiringFixture(t, false)
-	nodeID := seedExecutionFixture(t, f, true)
+	seedExecutionFixture(t, f, true)
 	ctx := context.Background()
-	databases := platformv1connect.NewDatabaseServiceClient(f.client, f.base+"/api", f.csrf)
-	created, err := databases.CreateDatabase(ctx, connect.NewRequest(&platformv1.CreateDatabaseRequest{WorkspaceId: f.ws, Name: "orders-db", Engine: "POSTGRES", Version: "17", StorageSizeGib: 5, CpuMillis: 250, MemoryMib: 256}))
-	if err != nil || created.Msg.Database.Id == "" {
-		t.Fatalf("数据库创建: %v", err)
+	catalogs := platformv1connect.NewCatalogServiceClient(f.client, f.base+"/api", f.csrf)
+	// 目录：9 个内置模板，redis 模板字段完整；未知分类拒绝。
+	listed, err := catalogs.ListTemplates(ctx, connect.NewRequest(&platformv1.ListTemplatesRequest{}))
+	if err != nil || len(listed.Msg.Templates) != 9 {
+		t.Fatalf("模板目录: %v %d", err, len(listed.Msg.GetTemplates()))
 	}
-	id := created.Msg.Database.Id
-	if created.Msg.Database.Engine != "POSTGRES" || created.Msg.Database.WorkspaceId != f.ws {
-		t.Fatalf("数据库视图不完整: %+v", created.Msg.Database)
+	var redis *platformv1.CatalogTemplate
+	for _, template := range listed.Msg.Templates {
+		if template.Id == "redis" {
+			redis = template
+		}
 	}
-	if _, err = databases.CreateDatabase(ctx, connect.NewRequest(&platformv1.CreateDatabaseRequest{WorkspaceId: f.ws, Name: "orders-db", Engine: "POSTGRES", Version: "17"})); connect.CodeOf(err) != connect.CodeAborted {
-		t.Fatalf("duplicate database name not rejected with conflict: %v", err)
+	if redis == nil || redis.RuntimeType != "TCP" || redis.Port != 6379 || len(redis.Variables) != 1 || !redis.Variables[0].Sensitive || !redis.Variables[0].AutoGenerate {
+		t.Fatalf("redis 模板不完整: %+v", redis)
 	}
-	viewed, err := databases.GetDatabase(ctx, connect.NewRequest(&platformv1.GetDatabaseRequest{WorkspaceId: f.ws, DatabaseId: id}))
-	if err != nil || viewed.Msg.Database.Name != "orders-db" || bytes.Contains([]byte(viewed.Msg.Database.String()), []byte("password")) {
-		t.Fatalf("数据库读取: %v", err)
+	if _, err = catalogs.ListTemplates(ctx, connect.NewRequest(&platformv1.ListTemplatesRequest{Category: "NOPE"})); connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Fatalf("未知分类未拒绝: %v", err)
 	}
-	listed, err := databases.ListDatabases(ctx, connect.NewRequest(&platformv1.ListDatabasesRequest{WorkspaceId: f.ws}))
-	if err != nil || len(listed.Msg.Databases) != 1 {
-		t.Fatalf("数据库列表: %v", err)
+	// 一键部署：创建 TEMPLATE 应用、写入已确认 TCP 配置并受理直发镜像发布。
+	deployed, err := catalogs.DeployTemplate(ctx, connect.NewRequest(&platformv1.DeployTemplateRequest{WorkspaceId: f.ws, Name: "orders-redis", TemplateId: "redis", IdempotencyKey: "deploy-redis"}))
+	if err != nil || deployed.Msg.Application.Id == "" || deployed.Msg.Operation.Id == "" {
+		t.Fatalf("模板部署: %v", err)
 	}
-	revealed, err := databases.RevealDatabaseCredentials(ctx, connect.NewRequest(&platformv1.RevealDatabaseCredentialsRequest{WorkspaceId: f.ws, DatabaseId: id}))
-	if err != nil || revealed.Msg.Password == "" || revealed.Msg.ConnectionUrl == "" {
-		t.Fatalf("凭据揭示: %v", err)
+	app := deployed.Msg.Application
+	if app.DeployMode != "TEMPLATE" || app.TemplateId != "redis" || deployed.Msg.Operation.State == "" {
+		t.Fatalf("模板部署视图不完整: %+v %+v", app, deployed.Msg.Operation)
 	}
-	stopped, err := databases.ChangeDatabaseState(ctx, connect.NewRequest(&platformv1.ChangeDatabaseStateRequest{WorkspaceId: f.ws, DatabaseId: id, Action: "STOP"}))
-	if err != nil || stopped.Msg.Database.DesiredState != "STOPPED" {
-		t.Fatalf("停止: %v %+v", err, stopped.Msg.Database)
+	if _, err = catalogs.DeployTemplate(ctx, connect.NewRequest(&platformv1.DeployTemplateRequest{WorkspaceId: f.ws, Name: "orders-redis", TemplateId: "redis", IdempotencyKey: "deploy-redis"})); connect.CodeOf(err) != connect.CodeAborted {
+		t.Fatalf("在途部署重试应折叠或冲突: %v", err)
 	}
-	if _, err = databases.ChangeDatabaseState(ctx, connect.NewRequest(&platformv1.ChangeDatabaseStateRequest{WorkspaceId: f.ws, DatabaseId: id, Action: "PAUSE"})); connect.CodeOf(err) != connect.CodeInvalidArgument {
-		t.Fatalf("任意状态未拒绝: %v", err)
+	configs := platformv1connect.NewRuntimeConfigServiceClient(f.client, f.base+"/api", f.csrf)
+	cfg, err := configs.GetRuntimeConfig(ctx, connect.NewRequest(&platformv1.GetRuntimeConfigRequest{WorkspaceId: f.ws, ApplicationId: app.Id}))
+	if err != nil || cfg.Msg.Config.Type != "TCP" || cfg.Msg.Config.Port != 6379 || !cfg.Msg.Config.Confirmed || cfg.Msg.Config.Revision != 1 {
+		t.Fatalf("模板运行配置: %v %+v", err, cfg.Msg.GetConfig())
 	}
-	if _, err = databases.DeleteDatabase(ctx, connect.NewRequest(&platformv1.DeleteDatabaseRequest{WorkspaceId: f.ws, DatabaseId: id, DeleteVolume: true, ConfirmName: "wrong-name"})); connect.CodeOf(err) != connect.CodeInvalidArgument {
-		t.Fatalf("确认名不符未拒绝: %v", err)
+	if len(cfg.Msg.Config.Variables) != 1 || cfg.Msg.Config.Variables[0].Name != "REDIS_PASSWORD" || cfg.Msg.Config.Variables[0].Value != "" || !cfg.Msg.Config.Variables[0].Sensitive || !cfg.Msg.Config.Variables[0].Configured {
+		t.Fatalf("模板敏感变量泄露或状态丢失: %+v", cfg.Msg.Config.GetVariables())
 	}
-	deleted, err := databases.DeleteDatabase(ctx, connect.NewRequest(&platformv1.DeleteDatabaseRequest{WorkspaceId: f.ws, DatabaseId: id, DeleteVolume: true, ConfirmName: "orders-db"}))
-	if err != nil || deleted.Msg.Database.DesiredState != "DELETING" {
-		t.Fatalf("删除: %v %+v", err, deleted.Msg.Database)
+	// 连接卡片：TCP 应用没有默认域名，内网域名/端口完整，密码保持掩码。
+	connection, err := catalogs.GetApplicationConnection(ctx, connect.NewRequest(&platformv1.GetApplicationConnectionRequest{WorkspaceId: f.ws, ApplicationId: app.Id}))
+	if err != nil {
+		t.Fatalf("连接读取: %v", err)
 	}
-	if err = f.product.Databases.ApplyObservation(ctx, nodeID, database.Observation{WorkspaceID: f.ws, DatabaseID: id, Generation: deleted.Msg.Database.Generation, Deleted: true, CollectedUnixMilli: time.Now().UnixMilli()}); err != nil {
-		t.Fatalf("删除观察: %v", err)
+	card := connection.Msg.Connection
+	if card.DefaultDomain != "" || card.InternalHost != "orders-redis-default.prod-wiring.svc.cluster.local" || card.ShortHost != "orders-redis-default" || card.ServicePort != 6379 || card.SecretsRevealed {
+		t.Fatalf("TCP 连接卡片不完整: %+v", card)
 	}
-	if _, err = databases.GetDatabase(ctx, connect.NewRequest(&platformv1.GetDatabaseRequest{WorkspaceId: f.ws, DatabaseId: id})); connect.CodeOf(err) != connect.CodeNotFound {
-		t.Fatalf("删除后应不存在: %v", err)
+	if card.TemplateName != "Redis" || card.ConnectionUrl != "redis://:********@orders-redis-default.prod-wiring.svc.cluster.local:6379/0" {
+		t.Fatalf("模板连接串掩码不正确: %+v", card)
 	}
+	for _, field := range card.Fields {
+		if field.Sensitive && field.Value != "" {
+			t.Fatalf("未揭示前敏感字段必须为空: %+v", field)
+		}
+	}
+	// 审计揭示：明文只凭 Reveal 暴露并记录 application.connection.reveal 审计。
+	revealed, err := catalogs.RevealApplicationConnection(ctx, connect.NewRequest(&platformv1.RevealApplicationConnectionRequest{WorkspaceId: f.ws, ApplicationId: app.Id}))
+	if err != nil || !revealed.Msg.Connection.SecretsRevealed {
+		t.Fatalf("连接揭示: %v", err)
+	}
+	var password string
+	for _, field := range revealed.Msg.Connection.Fields {
+		if field.Name == "REDIS_PASSWORD" {
+			password = field.Value
+		}
+	}
+	if len(password) != 24 || !strings.Contains(revealed.Msg.Connection.ConnectionUrl, password) {
+		t.Fatalf("揭示明文缺失: %q %+v", password, revealed.Msg.Connection.ConnectionUrl)
+	}
+	if strings.Contains(connection.Msg.Connection.String(), password) {
+		t.Fatal("未揭示的响应包含明文密码")
+	}
+	var audited int64
+	if err = f.product.DB.Table("audit_events").Where("action = ? AND object_id = ?", "application.connection.reveal", app.Id).Count(&audited).Error; err != nil || audited != 1 {
+		t.Fatalf("揭示审计缺失: %v %d", err, audited)
+	}
+	// viewer：可读掩码卡片，揭示被拒。
+	var suffix [4]byte
+	if _, err = rand.Read(suffix[:]); err != nil {
+		t.Fatal(err)
+	}
+	viewerName := fmt.Sprintf("viewer-%x", suffix)
+	identity := platformv1connect.NewIdentityServiceClient(f.client, f.base+"/api", f.csrf)
+	invitation, err := identity.CreateInvitation(ctx, connect.NewRequest(&platformv1.CreateInvitationRequest{WorkspaceId: f.ws, Username: viewerName, Role: "member"}))
+	if err != nil || invitation.Msg.Token == "" {
+		t.Fatalf("viewer 邀请: %v", err)
+	}
+	viewerJar, _ := cookiejar.New(nil)
+	viewer := &http.Client{Jar: viewerJar}
+	viewerCSRF := testCSRFInterceptor(t, viewer, f.base)
+	viewerIdentity := platformv1connect.NewIdentityServiceClient(viewer, f.base+"/api", viewerCSRF)
+	accepted, err := viewerIdentity.AcceptInvitation(ctx, connect.NewRequest(&platformv1.AcceptInvitationRequest{Token: invitation.Msg.Token, Password: "safe-viewer-password"}))
+	if err != nil || accepted.Msg.User.Id == "" {
+		t.Fatalf("viewer 接受邀请: %v", err)
+	}
+	viewerID := accepted.Msg.User.Id
+	if _, err = viewerIdentity.Login(ctx, connect.NewRequest(&platformv1.LoginRequest{Username: viewerName, Password: "safe-viewer-password"})); err != nil {
+		t.Fatalf("viewer 登录: %v", err)
+	}
+	applications := platformv1connect.NewApplicationServiceClient(f.client, f.base+"/api", f.csrf)
+	if _, err = applications.SetApplicationMember(ctx, connect.NewRequest(&platformv1.SetApplicationMemberRequest{WorkspaceId: f.ws, ApplicationId: app.Id, UserId: viewerID, Role: "viewer"})); err != nil {
+		t.Fatalf("viewer 应用授权: %v", err)
+	}
+	viewerCatalog := platformv1connect.NewCatalogServiceClient(viewer, f.base+"/api", viewerCSRF)
+	viewerCard, err := viewerCatalog.GetApplicationConnection(ctx, connect.NewRequest(&platformv1.GetApplicationConnectionRequest{WorkspaceId: f.ws, ApplicationId: app.Id}))
+	if err != nil || viewerCard.Msg.Connection.SecretsRevealed {
+		t.Fatalf("viewer 掩码读取: %v", err)
+	}
+	_, err = viewerCatalog.RevealApplicationConnection(ctx, connect.NewRequest(&platformv1.RevealApplicationConnectionRequest{WorkspaceId: f.ws, ApplicationId: app.Id}))
+	if code := connect.CodeOf(err); code != connect.CodePermissionDenied && code != connect.CodeNotFound {
+		// 授权层对无权揭示统一按 not_found 掩盖资源存在性；两种映射都属拒绝。
+		t.Fatalf("viewer 揭示未拒绝: %v", err)
+	}
+	// HTTP 模板：默认域名按当前平台策略拼接，连接串使用 HTTPS 域名。
+	httpDeployed, err := catalogs.DeployTemplate(ctx, connect.NewRequest(&platformv1.DeployTemplateRequest{WorkspaceId: f.ws, Name: "vm-metrics", TemplateId: "victoriametrics", IdempotencyKey: "deploy-vm"}))
+	if err != nil || httpDeployed.Msg.Application.Id == "" {
+		t.Fatalf("HTTP 模板部署: %v", err)
+	}
+	httpCard, err := catalogs.GetApplicationConnection(ctx, connect.NewRequest(&platformv1.GetApplicationConnectionRequest{WorkspaceId: f.ws, ApplicationId: httpDeployed.Msg.Application.Id}))
+	if err != nil || httpCard.Msg.Connection.DefaultDomain == "" || !strings.HasPrefix(httpCard.Msg.Connection.DefaultDomain, "vm-metrics-") || !strings.HasSuffix(httpCard.Msg.Connection.DefaultDomain, ".apps.example.com") {
+		t.Fatalf("HTTP 默认域名: %v %+v", err, httpCard.Msg.GetConnection())
+	}
+}
+
+// testCSRFInterceptor fetches a fresh CSRF token for the given session client
+// and returns the matching connect client option.
+func testCSRFInterceptor(t *testing.T, client *http.Client, base string) connect.ClientOption {
+	t.Helper()
+	response, err := client.Get(base + "/auth/csrf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bootstrap struct {
+		CSRFToken string `json:"csrfToken"`
+	}
+	if err = json.NewDecoder(response.Body).Decode(&bootstrap); err != nil {
+		t.Fatal(err)
+	}
+	_ = response.Body.Close()
+	return connect.WithInterceptors(connect.UnaryInterceptorFunc(func(next connect.UnaryFunc) connect.UnaryFunc {
+		return func(ctx context.Context, r connect.AnyRequest) (connect.AnyResponse, error) {
+			r.Header().Set("X-CSRF-Token", bootstrap.CSRFToken)
+			return next(ctx, r)
+		}
+	}))
 }
 
 // 容器终端：路由挂在会话中间件之后，未登录 401、跨源 403、合法升级返回错误

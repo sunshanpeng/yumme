@@ -9,6 +9,7 @@ import { InventoryService } from "../gen/platform/v1/inventory_pb";
 import { EnrollmentService } from "../gen/platform/v1/enrollment_pb";
 import { BuildService } from "../gen/platform/v1/build_pb";
 import { BuildSecretService } from "../gen/platform/v1/build_secret_pb";
+import { CatalogService } from "../gen/platform/v1/catalog_pb";
 import { DeploymentService } from "../gen/platform/v1/deployment_pb";
 
 export type OAuthConnection = { id: string; clientId: string; resource: string; scopes: string[]; createdAt: string; expiresAt: string; revoked: boolean };
@@ -59,6 +60,7 @@ export function createPlatformConnection(fetcher: typeof fetch = (...args) => fe
     builds: createClient(BuildService, transport),
     buildSecrets: createClient(BuildSecretService, transport),
     deployments: createClient(DeploymentService, transport),
+    catalog: createClient(CatalogService, transport),
     async externalLoginEnabled(signal?: AbortSignal) {
       const response = await fetcher("/auth/oidc/status", { credentials: "same-origin", cache: "no-store", signal });
       if (!response.ok) return false;

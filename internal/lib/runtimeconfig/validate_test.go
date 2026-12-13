@@ -1,0 +1,240 @@
+package runtimeconfig
+
+import (
+	"testing"
+)
+
+func httpBase() Input {
+	return Input{Type: TypeHTTP, Port: 8080, Probe: Probe{Path: "/health", PeriodSeconds: 10, TimeoutSeconds: 2, FailureThreshold: 3}, Resources: Resources{CPURequestMilli: 100, CPULimitMilli: 500, MemoryRequestMiB: 128, MemoryLimitMiB: 512}}
+}
+
+func tcpBase() Input {
+	return Input{Type: TypeTCP, Port: 5432, Resources: Resources{CPURequestMilli: 100, CPULimitMilli: 500, MemoryRequestMiB: 128, MemoryLimitMiB: 512}}
+}
+
+func workerBase() Input {
+	return Input{Type: TypeWorker, Resources: Resources{CPURequestMilli: 100, CPULimitMilli: 500, MemoryRequestMiB: 128, MemoryLimitMiB: 512}}
+}
+
+func mustOK(t *testing.T, in Input) Input {
+	t.Helper()
+	out, err := Validate(in)
+	if err != nil {
+		t.Fatalf("Validate(%+v) unexpected error: %v", in, err)
+	}
+	return out
+}
+
+func mustFail(t *testing.T, in Input) {
+	t.Helper()
+	if _, err := Validate(in); err == nil {
+		t.Fatalf("Validate(%+v) expected error, got nil", in)
+	}
+}
+
+func TestValidateHTTPAcceptsBase(t *testing.T) {
+	out := mustOK(t, httpBase())
+	if out.Type != TypeHTTP || out.Port != 8080 {
+		t.Fatalf("unexpected output: %+v", out)
+	}
+}
+
+func TestValidateRejectsUnknownType(t *testing.T) {
+	in := httpBase()
+	in.Type = "GRPC"
+	mustFail(t, in)
+	in.Type = ""
+	mustFail(t, in)
+	in.Type = "tcp"
+	mustFail(t, in)
+}
+
+func TestValidateHTTPPortRange(t *testing.T) {
+	for _, port := range []int32{0, -1, 65536, 70000} {
+		in := httpBase()
+		in.Port = port
+		mustFail(t, in)
+	}
+	for _, port := range []int32{1, 8080, 65535} {
+		in := httpBase()
+		in.Port = port
+		mustOK(t, in)
+	}
+}
+
+func TestValidateHTTPRequiresAbsolutePath(t *testing.T) {
+	for _, p := range []string{"", "health", "http://x/y", "/a?b=c", "/a#f", "/a\n"} {
+		in := httpBase()
+		in.Probe.Path = p
+		mustFail(t, in)
+	}
+	in := httpBase()
+	in.Probe.Path = "/api/health"
+	mustOK(t, in)
+}
+
+func TestValidateHTTPProbeTimingRanges(t *testing.T) {
+	cases := []Probe{
+		{Path: "/health", InitialDelaySeconds: -1, PeriodSeconds: 10, TimeoutSeconds: 2, FailureThreshold: 3},
+		{Path: "/health", InitialDelaySeconds: 601, PeriodSeconds: 10, TimeoutSeconds: 2, FailureThreshold: 3},
+		{Path: "/health", PeriodSeconds: 0, TimeoutSeconds: 2, FailureThreshold: 3},
+		{Path: "/health", PeriodSeconds: 301, TimeoutSeconds: 2, FailureThreshold: 3},
+		{Path: "/health", PeriodSeconds: 10, TimeoutSeconds: 0, FailureThreshold: 3},
+		{Path: "/health", PeriodSeconds: 10, TimeoutSeconds: 31, FailureThreshold: 3},
+		{Path: "/health", PeriodSeconds: 10, TimeoutSeconds: 2, FailureThreshold: 0},
+		{Path: "/health", PeriodSeconds: 10, TimeoutSeconds: 2, FailureThreshold: 31},
+	}
+	for _, probe := range cases {
+		in := httpBase()
+		in.Probe = probe
+		mustFail(t, in)
+	}
+	in := httpBase()
+	in.Probe = Probe{Path: "/health", InitialDelaySeconds: 600, PeriodSeconds: 300, TimeoutSeconds: 30, FailureThreshold: 30}
+	mustOK(t, in)
+}
+
+func TestValidateTCPAcceptsAndNormalizesProbeDefaults(t *testing.T) {
+	out := mustOK(t, tcpBase())
+	if out.Probe.PeriodSeconds != 10 || out.Probe.TimeoutSeconds != 2 || out.Probe.FailureThreshold != 3 {
+		t.Fatalf("TCP probe defaults not normalized: %+v", out.Probe)
+	}
+	if out.Probe.Path != "" {
+		t.Fatalf("TCP probe path should stay empty: %+v", out.Probe)
+	}
+
+	// InitialDelaySeconds is preserved while the other timings normalize.
+	in := tcpBase()
+	in.Probe = Probe{InitialDelaySeconds: 20}
+	out = mustOK(t, in)
+	if out.Probe.InitialDelaySeconds != 20 || out.Probe.PeriodSeconds != 10 || out.Probe.TimeoutSeconds != 2 || out.Probe.FailureThreshold != 3 {
+		t.Fatalf("unexpected normalized probe: %+v", out.Probe)
+	}
+
+	// Fully specified timings must be kept as supplied.
+	in = tcpBase()
+	in.Probe = Probe{InitialDelaySeconds: 15, PeriodSeconds: 30, TimeoutSeconds: 5, FailureThreshold: 6}
+	out = mustOK(t, in)
+	if out.Probe.PeriodSeconds != 30 || out.Probe.TimeoutSeconds != 5 || out.Probe.FailureThreshold != 6 {
+		t.Fatalf("explicit TCP probe timings were altered: %+v", out.Probe)
+	}
+}
+
+func TestValidateTCPPortRange(t *testing.T) {
+	for _, port := range []int32{0, -1, 65536} {
+		in := tcpBase()
+		in.Port = port
+		mustFail(t, in)
+	}
+}
+
+func TestValidateTCPRejectsDomains(t *testing.T) {
+	in := tcpBase()
+	in.Domains = []string{"db.example.com"}
+	mustFail(t, in)
+}
+
+func TestValidateTCPRejectsProbePath(t *testing.T) {
+	in := tcpBase()
+	in.Probe = Probe{Path: "/health", PeriodSeconds: 10, TimeoutSeconds: 2, FailureThreshold: 3}
+	mustFail(t, in)
+}
+
+func TestValidateTCPProbeTimingRanges(t *testing.T) {
+	in := tcpBase()
+	in.Probe = Probe{PeriodSeconds: 301, TimeoutSeconds: 2, FailureThreshold: 3}
+	mustFail(t, in)
+	in = tcpBase()
+	in.Probe = Probe{InitialDelaySeconds: 601}
+	mustFail(t, in)
+}
+
+func TestValidateWorkerRejectsNetworking(t *testing.T) {
+	in := workerBase()
+	in.Port = 8080
+	mustFail(t, in)
+	in = workerBase()
+	in.Probe = Probe{Path: "/health", PeriodSeconds: 10, TimeoutSeconds: 2, FailureThreshold: 3}
+	mustFail(t, in)
+	in = workerBase()
+	in.Domains = []string{"a.example.com"}
+	mustFail(t, in)
+	in = workerBase()
+	in.ExtraPorts = []ExtraPort{{Name: "metrics", Port: 9090}}
+	mustFail(t, in)
+}
+
+func TestValidateWorkerAcceptsBare(t *testing.T) {
+	out := mustOK(t, workerBase())
+	if out.Port != 0 || out.Probe.Path != "" || len(out.Domains) != 0 || len(out.ExtraPorts) != 0 {
+		t.Fatalf("unexpected worker output: %+v", out)
+	}
+}
+
+func TestValidateExtraPortsOnHTTP(t *testing.T) {
+	in := httpBase()
+	in.ExtraPorts = []ExtraPort{{Name: "metrics", Port: 9090}}
+	out := mustOK(t, in)
+	if len(out.ExtraPorts) != 1 || out.ExtraPorts[0].Name != "metrics" || out.ExtraPorts[0].Port != 9090 {
+		t.Fatalf("extra ports not preserved: %+v", out.ExtraPorts)
+	}
+}
+
+func TestValidateExtraPortsMaxEight(t *testing.T) {
+	in := httpBase()
+	for i := 0; i < 8; i++ {
+		in.ExtraPorts = append(in.ExtraPorts, ExtraPort{Name: string(rune('a' + i)), Port: int32(10000 + i)})
+	}
+	mustOK(t, in)
+	in.ExtraPorts = append(in.ExtraPorts, ExtraPort{Name: "z", Port: 10008})
+	mustFail(t, in)
+}
+
+func TestValidateExtraPortNameRules(t *testing.T) {
+	valid := []string{"a", "metrics", "admin-1", "x9", "console"}
+	for _, name := range valid {
+		in := tcpBase()
+		in.ExtraPorts = []ExtraPort{{Name: name, Port: 8080}}
+		mustOK(t, in)
+	}
+	invalid := []string{"", "9abc", "-abc", "ABC", "with space", "a_b", "http", "tcp", "trailing-", "sixteen-char-name-x"}
+	for _, name := range invalid {
+		in := tcpBase()
+		in.ExtraPorts = []ExtraPort{{Name: name, Port: 8080}}
+		mustFail(t, in)
+	}
+}
+
+func TestValidateExtraPortNumberRules(t *testing.T) {
+	for _, port := range []int32{0, -1, 65536} {
+		in := tcpBase()
+		in.ExtraPorts = []ExtraPort{{Name: "admin", Port: port}}
+		mustFail(t, in)
+	}
+	// Equal to the primary container port is rejected.
+	in := tcpBase()
+	in.ExtraPorts = []ExtraPort{{Name: "admin", Port: 5432}}
+	mustFail(t, in)
+	// Duplicate port numbers are rejected.
+	in = tcpBase()
+	in.ExtraPorts = []ExtraPort{{Name: "admin", Port: 8080}, {Name: "metrics", Port: 8080}}
+	mustFail(t, in)
+	// Duplicate names are rejected.
+	in = tcpBase()
+	in.ExtraPorts = []ExtraPort{{Name: "admin", Port: 8080}, {Name: "admin", Port: 8081}}
+	mustFail(t, in)
+}
+
+func TestValidateKeepsExistingChecksForHTTP(t *testing.T) {
+	// Resource bounds still enforced for TCP.
+	in := tcpBase()
+	in.Resources = Resources{CPURequestMilli: 10, CPULimitMilli: 16000, MemoryRequestMiB: 32, MemoryLimitMiB: 32768}
+	mustOK(t, in)
+	in.Resources = Resources{CPURequestMilli: 5, CPULimitMilli: 500, MemoryRequestMiB: 128, MemoryLimitMiB: 512}
+	mustFail(t, in)
+
+	// Negative revision rejected regardless of type.
+	in = tcpBase()
+	in.ExpectedRevision = -1
+	mustFail(t, in)
+}

@@ -1,0 +1,111 @@
+syntax = "proto3";
+package platform.v1;
+option go_package = "github.com/sunshanpeng/yumme/gen/go/platform/v1;platformv1";
+
+import "platform/v1/resources.proto";
+import "platform/v1/runtime_config.proto";
+import "platform/v1/deployment.proto";
+
+// One-click template catalog: lists deployable templates, deploys a template as
+// a unified application, and resolves application connection endpoints.
+service CatalogService {
+  rpc ListTemplates(ListTemplatesRequest) returns (ListTemplatesResponse);
+  rpc DeployTemplate(DeployTemplateRequest) returns (DeployTemplateResponse);
+  rpc GetApplicationConnection(GetApplicationConnectionRequest) returns (GetApplicationConnectionResponse);
+  rpc RevealApplicationConnection(RevealApplicationConnectionRequest) returns (RevealApplicationConnectionResponse);
+}
+
+message TemplateVariableSpec {
+  string name = 1;
+  string label = 2;
+  string default_value = 3;
+  bool sensitive = 4;
+  bool auto_generate = 5;
+  bool editable = 6;
+  string description = 7;
+}
+
+message TemplateVolumeSpec {
+  string name = 1;
+  string mount_path = 2;
+  int64 default_size_gib = 3;
+}
+
+message CatalogTemplate {
+  string id = 1;
+  string name = 2;
+  string category = 3; // DATABASE, MQ, STORAGE, APP
+  string summary = 4;
+  string description = 5;
+  string default_version = 6;
+  repeated string versions = 7;
+  string runtime_type = 8; // HTTP, TCP
+  int32 port = 9;
+  repeated RuntimePort extra_ports = 10;
+  repeated TemplateVolumeSpec volumes = 11;
+  RuntimeResources default_resources = 12;
+  repeated TemplateVariableSpec variables = 13;
+  string resource_note = 14;
+}
+
+message ListTemplatesRequest {
+  string category = 1;
+}
+message ListTemplatesResponse {
+  repeated CatalogTemplate templates = 1;
+}
+
+message DeployTemplateRequest {
+  string workspace_id = 1;
+  string name = 2;
+  string template_id = 3;
+  string version = 4;
+  int64 storage_size_gib = 5;
+  int64 cpu_limit_milli = 6;
+  int64 memory_limit_mib = 7;
+  map<string, string> overrides = 8;
+  string idempotency_key = 9;
+}
+message DeployTemplateResponse {
+  Application application = 1;
+  DeploymentOperation operation = 2;
+}
+
+message ConnectionCredential {
+  string name = 1;
+  string label = 2;
+  string value = 3;
+  bool sensitive = 4;
+}
+
+message ApplicationConnection {
+  string workspace_id = 1;
+  string application_id = 2;
+  string template_id = 3;
+  string template_name = 4;
+  string runtime_type = 5;
+  string internal_host = 6;
+  string short_host = 7;
+  int32 service_port = 8;
+  repeated RuntimePort extra_ports = 9;
+  string default_domain = 10;
+  string connection_url = 11;
+  bool secrets_revealed = 12;
+  repeated ConnectionCredential fields = 13;
+}
+
+message GetApplicationConnectionRequest {
+  string workspace_id = 1;
+  string application_id = 2;
+}
+message GetApplicationConnectionResponse {
+  ApplicationConnection connection = 1;
+}
+
+message RevealApplicationConnectionRequest {
+  string workspace_id = 1;
+  string application_id = 2;
+}
+message RevealApplicationConnectionResponse {
+  ApplicationConnection connection = 1;
+}

@@ -20,12 +20,12 @@ import (
 )
 
 type collectorHandle struct {
-	ctx     context.Context
-	cancel  context.CancelFunc
-	command *platformv1.WorkerDeploymentCommand
-	change  kube.RuntimeChange
-	http    bool
-	emitter Emitter
+	ctx         context.Context
+	cancel      context.CancelFunc
+	command     *platformv1.WorkerDeploymentCommand
+	change      kube.RuntimeChange
+	runtimeType string
+	emitter     Emitter
 }
 
 func (e *Executor) initCollectors() {
@@ -45,7 +45,12 @@ func collectorKey(workspaceID, applicationID string) string {
 // startRuntimeCollector 按应用幂等启动持久采集器：同一应用同一 release+generation
 // 再次下发直接复用既有采集器，不叠加并发循环；release 或 generation 变化时
 // 先取消旧采集器再以新命令身份启动。
-func (e *Executor) startRuntimeCollector(command *platformv1.WorkerDeploymentCommand, change kube.RuntimeChange, http bool, emitter Emitter) error {
+//
+// 除旁路采集外，采集循环还承担观察心跳：部署收敛（observeLoop 退出）后控制面
+// 不再收到任何观察，last_observed_at 停止刷新，90 秒 MarkStale 会把健康应用
+// 翻成「状态未知」。因此每个成功观察间隔按 Options.HeartbeatInterval 重发一条
+// WorkerDeploymentObservation（LOST 时也如实补报），保持控制面视角持续新鲜。
+func (e *Executor) startRuntimeCollector(command *platformv1.WorkerDeploymentCommand, change kube.RuntimeChange, runtimeType string, emitter Emitter) error {
 	if command == nil || emitter == nil {
 		return errors.New("workerexec: 持久采集器缺少命令或发射器")
 	}
@@ -63,7 +68,7 @@ func (e *Executor) startRuntimeCollector(command *platformv1.WorkerDeploymentCom
 		stale = handle
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	handle := &collectorHandle{ctx: ctx, cancel: cancel, command: command, change: change, http: http, emitter: emitter}
+	handle := &collectorHandle{ctx: ctx, cancel: cancel, command: command, change: change, runtimeType: runtimeType, emitter: emitter}
 	e.collectors[key] = handle
 	e.collectorsMu.Unlock()
 	if stale != nil {
@@ -78,15 +83,30 @@ func (e *Executor) startRuntimeCollector(command *platformv1.WorkerDeploymentCom
 		defer e.wgCollectors.Done()
 		defer side.wait()
 		defer cancel()
+		// 心跳计时从采集循环启动时开始：observeLoop 正在收敛观察，t=0 立即重发
+		// 只会产生重复观察；快速测试默认 30s 间隔也不会看到多余心跳。
+		lastHeartbeat := time.Now()
 		ticker := time.NewTicker(e.options.ObserveInterval)
 		defer ticker.Stop()
 		for {
-			// 独立观察循环：把最新证据推给旁路；部署消失即自停。
-			evidence, err := e.runtime.Observe(ctx, change, http)
+			// 独立观察循环：把最新证据推给旁路；部署消失即补报 LOST 后自停。
+			evidence, err := e.runtime.Observe(ctx, change, runtimeType)
 			if err == nil {
 				side.update(evidence)
+				if time.Since(lastHeartbeat) >= e.options.HeartbeatInterval {
+					// 心跳分类与 observeLoop 一致（stop 恒为 false）；健康 Pod 上报
+					// OBSERVED，退化时上报 WAITING_READY。发射失败时不推进计时，
+					// 下轮观察成功后立即重试，采集循环绝不因心跳失败退出。
+					kind, _ := classifyRuntime(evidence, false)
+					if emitter.Observation(e.deploymentObservation(command, evidence, kind, "")) == nil {
+						lastHeartbeat = time.Now()
+					}
+				}
 			}
 			if err != nil && apierrors.IsNotFound(err) {
+				// Deployment 已消失：先如实上报 LOST 再停采集器，控制面才能把
+				// 运行态从陈旧快照纠正为未知，而不是永远停留在最后一条观察。
+				_ = emitter.Observation(e.deploymentObservation(command, kube.RuntimeEvidence{CollectedAt: time.Now().UTC()}, observationKindLost, ""))
 				e.removeCollector(key, handle)
 				return
 			}

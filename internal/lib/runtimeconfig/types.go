@@ -5,8 +5,17 @@ import "time"
 
 const (
 	TypeHTTP   = "HTTP"
+	TypeTCP    = "TCP"
 	TypeWorker = "WORKER"
 )
+
+// ExtraPort defines an additional internal TCP port exposed on the
+// application's ClusterIP Service (for dual-port middleware such as
+// Pulsar admin or RustFS console). Extra ports never create Ingress.
+type ExtraPort struct {
+	Name string `json:"name"`
+	Port int32  `json:"port"`
+}
 
 type Resources struct {
 	CPURequestMilli  int64 `json:"cpuRequestMilli"`
@@ -68,6 +77,7 @@ type Input struct {
 	Files            []FileInput     `json:"files"`
 	Volumes          []Volume        `json:"volumes"`
 	Domains          []string        `json:"domains"`
+	ExtraPorts       []ExtraPort     `json:"extraPorts,omitempty"`
 	Resources        Resources       `json:"resources"`
 	Confirmed        bool            `json:"confirmed"`
 	ExpectedRevision int64           `json:"expectedRevision"`
@@ -88,6 +98,7 @@ type View struct {
 	Files         []ConfigFile `json:"files"`
 	Volumes       []Volume     `json:"volumes"`
 	Domains       []string     `json:"domains"`
+	ExtraPorts    []ExtraPort  `json:"extraPorts,omitempty"`
 	Resources     Resources    `json:"resources"`
 	CreatedAt     time.Time    `json:"createdAt"`
 }

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/sunshanpeng/yumme/internal/lib/runtimeconfig"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
@@ -67,8 +68,12 @@ func terminalPod(p *corev1.Pod) bool {
 }
 
 // Observe 仅读资源证据，不更改控制面DB，不宣告真实访问URL。
-func (r *Runtime) Observe(ctx context.Context, c RuntimeChange, http bool) (RuntimeEvidence, error) {
-	e := RuntimeEvidence{CollectedAt: time.Now().UTC(), DesiredGeneration: c.ExpectedGeneration, RequiresIngressProbe: http}
+// runtimeType 必须是 runtimeconfig.TypeHTTP/TypeTCP/TypeWorker 之一，且与已部署
+// 快照的容器端口形态一致（http→HTTP、tcp→TCP、无端口→WORKER）；类型不符即
+// 拒绝，绝不猜测已部署资源的意图。HTTP 与 TCP 都必须核对 Service 端点唯一
+// 匹配当前发布 Pod；只有 HTTP 继续读取 Ingress 证据。
+func (r *Runtime) Observe(ctx context.Context, c RuntimeChange, runtimeType string) (RuntimeEvidence, error) {
+	e := RuntimeEvidence{CollectedAt: time.Now().UTC(), DesiredGeneration: c.ExpectedGeneration, RequiresIngressProbe: runtimeType == runtimeconfig.TypeHTTP}
 	if err := c.validate(); err != nil {
 		return e, err
 	}
@@ -86,15 +91,18 @@ func (r *Runtime) Observe(ctx context.Context, c RuntimeChange, http bool) (Runt
 		// 归属/代际拒绝必须带资源上下文，否则操作者无从判断是哪个对象冲突。
 		return e, fmt.Errorf("%w: deployment %s", err, name)
 	}
-	actualHTTP := false
+	actualType := runtimeconfig.TypeWorker
 	for _, container := range d.Spec.Template.Spec.Containers {
 		for _, port := range container.Ports {
-			if port.Name == "http" {
-				actualHTTP = true
+			switch {
+			case port.Name == "http":
+				actualType = runtimeconfig.TypeHTTP
+			case port.Name == "tcp" && actualType == runtimeconfig.TypeWorker:
+				actualType = runtimeconfig.TypeTCP
 			}
 		}
 	}
-	if actualHTTP != http {
+	if actualType != runtimeType {
 		return e, fmt.Errorf("%w: Observe类型必须与已部署快照匹配", ErrInvalid)
 	}
 	e.DeploymentUID = d.UID
@@ -204,8 +212,10 @@ func (r *Runtime) Observe(ctx context.Context, c RuntimeChange, http bool) (Runt
 	if !e.Ready {
 		e.Reasons = append(e.Reasons, fmt.Sprintf("副本计数: desired=%d currentReady=%d active=%d statusReady=%d updated=%d available=%d", desired, currentReady, activeCount, d.Status.ReadyReplicas, d.Status.UpdatedReplicas, d.Status.AvailableReplicas))
 	}
-	e.ServiceEndpoints = !http
-	if http && desired > 0 {
+	// WORKER 没有 Service：端点证据默认成立；HTTP 与 TCP 都要求端点唯一匹配
+	// 当前发布 Pod，TCP 不读取 Ingress（TCP 服务不创建入口）。
+	e.ServiceEndpoints = runtimeType == runtimeconfig.TypeWorker
+	if runtimeType != runtimeconfig.TypeWorker && desired > 0 {
 		service, err := a.client.CoreV1().Services(ns).Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
 			return e, err
@@ -242,6 +252,8 @@ func (r *Runtime) Observe(ctx context.Context, c RuntimeChange, http bool) (Runt
 			}
 		}
 		e.ServiceEndpoints = len(matched) == 1 && !unexpected
+	}
+	if runtimeType == runtimeconfig.TypeHTTP && desired > 0 {
 		ingress, err := a.client.NetworkingV1().Ingresses(ns).Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
 			return e, err

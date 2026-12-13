@@ -150,6 +150,9 @@ type ApplicationRuntimeSummary struct {
 	Generation            int64                  `protobuf:"varint,9,opt,name=generation,proto3" json:"generation,omitempty"`
 	ObservedGeneration    int64                  `protobuf:"varint,10,opt,name=observed_generation,json=observedGeneration,proto3" json:"observed_generation,omitempty"`
 	LastObservedAt        string                 `protobuf:"bytes,11,opt,name=last_observed_at,json=lastObservedAt,proto3" json:"last_observed_at,omitempty"`
+	InternalHost          string                 `protobuf:"bytes,12,opt,name=internal_host,json=internalHost,proto3" json:"internal_host,omitempty"`
+	ServicePort           int32                  `protobuf:"varint,13,opt,name=service_port,json=servicePort,proto3" json:"service_port,omitempty"`
+	ExtraPorts            []*RuntimePort         `protobuf:"bytes,14,rep,name=extra_ports,json=extraPorts,proto3" json:"extra_ports,omitempty"`
 	unknownFields         protoimpl.UnknownFields
 	sizeCache             protoimpl.SizeCache
 }
@@ -261,6 +264,27 @@ func (x *ApplicationRuntimeSummary) GetLastObservedAt() string {
 	return ""
 }
 
+func (x *ApplicationRuntimeSummary) GetInternalHost() string {
+	if x != nil {
+		return x.InternalHost
+	}
+	return ""
+}
+
+func (x *ApplicationRuntimeSummary) GetServicePort() int32 {
+	if x != nil {
+		return x.ServicePort
+	}
+	return 0
+}
+
+func (x *ApplicationRuntimeSummary) GetExtraPorts() []*RuntimePort {
+	if x != nil {
+		return x.ExtraPorts
+	}
+	return nil
+}
+
 type Application struct {
 	state           protoimpl.MessageState     `protogen:"open.v1"`
 	Id              string                     `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -277,6 +301,8 @@ type Application struct {
 	DeletionError   string                     `protobuf:"bytes,12,opt,name=deletion_error,json=deletionError,proto3" json:"deletion_error,omitempty"`
 	DeletingVolumes bool                       `protobuf:"varint,13,opt,name=deleting_volumes,json=deletingVolumes,proto3" json:"deleting_volumes,omitempty"`
 	Summary         *ApplicationRuntimeSummary `protobuf:"bytes,14,opt,name=summary,proto3" json:"summary,omitempty"`
+	DeployMode      string                     `protobuf:"bytes,15,opt,name=deploy_mode,json=deployMode,proto3" json:"deploy_mode,omitempty"`
+	TemplateId      string                     `protobuf:"bytes,16,opt,name=template_id,json=templateId,proto3" json:"template_id,omitempty"`
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -407,6 +433,20 @@ func (x *Application) GetSummary() *ApplicationRuntimeSummary {
 		return x.Summary
 	}
 	return nil
+}
+
+func (x *Application) GetDeployMode() string {
+	if x != nil {
+		return x.DeployMode
+	}
+	return ""
+}
+
+func (x *Application) GetTemplateId() string {
+	if x != nil {
+		return x.TemplateId
+	}
+	return ""
 }
 
 type ApplicationGrant struct {
@@ -1680,6 +1720,8 @@ type CreateApplicationRequest struct {
 	WorkspaceId    string                 `protobuf:"bytes,1,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
 	Name           string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	IdempotencyKey string                 `protobuf:"bytes,3,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
+	DeployMode     string                 `protobuf:"bytes,4,opt,name=deploy_mode,json=deployMode,proto3" json:"deploy_mode,omitempty"`
+	TemplateId     string                 `protobuf:"bytes,5,opt,name=template_id,json=templateId,proto3" json:"template_id,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -1731,6 +1773,20 @@ func (x *CreateApplicationRequest) GetName() string {
 func (x *CreateApplicationRequest) GetIdempotencyKey() string {
 	if x != nil {
 		return x.IdempotencyKey
+	}
+	return ""
+}
+
+func (x *CreateApplicationRequest) GetDeployMode() string {
+	if x != nil {
+		return x.DeployMode
+	}
+	return ""
+}
+
+func (x *CreateApplicationRequest) GetTemplateId() string {
+	if x != nil {
+		return x.TemplateId
 	}
 	return ""
 }
@@ -2543,7 +2599,7 @@ var File_platform_v1_resources_proto protoreflect.FileDescriptor
 
 const file_platform_v1_resources_proto_rawDesc = "" +
 	"\n" +
-	"\x1bplatform/v1/resources.proto\x12\vplatform.v1\"\x8f\x02\n" +
+	"\x1bplatform/v1/resources.proto\x12\vplatform.v1\x1a platform/v1/runtime_config.proto\"\x8f\x02\n" +
 	"\tWorkspace\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
@@ -2557,7 +2613,7 @@ const file_platform_v1_resources_proto_rawDesc = "" +
 	"created_at\x18\t \x01(\tR\tcreatedAt\x12\x1d\n" +
 	"\n" +
 	"updated_at\x18\n" +
-	" \x01(\tR\tupdatedAt\"\x80\x04\n" +
+	" \x01(\tR\tupdatedAt\"\x83\x05\n" +
 	"\x19ApplicationRuntimeSummary\x12!\n" +
 	"\fruntime_type\x18\x01 \x01(\tR\vruntimeType\x12%\n" +
 	"\x0edefault_domain\x18\x02 \x01(\tR\rdefaultDomain\x12%\n" +
@@ -2572,7 +2628,11 @@ const file_platform_v1_resources_proto_rawDesc = "" +
 	"generation\x12/\n" +
 	"\x13observed_generation\x18\n" +
 	" \x01(\x03R\x12observedGeneration\x12(\n" +
-	"\x10last_observed_at\x18\v \x01(\tR\x0elastObservedAt\"\xee\x03\n" +
+	"\x10last_observed_at\x18\v \x01(\tR\x0elastObservedAt\x12#\n" +
+	"\rinternal_host\x18\f \x01(\tR\finternalHost\x12!\n" +
+	"\fservice_port\x18\r \x01(\x05R\vservicePort\x129\n" +
+	"\vextra_ports\x18\x0e \x03(\v2\x18.platform.v1.RuntimePortR\n" +
+	"extraPorts\"\xb0\x04\n" +
 	"\vApplication\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12!\n" +
 	"\fworkspace_id\x18\x02 \x01(\tR\vworkspaceId\x12\x12\n" +
@@ -2590,7 +2650,11 @@ const file_platform_v1_resources_proto_rawDesc = "" +
 	"\x0edeletion_state\x18\v \x01(\tR\rdeletionState\x12%\n" +
 	"\x0edeletion_error\x18\f \x01(\tR\rdeletionError\x12)\n" +
 	"\x10deleting_volumes\x18\r \x01(\bR\x0fdeletingVolumes\x12@\n" +
-	"\asummary\x18\x0e \x01(\v2&.platform.v1.ApplicationRuntimeSummaryR\asummary\"x\n" +
+	"\asummary\x18\x0e \x01(\v2&.platform.v1.ApplicationRuntimeSummaryR\asummary\x12\x1f\n" +
+	"\vdeploy_mode\x18\x0f \x01(\tR\n" +
+	"deployMode\x12\x1f\n" +
+	"\vtemplate_id\x18\x10 \x01(\tR\n" +
+	"templateId\"x\n" +
 	"\x10ApplicationGrant\x12%\n" +
 	"\x0eapplication_id\x18\x01 \x01(\tR\rapplicationId\x12)\n" +
 	"\x10application_name\x18\x02 \x01(\tR\x0fapplicationName\x12\x12\n" +
@@ -2674,11 +2738,15 @@ const file_platform_v1_resources_proto_rawDesc = "" +
 	"\x0eapplication_id\x18\x02 \x01(\tR\rapplicationId\x12)\n" +
 	"\x10application_name\x18\x03 \x01(\tR\x0fapplicationName\"T\n" +
 	"\x16GetApplicationResponse\x12:\n" +
-	"\vapplication\x18\x01 \x01(\v2\x18.platform.v1.ApplicationR\vapplication\"z\n" +
+	"\vapplication\x18\x01 \x01(\v2\x18.platform.v1.ApplicationR\vapplication\"\xbc\x01\n" +
 	"\x18CreateApplicationRequest\x12!\n" +
 	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12'\n" +
-	"\x0fidempotency_key\x18\x03 \x01(\tR\x0eidempotencyKey\"\x86\x01\n" +
+	"\x0fidempotency_key\x18\x03 \x01(\tR\x0eidempotencyKey\x12\x1f\n" +
+	"\vdeploy_mode\x18\x04 \x01(\tR\n" +
+	"deployMode\x12\x1f\n" +
+	"\vtemplate_id\x18\x05 \x01(\tR\n" +
+	"templateId\"\x86\x01\n" +
 	"\x19CreateApplicationResponse\x12:\n" +
 	"\vapplication\x18\x01 \x01(\v2\x18.platform.v1.ApplicationR\vapplication\x12-\n" +
 	"\x12configuration_path\x18\x02 \x01(\tR\x11configurationPath\"\xc7\x01\n" +
@@ -2805,61 +2873,63 @@ var file_platform_v1_resources_proto_goTypes = []any{
 	(*SetApplicationMemberResponse)(nil),      // 39: platform.v1.SetApplicationMemberResponse
 	(*RemoveApplicationMemberRequest)(nil),    // 40: platform.v1.RemoveApplicationMemberRequest
 	(*RemoveApplicationMemberResponse)(nil),   // 41: platform.v1.RemoveApplicationMemberResponse
+	(*RuntimePort)(nil),                       // 42: platform.v1.RuntimePort
 }
 var file_platform_v1_resources_proto_depIdxs = []int32{
-	1,  // 0: platform.v1.Application.summary:type_name -> platform.v1.ApplicationRuntimeSummary
-	3,  // 1: platform.v1.WorkspaceMember.applications:type_name -> platform.v1.ApplicationGrant
-	0,  // 2: platform.v1.ListWorkspacesResponse.workspaces:type_name -> platform.v1.Workspace
-	0,  // 3: platform.v1.GetWorkspaceResponse.workspace:type_name -> platform.v1.Workspace
-	0,  // 4: platform.v1.CreateWorkspaceResponse.workspace:type_name -> platform.v1.Workspace
-	0,  // 5: platform.v1.UpdateWorkspaceResponse.workspace:type_name -> platform.v1.Workspace
-	4,  // 6: platform.v1.ListWorkspaceMembersResponse.members:type_name -> platform.v1.WorkspaceMember
-	2,  // 7: platform.v1.ListApplicationsResponse.applications:type_name -> platform.v1.Application
-	2,  // 8: platform.v1.GetApplicationResponse.application:type_name -> platform.v1.Application
-	2,  // 9: platform.v1.CreateApplicationResponse.application:type_name -> platform.v1.Application
-	2,  // 10: platform.v1.UpdateApplicationResponse.application:type_name -> platform.v1.Application
-	5,  // 11: platform.v1.ListApplicationMembersResponse.members:type_name -> platform.v1.ApplicationMember
-	6,  // 12: platform.v1.WorkspaceService.ListWorkspaces:input_type -> platform.v1.ListWorkspacesRequest
-	8,  // 13: platform.v1.WorkspaceService.GetWorkspace:input_type -> platform.v1.GetWorkspaceRequest
-	10, // 14: platform.v1.WorkspaceService.CreateWorkspace:input_type -> platform.v1.CreateWorkspaceRequest
-	12, // 15: platform.v1.WorkspaceService.UpdateWorkspace:input_type -> platform.v1.UpdateWorkspaceRequest
-	14, // 16: platform.v1.WorkspaceService.ArchiveWorkspace:input_type -> platform.v1.ArchiveWorkspaceRequest
-	16, // 17: platform.v1.WorkspaceService.ListWorkspaceMembers:input_type -> platform.v1.ListWorkspaceMembersRequest
-	18, // 18: platform.v1.WorkspaceService.ChangeWorkspaceMemberRole:input_type -> platform.v1.ChangeWorkspaceMemberRoleRequest
-	20, // 19: platform.v1.WorkspaceService.RemoveWorkspaceMember:input_type -> platform.v1.RemoveWorkspaceMemberRequest
-	22, // 20: platform.v1.ApplicationService.ListApplications:input_type -> platform.v1.ListApplicationsRequest
-	24, // 21: platform.v1.ApplicationService.GetApplication:input_type -> platform.v1.GetApplicationRequest
-	26, // 22: platform.v1.ApplicationService.CreateApplication:input_type -> platform.v1.CreateApplicationRequest
-	28, // 23: platform.v1.ApplicationService.UpdateApplication:input_type -> platform.v1.UpdateApplicationRequest
-	30, // 24: platform.v1.ApplicationService.ArchiveApplication:input_type -> platform.v1.ArchiveApplicationRequest
-	32, // 25: platform.v1.ApplicationService.DeleteApplication:input_type -> platform.v1.DeleteApplicationRequest
-	34, // 26: platform.v1.ApplicationService.DeleteApplicationVolumes:input_type -> platform.v1.DeleteApplicationVolumesRequest
-	36, // 27: platform.v1.ApplicationService.ListApplicationMembers:input_type -> platform.v1.ListApplicationMembersRequest
-	38, // 28: platform.v1.ApplicationService.SetApplicationMember:input_type -> platform.v1.SetApplicationMemberRequest
-	40, // 29: platform.v1.ApplicationService.RemoveApplicationMember:input_type -> platform.v1.RemoveApplicationMemberRequest
-	7,  // 30: platform.v1.WorkspaceService.ListWorkspaces:output_type -> platform.v1.ListWorkspacesResponse
-	9,  // 31: platform.v1.WorkspaceService.GetWorkspace:output_type -> platform.v1.GetWorkspaceResponse
-	11, // 32: platform.v1.WorkspaceService.CreateWorkspace:output_type -> platform.v1.CreateWorkspaceResponse
-	13, // 33: platform.v1.WorkspaceService.UpdateWorkspace:output_type -> platform.v1.UpdateWorkspaceResponse
-	15, // 34: platform.v1.WorkspaceService.ArchiveWorkspace:output_type -> platform.v1.ArchiveWorkspaceResponse
-	17, // 35: platform.v1.WorkspaceService.ListWorkspaceMembers:output_type -> platform.v1.ListWorkspaceMembersResponse
-	19, // 36: platform.v1.WorkspaceService.ChangeWorkspaceMemberRole:output_type -> platform.v1.ChangeWorkspaceMemberRoleResponse
-	21, // 37: platform.v1.WorkspaceService.RemoveWorkspaceMember:output_type -> platform.v1.RemoveWorkspaceMemberResponse
-	23, // 38: platform.v1.ApplicationService.ListApplications:output_type -> platform.v1.ListApplicationsResponse
-	25, // 39: platform.v1.ApplicationService.GetApplication:output_type -> platform.v1.GetApplicationResponse
-	27, // 40: platform.v1.ApplicationService.CreateApplication:output_type -> platform.v1.CreateApplicationResponse
-	29, // 41: platform.v1.ApplicationService.UpdateApplication:output_type -> platform.v1.UpdateApplicationResponse
-	31, // 42: platform.v1.ApplicationService.ArchiveApplication:output_type -> platform.v1.ArchiveApplicationResponse
-	33, // 43: platform.v1.ApplicationService.DeleteApplication:output_type -> platform.v1.DeleteApplicationResponse
-	35, // 44: platform.v1.ApplicationService.DeleteApplicationVolumes:output_type -> platform.v1.DeleteApplicationVolumesResponse
-	37, // 45: platform.v1.ApplicationService.ListApplicationMembers:output_type -> platform.v1.ListApplicationMembersResponse
-	39, // 46: platform.v1.ApplicationService.SetApplicationMember:output_type -> platform.v1.SetApplicationMemberResponse
-	41, // 47: platform.v1.ApplicationService.RemoveApplicationMember:output_type -> platform.v1.RemoveApplicationMemberResponse
-	30, // [30:48] is the sub-list for method output_type
-	12, // [12:30] is the sub-list for method input_type
-	12, // [12:12] is the sub-list for extension type_name
-	12, // [12:12] is the sub-list for extension extendee
-	0,  // [0:12] is the sub-list for field type_name
+	42, // 0: platform.v1.ApplicationRuntimeSummary.extra_ports:type_name -> platform.v1.RuntimePort
+	1,  // 1: platform.v1.Application.summary:type_name -> platform.v1.ApplicationRuntimeSummary
+	3,  // 2: platform.v1.WorkspaceMember.applications:type_name -> platform.v1.ApplicationGrant
+	0,  // 3: platform.v1.ListWorkspacesResponse.workspaces:type_name -> platform.v1.Workspace
+	0,  // 4: platform.v1.GetWorkspaceResponse.workspace:type_name -> platform.v1.Workspace
+	0,  // 5: platform.v1.CreateWorkspaceResponse.workspace:type_name -> platform.v1.Workspace
+	0,  // 6: platform.v1.UpdateWorkspaceResponse.workspace:type_name -> platform.v1.Workspace
+	4,  // 7: platform.v1.ListWorkspaceMembersResponse.members:type_name -> platform.v1.WorkspaceMember
+	2,  // 8: platform.v1.ListApplicationsResponse.applications:type_name -> platform.v1.Application
+	2,  // 9: platform.v1.GetApplicationResponse.application:type_name -> platform.v1.Application
+	2,  // 10: platform.v1.CreateApplicationResponse.application:type_name -> platform.v1.Application
+	2,  // 11: platform.v1.UpdateApplicationResponse.application:type_name -> platform.v1.Application
+	5,  // 12: platform.v1.ListApplicationMembersResponse.members:type_name -> platform.v1.ApplicationMember
+	6,  // 13: platform.v1.WorkspaceService.ListWorkspaces:input_type -> platform.v1.ListWorkspacesRequest
+	8,  // 14: platform.v1.WorkspaceService.GetWorkspace:input_type -> platform.v1.GetWorkspaceRequest
+	10, // 15: platform.v1.WorkspaceService.CreateWorkspace:input_type -> platform.v1.CreateWorkspaceRequest
+	12, // 16: platform.v1.WorkspaceService.UpdateWorkspace:input_type -> platform.v1.UpdateWorkspaceRequest
+	14, // 17: platform.v1.WorkspaceService.ArchiveWorkspace:input_type -> platform.v1.ArchiveWorkspaceRequest
+	16, // 18: platform.v1.WorkspaceService.ListWorkspaceMembers:input_type -> platform.v1.ListWorkspaceMembersRequest
+	18, // 19: platform.v1.WorkspaceService.ChangeWorkspaceMemberRole:input_type -> platform.v1.ChangeWorkspaceMemberRoleRequest
+	20, // 20: platform.v1.WorkspaceService.RemoveWorkspaceMember:input_type -> platform.v1.RemoveWorkspaceMemberRequest
+	22, // 21: platform.v1.ApplicationService.ListApplications:input_type -> platform.v1.ListApplicationsRequest
+	24, // 22: platform.v1.ApplicationService.GetApplication:input_type -> platform.v1.GetApplicationRequest
+	26, // 23: platform.v1.ApplicationService.CreateApplication:input_type -> platform.v1.CreateApplicationRequest
+	28, // 24: platform.v1.ApplicationService.UpdateApplication:input_type -> platform.v1.UpdateApplicationRequest
+	30, // 25: platform.v1.ApplicationService.ArchiveApplication:input_type -> platform.v1.ArchiveApplicationRequest
+	32, // 26: platform.v1.ApplicationService.DeleteApplication:input_type -> platform.v1.DeleteApplicationRequest
+	34, // 27: platform.v1.ApplicationService.DeleteApplicationVolumes:input_type -> platform.v1.DeleteApplicationVolumesRequest
+	36, // 28: platform.v1.ApplicationService.ListApplicationMembers:input_type -> platform.v1.ListApplicationMembersRequest
+	38, // 29: platform.v1.ApplicationService.SetApplicationMember:input_type -> platform.v1.SetApplicationMemberRequest
+	40, // 30: platform.v1.ApplicationService.RemoveApplicationMember:input_type -> platform.v1.RemoveApplicationMemberRequest
+	7,  // 31: platform.v1.WorkspaceService.ListWorkspaces:output_type -> platform.v1.ListWorkspacesResponse
+	9,  // 32: platform.v1.WorkspaceService.GetWorkspace:output_type -> platform.v1.GetWorkspaceResponse
+	11, // 33: platform.v1.WorkspaceService.CreateWorkspace:output_type -> platform.v1.CreateWorkspaceResponse
+	13, // 34: platform.v1.WorkspaceService.UpdateWorkspace:output_type -> platform.v1.UpdateWorkspaceResponse
+	15, // 35: platform.v1.WorkspaceService.ArchiveWorkspace:output_type -> platform.v1.ArchiveWorkspaceResponse
+	17, // 36: platform.v1.WorkspaceService.ListWorkspaceMembers:output_type -> platform.v1.ListWorkspaceMembersResponse
+	19, // 37: platform.v1.WorkspaceService.ChangeWorkspaceMemberRole:output_type -> platform.v1.ChangeWorkspaceMemberRoleResponse
+	21, // 38: platform.v1.WorkspaceService.RemoveWorkspaceMember:output_type -> platform.v1.RemoveWorkspaceMemberResponse
+	23, // 39: platform.v1.ApplicationService.ListApplications:output_type -> platform.v1.ListApplicationsResponse
+	25, // 40: platform.v1.ApplicationService.GetApplication:output_type -> platform.v1.GetApplicationResponse
+	27, // 41: platform.v1.ApplicationService.CreateApplication:output_type -> platform.v1.CreateApplicationResponse
+	29, // 42: platform.v1.ApplicationService.UpdateApplication:output_type -> platform.v1.UpdateApplicationResponse
+	31, // 43: platform.v1.ApplicationService.ArchiveApplication:output_type -> platform.v1.ArchiveApplicationResponse
+	33, // 44: platform.v1.ApplicationService.DeleteApplication:output_type -> platform.v1.DeleteApplicationResponse
+	35, // 45: platform.v1.ApplicationService.DeleteApplicationVolumes:output_type -> platform.v1.DeleteApplicationVolumesResponse
+	37, // 46: platform.v1.ApplicationService.ListApplicationMembers:output_type -> platform.v1.ListApplicationMembersResponse
+	39, // 47: platform.v1.ApplicationService.SetApplicationMember:output_type -> platform.v1.SetApplicationMemberResponse
+	41, // 48: platform.v1.ApplicationService.RemoveApplicationMember:output_type -> platform.v1.RemoveApplicationMemberResponse
+	31, // [31:49] is the sub-list for method output_type
+	13, // [13:31] is the sub-list for method input_type
+	13, // [13:13] is the sub-list for extension type_name
+	13, // [13:13] is the sub-list for extension extendee
+	0,  // [0:13] is the sub-list for field type_name
 }
 
 func init() { file_platform_v1_resources_proto_init() }
@@ -2867,6 +2937,7 @@ func file_platform_v1_resources_proto_init() {
 	if File_platform_v1_resources_proto != nil {
 		return
 	}
+	file_platform_v1_runtime_config_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

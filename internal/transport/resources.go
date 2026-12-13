@@ -38,7 +38,7 @@ func workspaceMessage(v workspace.View) *platformv1.Workspace {
 	return &platformv1.Workspace{Id: v.ID, Name: v.Name, Slug: v.Slug, Description: v.Description, Status: v.Status, Revision: v.Revision, Role: v.Role, Capabilities: v.Capabilities, CreatedAt: timestamp(v.CreatedAt), UpdatedAt: timestamp(v.UpdatedAt)}
 }
 func applicationMessage(v application.View) *platformv1.Application {
-	return &platformv1.Application{Id: v.ID, WorkspaceId: v.WorkspaceID, Name: v.Name, Description: v.Description, Status: v.Status, Revision: v.Revision, Capabilities: v.Capabilities, CreatedAt: timestamp(v.CreatedAt), UpdatedAt: timestamp(v.UpdatedAt), DeletionReady: v.DeletionReady, DeletionState: v.DeletionState, DeletionError: v.DeletionError, DeletingVolumes: v.DeletingVolumes}
+	return &platformv1.Application{Id: v.ID, WorkspaceId: v.WorkspaceID, Name: v.Name, Description: v.Description, Status: v.Status, DeployMode: v.DeployMode, TemplateId: v.TemplateID, Revision: v.Revision, Capabilities: v.Capabilities, CreatedAt: timestamp(v.CreatedAt), UpdatedAt: timestamp(v.UpdatedAt), DeletionReady: v.DeletionReady, DeletionState: v.DeletionState, DeletionError: v.DeletionError, DeletingVolumes: v.DeletingVolumes}
 }
 func (h *WorkspaceHandler) ListWorkspaces(ctx context.Context, req *connect.Request[platformv1.ListWorkspacesRequest]) (*connect.Response[platformv1.ListWorkspacesResponse], error) {
 	p, err := authorization.FromContext(ctx)
@@ -191,7 +191,7 @@ func (h *ApplicationHandler) CreateApplication(ctx context.Context, req *connect
 	if err != nil {
 		return nil, RPCError(h.Log, err)
 	}
-	v, err := h.Service.Create(ctx, p, req.Msg.WorkspaceId, application.CreateInput{Name: req.Msg.Name, IdempotencyKey: req.Msg.IdempotencyKey})
+	v, err := h.Service.Create(ctx, p, req.Msg.WorkspaceId, application.CreateInput{Name: req.Msg.Name, IdempotencyKey: req.Msg.IdempotencyKey, DeployMode: req.Msg.DeployMode, TemplateID: req.Msg.TemplateId})
 	if err != nil {
 		return nil, RPCError(h.Log, err)
 	}

@@ -19,7 +19,6 @@ import (
 	"github.com/sunshanpeng/yumme/internal/domains/authorization"
 	"github.com/sunshanpeng/yumme/internal/domains/build"
 	"github.com/sunshanpeng/yumme/internal/domains/buildsecret"
-	"github.com/sunshanpeng/yumme/internal/domains/database"
 	"github.com/sunshanpeng/yumme/internal/domains/deployment"
 	"github.com/sunshanpeng/yumme/internal/domains/enrollment"
 	"github.com/sunshanpeng/yumme/internal/domains/gitsource"
@@ -95,7 +94,6 @@ type Server struct {
 	RuntimeConfigs   *runtimeconfig.Service
 	Deployments      *deployment.Service
 	GitSources       *gitsource.Service
-	Databases        *database.Service
 	Enrollment       *enrollment.Service
 	OAuth            *oauth.Service
 	artifactVerifier buildArtifactVerifier
@@ -182,9 +180,8 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 	buildVerifier := buildArtifactVerifier{reader: reader}
 	deploymentService := deployment.NewService(db, access, configService, buildService, deploymentArtifactVerifier{reader: reader})
 	applicationService := application.NewService(db, access, deploymentService, buildService)
-	// Git 源与托管数据库域：均为 db+access+box 纯构造，webhook URL 以 PUBLIC_BASE_URL 渲染。
+	// Git 源域：db+access+box 纯构造，webhook URL 以 PUBLIC_BASE_URL 渲染。
 	gitSourceService := gitsource.NewService(db, access, box, strings.TrimRight(config.PublicBaseURL, "/"))
-	databaseService := database.NewService(db, access, box)
 	var oauthService *oauth.Service
 	var authenticateOAuth session.BearerAuthenticator
 	if config.OAuthKey != "" {
@@ -246,7 +243,7 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 		}
 		// OnExecOutput 先注册占位闭包，终端 Broker 在网关构造完成后回填；
 		// 终端未装配时（不可能出现在本分支）静默丢弃输出帧。
-		gateway, err = newWorkerGateway(workergateway.Config{DB: db, Peers: enrollmentService, Builds: buildService, BuildMaterial: materials, Deployments: deploymentService, DeploymentMaterial: materials, Guard: workerGenerationGuard{service: deploymentService}, ApplicationCleanup: applicationService, Capabilities: qualification.NewVerifier(db), Databases: databaseService, OnExecOutput: func(out *platformv1.WorkerExecOutput) error {
+		gateway, err = newWorkerGateway(workergateway.Config{DB: db, Peers: enrollmentService, Builds: buildService, BuildMaterial: materials, Deployments: deploymentService, DeploymentMaterial: materials, Guard: workerGenerationGuard{service: deploymentService}, ApplicationCleanup: applicationService, Capabilities: qualification.NewVerifier(db), OnExecOutput: func(out *platformv1.WorkerExecOutput) error {
 			if terminalBroker == nil {
 				return nil
 			}
@@ -290,7 +287,7 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 	// 供空间内可搜索加密字段与等值查询使用。
 	workspaceService := workspace.NewService(db, access, workspaceKeys)
 	workspaceService.ApplicationCleanup = applicationService
-	appSummaries := bffconsole.NewAppSummaryProvider(configService, deploymentService, inventoryService)
+	appSummaries := bffconsole.NewAppSummaryProvider(configService, deploymentService, inventoryService, workspaceSlugReader{db: db})
 	mount(transport.NewWorkspaceHandler(workspaceService, log, rpcOptions...))
 	mount(transport.NewApplicationHandler(applicationService, appSummaries, log, rpcOptions...))
 	auditService := audit.NewService(access)
@@ -310,7 +307,7 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 	mount(transport.NewBuildSecretHandler(secretService, log, rpcOptions...))
 	mount(transport.NewDeploymentHandler(deploymentService, log, rpcOptions...))
 	mount(transport.NewGitSourceHandler(gitSourceService, buildService, log, rpcOptions...))
-	mount(transport.NewDatabaseHandler(databaseService, log, rpcOptions...))
+	mount(transport.NewCatalogHandler(transport.CatalogDeps{Workspaces: workspaceService, Applications: applicationService, RuntimeConfigs: configService, Deployments: deploymentService, Inventory: inventoryService}, log, rpcOptions...))
 	mount(transport.NewEnrollmentHandler(enrollmentService, log, rpcOptions...))
 	if oauthService != nil {
 		// 全局管理员专用 OAuth 客户端管理；oauthService 未装配（未配置 OAuthKey）时失败关闭不注册。
@@ -341,7 +338,6 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 		Builds:         buildService,
 		Deployments:    deploymentService,
 		GitSources:     gitSourceService,
-		Databases:      databaseService,
 		Inventory:      inventoryService,
 		Audit:          auditService,
 	}
@@ -466,10 +462,29 @@ func openWithDatabase(ctx context.Context, db *gorm.DB, config Config, assets fs
 	if obs.MetricsHandler != nil {
 		admin.Handle("/metrics", obs.MetricsHandler)
 	}
-	product := &Server{Handler: public, AdminHandler: admin, WorkerHandler: workerHTTP, WorkerGateway: gateway, Sources: sources, Inventory: inventoryService, Builds: buildService, BuildSecrets: secretService, RuntimeConfigs: configService, Deployments: deploymentService, GitSources: gitSourceService, Databases: databaseService, Enrollment: enrollmentService, OAuth: oauthService, artifactVerifier: buildVerifier, DB: db, Identity: identityService, Access: access, Sessions: sessions, Log: log, obs: obs, ownObs: ownObs, ownedStore: ownedStore, terminalBroker: terminalBroker}
+	product := &Server{Handler: public, AdminHandler: admin, WorkerHandler: workerHTTP, WorkerGateway: gateway, Sources: sources, Inventory: inventoryService, Builds: buildService, BuildSecrets: secretService, RuntimeConfigs: configService, Deployments: deploymentService, GitSources: gitSourceService, Enrollment: enrollmentService, OAuth: oauthService, artifactVerifier: buildVerifier, DB: db, Identity: identityService, Access: access, Sessions: sessions, Log: log, obs: obs, ownObs: ownObs, ownedStore: ownedStore, terminalBroker: terminalBroker}
 	// 请求外后台循环与 Server 同生命周期；Close 时先停循环再释放数据库与会话。
 	product.lifecycle = product.startLifecycle()
 	return product, nil
+}
+
+// workspaceSlugReader backs the BFF application summary with the immutable
+// workspace slug; the workspace domain service has no principal-free lookup,
+// so the assembly layer resolves the column directly (read-only, by ID).
+type workspaceSlugReader struct{ db *gorm.DB }
+
+func (r workspaceSlugReader) WorkspaceSlug(ctx context.Context, workspaceID string) (string, error) {
+	if workspaceID == "" {
+		return "", nil
+	}
+	var value model.Workspace
+	if err := r.db.WithContext(ctx).Select("id", "slug").First(&value, "id = ?", workspaceID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", nil
+		}
+		return "", err
+	}
+	return value.Slug, nil
 }
 
 // openSourceStore 返回源码归档使用的对象存储。注入的 SourceStore 原样使用；否则按

@@ -33,13 +33,6 @@ type GenerationClient interface {
 	CheckGeneration(ctx context.Context, request *platformv1.WorkerGenerationRequest) error
 }
 
-// DatabaseProvisioner applies managed database desired state on the node
-// cluster; it is satisfied by kubedb.Provisioner. Apply must be idempotent:
-// the gateway re-dispatches non-converged commands at-least-once.
-type DatabaseProvisioner interface {
-	Apply(ctx context.Context, command *platformv1.WorkerDatabaseCommand) (*platformv1.WorkerDatabaseObservation, error)
-}
-
 // ExecSessionManager runs interactive container exec sessions; it is
 // satisfied by kubeexec.Manager. Sessions live in memory only and must die
 // with the worker via CloseAll.
@@ -109,9 +102,13 @@ type Options struct {
 	// nodes/metrics 受限凭据，形态即 kube.MetricsConfig）；MetricsEnabled 为真时
 	// 必填，构造失败直接拒绝启动，指标采集器与 Executor 同生命周期。
 	KubeletMetrics *kube.MetricsConfig
-	// Databases 托管数据库供给器（kubedb.Provisioner）。nil 表示本节点未开放
-	// 该能力，收到 WorkerDatabaseCommand 时失败关闭。
-	Databases DatabaseProvisioner
+	// HeartbeatInterval interval at which the persistent runtime collector
+	// re-emits a WorkerDeploymentObservation heartbeat after the deployment
+	// has converged (default 30s). Heartbeats keep the control plane's
+	// last_observed_at fresh so healthy apps are not flipped to UNKNOWN by
+	// staleness marking. Zero takes the default; tests may configure smaller
+	// values for deterministic assertions.
+	HeartbeatInterval time.Duration
 	// Exec 容器 Web 终端会话管理器（kubeexec.Manager）。nil 表示本节点未开放
 	// 该能力，收到 WorkerExecCommand 时按 UNAVAILABLE 退出上报。
 	Exec ExecSessionManager
@@ -146,13 +143,16 @@ func NewExecutor(options Options) (*Executor, error) {
 	if options.ObserveInterval == 0 {
 		options.ObserveInterval = 5 * time.Second
 	}
+	if options.HeartbeatInterval == 0 {
+		options.HeartbeatInterval = 30 * time.Second
+	}
 	if options.SourceMaxBytes == 0 {
 		options.SourceMaxBytes = 1 << 30
 	}
 	if options.LogChunkBytes == 0 {
 		options.LogChunkBytes = 16 << 10
 	}
-	if options.BuildPollInterval < 100*time.Millisecond || options.ObserveInterval < 100*time.Millisecond || options.SourceMaxBytes <= 0 || options.SourceMaxBytes > 2<<30 || options.LogChunkBytes <= 0 || options.LogChunkBytes > 16<<10 {
+	if options.BuildPollInterval < 100*time.Millisecond || options.ObserveInterval < 100*time.Millisecond || options.HeartbeatInterval < 0 || options.SourceMaxBytes <= 0 || options.SourceMaxBytes > 2<<30 || options.LogChunkBytes <= 0 || options.LogChunkBytes > 16<<10 {
 		return nil, errors.New("workerexec: 轮询间隔、源码上限或日志块大小越界")
 	}
 	runtime, err := options.Adapter.Runtime(options.Generation)
@@ -579,20 +579,6 @@ func sleepContext(ctx context.Context, delay time.Duration) error {
 	case <-timer.C:
 		return nil
 	}
-}
-
-// HandleDatabaseCommand applies one managed database command and returns the
-// worker observation for the control-plane reconcile loop. It runs outside
-// the journal path: observations travel directly on the Connect stream and
-// lost ones are recovered by gateway re-dispatch.
-func (e *Executor) HandleDatabaseCommand(ctx context.Context, command *platformv1.WorkerDatabaseCommand) (*platformv1.WorkerDatabaseObservation, error) {
-	if command == nil {
-		return nil, errors.New("workerexec: 数据库命令为空")
-	}
-	if e.options.Databases == nil {
-		return nil, errors.New("workerexec: 本节点未开放托管数据库能力")
-	}
-	return e.options.Databases.Apply(ctx, command)
 }
 
 // HandleExecCommand feeds one terminal exec command to the session manager.

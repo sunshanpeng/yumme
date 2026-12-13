@@ -4,7 +4,6 @@ import { useNavigate } from "@tanstack/react-router";
 import {
   Activity,
   Box,
-  Database,
   FolderKanban,
   Hammer,
   KeyRound,
@@ -97,16 +96,6 @@ export function CommandPalette({
         { id: "app-builds", group: `当前应用 · ${applicationSlug}`, label: "构建记录与源码", icon: Hammer, onSelect: () => go("/w/$workspaceSlug/apps/$applicationSlug/builds", params) },
         { id: "app-settings", group: `当前应用 · ${applicationSlug}`, label: "应用设置", icon: Settings2, onSelect: () => go("/w/$workspaceSlug/apps/$applicationSlug/settings/basic", params) },
       );
-    }
-
-    if (workspaceSlug) {
-      list.push({
-        id: "ws-databases",
-        group: `当前工作空间 · ${workspaceSlug}`,
-        label: "托管数据库（PostgreSQL / Redis / MySQL）",
-        icon: Database,
-        onSelect: () => go("/w/$workspaceSlug/databases", { workspaceSlug }),
-      });
     }
 
     if (workspaceSlug && apps.data?.applications.length) {

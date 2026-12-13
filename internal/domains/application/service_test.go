@@ -417,3 +417,74 @@ func TestDeleteArchivedUnusedApplicationPreservesHistoryAndReleasesName(t *testi
 		t.Fatalf("删除审计数 %d，%v", count, err)
 	}
 }
+
+// TestCreateApplicationDeployModes 验证统一应用模型的三种部署方式：空部署方式
+// 默认 SOURCE；IMAGE 不允许携带模板；TEMPLATE 必须携带真实存在的模板；非法
+// 组合与未知模板被拒绝；部署方式参与幂等指纹；列表与详情回读部署方式。
+func TestCreateApplicationDeployModes(t *testing.T) {
+	_, service, root, _ := fixture(t)
+	ctx := context.Background()
+	if _, err := service.Create(ctx, root, spaceAID, application.CreateInput{Name: "bad-mode", IdempotencyKey: "bad-mode", DeployMode: "DOCKER"}); !errors.Is(err, authorization.ErrInvalid) {
+		t.Fatalf("未知部署方式=%v", err)
+	}
+	if _, err := service.Create(ctx, root, spaceAID, application.CreateInput{Name: "img-with-template", IdempotencyKey: "img-template", DeployMode: "IMAGE", TemplateID: "postgres"}); !errors.Is(err, authorization.ErrInvalid) {
+		t.Fatalf("镜像部署携带模板=%v", err)
+	}
+	if _, err := service.Create(ctx, root, spaceAID, application.CreateInput{Name: "tpl-empty", IdempotencyKey: "tpl-empty", DeployMode: "TEMPLATE"}); !errors.Is(err, authorization.ErrInvalid) {
+		t.Fatalf("模板部署缺少模板=%v", err)
+	}
+	if _, err := service.Create(ctx, root, spaceAID, application.CreateInput{Name: "tpl-unknown", IdempotencyKey: "tpl-unknown", DeployMode: "TEMPLATE", TemplateID: "not-a-template"}); !errors.Is(err, authorization.ErrInvalid) {
+		t.Fatalf("未知模板=%v", err)
+	}
+	if _, err := service.Create(ctx, root, spaceAID, application.CreateInput{Name: "source-with-template", IdempotencyKey: "src-template", TemplateID: "postgres"}); !errors.Is(err, authorization.ErrInvalid) {
+		t.Fatalf("源码部署携带模板=%v", err)
+	}
+
+	source, err := service.Create(ctx, root, spaceAID, application.CreateInput{Name: "src-app", IdempotencyKey: "src"})
+	if err != nil || source.DeployMode != model.DeployModeSource || source.TemplateID != "" {
+		t.Fatalf("默认部署方式=%#v,%v", source, err)
+	}
+	image, err := service.Create(ctx, root, spaceAID, application.CreateInput{Name: "img-app", IdempotencyKey: "img", DeployMode: "IMAGE"})
+	if err != nil || image.DeployMode != model.DeployModeImage || image.TemplateID != "" {
+		t.Fatalf("镜像部署=%#v,%v", image, err)
+	}
+	tmpl, err := service.Create(ctx, root, spaceAID, application.CreateInput{Name: "tpl-app", IdempotencyKey: "tpl", DeployMode: "TEMPLATE", TemplateID: "postgres"})
+	if err != nil || tmpl.DeployMode != model.DeployModeTemplate || tmpl.TemplateID != "postgres" {
+		t.Fatalf("模板部署=%#v,%v", tmpl, err)
+	}
+	// 相同幂等键但部署方式不同：指纹冲突，不返回已有应用。
+	if _, err := service.Create(ctx, root, spaceAID, application.CreateInput{Name: "tpl-app", IdempotencyKey: "tpl", DeployMode: "SOURCE"}); !errors.Is(err, authorization.ErrConflict) {
+		t.Fatalf("部署方式指纹冲突=%v", err)
+	}
+	if _, err := service.Create(ctx, root, spaceAID, application.CreateInput{Name: "tpl-app", IdempotencyKey: "tpl", DeployMode: "TEMPLATE", TemplateID: "redis"}); !errors.Is(err, authorization.ErrConflict) {
+		t.Fatalf("模板指纹冲突=%v", err)
+	}
+	// 幂等重放返回原应用。
+	replayed, err := service.Create(ctx, root, spaceAID, application.CreateInput{Name: "tpl-app", IdempotencyKey: "tpl", DeployMode: "TEMPLATE", TemplateID: "postgres"})
+	if err != nil || replayed.ID != tmpl.ID {
+		t.Fatalf("幂等重放=%#v,%v", replayed, err)
+	}
+
+	page, err := service.List(ctx, root, spaceAID, 20, "")
+	if err != nil || len(page.Items) != 3 {
+		t.Fatalf("列表=%#v,%v", page, err)
+	}
+	modes := map[string]application.View{}
+	for _, item := range page.Items {
+		modes[item.Name] = item
+	}
+	if got := modes["tpl-app"]; got.DeployMode != model.DeployModeTemplate || got.TemplateID != "postgres" {
+		t.Fatalf("列表回读模板部署=%#v", got)
+	}
+	got, err := service.Get(ctx, root, spaceAID, "", "src-app")
+	if err != nil || got.DeployMode != model.DeployModeSource || got.TemplateID != "" {
+		t.Fatalf("详情回读默认部署方式=%#v,%v", got, err)
+	}
+	updated, err := service.Update(ctx, root, spaceAID, image.ID, application.UpdateInput{Name: "img-app", Description: "说明", ExpectedRevision: 1})
+	if err != nil || updated.DeployMode != model.DeployModeImage {
+		t.Fatalf("更新后回读部署方式=%#v,%v", updated, err)
+	}
+	if _, err := service.Create(ctx, root, spaceAID, application.CreateInput{Name: "tpl-name", IdempotencyKey: "tpl-other-name", DeployMode: "TEMPLATE", TemplateID: " PostgreSQL "}); !errors.Is(err, authorization.ErrInvalid) {
+		t.Fatalf("模板ID不应允许空白=%v", err)
+	}
+}

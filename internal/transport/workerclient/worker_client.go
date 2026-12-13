@@ -185,14 +185,7 @@ func (c *WorkerClient) runOnce(parent context.Context) error {
 					return
 				}
 				if value.Rejection.Channel != "qualification" {
-					// 业务拒绝（如归档应用的重投被控制面拒收）不是传输层错误：
-					// 按控制面回传的 (channel, execution_id, seq) 丢弃对应 journal
-					// 条目（被拒条目永不会被接受，无限重试会形成重连风暴并连带
-					// 中断心跳——2026-11-14 实机发现⑧），上报后保留流继续。
-					if err := c.config.Journal.ack(&platformv1.WorkerAck{Channel: value.Rejection.Channel, ExecutionId: value.Rejection.ExecutionId, Seq: value.Rejection.Seq}); err != nil {
-						c.report(fmt.Errorf("worker拒绝条目丢弃失败: %w", err))
-					}
-					c.report(fmt.Errorf("worker被拒绝: channel=%s code=%s execution=%s seq=%d", value.Rejection.Channel, value.Rejection.Code, value.Rejection.ExecutionId, value.Rejection.Seq))
+					c.handleRejection(value.Rejection)
 					continue
 				}
 				// 资格失败不等于断线；保留未就绪状态并允许运维发现问题。
@@ -204,11 +197,6 @@ func (c *WorkerClient) runOnce(parent context.Context) error {
 				}
 			case *platformv1.ControlEnvelope_DeploymentCommand:
 				if err := c.startDeployment(parent, value.DeploymentCommand); err != nil {
-					receiveErrors <- err
-					return
-				}
-			case *platformv1.ControlEnvelope_DatabaseCommand:
-				if err := c.handleDatabaseCommand(ctx, value.DatabaseCommand, outbound); err != nil {
 					receiveErrors <- err
 					return
 				}
@@ -280,6 +268,26 @@ func (c *WorkerClient) runOnce(parent context.Context) error {
 	}
 }
 
+// handleRejection discards the journal entry named by a business rejection
+// (for example a redelivery the control plane refuses): a rejected entry is
+// never accepted later, so unbounded retransmission would only cause
+// reconnect storms and interrupt heartbeats. For SEQUENCE_CONFLICT on the
+// deployment/runtime-log observation channels it instead resyncs the whole
+// stream to the control plane's expected next sequence: stateless k3s
+// workers lose their journal across restarts, so every queued entry may be
+// permanently mismatched and only wholesale resync prevents cascading
+// conflicts. Reporting keeps the stream alive.
+func (c *WorkerClient) handleRejection(rejection *platformv1.WorkerRejection) {
+	if rejection.Code == "SEQUENCE_CONFLICT" && rejection.ExpectedNextSeq > 0 && (rejection.Channel == "deployment" || rejection.Channel == "runtime-log") {
+		if err := c.config.Journal.resyncSequence(rejection.Channel, rejection.ExecutionId, rejection.ExpectedNextSeq); err != nil {
+			c.report(fmt.Errorf("worker序号重同步失败: %w", err))
+		}
+	} else if err := c.config.Journal.ack(&platformv1.WorkerAck{Channel: rejection.Channel, ExecutionId: rejection.ExecutionId, Seq: rejection.Seq}); err != nil {
+		c.report(fmt.Errorf("worker拒绝条目丢弃失败: %w", err))
+	}
+	c.report(fmt.Errorf("worker被拒绝: channel=%s code=%s execution=%s seq=%d expected_next_seq=%d", rejection.Channel, rejection.Code, rejection.ExecutionId, rejection.Seq, rejection.ExpectedNextSeq))
+}
+
 // CheckGeneration 使用与工作流相同的已验证 mTLS 连接；每次 Kubernetes 写入前调用，
 // 不把某次成功校验缓存为永久权限。连接异常或身份撤销均失败关闭。
 func (c *WorkerClient) CheckGeneration(ctx context.Context, request *platformv1.WorkerGenerationRequest) error {
@@ -329,6 +337,18 @@ func (c *WorkerClient) startDeployment(ctx context.Context, command *platformv1.
 	}
 	if err := c.config.Journal.generation(command.WorkspaceId+":"+command.ApplicationId, command.Generation); err != nil {
 		return err
+	}
+	// Stateless workers (k3s) restart with an empty observation journal: the
+	// control plane carries NextEventSeq on every (re)delivery so the first
+	// new observation resumes the control plane's dedup sequence without
+	// local persistent state. Seed before c.start so the executor's first
+	// observation is appended at NextEventSeq. Seeding only moves forward;
+	// next_event_seq advances on every redelivery and is therefore excluded
+	// from deploymentFingerprint (see deploymentFingerprint).
+	if command.NextEventSeq > 1 {
+		if err := c.config.Journal.seedSequence("deployment", command.OperationId, command.NextEventSeq); err != nil {
+			return err
+		}
 	}
 	// 观察恢复用独立 journal 执行键：journal spool 跨重启持久化原 DEPLOY 指纹，
 	// RECONCILE 的 Action 不同必然指纹失配（workerprotocol.ErrProtocol）；独立键让恢复与原操作

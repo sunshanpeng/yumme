@@ -171,7 +171,7 @@ func validateMaterialized(c RuntimeChange, m runtimeconfig.Materialized) error {
 	if v.WorkspaceID != c.Release.WorkspaceID || v.ApplicationID != c.Release.ApplicationID || v.Revision != c.Release.ConfigRevision || !v.Confirmed {
 		return fmt.Errorf("%w: release与配置版本不一致", ErrInvalid)
 	}
-	input := runtimeconfig.Input{Type: v.Type, Port: v.Port, Probe: v.Probe, Command: slices.Clone(v.Command), Args: slices.Clone(v.Args), Volumes: slices.Clone(v.Volumes), Domains: slices.Clone(v.Domains), Resources: v.Resources, Confirmed: v.Confirmed}
+	input := runtimeconfig.Input{Type: v.Type, Port: v.Port, Probe: v.Probe, Command: slices.Clone(v.Command), Args: slices.Clone(v.Args), Volumes: slices.Clone(v.Volumes), Domains: slices.Clone(v.Domains), ExtraPorts: slices.Clone(v.ExtraPorts), Resources: v.Resources, Confirmed: v.Confirmed}
 	if len(m.Variables) != len(v.Variables) || len(m.Files) != len(v.Files) {
 		return fmt.Errorf("%w: materialized字段数量不一致", ErrInvalid)
 	}
@@ -199,6 +199,36 @@ func runtimeResources(v runtimeconfig.Resources) corev1.ResourceRequirements {
 }
 func httpProbe(v runtimeconfig.View) *corev1.Probe {
 	return &corev1.Probe{ProbeHandler: corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{Path: v.Probe.Path, Port: intstr.FromInt32(v.Port)}}, InitialDelaySeconds: v.Probe.InitialDelaySeconds, PeriodSeconds: v.Probe.PeriodSeconds, TimeoutSeconds: v.Probe.TimeoutSeconds, FailureThreshold: v.Probe.FailureThreshold}
+}
+
+// tcpProbe builds a TCPSocket probe against the container port named "tcp".
+// Zero probe timings fall back to PeriodSeconds=10, TimeoutSeconds=2 and
+// FailureThreshold=3, matching the runtimeconfig defaults for TCP services
+// so catalog templates need no explicit timing configuration.
+func tcpProbe(v runtimeconfig.View) *corev1.Probe {
+	period, timeout, failure := v.Probe.PeriodSeconds, v.Probe.TimeoutSeconds, v.Probe.FailureThreshold
+	if period == 0 {
+		period = 10
+	}
+	if timeout == 0 {
+		timeout = 2
+	}
+	if failure == 0 {
+		failure = 3
+	}
+	return &corev1.Probe{ProbeHandler: corev1.ProbeHandler{TCPSocket: &corev1.TCPSocketAction{Port: intstr.FromString("tcp")}}, InitialDelaySeconds: v.Probe.InitialDelaySeconds, PeriodSeconds: period, TimeoutSeconds: timeout, FailureThreshold: failure}
+}
+
+// extraPorts appends the additional internal ClusterIP ports to the container
+// and Service port lists. Extra ports never touch Ingress: they are reachable
+// only inside the runtime namespace (dual-port middleware such as Pulsar or
+// RustFS console); the "http"/"tcp" names are reserved by validation.
+func extraPorts(v runtimeconfig.View, containerPorts []corev1.ContainerPort, servicePorts []corev1.ServicePort) ([]corev1.ContainerPort, []corev1.ServicePort) {
+	for _, ep := range v.ExtraPorts {
+		containerPorts = append(containerPorts, corev1.ContainerPort{Name: ep.Name, ContainerPort: ep.Port})
+		servicePorts = append(servicePorts, corev1.ServicePort{Name: ep.Name, Port: ep.Port, TargetPort: intstr.FromString(ep.Name)})
+	}
+	return containerPorts, servicePorts
 }
 
 type runtimeObjects struct {
@@ -313,12 +343,15 @@ func (r *Runtime) objects(c RuntimeChange, m runtimeconfig.Materialized, route R
 		strategy = appsv1.DeploymentStrategy{Type: appsv1.RecreateDeploymentStrategyType}
 	}
 	if v.Type == runtimeconfig.TypeHTTP {
-		container.Ports = []corev1.ContainerPort{{Name: "http", ContainerPort: v.Port}}
+		containerPorts := []corev1.ContainerPort{{Name: "http", ContainerPort: v.Port}}
+		servicePorts := []corev1.ServicePort{{Name: "http", Port: 80, TargetPort: intstr.FromString("http")}}
+		containerPorts, servicePorts = extraPorts(v, containerPorts, servicePorts)
+		container.Ports = containerPorts
 		container.ReadinessProbe = httpProbe(v)
 		container.LivenessProbe = httpProbe(v)
 		container.StartupProbe = httpProbe(v)
 		container.StartupProbe.FailureThreshold = 30
-		objects.service = &corev1.Service{ObjectMeta: runtimeMeta(name, ns, c), Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeClusterIP, Selector: selector, Ports: []corev1.ServicePort{{Name: "http", Port: 80, TargetPort: intstr.FromString("http")}}}}
+		objects.service = &corev1.Service{ObjectMeta: runtimeMeta(name, ns, c), Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeClusterIP, Selector: selector, Ports: servicePorts}}
 		if len(route.Hosts) == 0 {
 			return objects, fmt.Errorf("%w: HTTP缺少控制面已分配入口", ErrInvalid)
 		}
@@ -356,6 +389,21 @@ func (r *Runtime) objects(c RuntimeChange, m runtimeconfig.Materialized, route R
 			ingress.Annotations["traefik.ingress.kubernetes.io/router.tls.certresolver"] = a.config.IngressCertResolver
 		}
 		objects.ingress = ingress
+	} else if v.Type == runtimeconfig.TypeTCP {
+		// TCP services are strictly internal ClusterIP exposure: they never
+		// create Ingress, so any route occupation is a control-plane bug.
+		if len(route.Hosts) > 0 || route.HTTPS || route.TLSSecretName != "" {
+			return objects, fmt.Errorf("%w: TCP服务不创建入口", ErrInvalid)
+		}
+		containerPorts := []corev1.ContainerPort{{Name: "tcp", ContainerPort: v.Port}}
+		servicePorts := []corev1.ServicePort{{Name: "tcp", Port: v.Port, TargetPort: intstr.FromString("tcp")}}
+		containerPorts, servicePorts = extraPorts(v, containerPorts, servicePorts)
+		container.Ports = containerPorts
+		container.ReadinessProbe = tcpProbe(v)
+		container.LivenessProbe = tcpProbe(v)
+		container.StartupProbe = tcpProbe(v)
+		container.StartupProbe.FailureThreshold = 30
+		objects.service = &corev1.Service{ObjectMeta: runtimeMeta(name, ns, c), Spec: corev1.ServiceSpec{Type: corev1.ServiceTypeClusterIP, Selector: selector, Ports: servicePorts}}
 	} else if len(route.Hosts) > 0 || route.HTTPS || route.TLSSecretName != "" {
 		return objects, fmt.Errorf("%w: 后台进程不创建入口", ErrInvalid)
 	}
@@ -453,11 +501,20 @@ func (r *Runtime) Apply(ctx context.Context, c RuntimeChange, m runtimeconfig.Ma
 		if _, err = putObject(ctx, r, c, objects.service, api.Get, api.Create, update, nil); err != nil {
 			return "", err
 		}
+	}
+	if objects.ingress != nil {
 		apiIngress := a.client.NetworkingV1().Ingresses(ns)
 		if _, err = putObject(ctx, r, c, objects.ingress, apiIngress.Get, apiIngress.Create, apiIngress.Update, nil); err != nil {
 			return "", err
 		}
-	} else {
+	} else if objects.service != nil {
+		// TCP 服务绝不保留入口：从 HTTP 切换到 TCP 时清除遗留 Ingress；
+		// Service 是本轮目标对象，必须原样保留，不得误删。
+		if err = r.removeIngress(ctx, c); err != nil {
+			return "", err
+		}
+	}
+	if objects.service == nil {
 		// HTTP改为后台类型只允许控制面在首次成功发布前做；删除前仍核对app归属与generation。
 		if err = r.removeRoute(ctx, c); err != nil {
 			return "", err
@@ -471,6 +528,31 @@ func (r *Runtime) Apply(ctx context.Context, c RuntimeChange, m runtimeconfig.Ma
 	return dep.UID, nil
 }
 func (r *Runtime) removeRoute(ctx context.Context, c RuntimeChange) error {
+	if err := r.removeIngress(ctx, c); err != nil {
+		return err
+	}
+	ns := r.adapter.runtimeNamespace(c)
+	name := r.adapter.deployedName(c.Release)
+	apiS := r.adapter.client.CoreV1().Services(ns)
+	s, err := apiS.Get(ctx, name, metav1.GetOptions{})
+	if err == nil {
+		if err := runtimeOwned(s, c); err != nil {
+			return err
+		}
+		if err := r.before(ctx, c); err != nil {
+			return err
+		}
+		err = apiS.Delete(ctx, name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &s.UID, ResourceVersion: &s.ResourceVersion}})
+	}
+	if err != nil && !apierrors.IsNotFound(err) {
+		return err
+	}
+	return nil
+}
+
+// removeIngress 只删除本应用当前的 Ingress（不存在时为幂等空操作）；
+// 归属与 generation 核对与 removeRoute 相同，绝不触碰其他应用的入口。
+func (r *Runtime) removeIngress(ctx context.Context, c RuntimeChange) error {
 	ns := r.adapter.runtimeNamespace(c)
 	name := r.adapter.deployedName(c.Release)
 	apiI := r.adapter.client.NetworkingV1().Ingresses(ns)
@@ -483,20 +565,6 @@ func (r *Runtime) removeRoute(ctx context.Context, c RuntimeChange) error {
 			return err
 		}
 		err = apiI.Delete(ctx, name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &i.UID, ResourceVersion: &i.ResourceVersion}})
-	}
-	if err != nil && !apierrors.IsNotFound(err) {
-		return err
-	}
-	apiS := r.adapter.client.CoreV1().Services(ns)
-	s, err := apiS.Get(ctx, name, metav1.GetOptions{})
-	if err == nil {
-		if err := runtimeOwned(s, c); err != nil {
-			return err
-		}
-		if err := r.before(ctx, c); err != nil {
-			return err
-		}
-		err = apiS.Delete(ctx, name, metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &s.UID, ResourceVersion: &s.ResourceVersion}})
 	}
 	if err != nil && !apierrors.IsNotFound(err) {
 		return err

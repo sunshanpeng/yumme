@@ -9,7 +9,6 @@ import (
 	platformv1 "github.com/sunshanpeng/yumme/gen/go/platform/v1"
 	"github.com/sunshanpeng/yumme/internal/domains/application"
 	"github.com/sunshanpeng/yumme/internal/domains/build"
-	"github.com/sunshanpeng/yumme/internal/domains/database"
 	"github.com/sunshanpeng/yumme/internal/domains/deployment"
 	"github.com/sunshanpeng/yumme/internal/domains/enrollment"
 	"github.com/sunshanpeng/yumme/internal/domains/qualification"
@@ -59,14 +58,6 @@ type DeploymentMaterializer interface {
 	MaterializeDeployment(context.Context, enrollment.Identity, *x509.Certificate, deployment.Dispatch) (*platformv1.WorkerRegistryCredential, error)
 }
 
-// DatabaseBackend feeds the managed database desired-state channel: the
-// gateway dispatches pending commands per connected node and applies the
-// worker's observations back onto the domain service.
-type DatabaseBackend interface {
-	PendingCommands(context.Context, string, int) ([]database.Command, error)
-	ApplyObservation(context.Context, string, database.Observation) error
-}
-
 type Config struct {
 	DB                 *gorm.DB
 	Peers              PeerVerifier
@@ -77,7 +68,6 @@ type Config struct {
 	Capabilities       qualification.CapabilityVerifier
 	BuildMaterial      BuildMaterializer
 	DeploymentMaterial DeploymentMaterializer
-	Databases          DatabaseBackend
 	// OnExecOutput routes container web terminal output frames from the
 	// worker stream to the terminal broker; nil disables the terminal.
 	OnExecOutput     func(*platformv1.WorkerExecOutput) error

@@ -401,7 +401,7 @@ func TestStopDoesNotRequireRegistryCredentials(t *testing.T) {
 	if err := r.Stop(ctx, stop); err != nil {
 		t.Fatal(err)
 	}
-	observed, err := r.Observe(ctx, stop, false)
+	observed, err := r.Observe(ctx, stop, runtimeconfig.TypeWorker)
 	if err != nil || !observed.Stopped || !observed.CorrectGeneration || observed.KubernetesReady {
 		t.Fatalf("停止确认错误: %+v %v", observed, err)
 	}
@@ -482,14 +482,14 @@ func TestObserveRequiresGenerationDigestOldPodAndEndpoints(t *testing.T) {
 	_ = client.Tracker().Add(rs)
 	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "app-pod", Namespace: "runtime", UID: "app-pod-uid", Labels: runtimeLabels(c), Annotations: d.Spec.Template.Annotations, OwnerReferences: []metav1.OwnerReference{{Kind: "ReplicaSet", Name: rs.Name, UID: rs.UID, Controller: ptr(true)}}}, Spec: d.Spec.Template.Spec, Status: corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}, ContainerStatuses: []corev1.ContainerStatus{{Name: "app", ImageID: image}}}}
 	_ = client.Tracker().Add(pod)
-	e, err := r.Observe(ctx, c, true)
+	e, err := r.Observe(ctx, c, runtimeconfig.TypeHTTP)
 	if err != nil || e.KubernetesReady || e.ServiceEndpoints {
 		t.Fatal(e, err)
 	}
 	service, _ := client.CoreV1().Services("runtime").Get(ctx, d.Name, metav1.GetOptions{})
 	slice := &discoveryv1.EndpointSlice{ObjectMeta: metav1.ObjectMeta{Name: "slice", Namespace: "runtime", Labels: map[string]string{discoveryv1.LabelServiceName: d.Name}, OwnerReferences: []metav1.OwnerReference{{Kind: "Service", UID: service.UID}}}, AddressType: discoveryv1.AddressTypeIPv4, Endpoints: []discoveryv1.Endpoint{{Addresses: []string{"10.0.0.1"}, Conditions: discoveryv1.EndpointConditions{Ready: ptr(true)}, TargetRef: &corev1.ObjectReference{Kind: "Pod", Namespace: "runtime", UID: pod.UID}}}}
 	_ = client.Tracker().Add(slice)
-	e, err = r.Observe(ctx, c, true)
+	e, err = r.Observe(ctx, c, runtimeconfig.TypeHTTP)
 	if err != nil || !e.KubernetesReady || !e.RequiresIngressProbe {
 		t.Fatal(e, err)
 	}
@@ -499,14 +499,14 @@ func TestObserveRequiresGenerationDigestOldPodAndEndpoints(t *testing.T) {
 	old.Labels = copyLabels(old.Labels)
 	old.Labels[LabelOperation] = "old-operation"
 	_ = client.Tracker().Add(old)
-	e, err = r.Observe(ctx, c, true)
+	e, err = r.Observe(ctx, c, runtimeconfig.TypeHTTP)
 	if err != nil || e.KubernetesReady || e.OldPodsExited {
 		t.Fatal(e, err)
 	}
 	_ = client.CoreV1().Pods("runtime").Delete(ctx, old.Name, metav1.DeleteOptions{})
 	pod.Status.ContainerStatuses[0].ImageID = "containerd://sha256:" + strings.Repeat("f", 64)
 	_, _ = client.CoreV1().Pods("runtime").UpdateStatus(ctx, pod, metav1.UpdateOptions{})
-	e, err = r.Observe(ctx, c, true)
+	e, err = r.Observe(ctx, c, runtimeconfig.TypeHTTP)
 	if err != nil || e.CorrectDigest || e.KubernetesReady {
 		t.Fatal(e, err)
 	}
@@ -608,20 +608,20 @@ func TestDirectImageReleaseValidateAndObserve(t *testing.T) {
 		service, _ := client.CoreV1().Services("runtime").Get(ctx, d.Name, metav1.GetOptions{})
 		slice := &discoveryv1.EndpointSlice{ObjectMeta: metav1.ObjectMeta{Name: "slice", Namespace: "runtime", Labels: map[string]string{discoveryv1.LabelServiceName: d.Name}, OwnerReferences: []metav1.OwnerReference{{Kind: "Service", UID: service.UID}}}, AddressType: discoveryv1.AddressTypeIPv4, Endpoints: []discoveryv1.Endpoint{{Addresses: []string{"10.0.0.1"}, Conditions: discoveryv1.EndpointConditions{Ready: ptr(true)}, TargetRef: &corev1.ObjectReference{Kind: "Pod", Namespace: "runtime", UID: pod.UID}}}}
 		_ = client.Tracker().Add(slice)
-		e, err := r.Observe(ctx, c, true)
+		e, err := r.Observe(ctx, c, runtimeconfig.TypeHTTP)
 		if err != nil || !e.KubernetesReady {
 			t.Fatalf("标签直接镜像应收敛: %+v %v", e, err)
 		}
 		// containerd 形态（无 @ 前缀）同样构成摘要证据。
 		pod.Status.ContainerStatuses[0].ImageID = "containerd://sha256:" + strings.Repeat("e", 64)
 		_, _ = client.CoreV1().Pods("runtime").UpdateStatus(ctx, pod, metav1.UpdateOptions{})
-		if e, err := r.Observe(ctx, c, true); err != nil || !e.KubernetesReady {
+		if e, err := r.Observe(ctx, c, runtimeconfig.TypeHTTP); err != nil || !e.KubernetesReady {
 			t.Fatalf("containerd 摘要证据应收敛: %+v %v", e, err)
 		}
 		// kubelet 尚未写入 imageID 的空值中间态不阻断收敛。
 		pod.Status.ContainerStatuses[0].ImageID = ""
 		_, _ = client.CoreV1().Pods("runtime").UpdateStatus(ctx, pod, metav1.UpdateOptions{})
-		if e, err := r.Observe(ctx, c, true); err != nil || !e.KubernetesReady {
+		if e, err := r.Observe(ctx, c, runtimeconfig.TypeHTTP); err != nil || !e.KubernetesReady {
 			t.Fatalf("空 imageID 中间态应收敛: %+v %v", e, err)
 		}
 	})
@@ -643,13 +643,134 @@ func TestDirectImageReleaseValidateAndObserve(t *testing.T) {
 		_ = client.Tracker().Add(rs)
 		pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "app-pod", Namespace: "runtime", UID: "app-pod-uid", Labels: runtimeLabels(c), Annotations: d.Spec.Template.Annotations, OwnerReferences: []metav1.OwnerReference{{Kind: "ReplicaSet", Name: rs.Name, UID: rs.UID, Controller: ptr(true)}}}, Spec: d.Spec.Template.Spec, Status: corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}, ContainerStatuses: []corev1.ContainerStatus{{Name: "app", ImageID: "containerd://sha256:" + strings.Repeat("e", 64)}}}}
 		_ = client.Tracker().Add(pod)
-		if e, err := r.Observe(ctx, c, false); err != nil || e.KubernetesReady {
+		if e, err := r.Observe(ctx, c, runtimeconfig.TypeWorker); err != nil || e.KubernetesReady {
 			t.Fatalf("摘要不一致不得收敛: %+v %v", e, err)
 		}
 		pod.Status.ContainerStatuses[0].ImageID = "containerd://sha256:" + strings.Repeat("f", 64)
 		_, _ = client.CoreV1().Pods("runtime").UpdateStatus(ctx, pod, metav1.UpdateOptions{})
-		if e, err := r.Observe(ctx, c, false); err != nil || !e.KubernetesReady {
+		if e, err := r.Observe(ctx, c, runtimeconfig.TypeWorker); err != nil || !e.KubernetesReady {
 			t.Fatalf("摘要一致应收敛: %+v %v", e, err)
 		}
 	})
+}
+
+// materializedTCP 构造合法的 TCP 冻结快照：主端口 5432，附加内部端口 metrics:9090，
+// 探针计时零值由 tcpProbe 回退默认值。
+func materializedTCP(c RuntimeChange) runtimeconfig.Materialized {
+	m := materialized(c, false)
+	m.View.Type = runtimeconfig.TypeTCP
+	m.View.Port = 5432
+	m.View.ExtraPorts = []runtimeconfig.ExtraPort{{Name: "metrics", Port: 9090}}
+	m.View.Probe = runtimeconfig.Probe{}
+	return m
+}
+
+// TCP 服务只做内部 ClusterIP 暴露：TCPSocket 探针、主端口+附加端口同时进入
+// 容器与 Service，绝不创建 Ingress，也绝不要求 ingress 能力；路由占用与类型
+// 不符的 Observe 一律拒绝。端点证据（EndpointSlice 唯一匹配当前发布 Pod）
+// 是 KubernetesReady 的必要条件，与 HTTP 相同。
+func TestRuntimeTCPExtraPortsApplyObserveAndRouteRejection(t *testing.T) {
+	r, client, c, _ := runtimeFixture(t)
+	m := materializedTCP(c)
+	// TCP 不要求 ingress 能力：禁用后仍可 Apply，HTTP 在同一配置下会被拒绝。
+	r.adapter.config.Installed.Ingress = false
+	if _, err := r.Apply(ctx, c, m, Route{}); err != nil {
+		t.Fatal(err)
+	}
+	d, err := client.AppsV1().Deployments("runtime").Get(ctx, AppName(c.Release.ApplicationID), metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	container := d.Spec.Template.Spec.Containers[0]
+	if len(container.Ports) != 2 || container.Ports[0].Name != "tcp" || container.Ports[0].ContainerPort != 5432 || container.Ports[1].Name != "metrics" || container.Ports[1].ContainerPort != 9090 {
+		t.Fatalf("TCP容器必须含主端口与附加端口: %+v", container.Ports)
+	}
+	if container.ReadinessProbe == nil || container.ReadinessProbe.TCPSocket == nil || container.ReadinessProbe.TCPSocket.Port.StrVal != "tcp" {
+		t.Fatalf("TCP就绪探针必须是TCPSocket且指向tcp端口: %+v", container.ReadinessProbe)
+	}
+	if container.ReadinessProbe.PeriodSeconds != 10 || container.ReadinessProbe.TimeoutSeconds != 2 || container.ReadinessProbe.FailureThreshold != 3 {
+		t.Fatalf("TCP探针零值必须回退默认10/2/3: %+v", container.ReadinessProbe)
+	}
+	if container.LivenessProbe == nil || container.LivenessProbe.TCPSocket == nil || container.StartupProbe == nil || container.StartupProbe.TCPSocket == nil || container.StartupProbe.FailureThreshold != 30 {
+		t.Fatalf("TCP存活/启动探针缺失或启动阈值不正确: %+v %+v", container.LivenessProbe, container.StartupProbe)
+	}
+	service, err := client.CoreV1().Services("runtime").Get(ctx, AppName(c.Release.ApplicationID), metav1.GetOptions{})
+	if err != nil || len(service.Spec.Ports) != 2 {
+		t.Fatalf("TCP部署必须创建含附加端口的ClusterIP Service: %+v %v", service, err)
+	}
+	if service.Spec.Ports[0].Name != "tcp" || service.Spec.Ports[0].Port != 5432 || service.Spec.Ports[0].TargetPort.StrVal != "tcp" {
+		t.Fatalf("TCP主Service端口映射不正确: %+v", service.Spec.Ports[0])
+	}
+	if service.Spec.Ports[1].Name != "metrics" || service.Spec.Ports[1].Port != 9090 || service.Spec.Ports[1].TargetPort.StrVal != "metrics" {
+		t.Fatalf("TCP附加Service端口映射不正确: %+v", service.Spec.Ports[1])
+	}
+	if _, err := client.NetworkingV1().Ingresses("runtime").Get(ctx, AppName(c.Release.ApplicationID), metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("TCP服务不得创建Ingress: %v", err)
+	}
+	// TCP 绝不占用路由：hosts/HTTPS/TLS 任一存在即拒绝。
+	for _, route := range []Route{{Hosts: []string{"tcp.example.com"}}, {HTTPS: true, TLSSecretName: "tls-secret"}} {
+		if _, err := r.Apply(ctx, c, m, route); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("TCP服务携带路由占用必须拒绝: %+v -> %v", route, err)
+		}
+	}
+
+	// Observe：端点缺失时不得收敛；EndpointSlice 唯一匹配当前发布 Pod 后收敛，
+	// 且 RequiresIngressProbe 恒为 false（TCP 没有入口探测）。
+	d.Status = appsv1.DeploymentStatus{ObservedGeneration: d.Generation, Replicas: 1, ReadyReplicas: 1, UpdatedReplicas: 1, AvailableReplicas: 1}
+	_, _ = client.AppsV1().Deployments("runtime").UpdateStatus(ctx, d, metav1.UpdateOptions{})
+	rs := &appsv1.ReplicaSet{ObjectMeta: metav1.ObjectMeta{Name: "rs", Namespace: "runtime", UID: "rs-uid", Labels: runtimeLabels(c), OwnerReferences: []metav1.OwnerReference{{Kind: "Deployment", Name: d.Name, UID: d.UID, Controller: ptr(true)}}}}
+	_ = client.Tracker().Add(rs)
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "app-pod", Namespace: "runtime", UID: "app-pod-uid", Labels: runtimeLabels(c), Annotations: d.Spec.Template.Annotations, OwnerReferences: []metav1.OwnerReference{{Kind: "ReplicaSet", Name: rs.Name, UID: rs.UID, Controller: ptr(true)}}}, Spec: d.Spec.Template.Spec, Status: corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}, ContainerStatuses: []corev1.ContainerStatus{{Name: "app", ImageID: image}}}}
+	_ = client.Tracker().Add(pod)
+	e, err := r.Observe(ctx, c, runtimeconfig.TypeTCP)
+	if err != nil || e.KubernetesReady || e.ServiceEndpoints || e.RequiresIngressProbe {
+		t.Fatalf("端点缺失时TCP不得收敛: %+v %v", e, err)
+	}
+	service, _ = client.CoreV1().Services("runtime").Get(ctx, d.Name, metav1.GetOptions{})
+	slice := &discoveryv1.EndpointSlice{ObjectMeta: metav1.ObjectMeta{Name: "slice", Namespace: "runtime", Labels: map[string]string{discoveryv1.LabelServiceName: d.Name}, OwnerReferences: []metav1.OwnerReference{{Kind: "Service", UID: service.UID}}}, AddressType: discoveryv1.AddressTypeIPv4, Endpoints: []discoveryv1.Endpoint{{Addresses: []string{"10.0.0.1"}, Conditions: discoveryv1.EndpointConditions{Ready: ptr(true)}, TargetRef: &corev1.ObjectReference{Kind: "Pod", Namespace: "runtime", UID: pod.UID}}}}
+	_ = client.Tracker().Add(slice)
+	e, err = r.Observe(ctx, c, runtimeconfig.TypeTCP)
+	if err != nil || !e.KubernetesReady || !e.ServiceEndpoints || e.RequiresIngressProbe {
+		t.Fatalf("TCP端点就绪后应收敛: %+v %v", e, err)
+	}
+	// 类型不符一律拒绝：已部署快照是 TCP，HTTP/WORKER 观察请求不得被接受。
+	for _, wrong := range []string{runtimeconfig.TypeHTTP, runtimeconfig.TypeWorker} {
+		if _, err := r.Observe(ctx, c, wrong); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("Observe类型不符必须拒绝: want=%s -> %v", wrong, err)
+		}
+	}
+}
+
+// HTTP 附加端口是纯内部 ClusterIP 端口：进入容器与 Service，但绝不进入
+// Ingress；Ingress 后端继续指向 http 主端口。
+func TestRuntimeHTTPExtraPortsStayInternal(t *testing.T) {
+	r, client, c, m := runtimeFixture(t)
+	m = materialized(c, true)
+	m.View.ExtraPorts = []runtimeconfig.ExtraPort{{Name: "metrics", Port: 9090}}
+	if _, err := r.Apply(ctx, c, m, Route{Hosts: []string{"app.example.com"}}); err != nil {
+		t.Fatal(err)
+	}
+	d, err := client.AppsV1().Deployments("runtime").Get(ctx, AppName(c.Release.ApplicationID), metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ports := d.Spec.Template.Spec.Containers[0].Ports
+	if len(ports) != 2 || ports[0].Name != "http" || ports[1].Name != "metrics" || ports[1].ContainerPort != 9090 {
+		t.Fatalf("HTTP容器应保留http主端口并追加附加端口: %+v", ports)
+	}
+	service, err := client.CoreV1().Services("runtime").Get(ctx, AppName(c.Release.ApplicationID), metav1.GetOptions{})
+	if err != nil || len(service.Spec.Ports) != 2 || service.Spec.Ports[0].Port != 80 || service.Spec.Ports[1].Port != 9090 || service.Spec.Ports[1].TargetPort.StrVal != "metrics" {
+		t.Fatalf("HTTP Service应保留80主端口并追加附加ClusterIP端口: %+v %v", service, err)
+	}
+	ingress, err := client.NetworkingV1().Ingresses("runtime").Get(ctx, AppName(c.Release.ApplicationID), metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := json.Marshal(ingress)
+	if strings.Contains(string(data), "metrics") || strings.Contains(string(data), "9090") {
+		t.Fatalf("附加端口绝不能进入Ingress: %s", data)
+	}
+	if ingress.Spec.Rules[0].HTTP.Paths[0].Backend.Service.Port.Name != "http" {
+		t.Fatalf("Ingress必须继续指向http后端端口: %+v", ingress.Spec.Rules[0])
+	}
 }

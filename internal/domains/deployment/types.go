@@ -53,6 +53,22 @@ var (
 	ErrNoPending        = errors.New("没有可领取的运行操作")
 )
 
+// SequenceConflictError wraps ErrSequence with the next sequence expected by
+// the control plane so stateless workers can resync their journal after a
+// restart instead of guessing. errors.Is(err, ErrSequence) stays true for
+// every existing caller.
+type SequenceConflictError struct {
+	ExpectedNextSeq int64
+}
+
+func (e *SequenceConflictError) Error() string {
+	return ErrSequence.Error()
+}
+
+func (e *SequenceConflictError) Unwrap() error {
+	return ErrSequence
+}
+
 // Expected 同时保护运行意图、当前服务版本和最新草稿，空 serving 表示从未成功发布。
 type Expected struct {
 	Generation       int64  `json:"generation"`

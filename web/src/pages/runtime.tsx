@@ -57,6 +57,7 @@ const templates = [
   { id: "go-http", name: "Go HTTP 服务", summary: "端口 8080 · /health", type: "HTTP", port: "8080", probePath: "/health" },
   { id: "node-http", name: "Node.js 服务", summary: "端口 3000 · /healthz", type: "HTTP", port: "3000", probePath: "/healthz" },
   { id: "static", name: "静态站点", summary: "端口 8080 · /", type: "HTTP", port: "8080", probePath: "/" },
+  { id: "tcp-internal", name: "内网 TCP 服务", summary: "端口 5432 · 仅集群内访问", type: "TCP", port: "5432", probePath: "" },
   { id: "worker", name: "后台进程", summary: "无端口与 HTTP 入口", type: "WORKER", port: "", probePath: "" },
 ] as const;
 
@@ -130,6 +131,9 @@ function RuntimeEditor({ config, workspaceSlug }: { config: RuntimeConfig; works
   const [volumes, setVolumes] = useState<Volume[]>(() =>
     config.volumes.map((v) => ({ ...v, key: crypto.randomUUID(), sizeGiB: v.sizeGib.toString() })),
   );
+  const [extraPorts, setExtraPorts] = useState<{ name: string; port: string; key: string }[]>(() =>
+    config.extraPorts.map((port) => ({ name: port.name, port: String(port.port), key: crypto.randomUUID() })),
+  );
   const [probeAdvancedOpen, setProbeAdvancedOpen] = useState(false);
 
   const idempotency = useRef({ fingerprint: "", key: "" });
@@ -147,6 +151,10 @@ function RuntimeEditor({ config, workspaceSlug }: { config: RuntimeConfig; works
     if (item.type === "HTTP") {
       setPort(item.port);
       setProbePath(item.probePath);
+      setProbe({ initialDelay: "0", period: "10", timeout: "2", failureThreshold: "3" });
+    } else if (item.type === "TCP") {
+      setPort(item.port);
+      setProbePath("");
       setProbe({ initialDelay: "0", period: "10", timeout: "2", failureThreshold: "3" });
     }
     toast.info(`已套用「${item.name}」预设值`);
@@ -182,6 +190,7 @@ function RuntimeEditor({ config, workspaceSlug }: { config: RuntimeConfig; works
     );
     setFiles(config.files.map((f) => ({ ...f, key: crypto.randomUUID(), keepExisting: f.sensitive && f.configured })));
     setVolumes(config.volumes.map((v) => ({ ...v, key: crypto.randomUUID(), sizeGiB: v.sizeGib.toString() })));
+    setExtraPorts(config.extraPorts.map((port) => ({ name: port.name, port: String(port.port), key: crypto.randomUUID() })));
     setActiveTemplate("");
     setFormError("");
     setDirty(false);
@@ -191,11 +200,49 @@ function RuntimeEditor({ config, workspaceSlug }: { config: RuntimeConfig; works
     if (readOnly || saving) return;
     setFormError("");
     try {
-      if (type === "HTTP") {
+      if (type === "HTTP" || type === "TCP") {
         const portResult = integer(1, 65535).safeParse(port.trim());
         if (!portResult.success) throw new Error(`监听端口：${portResult.error.issues[0]?.message}`);
+      }
+      if (type === "HTTP") {
         const probeResult = probePathSchema.safeParse(probePath);
         if (!probeResult.success) throw new Error(`健康探针路径：${probeResult.error.issues[0]?.message}`);
+      }
+      if (type === "TCP") {
+        const timings: [string, string, number, number][] = [
+          ["初始延迟", probe.initialDelay, 0, 3600],
+          ["探测间隔", probe.period, 1, 3600],
+          ["单次超时", probe.timeout, 1, 3600],
+          ["失败阈值", probe.failureThreshold, 1, 100],
+        ];
+        for (const [label, value, min, max] of timings) {
+          const result = integer(min, max).safeParse(value.trim());
+          if (!result.success) throw new Error(`TCP 探测${label}：${result.error.issues[0]?.message}`);
+        }
+      }
+      if (type === "HTTP" || type === "TCP") {
+        // Mirrors the server contract: unique lowercase names (excluding reserved ones), ports in range and distinct from the primary port.
+        if (extraPorts.length > 8) throw new Error("附加内网端口最多 8 个。");
+        const seenNames = new Set<string>();
+        const seenPorts = new Set<number>();
+        const primaryPort = Number(port);
+        for (const item of extraPorts) {
+          const name = item.name.trim();
+          if (!/^[a-z][a-z0-9-]{0,14}$/.test(name)) {
+            throw new Error(`附加端口「${name || "（未命名）"}」名称不符合要求：小写字母开头，仅含小写字母、数字与中划线，最长 15 位。`);
+          }
+          if (name === "http" || name === "tcp") {
+            throw new Error(`附加端口名称不能使用保留名「${name}」。`);
+          }
+          if (seenNames.has(name)) throw new Error(`附加端口名称「${name}」重复，请修改后重试。`);
+          seenNames.add(name);
+          const portResult = integer(1, 65535).safeParse(item.port.trim());
+          if (!portResult.success) throw new Error(`附加端口「${name}」端口号：${portResult.error.issues[0]?.message}`);
+          const portValue = Number(item.port);
+          if (portValue === primaryPort) throw new Error(`附加端口「${name}」的端口不能与主监听端口相同。`);
+          if (seenPorts.has(portValue)) throw new Error(`附加端口「${name}」的端口号与其他附加端口重复。`);
+          seenPorts.add(portValue);
+        }
       }
       const cmdResult = stringListSchema.safeParse(command);
       if (!cmdResult.success) throw new Error(`启动命令：${cmdResult.error.issues[0]?.message}`);
@@ -221,29 +268,50 @@ function RuntimeEditor({ config, workspaceSlug }: { config: RuntimeConfig; works
       }
 
       const trimmedProbe = probePath.trim();
+      // TCP probe is a port-dial with empty path; HTTP probe only applies when a path is configured.
+      let probeSpec: {
+        path: string;
+        initialDelaySeconds: number;
+        periodSeconds: number;
+        timeoutSeconds: number;
+        failureThreshold: number;
+      } | undefined;
+      if (type === "TCP") {
+        probeSpec = {
+          path: "",
+          initialDelaySeconds: Number(probe.initialDelay),
+          periodSeconds: Number(probe.period),
+          timeoutSeconds: Number(probe.timeout),
+          failureThreshold: Number(probe.failureThreshold),
+        };
+      } else if (type === "HTTP" && trimmedProbe) {
+        probeSpec = {
+          path: trimmedProbe,
+          initialDelaySeconds: Number(probe.initialDelay),
+          periodSeconds: Number(probe.period),
+          timeoutSeconds: Number(probe.timeout),
+          failureThreshold: Number(probe.failureThreshold),
+        };
+      }
       const payload = {
         workspaceId: app.workspaceId,
         applicationId: app.id,
         expectedRevision: config.revision,
         confirmed: confirmConfig,
         type,
-        port: type === "HTTP" ? Number(port) : 0,
-        probe:
-          type === "HTTP" && trimmedProbe
-            ? {
-                path: trimmedProbe,
-                initialDelaySeconds: Number(probe.initialDelay),
-                periodSeconds: Number(probe.period),
-                timeoutSeconds: Number(probe.timeout),
-                failureThreshold: Number(probe.failureThreshold),
-              }
-            : {},
+        port: type === "HTTP" || type === "TCP" ? Number(port) : 0,
+        probe: probeSpec ?? {},
         domains:
           type === "HTTP"
             ? domains
                 .split("\n")
                 .map((item) => item.trim())
                 .filter(Boolean)
+            : [],
+        // Worker apps never carry extra ports; HTTP/TCP submit the trimmed rows.
+        extraPorts:
+          type === "HTTP" || type === "TCP"
+            ? extraPorts.map((item) => ({ name: item.name.trim(), port: Number(item.port) }))
             : [],
         command: parseList(command),
         args: parseList(args),
@@ -302,7 +370,10 @@ function RuntimeEditor({ config, workspaceSlug }: { config: RuntimeConfig; works
 
   const anchors = [
     { id: "sec-entry", label: "服务与访问入口" },
-    ...(type === "HTTP" ? [{ id: "sec-health", label: "健康检查" }] : []),
+    ...(type === "HTTP" || type === "TCP"
+      ? [{ id: "sec-health", label: type === "TCP" ? "健康检查（TCP）" : "健康检查" }]
+      : []),
+    ...(type === "HTTP" || type === "TCP" ? [{ id: "sec-extra-ports", label: `附加内网端口 (${extraPorts.length})` }] : []),
     { id: "sec-startup", label: "启动方式" },
     { id: "sec-resources", label: "资源限额" },
     { id: "sec-env", label: `环境变量 (${variables.length})` },
@@ -460,7 +531,7 @@ function RuntimeEditor({ config, workspaceSlug }: { config: RuntimeConfig; works
             <div>
               <h3 className="section-title">服务与访问入口</h3>
               <p className="mt-1 text-xs text-muted-foreground">
-                选择应用运行形态。HTTP 服务需要容器监听端口，自定义域名选填（默认使用平台自动分配地址）。
+                选择应用运行形态。HTTP 服务需要容器监听端口，自定义域名选填（默认使用平台自动分配地址）；内网 TCP 服务仅集群内可达，不分配公网域名。
               </p>
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
@@ -480,11 +551,12 @@ function RuntimeEditor({ config, workspaceSlug }: { config: RuntimeConfig; works
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="HTTP">HTTP 服务（对外网页 / API）</SelectItem>
+                    <SelectItem value="TCP">内网服务（TCP，仅集群内访问）</SelectItem>
                     <SelectItem value="WORKER">后台进程（消费者 / 定时任务）</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
-              {type === "HTTP" && (
+              {(type === "HTTP" || type === "TCP") && (
                 <div className="space-y-1.5">
                   <div className="flex items-center gap-1">
                     <Label htmlFor="runtime-port">容器监听端口</Label>
@@ -521,48 +593,130 @@ function RuntimeEditor({ config, workspaceSlug }: { config: RuntimeConfig; works
             )}
           </section>
 
-          {/* 2. 健康检查（正确归位：健康探针路径 + 高级参数） */}
-          {type === "HTTP" && (
+          {/* 2. 健康检查（HTTP 路径探测 / TCP 端口拨测节奏） */}
+          {(type === "HTTP" || type === "TCP") && (
             <section id="sec-health" className="section scroll-mt-28 space-y-4">
               <div>
-                <h3 className="section-title">健康检查</h3>
+                <h3 className="section-title">{type === "TCP" ? "健康检查（TCP 拨测）" : "健康检查"}</h3>
                 <p className="mt-1 text-xs text-muted-foreground">
-                  用于启动保护、就绪接流与存活重启判定。填写返回 2xx 的 HTTP 路径，留空表示不做 HTTP 健康检查。
+                  {type === "TCP"
+                    ? "平台对容器监听端口执行 TCP 拨测，用于启动保护与存活判定；内网服务不配置公网域名与 HTTP 路径。"
+                    : "用于启动保护、就绪接流与存活重启判定。填写返回 2xx 的 HTTP 路径，留空表示不做 HTTP 健康检查。"}
                 </p>
               </div>
-              <div className="max-w-md space-y-1.5">
-                <Label htmlFor="runtime-probe-path">健康探针路径（选填）</Label>
-                <Input
-                  id="runtime-probe-path"
-                  value={probePath}
-                  disabled={readOnly}
-                  placeholder="/health"
-                  className="font-mono text-sm"
-                  onChange={(event) => setProbePath(event.target.value)}
-                />
-              </div>
-              <div className="rounded-lg border bg-surface-subtle/40">
-                <button
-                  type="button"
-                  aria-expanded={probeAdvancedOpen}
-                  onClick={() => setProbeAdvancedOpen((open) => !open)}
-                  className="flex w-full items-center gap-2 px-3.5 py-2.5 text-left text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
-                >
-                  <ChevronRight
-                    className={`size-3.5 shrink-0 transition-transform duration-150 ${probeAdvancedOpen ? "rotate-90" : ""}`}
-                    aria-hidden="true"
+              {type === "HTTP" && (
+                <div className="max-w-md space-y-1.5">
+                  <Label htmlFor="runtime-probe-path">健康探针路径（选填）</Label>
+                  <Input
+                    id="runtime-probe-path"
+                    value={probePath}
+                    disabled={readOnly}
+                    placeholder="/health"
+                    className="font-mono text-sm"
+                    onChange={(event) => setProbePath(event.target.value)}
                   />
-                  <span>探针高级节奏参数（默认：延迟 0s · 间隔 10s · 超时 2s · 失败阈值 3）</span>
-                </button>
-                {probeAdvancedOpen && (
-                  <div className="grid gap-3 border-t px-3.5 pb-3.5 pt-3 sm:grid-cols-2">
-                    <EditorInput label="初始延迟（秒）" type="number" value={probe.initialDelay} disabled={readOnly} onChange={(initialDelay) => setProbe({ ...probe, initialDelay })} />
-                    <EditorInput label="探测间隔（秒）" type="number" value={probe.period} disabled={readOnly} onChange={(period) => setProbe({ ...probe, period })} />
-                    <EditorInput label="单次超时（秒）" type="number" value={probe.timeout} disabled={readOnly} onChange={(timeout) => setProbe({ ...probe, timeout })} />
-                    <EditorInput label="连续失败阈值" type="number" value={probe.failureThreshold} disabled={readOnly} onChange={(failureThreshold) => setProbe({ ...probe, failureThreshold })} />
-                  </div>
-                )}
+                </div>
+              )}
+              {type === "TCP" && (
+                <div className="grid gap-3 rounded-lg border bg-surface-subtle/40 px-3.5 pb-3.5 pt-3 sm:grid-cols-2">
+                  <EditorInput label="初始延迟（秒）" type="number" value={probe.initialDelay} disabled={readOnly} onChange={(initialDelay) => setProbe({ ...probe, initialDelay })} />
+                  <EditorInput label="探测间隔（秒）" type="number" value={probe.period} disabled={readOnly} onChange={(period) => setProbe({ ...probe, period })} />
+                  <EditorInput label="单次超时（秒）" type="number" value={probe.timeout} disabled={readOnly} onChange={(timeout) => setProbe({ ...probe, timeout })} />
+                  <EditorInput label="连续失败阈值" type="number" value={probe.failureThreshold} disabled={readOnly} onChange={(failureThreshold) => setProbe({ ...probe, failureThreshold })} />
+                </div>
+              )}
+              {type === "HTTP" && (
+                <div className="rounded-lg border bg-surface-subtle/40">
+                  <button
+                    type="button"
+                    aria-expanded={probeAdvancedOpen}
+                    onClick={() => setProbeAdvancedOpen((open) => !open)}
+                    className="flex w-full items-center gap-2 px-3.5 py-2.5 text-left text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+                  >
+                    <ChevronRight
+                      className={`size-3.5 shrink-0 transition-transform duration-150 ${probeAdvancedOpen ? "rotate-90" : ""}`}
+                      aria-hidden="true"
+                    />
+                    <span>探针高级节奏参数（默认：延迟 0s · 间隔 10s · 超时 2s · 失败阈值 3）</span>
+                  </button>
+                  {probeAdvancedOpen && (
+                    <div className="grid gap-3 border-t px-3.5 pb-3.5 pt-3 sm:grid-cols-2">
+                      <EditorInput label="初始延迟（秒）" type="number" value={probe.initialDelay} disabled={readOnly} onChange={(initialDelay) => setProbe({ ...probe, initialDelay })} />
+                      <EditorInput label="探测间隔（秒）" type="number" value={probe.period} disabled={readOnly} onChange={(period) => setProbe({ ...probe, period })} />
+                      <EditorInput label="单次超时（秒）" type="number" value={probe.timeout} disabled={readOnly} onChange={(timeout) => setProbe({ ...probe, timeout })} />
+                      <EditorInput label="连续失败阈值" type="number" value={probe.failureThreshold} disabled={readOnly} onChange={(failureThreshold) => setProbe({ ...probe, failureThreshold })} />
+                    </div>
+                  )}
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* 2b. 附加内网端口（HTTP / TCP 服务可选） */}
+          {(type === "HTTP" || type === "TCP") && (
+            <section id="sec-extra-ports" className="section scroll-mt-28 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="section-title">附加内网端口（可选）</h3>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    在同一服务的集群内地址上暴露更多 TCP 端口（例如中间件管理端口），最多 8 个；仅集群内可访问。
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={readOnly || extraPorts.length >= 8}
+                  data-config-edit=""
+                  onClick={() => setExtraPorts([...extraPorts, { key: crypto.randomUUID(), name: "", port: "" }])}
+                >
+                  <Plus />
+                  添加端口
+                </Button>
               </div>
+              {extraPorts.length === 0 ? (
+                <div className="rounded-md border border-dashed bg-surface-subtle/40 px-4 py-6 text-center text-sm text-muted-foreground">
+                  尚未添加附加内网端口。
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {extraPorts.map((item, index) => (
+                    <div key={item.key} className="space-y-3 rounded-lg border bg-surface-subtle/30 p-4">
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <EditorInput
+                          label={`端口 ${index + 1} 名称`}
+                          value={item.name}
+                          disabled={readOnly}
+                          placeholder="metrics"
+                          onChange={(name) => setExtraPorts(extraPorts.map((p) => (p.key === item.key ? { ...p, name } : p)))}
+                        />
+                        <EditorInput
+                          label={`端口 ${index + 1} 号`}
+                          type="number"
+                          value={item.port}
+                          disabled={readOnly}
+                          placeholder="9101"
+                          onChange={(port) => setExtraPorts(extraPorts.map((p) => (p.key === item.key ? { ...p, port } : p)))}
+                        />
+                      </div>
+                      <div className="flex justify-end">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="text-muted-foreground hover:text-destructive"
+                          disabled={readOnly}
+                          data-config-edit=""
+                          onClick={() => setExtraPorts(extraPorts.filter((p) => p.key !== item.key))}
+                        >
+                          <Trash2 />
+                          移除
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </section>
           )}
 

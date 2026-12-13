@@ -42,16 +42,19 @@ type secretValue struct {
 	Ciphertext []byte `json:"ciphertext,omitempty"`
 }
 type storedSpec struct {
-	Type      string                  `json:"type"`
-	Port      int32                   `json:"port"`
-	Probe     runtimeconfig.Probe     `json:"probe"`
-	Command   []string                `json:"command"`
-	Args      []string                `json:"args"`
-	Variables []secretValue           `json:"variables"`
-	Files     []secretValue           `json:"files"`
-	Volumes   []runtimeconfig.Volume  `json:"volumes"`
-	Domains   []string                `json:"domains"`
-	Resources runtimeconfig.Resources `json:"resources"`
+	Type      string                 `json:"type"`
+	Port      int32                  `json:"port"`
+	Probe     runtimeconfig.Probe    `json:"probe"`
+	Command   []string               `json:"command"`
+	Args      []string               `json:"args"`
+	Variables []secretValue          `json:"variables"`
+	Files     []secretValue          `json:"files"`
+	Volumes   []runtimeconfig.Volume `json:"volumes"`
+	Domains   []string               `json:"domains"`
+	// ExtraPorts are additional internal ClusterIP TCP ports on the same
+	// Service (dual-port middleware); they never create public Ingress.
+	ExtraPorts []runtimeconfig.ExtraPort `json:"extraPorts,omitempty"`
+	Resources  runtimeconfig.Resources   `json:"resources"`
 }
 
 type Service struct {
@@ -66,7 +69,7 @@ func NewService(db *gorm.DB, access *authorization.Access, box *security.SecretB
 
 func suggested(workspaceID, applicationID string) runtimeconfig.View {
 	input := runtimeconfig.DefaultInput()
-	return runtimeconfig.View{WorkspaceID: workspaceID, ApplicationID: applicationID, Type: input.Type, Port: input.Port, Probe: input.Probe, Resources: input.Resources, Variables: []runtimeconfig.Variable{}, Files: []runtimeconfig.ConfigFile{}, Volumes: []runtimeconfig.Volume{}, Domains: []string{}, Command: []string{}, Args: []string{}}
+	return runtimeconfig.View{WorkspaceID: workspaceID, ApplicationID: applicationID, Type: input.Type, Port: input.Port, Probe: input.Probe, Resources: input.Resources, Variables: []runtimeconfig.Variable{}, Files: []runtimeconfig.ConfigFile{}, Volumes: []runtimeconfig.Volume{}, Domains: []string{}, ExtraPorts: []runtimeconfig.ExtraPort{}, Command: []string{}, Args: []string{}}
 }
 
 func latest(tx *gorm.DB, workspaceID, applicationID string) (record, storedSpec, error) {
@@ -86,7 +89,7 @@ func latest(tx *gorm.DB, workspaceID, applicationID string) (record, storedSpec,
 }
 
 func asView(value record, spec storedSpec) runtimeconfig.View {
-	result := runtimeconfig.View{WorkspaceID: value.WorkspaceID, ApplicationID: value.ApplicationID, Revision: value.Revision, Confirmed: value.Confirmed, Type: spec.Type, Port: spec.Port, Probe: spec.Probe, Command: spec.Command, Args: spec.Args, Resources: spec.Resources, Domains: spec.Domains, Volumes: spec.Volumes, CreatedAt: value.CreatedAt, Variables: make([]runtimeconfig.Variable, 0, len(spec.Variables)), Files: make([]runtimeconfig.ConfigFile, 0, len(spec.Files))}
+	result := runtimeconfig.View{WorkspaceID: value.WorkspaceID, ApplicationID: value.ApplicationID, Revision: value.Revision, Confirmed: value.Confirmed, Type: spec.Type, Port: spec.Port, Probe: spec.Probe, Command: spec.Command, Args: spec.Args, Resources: spec.Resources, Domains: spec.Domains, ExtraPorts: spec.ExtraPorts, Volumes: spec.Volumes, CreatedAt: value.CreatedAt, Variables: make([]runtimeconfig.Variable, 0, len(spec.Variables)), Files: make([]runtimeconfig.ConfigFile, 0, len(spec.Files))}
 	for _, v := range spec.Variables {
 		plain := v.Value
 		if v.Sensitive {
@@ -238,7 +241,7 @@ func (s *Service) save(ctx context.Context, p authorization.Principal, workspace
 		}
 		// 首次成功部署后的类型冻结由部署模块在同一应用锁下核对。
 		revision := previous.Revision + 1
-		spec := storedSpec{Type: input.Type, Port: input.Port, Probe: input.Probe, Command: input.Command, Args: input.Args, Resources: input.Resources, Domains: input.Domains, Volumes: input.Volumes}
+		spec := storedSpec{Type: input.Type, Port: input.Port, Probe: input.Probe, Command: input.Command, Args: input.Args, Resources: input.Resources, Domains: input.Domains, ExtraPorts: input.ExtraPorts, Volumes: input.Volumes}
 		for _, variable := range input.Variables {
 			value, err := s.prepareSecret(workspaceID, applicationID, "variable", variable.Name, revision, previous.Revision, variable.Value, variable.Sensitive, variable.KeepExisting, oldSpec.Variables)
 			if err != nil {
@@ -387,9 +390,11 @@ func (s *Service) MaterializeForDeployment(tx *gorm.DB, workspaceID, application
 
 // Summary 是提供给控制面 BFF 批量聚合的只读运行配置摘要，不包含变量、文件内容或任何敏感字段。
 type Summary struct {
-	Revision  int64
-	Confirmed bool
-	Type      string
+	Revision   int64
+	Confirmed  bool
+	Type       string
+	Port       int32
+	ExtraPorts []runtimeconfig.ExtraPort
 }
 
 // LatestSummaries 批量读取指定工作空间下多个应用的最新运行配置摘要（单次窗口查询，不触发 N+1）。
@@ -416,14 +421,61 @@ func (s *Service) LatestSummaries(ctx context.Context, workspaceID string, appID
 	}
 	for _, row := range rows {
 		var spec struct {
-			Type string `json:"type"`
+			Type       string                    `json:"type"`
+			Port       int32                     `json:"port"`
+			ExtraPorts []runtimeconfig.ExtraPort `json:"extraPorts"`
 		}
 		_ = json.Unmarshal(row.Spec, &spec)
 		result[row.ApplicationID] = Summary{
-			Revision:  row.Revision,
-			Confirmed: row.Confirmed,
-			Type:      spec.Type,
+			Revision:   row.Revision,
+			Confirmed:  row.Confirmed,
+			Type:       spec.Type,
+			Port:       spec.Port,
+			ExtraPorts: spec.ExtraPorts,
 		}
 	}
 	return result, nil
+}
+
+// RevealLatestVariables decrypts the latest runtime config variables for an
+// authorized writer and records an application.connection.reveal audit event.
+// It backs the audited connection-card reveal: sensitive variable values are
+// only exposed through this method, never through Get or summary paths.
+func (s *Service) RevealLatestVariables(ctx context.Context, p authorization.Principal, workspaceID, applicationID string) (runtimeconfig.View, map[string]string, error) {
+	var result runtimeconfig.View
+	var vars map[string]string
+	err := s.access.Do(ctx, p, true, func(tx *gorm.DB, current authorization.Principal) error {
+		if _, _, err := s.access.Application(tx, current, workspaceID, applicationID, authorization.ConfigWrite); err != nil {
+			return err
+		}
+		value, spec, err := latest(tx, workspaceID, applicationID)
+		if err != nil {
+			return err
+		}
+		// An unconfigured application has no stored credentials to reveal.
+		if value.ID == "" {
+			return authorization.ErrNotFound
+		}
+		vars = make(map[string]string, len(spec.Variables))
+		for _, v := range spec.Variables {
+			plain := v.Value
+			if v.Sensitive {
+				data, err := s.box.Decrypt(v.Ciphertext, secretIdentity(workspaceID, applicationID, "variable", v.Name, value.Revision))
+				if err != nil {
+					return err
+				}
+				plain = string(data)
+			}
+			vars[v.Name] = plain
+		}
+		if err := audit.Record(tx, current.UserID, "application.connection.reveal", "application", applicationID, &workspaceID, &applicationID); err != nil {
+			return err
+		}
+		result = asView(value, spec)
+		return nil
+	})
+	if err != nil {
+		return runtimeconfig.View{}, nil, err
+	}
+	return result, vars, nil
 }

@@ -134,6 +134,8 @@ v0.2.0 起的 worker 能力边界：容器化 worker 镜像（[worker Dockerfile
 ## 6. 升级与备份
 
 - 切换到当前数据库基线时，按下文 [空库重建](#空库重建) 流程更新。控制面和 worker 使用同一 Git 版本。
+- `v0.2.0-rc.3` 支持既有 `v0.1.0` / `v0.2.0-rc` 实例原地升级：控制面与 worker 升级到同一版本后，Goose 按版本号顺序执行前向迁移 `2` → `3`（[03_v0_2_0_unified_apps.sql](../migrations/03_v0_2_0_unified_apps.sql)）。版本 `3` 仅删除版本 `2` 引入、从未随正式版本发布的 `managed_databases` 表，并为 `applications` 补充 `deploy_mode` / `template_id`、放宽 `runtime_type` 至 `HTTP` / `TCP` / `WORKER`；不清理、不重建任何既有应用、发布、日志与卷数据，升级后三个既有应用应连续保持 `RUNNING` 超过 120 秒。
+- worker 为无状态进程：Pod 或宿主重启后事件序号与控制面不一致时，控制面在序号冲突回执中携带期望序号（`WorkerRejection.expected_next_seq`），worker journal 自动播种并重同步 `deployment` / `runtime-log` 通道（详见 [技术文档](technical.md#5-运行观测与平台可观测性)）；升级后 worker 重启不再产生 `SEQUENCE_CONFLICT` 日志噪音。
 - 备份必须成套：PostgreSQL + master-key。缺任何一个，源码授权/仓库凭据恢复即不完整。对象存储里的源码归档只是上传到构建完成、快照到期之间的缓冲，用户本地仍有源码；建议随数据库同一恢复点备份该桶，但不备份也不阻碍恢复，丢失的快照需要重新上传，已发布的应用不受影响。
 - 会话存于 Redis，可整库丢失重建（用户重新登录）；OAuth 授权族随 oauth-key 丢失失效。
 
@@ -203,9 +205,9 @@ v0.2.0 起的 worker 能力边界：容器化 worker 镜像（[worker Dockerfile
 ### 7.4 剩余待验收与限制
 
 - 已在真实环境验证：PostgreSQL/Redis 集成测试全绿；真实控制面浏览器 6 组 Playwright e2e（登录/OAuth 全协议/上传/邀请权限/管理页/部署观测）；worker mTLS 登记与证书校验真实链路；`make smoke`；Linux/AMD64 实机上的 Dockerfile 与 Railpack 构建推拉、RustFS 对象存储、Traefik/Nginx 反代频控、公网 HTTPS 与自定义域名预置 TLS、运行日志、Kubelet 监控、回滚预检、停启保卷、确认删卷与名称释放、最小 RBAC、CNI 跨空间隔离、三位置灾备恢复，以及严格证书链下的 `yumme` CLI 与远程 `/mcp`。示例应用见 [部署示例](../examples/README.md)。
-- v0.2.0 新特性（镜像直接部署、Git 仓库拉取与 Webhook 自动部署、一键托管基础数据库、容器 Web 终端）已通过本地单测与集成测试，待在 `tencent-sh` 实机全链路验收后计入本节记录；验收前反代需满足 §4 的 Webhook 与 WebSocket 透传要求。
+- v0.2.0 新特性（统一应用三种创建模式与内置模板目录 9 个模板、`TCP` 运行类型与附加端口、镜像直接部署、Git 仓库拉取与 Webhook 自动部署、容器 Web 终端）已通过本地单测与集成测试，待以 `v0.2.0-rc.3` 在 `tencent-sh` 实机全链路验收后计入本节记录；验收前反代需满足 §4 的 Webhook 与 WebSocket 透传要求。实机验收清单：① 统一「创建应用」弹窗三种模式各走通一例（源码 / 镜像 / 模板）；② 从模板目录实机部署至少一个 `TCP` 模板（如 PostgreSQL 或 Redis）与一个 `HTTP` 模板（如 Grafana 或 VictoriaMetrics），验证集群内网连通、严格 TLS 下公网 HTTPS 200、连接信息按需解密与 `application.connection.reveal` 审计；③ 既有应用升级后连续保持 `RUNNING` 超过 120 秒（运行观察心跳生效），`yumme-worker` 重启后无 `SEQUENCE_CONFLICT` 日志噪音（序号自愈生效）。
 - 发版前仍需验收：目标第三方远程 MCP 客户端（如 Cursor / Claude Code）的 OAuth 登录与实际应用操作、真实外部 OIDC 身份提供方登录、第二台机器 `scripts/join.sh` 跨节点调度及多节点指标抓取实机验证、HAProxy/云负载均衡反代链路、RustFS 生命周期规则到期后的实际清理与多节点/纠删码部署，以及控制台读屏和 WCAG AA。已有协议及浏览器自动化证据见 [技术验证清单](technical.md#8-测试与实机验收)。
 - Railpack Pod 模式目前通过日志查看规划阶段，任务失败对外仍使用通用构建失败码。
-- 第一期不含：多副本、跨节点自动迁移、多容器编排、托管数据库定时备份与公网暴露、Git PR 预览环境、复杂告警/APM/Trace、计费、跨实例自动迁移。
+- 第一期不含：多副本、跨节点自动迁移、多容器编排、模板应用（含托管数据库）的定时备份与公网暴露、Git PR 预览环境、复杂告警/APM/Trace、计费、跨实例自动迁移。
 - rootless BuildKit 不构成对任意陌生租户代码的强隔离承诺；节点权限最小 RBAC 与 NetworkPolicy 是否生效仍取决于安装侧 CNI 与集群配置。
 - 已知权衡：e2e 连续全量运行需管理登录频控窗口。

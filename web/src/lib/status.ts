@@ -51,10 +51,39 @@ export function runtimeTypeLabel(type?: string): string {
   switch (type) {
     case "HTTP":
       return "HTTP 服务";
+    case "TCP":
+      return "内网服务";
     case "WORKER":
       return "后台进程";
     default:
       return "未配置形态";
+  }
+}
+
+export function deployModeLabel(mode?: string): string {
+  switch (mode) {
+    case "IMAGE":
+      return "镜像部署";
+    case "TEMPLATE":
+      return "模板部署";
+    case "SOURCE":
+    default:
+      return "源码部署";
+  }
+}
+
+export function catalogCategoryLabel(category?: string): string {
+  switch (category) {
+    case "DATABASE":
+      return "数据库";
+    case "MQ":
+      return "消息队列";
+    case "STORAGE":
+      return "对象存储";
+    case "APP":
+      return "开源应用";
+    default:
+      return category || "其他";
   }
 }
 

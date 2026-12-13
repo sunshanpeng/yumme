@@ -9,10 +9,13 @@ import (
 
 	platformv1 "github.com/sunshanpeng/yumme/gen/go/platform/v1"
 	"github.com/sunshanpeng/yumme/internal/infra/kube"
+	"github.com/sunshanpeng/yumme/internal/lib/runtimeconfig"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
 )
 
@@ -392,4 +395,153 @@ func TestDeployDirectImageCommandTranslatesAndConverges(t *testing.T) {
 	}
 	executor.stopRuntimeCollector(testWorkspace, testApplication)
 	executor2.stopRuntimeCollector(testWorkspace, testApplication)
+}
+
+// tcpDeployCommand 构造 TCP 运行类型的部署命令：主端口 5432，附加内部端口
+// metrics:9090，用于验证 ExtraPorts 翻译与纯内部 ClusterIP 暴露。
+func tcpDeployCommand(action, operationID string, generation int64) *platformv1.WorkerDeploymentCommand {
+	config := &platformv1.RuntimeConfig{WorkspaceId: testWorkspace, ApplicationId: testApplication, Revision: 1, Confirmed: true, Type: runtimeconfig.TypeTCP, Port: 5432, Resources: &platformv1.RuntimeResources{CpuRequestMilli: 100, CpuLimitMilli: 500, MemoryRequestMib: 128, MemoryLimitMib: 512}}
+	config.ExtraPorts = []*platformv1.RuntimePort{{Name: "metrics", Port: 9090}}
+	return &platformv1.WorkerDeploymentCommand{WorkspaceId: testWorkspace, ApplicationId: testApplication, OperationId: operationID, ReleaseId: "release-1", Action: action, Generation: generation, ClusterNodeUid: testNodeUID, Repository: "registry.example/app", Digest: testAppDigest, Platform: "linux/amd64", Config: config, MaterializedVariables: map[string]string{}, MaterializedFiles: map[string]string{}}
+}
+
+// 部署命令的 Config.ExtraPorts 必须映射进冻结快照 View.ExtraPorts，供 kube
+// 适配器装配附加 ClusterIP 端口。
+func TestRuntimeChangeMapsExtraPorts(t *testing.T) {
+	executor, _, _, _ := newExecutorFixture(t)
+	_, material, err := executor.runtimeChange(tcpDeployCommand("DEPLOY", "operation-1", 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if material.View.Type != runtimeconfig.TypeTCP || len(material.View.ExtraPorts) != 1 || material.View.ExtraPorts[0].Name != "metrics" || material.View.ExtraPorts[0].Port != 9090 {
+		t.Fatalf("部署命令必须映射ExtraPorts到冻结快照: type=%s extra=%+v", material.View.Type, material.View.ExtraPorts)
+	}
+}
+
+// TCP 部署：主端口+附加端口进入容器与 Service，绝不创建 Ingress；端点就绪后
+// 收敛 OBSERVED 且 ServiceEndpoints 为真（TCP 与 HTTP 一样核对端点证据）。
+func TestDeployTCPCreatesServiceWithoutIngress(t *testing.T) {
+	executor, client, _, emitter := newExecutorFixture(t)
+	command := tcpDeployCommand("DEPLOY", "operation-1", 1)
+	done := make(chan error, 1)
+	go func() { done <- executor.Deploy(context.Background(), command, false, emitter) }()
+	deploymentName := kube.AppName(testApplication)
+	waitFor(t, 2*time.Second, func() bool {
+		_, err := client.AppsV1().Deployments(testRuntimeNamespace).Get(context.Background(), deploymentName, metav1.GetOptions{})
+		return err == nil
+	})
+	deployment, err := client.AppsV1().Deployments(testRuntimeNamespace).Get(context.Background(), deploymentName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ports := deployment.Spec.Template.Spec.Containers[0].Ports
+	if len(ports) != 2 || ports[0].Name != "tcp" || ports[0].ContainerPort != 5432 || ports[1].Name != "metrics" || ports[1].ContainerPort != 9090 {
+		t.Fatalf("TCP容器端口必须含主端口与附加端口: %+v", ports)
+	}
+	service, err := client.CoreV1().Services(testRuntimeNamespace).Get(context.Background(), deploymentName, metav1.GetOptions{})
+	if err != nil || len(service.Spec.Ports) != 2 || service.Spec.Ports[0].Port != 5432 || service.Spec.Ports[1].Port != 9090 || service.Spec.Ports[1].TargetPort.StrVal != "metrics" {
+		t.Fatalf("TCP部署必须创建含附加端口的ClusterIP Service: %+v %v", service, err)
+	}
+	if _, err := client.NetworkingV1().Ingresses(testRuntimeNamespace).Get(context.Background(), deploymentName, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Fatalf("TCP服务不得创建Ingress: %v", err)
+	}
+	completeHTTPReadiness(t, client)
+	waitObservationOrDone(t, 2*time.Second, done, emitter, client)
+	observations := emitter.observationsList()
+	last := observations[len(observations)-1]
+	if last.Kind != observationKindObserved || !last.ServiceEndpoints || last.PodUid != "uid-pod-1" {
+		t.Fatalf("TCP部署应收敛OBSERVED且端点唯一匹配: %+v", last)
+	}
+	executor.stopRuntimeCollector(testWorkspace, testApplication)
+}
+
+// completeWorkerReadiness 模拟 WORKER 类型 Deployment 控制器收敛：无 Service
+// 与端点，仅受管 ReplicaSet、当前发布 Pod 与状态字段。
+func completeWorkerReadiness(t *testing.T, client *fake.Clientset) {
+	t.Helper()
+	ctx := context.Background()
+	deploymentName := kube.AppName(testApplication)
+	deployment, err := client.AppsV1().Deployments(testRuntimeNamespace).Get(ctx, deploymentName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	replicaSet, err := client.AppsV1().ReplicaSets(testRuntimeNamespace).Create(ctx, &appsv1.ReplicaSet{ObjectMeta: metav1.ObjectMeta{Name: "rs-1", Namespace: testRuntimeNamespace, Labels: copyLabelsForTest(deployment.Spec.Template.Labels), OwnerReferences: []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "Deployment", Name: deploymentName, UID: deployment.UID, Controller: boolPtr(true)}}}}, metav1.CreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = client.CoreV1().Pods(testRuntimeNamespace).Create(ctx, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "pod-1", Namespace: testRuntimeNamespace, Labels: copyLabelsForTest(deployment.Spec.Template.Labels), Annotations: copyLabelsForTest(deployment.Spec.Template.Annotations), OwnerReferences: []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "ReplicaSet", Name: replicaSet.Name, UID: replicaSet.UID, Controller: boolPtr(true)}}}, Spec: corev1.PodSpec{NodeName: testNodeName, Containers: []corev1.Container{{Name: "app", Image: deployment.Spec.Template.Spec.Containers[0].Image}}}, Status: corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}, ContainerStatuses: []corev1.ContainerStatus{{Name: "app", ImageID: "containerd://" + testAppDigest, RestartCount: 0}}}}, metav1.CreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deployment.Status = appsv1.DeploymentStatus{ObservedGeneration: deployment.Generation, Replicas: 1, ReadyReplicas: 1, UpdatedReplicas: 1, AvailableReplicas: 1}
+	if _, err := client.AppsV1().Deployments(testRuntimeNamespace).UpdateStatus(ctx, deployment, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// 收敛后持久采集器按 HeartbeatInterval 周期重发观察心跳：控制面 last_observed_at
+// 持续新鲜，健康应用不再被 MarkStale 翻成「状态未知」。lastHeartbeat 从采集
+// 循环启动起算，快速测试默认 30s 间隔不会看到多余心跳；本测试显式配置 20ms
+// 使每个成功观察间隔（100ms）都产生一条心跳，可确定性断言。
+func TestRuntimeCollectorEmitsPeriodicHeartbeats(t *testing.T) {
+	adapter, client := newKubeFixture(t)
+	executor, err := NewExecutor(Options{Adapter: adapter, Client: client, Node: kube.NodeTarget{Name: testNodeName, UID: types.UID(testNodeUID)}, BuildNamespace: testBuildNamespace, RuntimeNamespace: testRuntimeNamespace, Generation: &stubGeneration{}, BuildPollInterval: 100 * time.Millisecond, ObserveInterval: 100 * time.Millisecond, HeartbeatInterval: 20 * time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(executor.StopAllCollectors)
+	emitter := newRecordingEmitter()
+	command := deployCommand("DEPLOY", "operation-1", 1, false)
+	done := make(chan error, 1)
+	go func() { done <- executor.Deploy(context.Background(), command, false, emitter) }()
+	waitFor(t, 2*time.Second, func() bool {
+		_, err := client.AppsV1().Deployments(testRuntimeNamespace).Get(context.Background(), kube.AppName(testApplication), metav1.GetOptions{})
+		return err == nil
+	})
+	completeWorkerReadiness(t, client)
+	waitObservationOrDone(t, 2*time.Second, done, emitter, client)
+	before := len(emitter.observationsList())
+	// observeLoop 已退出；采集器继续在每个成功观察间隔重发心跳。
+	waitFor(t, 2*time.Second, func() bool { return len(emitter.observationsList()) >= before+3 })
+	executor.stopRuntimeCollector(testWorkspace, testApplication)
+	for _, obs := range emitter.observationsList()[before:] {
+		if obs.Kind != observationKindObserved {
+			t.Fatalf("健康Pod的心跳应为OBSERVED: %+v", obs)
+		}
+		if obs.OperationId != "operation-1" || obs.Generation != 1 || obs.ReleaseId != "release-1" {
+			t.Fatalf("心跳身份必须来自原命令: %+v", obs)
+		}
+	}
+}
+
+// Deployment 消失（应用被删除）时持久采集器必须补报 LOST 并自停：控制面把
+// 运行态纠正为未知，而不是停留在最后一条陈旧观察。默认 HeartbeatInterval=30s
+// 下快速测试不会看到心跳，LOST 是唯一新增观察。
+func TestRuntimeCollectorEmitsLostWhenDeploymentDisappears(t *testing.T) {
+	executor, client, _, emitter := newExecutorFixture(t)
+	t.Cleanup(executor.StopAllCollectors)
+	command := deployCommand("DEPLOY", "operation-1", 1, false)
+	done := make(chan error, 1)
+	go func() { done <- executor.Deploy(context.Background(), command, false, emitter) }()
+	deploymentName := kube.AppName(testApplication)
+	waitFor(t, 2*time.Second, func() bool {
+		_, err := client.AppsV1().Deployments(testRuntimeNamespace).Get(context.Background(), deploymentName, metav1.GetOptions{})
+		return err == nil
+	})
+	completeWorkerReadiness(t, client)
+	waitObservationOrDone(t, 2*time.Second, done, emitter, client)
+	before := len(emitter.observationsList())
+	if err := client.AppsV1().Deployments(testRuntimeNamespace).Delete(context.Background(), deploymentName, metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 2*time.Second, func() bool { return len(emitter.observationsList()) > before })
+	observations := emitter.observationsList()
+	if len(observations) != before+1 {
+		t.Fatalf("LOST 之后不应有额外观察: before=%d got=%d", before, len(observations))
+	}
+	lost := observations[len(observations)-1]
+	if lost.Kind != observationKindLost {
+		t.Fatalf("Deployment消失后应上报LOST: %+v", lost)
+	}
+	waitFor(t, 2*time.Second, func() bool { return executor.collectorHandle(testWorkspace, testApplication) == nil })
 }

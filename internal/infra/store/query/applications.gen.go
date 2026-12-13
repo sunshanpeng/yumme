@@ -34,6 +34,8 @@ func newApplication(db *gorm.DB, opts ...gen.DOOption) application {
 	_application.AddressSuffix = field.NewString(tableName, "address_suffix")
 	_application.Description = field.NewString(tableName, "description")
 	_application.Status = field.NewString(tableName, "status")
+	_application.DeployMode = field.NewString(tableName, "deploy_mode")
+	_application.TemplateID = field.NewString(tableName, "template_id")
 	_application.Revision = field.NewInt64(tableName, "revision")
 	_application.CreatedAt = field.NewTime(tableName, "created_at")
 	_application.UpdatedAt = field.NewTime(tableName, "updated_at")
@@ -55,6 +57,8 @@ type application struct {
 	AddressSuffix field.String
 	Description   field.String
 	Status        field.String
+	DeployMode    field.String
+	TemplateID    field.String
 	Revision      field.Int64
 	CreatedAt     field.Time
 	UpdatedAt     field.Time
@@ -82,6 +86,8 @@ func (a *application) updateTableName(table string) *application {
 	a.AddressSuffix = field.NewString(table, "address_suffix")
 	a.Description = field.NewString(table, "description")
 	a.Status = field.NewString(table, "status")
+	a.DeployMode = field.NewString(table, "deploy_mode")
+	a.TemplateID = field.NewString(table, "template_id")
 	a.Revision = field.NewInt64(table, "revision")
 	a.CreatedAt = field.NewTime(table, "created_at")
 	a.UpdatedAt = field.NewTime(table, "updated_at")
@@ -113,13 +119,15 @@ func (a *application) GetFieldByName(fieldName string) (field.OrderExpr, bool) {
 }
 
 func (a *application) fillFieldMap() {
-	a.fieldMap = make(map[string]field.Expr, 11)
+	a.fieldMap = make(map[string]field.Expr, 13)
 	a.fieldMap["id"] = a.ID
 	a.fieldMap["workspace_id"] = a.WorkspaceID
 	a.fieldMap["name"] = a.Name
 	a.fieldMap["address_suffix"] = a.AddressSuffix
 	a.fieldMap["description"] = a.Description
 	a.fieldMap["status"] = a.Status
+	a.fieldMap["deploy_mode"] = a.DeployMode
+	a.fieldMap["template_id"] = a.TemplateID
 	a.fieldMap["revision"] = a.Revision
 	a.fieldMap["created_at"] = a.CreatedAt
 	a.fieldMap["updated_at"] = a.UpdatedAt

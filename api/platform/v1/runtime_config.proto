@@ -15,11 +15,17 @@ message RuntimeVariableInput { string name = 1; string value = 2; bool sensitive
 message RuntimeFile { string path = 1; string content = 2; bool sensitive = 3; bool configured = 4; }
 message RuntimeFileInput { string path = 1; string content = 2; bool sensitive = 3; bool keep_existing = 4; }
 message RuntimeVolume { string name = 1; string mount_path = 2; int64 size_gib = 3; }
+// Additional internal TCP port exposed on the application's ClusterIP Service.
+message RuntimePort {
+  string name = 1;
+  int32 port = 2;
+}
 message RuntimeConfig {
   string workspace_id = 1; string application_id = 2; int64 revision = 3; bool confirmed = 4;
   string type = 5; int32 port = 6; RuntimeProbe probe = 7; repeated string command = 8; repeated string args = 9;
   repeated RuntimeVariable variables = 10; repeated RuntimeFile files = 11; repeated RuntimeVolume volumes = 12;
   repeated string domains = 13; RuntimeResources resources = 14; string created_at = 15;
+  repeated RuntimePort extra_ports = 16;
 }
 message GetRuntimeConfigRequest { string workspace_id = 1; string application_id = 2; int64 revision = 3; }
 message GetRuntimeConfigResponse { RuntimeConfig config = 1; }
@@ -29,6 +35,7 @@ message SaveRuntimeConfigRequest {
   string type = 5; int32 port = 6; RuntimeProbe probe = 7; repeated string command = 8; repeated string args = 9;
   repeated RuntimeVariableInput variables = 10; repeated RuntimeFileInput files = 11; repeated RuntimeVolume volumes = 12;
   repeated string domains = 13; RuntimeResources resources = 14; string idempotency_key = 15;
+  repeated RuntimePort extra_ports = 16;
 }
 message SaveRuntimeConfigResponse { RuntimeConfig config = 1; }
 // 复制指定历史版本为新草稿，已发布版本与历史配置仍保留。

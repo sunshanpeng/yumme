@@ -3,12 +3,16 @@ package application
 import "time"
 
 type View struct {
-	ID              string    `json:"id"`
-	WorkspaceID     string    `json:"workspaceId"`
-	Name            string    `json:"name"`
-	AddressSuffix   string    `json:"-"`
-	Description     string    `json:"description"`
-	Status          string    `json:"status"`
+	ID            string `json:"id"`
+	WorkspaceID   string `json:"workspaceId"`
+	Name          string `json:"name"`
+	AddressSuffix string `json:"-"`
+	Description   string `json:"description"`
+	Status        string `json:"status"`
+	// DeployMode is the unified deployment mode (SOURCE, IMAGE or TEMPLATE);
+	// only TEMPLATE applications reference a non-empty TemplateID.
+	DeployMode      string    `json:"deployMode"`
+	TemplateID      string    `json:"templateId,omitempty"`
 	Revision        int64     `json:"revision"`
 	Capabilities    []string  `json:"capabilities"`
 	CreatedAt       time.Time `json:"createdAt"`
@@ -23,7 +27,7 @@ type Page struct {
 	Items      []View `json:"items"`
 	NextCursor string `json:"nextCursor,omitempty"`
 }
-type CreateInput struct{ Name, IdempotencyKey string }
+type CreateInput struct{ Name, IdempotencyKey, DeployMode, TemplateID string }
 type UpdateInput struct {
 	Name, Description string
 	ExpectedRevision  int64

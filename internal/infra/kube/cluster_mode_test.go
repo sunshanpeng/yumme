@@ -140,7 +140,7 @@ func TestClusterModeSchedulesViaKubeSchedulerAndObservesAnyNode(t *testing.T) {
 	_ = client.Tracker().Add(rs)
 	_ = client.Tracker().Add(pod)
 
-	evidence, err := r.Observe(ctx, c, false)
+	evidence, err := r.Observe(ctx, c, runtimeconfig.TypeWorker)
 	if err != nil {
 		t.Fatalf("集群级 Observe 跨节点 Pod 失败: %v", err)
 	}

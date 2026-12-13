@@ -1,11 +1,10 @@
-import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, Outlet, useNavigate, useParams, useRouterState, useSearch } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Activity,
   ArrowRight,
   Box,
-  Database,
   ExternalLink,
   FileClock,
   FolderKanban,
@@ -27,12 +26,15 @@ import { toast } from "sonner";
 import { z } from "zod";
 import { WorkspaceService, ApplicationService, type Workspace, type Application } from "../gen/platform/v1/resources_pb";
 import { IdentityService } from "../gen/platform/v1/identity_pb";
+import { CatalogService, type CatalogTemplate } from "../gen/platform/v1/catalog_pb";
 import { Button } from "../components/ui/button";
 import { Badge } from "../components/ui/badge";
 import { Input } from "../components/ui/input";
 import { Label } from "../components/ui/label";
 import { Textarea } from "../components/ui/textarea";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "../components/ui/dialog";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/ui/tabs";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../components/ui/select";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../components/ui/tooltip";
 import {
   ConfirmAction,
@@ -56,7 +58,7 @@ import { StatusBadge, StatusFromMeta } from "../components/status-badge";
 import { entityInitial, suggestSlug } from "../lib/format";
 import { can, errorMessage, platform, roleLabel } from "../lib/platform";
 import { invalidateMethods, useRPC } from "../lib/queries";
-import { activeStatusMeta, runtimeStateMeta, runtimeTypeLabel } from "../lib/status";
+import { activeStatusMeta, catalogCategoryLabel, deployModeLabel, runtimeStateMeta, runtimeTypeLabel } from "../lib/status";
 import { AuditEvents } from "./audit";
 
 const WorkspaceContext = createContext<Workspace | undefined>(undefined);
@@ -233,6 +235,393 @@ export function CreateWorkspaceDialog({
   );
 }
 
+// Unified 3-mode creation dialog: source deploy, direct image deploy, and one-click template deploy.
+function CreateApplicationDialog({
+  open,
+  onOpenChange,
+  trigger,
+  workspace,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  trigger?: ReactNode;
+  workspace: Workspace;
+}) {
+  const client = useQueryClient();
+  const navigate = useNavigate();
+  const [mode, setMode] = useState("source");
+  const [name, setName] = useState("");
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const [key, setKey] = useState(() => crypto.randomUUID());
+  const [submittedName, setSubmittedName] = useState("");
+
+  const catalog = useRPC(CatalogService.method.listTemplates, { category: "" }, { enabled: open });
+  const [category, setCategory] = useState("");
+  const [selected, setSelected] = useState<CatalogTemplate>();
+  const [tplName, setTplName] = useState("");
+  const [version, setVersion] = useState("");
+  const [storage, setStorage] = useState("");
+  const [overrides, setOverrides] = useState<Record<string, string>>({});
+  const idempotency = useRef({ fingerprint: "", key: "" });
+
+  function reset() {
+    setName("");
+    setMode("source");
+    setError("");
+    setCategory("");
+    setSelected(undefined);
+    setTplName("");
+    setVersion("");
+    setStorage("");
+    setOverrides({});
+    setSubmittedName("");
+    idempotency.current = { fingerprint: "", key: "" };
+  }
+
+  async function submitPlain(deployMode: "SOURCE" | "IMAGE") {
+    if (pending) return;
+    const nameCheck = resourceName.safeParse(name);
+    if (!nameCheck.success) {
+      setError(nameCheck.error.issues[0]?.message ?? "请填写应用名称");
+      return;
+    }
+    setPending(true);
+    setError("");
+    try {
+      // Retrying the same name reuses the idempotency key; renaming generates a fresh one.
+      const same = submittedName === name;
+      const requestKey = !submittedName || same ? key : crypto.randomUUID();
+      setKey(requestKey);
+      setSubmittedName(name);
+      const response = await platform.applications.createApplication({
+        workspaceId: workspace.id,
+        name: name.trim(),
+        deployMode,
+        idempotencyKey: requestKey,
+      });
+      if (!response.application) {
+        throw new Error("控制面没有返回应用，请刷新列表确认后再重试。");
+      }
+      toast.success(
+        deployMode === "SOURCE"
+          ? `已创建应用「${response.application.name}」，请确认运行配置`
+          : `已创建镜像应用「${response.application.name}」，请确认端口与卷配置后部署镜像`,
+      );
+      await invalidateMethods(client, ["ListApplications"]);
+      reset();
+      onOpenChange(false);
+      await navigate({
+        to: "/w/$workspaceSlug/apps/$applicationSlug/deployments/runtime-config",
+        params: { workspaceSlug: workspace.slug, applicationSlug: response.application.name },
+      });
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  function selectTemplate(template: CatalogTemplate) {
+    setSelected(template);
+    setTplName(template.id);
+    setVersion(template.defaultVersion || template.versions[0] || "");
+    setStorage(template.volumes.length ? String(template.volumes[0].defaultSizeGib) : "");
+    const next: Record<string, string> = {};
+    for (const variable of template.variables) {
+      if (variable.editable) next[variable.name] = variable.defaultValue;
+    }
+    setOverrides(next);
+    setError("");
+  }
+
+  async function submitTemplate() {
+    if (pending || !selected) return;
+    const nameCheck = resourceName.safeParse(tplName);
+    if (!nameCheck.success) {
+      setError(nameCheck.error.issues[0]?.message ?? "请填写应用名称");
+      return;
+    }
+    if (selected.volumes.length && (!/^\d+$/.test(storage) || Number(storage) < 1 || Number(storage) > 100)) {
+      setError("存储容量必须为 1～100 GiB 的整数。");
+      return;
+    }
+    setPending(true);
+    setError("");
+    try {
+      // Same template input reuses the idempotency key on retry; any change generates a fresh one.
+      const fingerprint = JSON.stringify({ id: selected.id, name: tplName.trim(), version, storage, overrides });
+      if (fingerprint !== idempotency.current.fingerprint) {
+        idempotency.current = { fingerprint, key: crypto.randomUUID() };
+      }
+      const response = await platform.catalog.deployTemplate({
+        workspaceId: workspace.id,
+        name: tplName.trim(),
+        templateId: selected.id,
+        version,
+        storageSizeGib: selected.volumes.length ? BigInt(storage) : 0n,
+        // Only editable variables are shown; empty values fall back to template defaults.
+        overrides: Object.fromEntries(Object.entries(overrides).filter(([, value]) => value.trim() !== "")),
+        idempotencyKey: idempotency.current.key,
+      });
+      if (!response.application) {
+        throw new Error("控制面没有返回应用，请刷新列表确认后再重试。");
+      }
+      toast.success(`已创建模板应用「${response.application.name}」，可在概览页查看连接信息`);
+      await invalidateMethods(client, ["ListApplications"]);
+      reset();
+      onOpenChange(false);
+      await navigate({
+        to: "/w/$workspaceSlug/apps/$applicationSlug",
+        params: { workspaceSlug: workspace.slug, applicationSlug: response.application.name },
+      });
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  const categories = [
+    { value: "", label: "全部" },
+    { value: "DATABASE", label: catalogCategoryLabel("DATABASE") },
+    { value: "MQ", label: catalogCategoryLabel("MQ") },
+    { value: "STORAGE", label: catalogCategoryLabel("STORAGE") },
+    { value: "APP", label: catalogCategoryLabel("APP") },
+  ];
+  const templates = (catalog.data?.templates ?? []).filter((item) => !category || item.category === category);
+  const editableVariables = selected?.variables.filter((variable) => variable.editable) ?? [];
+
+  const plainNameForm = (deployMode: "SOURCE" | "IMAGE") => (
+    <form
+      className="space-y-4"
+      noValidate
+      onSubmit={(event) => {
+        event.preventDefault();
+        void submitPlain(deployMode);
+      }}
+    >
+      <div className="space-y-1.5">
+        <div className="flex items-center gap-1">
+          <Label htmlFor="create-app-name">应用名称</Label>
+          <span aria-hidden="true" className="text-sm leading-none text-destructive">
+            *
+          </span>
+        </div>
+        <Input
+          id="create-app-name"
+          aria-required="true"
+          value={name}
+          placeholder="例如 my-service"
+          disabled={pending}
+          onChange={(event) => setName(event.target.value)}
+        />
+        <p className="text-xs text-muted-foreground">小写字母开头，支持小写字母、数字和中划线，最长 30 位，创建后不可修改。</p>
+      </div>
+      <div className="flex justify-end">
+        <Button type="submit" disabled={pending}>
+          {pending ? "正在创建…" : "创建并配置"}
+        </Button>
+      </div>
+    </form>
+  );
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!pending) {
+          onOpenChange(next);
+          if (!next) reset();
+        }
+      }}
+    >
+      {trigger && <DialogTrigger asChild>{trigger}</DialogTrigger>}
+      <DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>创建应用</DialogTitle>
+          <DialogDescription>
+            归属「{workspace.name}」。三种方式共用同一套运行配置：源码部署稍后构建，镜像与模板可更快上线。
+          </DialogDescription>
+        </DialogHeader>
+        <Tabs
+          value={mode}
+          onValueChange={(next) => {
+            setMode(next);
+            setError("");
+          }}
+        >
+          <TabsList className="grid w-full grid-cols-3">
+            <TabsTrigger value="source">源码部署</TabsTrigger>
+            <TabsTrigger value="image">镜像直部署</TabsTrigger>
+            <TabsTrigger value="template">模板部署</TabsTrigger>
+          </TabsList>
+          <TabsContent value="source" className="mt-4 space-y-3">
+            <p className="text-sm text-muted-foreground">
+              只需填写名称；创建后进入运行配置页，确认端口与卷后再上传源码构建，不会自动触发构建或部署。
+            </p>
+            {plainNameForm("SOURCE")}
+          </TabsContent>
+          <TabsContent value="image" className="mt-4 space-y-3">
+            <Notice tone="info">创建后可先确认端口与卷配置，再直接部署 OCI 镜像，无需源码构建。</Notice>
+            {plainNameForm("IMAGE")}
+          </TabsContent>
+          <TabsContent value="template" className="mt-4 space-y-4">
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="模板分类">
+              {categories.map((item) => (
+                <button
+                  key={item.value}
+                  type="button"
+                  aria-pressed={category === item.value}
+                  onClick={() => setCategory(item.value)}
+                  className={`rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
+                    category === item.value
+                      ? "border-primary/40 bg-accent text-foreground"
+                      : "bg-surface-subtle/60 text-muted-foreground hover:border-border-strong hover:text-foreground"
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+            <QueryState query={catalog}>
+              {templates.length ? (
+                <div className="grid gap-2.5 sm:grid-cols-2">
+                  {templates.map((template) => {
+                    const active = selected?.id === template.id;
+                    return (
+                      <button
+                        key={template.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => selectTemplate(template)}
+                        className={`rounded-lg border px-3.5 py-2.5 text-left transition-all ${
+                          active
+                            ? "border-primary bg-accent/70 ring-1 ring-primary/20"
+                            : "bg-card hover:border-border-strong hover:bg-surface-subtle/50"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-medium">{template.name}</span>
+                          <Badge variant="outline">{runtimeTypeLabel(template.runtimeType)}</Badge>
+                        </div>
+                        <span className="mt-0.5 block text-xs text-muted-foreground">{template.summary}</span>
+                        {template.resourceNote && <span className="mt-1 block text-xs text-warning">{template.resourceNote}</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="rounded-md border border-dashed bg-surface-subtle/40 px-4 py-6 text-center text-sm text-muted-foreground">
+                  该分类暂无模板，请更换分类或稍后再试。
+                </p>
+              )}
+            </QueryState>
+            {selected && (
+              <form
+                className="space-y-4 border-t pt-4"
+                noValidate
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void submitTemplate();
+                }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-sm font-medium">配置「{selected.name}」</p>
+                  <Button type="button" variant="ghost" size="sm" disabled={pending} onClick={() => setSelected(undefined)}>
+                    重新选择
+                  </Button>
+                </div>
+                {selected.resourceNote && <Notice tone="warning">{selected.resourceNote}</Notice>}
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-1">
+                      <Label htmlFor="tpl-app-name">应用名称</Label>
+                      <span aria-hidden="true" className="text-sm leading-none text-destructive">
+                        *
+                      </span>
+                    </div>
+                    <Input
+                      id="tpl-app-name"
+                      aria-required="true"
+                      value={tplName}
+                      disabled={pending}
+                      className="font-mono text-sm"
+                      onChange={(event) => setTplName(event.target.value)}
+                    />
+                  </div>
+                  {selected.versions.length > 0 && (
+                    <div className="space-y-1.5">
+                      <Label htmlFor="tpl-version">版本</Label>
+                      <Select value={version} disabled={pending} onValueChange={setVersion}>
+                        <SelectTrigger id="tpl-version">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {selected.versions.map((item) => (
+                            <SelectItem key={item} value={item}>
+                              {item}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  )}
+                  {selected.volumes.length > 0 && (
+                    <div className="space-y-1.5">
+                      <Label htmlFor="tpl-storage">存储容量（GiB）</Label>
+                      <Input
+                        id="tpl-storage"
+                        type="number"
+                        min={1}
+                        max={100}
+                        value={storage}
+                        disabled={pending}
+                        onChange={(event) => setStorage(event.target.value)}
+                      />
+                      <p className="text-xs text-muted-foreground">挂载于 {selected.volumes[0].mountPath}，范围 1～100 GiB。</p>
+                    </div>
+                  )}
+                </div>
+                {editableVariables.length > 0 && (
+                  <div className="space-y-3">
+                    <p className="text-sm font-medium">可编辑变量</p>
+                    {editableVariables.map((variable) => (
+                      <div key={variable.name} className="space-y-1.5">
+                        <Label htmlFor={`tpl-var-${variable.name}`}>{variable.label || variable.name}</Label>
+                        <Input
+                          id={`tpl-var-${variable.name}`}
+                          value={overrides[variable.name] ?? ""}
+                          disabled={pending}
+                          onChange={(event) => setOverrides({ ...overrides, [variable.name]: event.target.value })}
+                        />
+                        {variable.description && <p className="text-xs text-muted-foreground">{variable.description}</p>}
+                      </div>
+                    ))}
+                    <p className="text-xs text-muted-foreground">
+                      密码、密钥等敏感变量由平台自动生成并以加密形式保存，不会在此显示，也无需手动填写。
+                    </p>
+                  </div>
+                )}
+                <div className="flex justify-end">
+                  <Button type="submit" disabled={pending}>
+                    {pending ? "正在创建…" : "创建并部署模板"}
+                  </Button>
+                </div>
+              </form>
+            )}
+          </TabsContent>
+        </Tabs>
+        {error && (
+          <Notice tone="error" className="mt-3">
+            {error}
+          </Notice>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export function WorkspaceHome() {
   const { cursor, onPage } = useCursor();
   const query = useRPC(WorkspaceService.method.listWorkspaces, { limit: 24, cursor });
@@ -367,10 +756,7 @@ export function ApplicationsPage() {
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
   const [search, setSearch] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
-  const [key, setKey] = useState(() => crypto.randomUUID());
-  const [submittedName, setSubmittedName] = useState("");
-  const client = useQueryClient();
-  const navigate = useNavigate();
+  const [modeFilter, setModeFilter] = useState<"all" | "source" | "image" | "template">("all");
 
   const query = useRPC(
     ApplicationService.method.listApplications,
@@ -381,11 +767,12 @@ export function ApplicationsPage() {
   const apps = query.data?.applications ?? [];
   const filtered = useMemo(() => {
     const term = search.trim().toLocaleLowerCase();
-    if (!term) return apps;
-    return apps.filter((app) =>
-      `${app.name} ${app.description} ${app.summary?.defaultDomain ?? ""}`.toLocaleLowerCase().includes(term),
-    );
-  }, [apps, search]);
+    return apps.filter((app) => {
+      if (modeFilter !== "all" && (app.deployMode || "SOURCE").toLowerCase() !== modeFilter) return false;
+      if (!term) return true;
+      return `${app.name} ${app.description} ${app.summary?.defaultDomain ?? ""}`.toLocaleLowerCase().includes(term);
+    });
+  }, [apps, search, modeFilter]);
 
   return (
     <div className="page">
@@ -394,12 +781,6 @@ export function ApplicationsPage() {
         description={`${workspace.name}（${workspace.slug}）下的所有应用与交付入口。`}
         action={
           <>
-            <Button variant="outline" size="sm" asChild>
-              <Link to="/w/$workspaceSlug/databases" params={{ workspaceSlug: workspace.slug }}>
-                <Database />
-                托管数据库
-              </Link>
-            </Button>
             {isAdmin && (
               <Button variant="outline" size="sm" asChild>
                 <Link to="/w/$workspaceSlug/manage/settings" params={{ workspaceSlug: workspace.slug }}>
@@ -409,65 +790,17 @@ export function ApplicationsPage() {
               </Button>
             )}
             {canCreateApp && (
-              <Dialog
+              <CreateApplicationDialog
                 open={createOpen}
-                onOpenChange={(next) => {
-                  setCreateOpen(next);
-                  if (next) {
-                    setKey(crypto.randomUUID());
-                    setSubmittedName("");
-                  }
-                }}
-              >
-                <DialogTrigger asChild>
+                onOpenChange={setCreateOpen}
+                workspace={workspace}
+                trigger={
                   <Button size="sm">
                     <Plus />
                     创建应用
                   </Button>
-                </DialogTrigger>
-                <DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] overflow-y-auto">
-                  <DialogHeader>
-                    <DialogTitle>创建应用</DialogTitle>
-                    <DialogDescription>
-                      归属「{workspace.name}」。只需填写名称，创建后直接进入运行配置页，不会自动触发构建或部署。
-                    </DialogDescription>
-                  </DialogHeader>
-                  <DataForm
-                    fields={[
-                      {
-                        name: "name",
-                        label: "应用名称",
-                        placeholder: "例如 my-service",
-                        required: true,
-                        schema: resourceName,
-                        hint: "小写字母开头，支持小写字母、数字和中划线，最长 30 位，创建后不可修改。",
-                      },
-                    ]}
-                    submitLabel="创建并配置"
-                    onSubmit={async (value) => {
-                      const same = submittedName === value.name;
-                      const requestKey = !submittedName || same ? key : crypto.randomUUID();
-                      setKey(requestKey);
-                      setSubmittedName(value.name);
-                      const response = await platform.applications.createApplication({
-                        workspaceId: workspace.id,
-                        name: value.name,
-                        idempotencyKey: requestKey,
-                      });
-                      if (!response.application) {
-                        throw new Error("控制面没有返回应用，请刷新列表确认后再重试。");
-                      }
-                      setCreateOpen(false);
-                      toast.success(`已创建应用「${response.application.name}」，请确认运行配置`);
-                      await invalidateMethods(client, ["ListApplications"]);
-                      await navigate({
-                        to: "/w/$workspaceSlug/apps/$applicationSlug/deployments/runtime-config",
-                        params: { workspaceSlug: workspace.slug, applicationSlug: response.application.name },
-                      });
-                    }}
-                  />
-                </DialogContent>
-              </Dialog>
+                }
+              />
             )}
           </>
         }
@@ -485,6 +818,28 @@ export function ApplicationsPage() {
                 aria-label="搜索应用"
                 className="pl-9"
               />
+            </div>
+          )}
+          {scopeTab === "active" && apps.length > 0 && (
+            <div className="inline-flex rounded-lg border bg-surface-subtle p-0.5 text-xs font-medium" role="group" aria-label="按创建方式筛选">
+              {([
+                { value: "all", label: "全部" },
+                { value: "source", label: "源码" },
+                { value: "image", label: "镜像" },
+                { value: "template", label: "模板" },
+              ] as const).map((item) => (
+                <button
+                  key={item.value}
+                  type="button"
+                  aria-pressed={modeFilter === item.value}
+                  onClick={() => setModeFilter(item.value)}
+                  className={`rounded-md px-3 py-1.5 transition-colors ${
+                    modeFilter === item.value ? "bg-card text-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
             </div>
           )}
           {isAdmin && (
@@ -573,7 +928,10 @@ export function ApplicationsPage() {
                               {entityInitial(application.name)}
                             </span>
                             <div className="min-w-0">
-                              <p className="truncate font-medium group-hover:text-link">{application.name}</p>
+                              <p className="flex items-center gap-1.5 truncate font-medium group-hover:text-link">
+                                <span className="truncate">{application.name}</span>
+                                <Badge variant="secondary">{sourceBadgeLabel(application)}</Badge>
+                              </p>
                               <p className="truncate text-xs text-muted-foreground">
                                 {application.description || "未填写应用说明"}
                               </p>
@@ -599,8 +957,15 @@ export function ApplicationsPage() {
                             <p className="text-muted-foreground">
                               {runtimeTypeLabel(application.summary?.runtimeType)}
                             </p>
-                            {application.summary?.defaultDomain && (
+                            {application.summary?.defaultDomain ? (
                               <code className="text-foreground">{application.summary.defaultDomain}</code>
+                            ) : (
+                              application.summary?.internalHost &&
+                              (application.summary?.servicePort ?? 0) > 0 && (
+                                <code className="text-foreground">
+                                  {application.summary.internalHost}:{application.summary.servicePort}
+                                </code>
+                              )
                             )}
                           </div>
                         ),
@@ -644,6 +1009,13 @@ export function ApplicationsPage() {
   );
 }
 
+// Subtle source badge: deploy mode at a glance, plus template id for template apps.
+function sourceBadgeLabel(application: Application): string {
+  if (application.deployMode === "IMAGE") return "镜像";
+  if (application.deployMode === "TEMPLATE") return application.templateId ? `模板 · ${application.templateId}` : "模板";
+  return "源码";
+}
+
 function ApplicationCard({ workspaceSlug, application }: { workspaceSlug: string; application: Application }) {
   const summary = application.summary;
   const hasPendingConfig =
@@ -666,17 +1038,22 @@ function ApplicationCard({ workspaceSlug, application }: { workspaceSlug: string
             <h2 className="truncate text-base font-semibold tracking-tight group-hover:text-link">
               {application.name}
             </h2>
-            <p className="truncate text-xs text-muted-foreground">
-              {summary?.runtimeType ? runtimeTypeLabel(summary.runtimeType) : "应用"}
-              {summary?.latestConfigRevision ? ` · 配置 v${summary.latestConfigRevision}` : ""}
-            </p>
+            <div className="mt-0.5 flex items-center gap-1.5">
+              <Badge variant="secondary">{sourceBadgeLabel(application)}</Badge>
+              <p className="min-w-0 truncate text-xs text-muted-foreground">
+                {summary?.runtimeType ? runtimeTypeLabel(summary.runtimeType) : "应用"}
+                {summary?.latestConfigRevision ? ` · 配置 v${summary.latestConfigRevision}` : ""}
+              </p>
+            </div>
           </div>
         </div>
         {summary?.observedState && <StatusFromMeta meta={runtimeStateMeta(summary.observedState)} />}
       </div>
 
-      {summary?.defaultDomain && (
-        <p className="mt-3 truncate font-mono text-xs text-muted-foreground">{summary.defaultDomain}</p>
+      {(summary?.defaultDomain || (summary?.internalHost && (summary?.servicePort ?? 0) > 0)) && (
+        <p className="mt-3 truncate font-mono text-xs text-muted-foreground">
+          {summary?.defaultDomain || `${summary?.internalHost}:${summary?.servicePort}`}
+        </p>
       )}
 
       <p className="mt-2.5 line-clamp-2 min-h-10 text-sm text-muted-foreground">
@@ -845,7 +1222,8 @@ export function ApplicationLayout() {
                     部署与运行
                   </Link>
                 )}
-                {can(application, "build:read") && (
+                {/* Build navigation only exists for source-built apps; image and template apps have nothing to build. */}
+                {application.deployMode !== "IMAGE" && application.deployMode !== "TEMPLATE" && can(application, "build:read") && (
                   <Link
                     to="/w/$workspaceSlug/apps/$applicationSlug/builds"
                     params={{ workspaceSlug: workspace.slug, applicationSlug: application.name }}
@@ -882,6 +1260,7 @@ export function ApplicationLayout() {
 function AppIdentityHeader({ workspace, application }: { workspace: Workspace; application: Application }) {
   const summary = application.summary;
   const domain = summary?.defaultDomain;
+  const tcpEndpoint = summary?.internalHost && (summary?.servicePort ?? 0) > 0 ? `${summary.internalHost}:${summary.servicePort}` : "";
   const isRunning = summary?.observedState === "RUNNING";
   return (
     <div className="flex flex-wrap items-start justify-between gap-4 border-b pb-5">
@@ -894,6 +1273,10 @@ function AppIdentityHeader({ workspace, application }: { workspace: Workspace; a
             <h1 className="truncate text-xl font-semibold tracking-tight sm:text-2xl">{application.name}</h1>
             {summary?.observedState && <StatusFromMeta meta={runtimeStateMeta(summary.observedState)} />}
             {summary?.runtimeType && <Badge variant="outline">{runtimeTypeLabel(summary.runtimeType)}</Badge>}
+            <Badge variant="outline">{deployModeLabel(application.deployMode)}</Badge>
+            {application.deployMode === "TEMPLATE" && application.templateId !== "" && (
+              <Badge variant="secondary" className="font-mono">{application.templateId}</Badge>
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
             {domain ? (
@@ -911,6 +1294,8 @@ function AppIdentityHeader({ workspace, application }: { workspace: Workspace; a
                   </a>
                 )}
               </span>
+            ) : tcpEndpoint ? (
+              <CopyableValue value={tcpEndpoint} display={tcpEndpoint} label="集群内网地址" truncate={false} />
             ) : (
               <span>{application.description || `归属工作空间「${workspace.name}」`}</span>
             )}

@@ -117,8 +117,11 @@ func (s runtimeLogStream) args() []any {
 	return []any{s.ws, s.app, s.pod, s.container, s.restart}
 }
 
-// ApplyRuntimeLog 持久化一个容器运行日志块。seq 在 (pod, container, restart) 流内连续：
-// 同键同 hash 幂等 ack，同键不同 hash 或断号/回退按 ErrSequence 拒绝；插入与配额收敛同事务。
+// ApplyRuntimeLog persists one container runtime log chunk. Seq must be
+// contiguous within the (pod, container, restart) stream: same key and hash is
+// an idempotent ack, while same-seq content conflicts and gaps/replays return
+// SequenceConflictError (wrapping ErrSequence) carrying the next expected seq
+// so stateless workers can resync; insert and quota convergence share one transaction.
 func (s *Service) ApplyRuntimeLog(ctx context.Context, worker WorkerIdentity, input RuntimeLogInput) (Ack, error) {
 	if input.WorkspaceID == "" || input.ApplicationID == "" || input.Generation < 1 || input.Seq < 1 || input.RestartCount < 0 || input.PodUID == "" || len(input.PodUID) > 64 || input.Container == "" || len(input.Container) > 128 || len(input.OperationID) > 128 || len(input.ReleaseID) > 128 || len(input.PodReleaseID) > 128 || len(input.Content) > workerprotocol.RuntimeLogMaxChunkBytes {
 		return Ack{}, authorization.ErrInvalid
@@ -141,7 +144,14 @@ func (s *Service) ApplyRuntimeLog(ctx context.Context, worker WorkerIdentity, in
 		err := tx.Where(stream.key()+" AND seq = ?", append(stream.args(), input.Seq)...).Take(&old).Error
 		if err == nil {
 			if old.PayloadHash != hash || (old.ReleaseID != nil && input.PodReleaseID != "" && *old.ReleaseID != input.PodReleaseID) {
-				return ErrSequence
+				// Content conflict on an already-stored seq: report the next seq
+				// the stream currently expects so stateless workers can resync
+				// after a restart.
+				var latest runtimeLogChunkRecord
+				if lastErr := tx.Select("seq").Where(stream.key(), stream.args()...).Order("seq DESC").Take(&latest).Error; lastErr != nil && !errors.Is(lastErr, gorm.ErrRecordNotFound) {
+					return lastErr
+				}
+				return &SequenceConflictError{ExpectedNextSeq: latest.Seq + 1}
 			}
 			ack = Ack{Seq: input.Seq, Duplicate: true}
 			return nil
@@ -155,7 +165,8 @@ func (s *Service) ApplyRuntimeLog(ctx context.Context, worker WorkerIdentity, in
 			return err
 		}
 		if input.Seq != latest.Seq+1 {
-			return ErrSequence
+			// Gap or replay: tell the worker exactly which seq comes next.
+			return &SequenceConflictError{ExpectedNextSeq: latest.Seq + 1}
 		}
 		sourceRelease := latest.ReleaseID
 		if input.PodReleaseID != "" {

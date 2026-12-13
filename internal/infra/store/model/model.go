@@ -19,6 +19,13 @@ const (
 	ApplicationViewer     = "viewer"
 )
 
+// Unified application deployment modes (applications.deploy_mode).
+const (
+	DeployModeSource   = "SOURCE"
+	DeployModeImage    = "IMAGE"
+	DeployModeTemplate = "TEMPLATE"
+)
+
 type User struct {
 	ID            string    `gorm:"column:id;primaryKey;autoIncrement"`
 	Username      string    `gorm:"column:username"`
@@ -106,14 +113,18 @@ type Application struct {
 	Name        string `gorm:"column:name"`
 	// AddressSuffix 默认地址后缀（创建时生成且不变）：默认地址为
 	// <应用名>-<后缀>.<应用根域名>（2026-10-26 设计）。
-	AddressSuffix string    `gorm:"column:address_suffix"`
-	Description   string    `gorm:"column:description"`
-	Status        string    `gorm:"column:status;default:ACTIVE"`
-	Revision      int64     `gorm:"column:revision;default:1"`
-	CreatedAt     time.Time `gorm:"column:created_at"`
-	UpdatedAt     time.Time `gorm:"column:updated_at"`
-	CreatedBy     string    `gorm:"column:created_by;default:null"`
-	UpdatedBy     string    `gorm:"column:updated_by;default:null"`
+	AddressSuffix string `gorm:"column:address_suffix"`
+	Description   string `gorm:"column:description"`
+	Status        string `gorm:"column:status;default:ACTIVE"`
+	// DeployMode is the unified application deployment mode (SOURCE, IMAGE or
+	// TEMPLATE); only TEMPLATE applications reference a non-empty TemplateID.
+	DeployMode string    `gorm:"column:deploy_mode;default:SOURCE;not null"`
+	TemplateID string    `gorm:"column:template_id;default:'';not null"`
+	Revision   int64     `gorm:"column:revision;default:1"`
+	CreatedAt  time.Time `gorm:"column:created_at"`
+	UpdatedAt  time.Time `gorm:"column:updated_at"`
+	CreatedBy  string    `gorm:"column:created_by;default:null"`
+	UpdatedBy  string    `gorm:"column:updated_by;default:null"`
 }
 
 func (Application) TableName() string { return "applications" }

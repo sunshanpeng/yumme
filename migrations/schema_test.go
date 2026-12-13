@@ -64,21 +64,21 @@ func TestSchemaUsesBigintIdentityAndNoForeignKeys(t *testing.T) {
 	}
 }
 
-func TestMigrationVersionIsTwo(t *testing.T) {
+func TestMigrationVersionIsThree(t *testing.T) {
 	db := testkit.OpenDatabase(t)
 	var maxVersion int64
 	if err := db.Raw(`SELECT COALESCE(MAX(version_id), 0) FROM goose_db_version WHERE is_applied`).Scan(&maxVersion).Error; err != nil {
 		t.Fatal(err)
 	}
-	if maxVersion != 2 {
-		t.Errorf("goose max applied version = %d, want 2: 01_init.sql (v0.1.0 baseline, version 1) plus 02_v0_2_0_core_features.sql (v0.2.0, version 2)", maxVersion)
+	if maxVersion != 3 {
+		t.Errorf("goose max applied version = %d, want 3: 01_init.sql (v0.1.0 baseline, version 1) plus 02_v0_2_0_core_features.sql (v0.2.0, version 2) plus 03_v0_2_0_unified_apps.sql (v0.2.0 unified apps, version 3)", maxVersion)
 	}
 }
 
 // TestV020CoreFeaturesSchema verifies the schema delivered by
-// 02_v0_2_0_core_features.sql: the application_git_sources and managed_databases
-// tables, the direct-image-deployment shape of application_releases, and the
-// Git-source columns and constraints on builds.
+// 02_v0_2_0_core_features.sql: the application_git_sources table, the
+// direct-image-deployment shape of application_releases, and the Git-source
+// columns and constraints on builds.
 func TestV020CoreFeaturesSchema(t *testing.T) {
 	db := testkit.OpenDatabase(t)
 
@@ -97,14 +97,6 @@ func TestV020CoreFeaturesSchema(t *testing.T) {
 		{"application_git_sources", "encrypted_token", true},
 		{"application_git_sources", "last_triggered_at", true},
 		{"application_git_sources", "created_by", true},
-		{"managed_databases", "workspace_id", false},
-		{"managed_databases", "name", false},
-		{"managed_databases", "engine", false},
-		{"managed_databases", "encrypted_password", false},
-		{"managed_databases", "service_port", false},
-		{"managed_databases", "node_id", true},
-		{"managed_databases", "last_observed_at", true},
-		{"managed_databases", "created_by", true},
 		{"application_releases", "artifact_id", true},
 		{"application_releases", "registry_id", true},
 		{"application_releases", "credential_version", true},
@@ -171,7 +163,6 @@ func TestV020CoreFeaturesSchema(t *testing.T) {
 	// Business-key uniqueness on the new tables.
 	uniqueDefs := map[string][]string{
 		"application_git_sources": {"UNIQUE (application_id)", "UNIQUE (workspace_id, application_id)", "UNIQUE (webhook_token)"},
-		"managed_databases":       {"UNIQUE (workspace_id, name)", "UNIQUE (workspace_id, id)"},
 	}
 	for table, wanted := range uniqueDefs {
 		var defs []string
@@ -266,21 +257,114 @@ func TestV020CoreFeaturesSchema(t *testing.T) {
 		(workspace_id, application_id, repo_url, webhook_token, encrypted_webhook_secret)
 		VALUES (1, 2, 'https://example.com/org/repo.git', 'too-short', ?)`, encV1Fixture()).Error
 	requirePgCode(t, err, "23514", "webhook token below the minimum length")
+}
 
-	// managed_databases enforces the engine allowlist and per-workspace name uniqueness.
-	if err := db.Exec(`INSERT INTO managed_databases
-		(workspace_id, name, engine, version, encrypted_password, service_port)
-		VALUES (1, 'db-main', 'POSTGRES', '18-alpine', ?, 5432)`, encV1Fixture()).Error; err != nil {
-		t.Errorf("managed_databases row must be accepted: %v", err)
+// TestV020UnifiedAppsSchema verifies the schema delivered by
+// 03_v0_2_0_unified_apps.sql: the standalone managed_databases table is gone,
+// applications carries deploy_mode/template_id with the unified-model CHECKs,
+// and application_placements accepts TCP runtime placements.
+func TestV020UnifiedAppsSchema(t *testing.T) {
+	db := testkit.OpenDatabase(t)
+
+	// The standalone managed databases table is fully removed.
+	var managedDBs bool
+	if err := db.Raw(`SELECT to_regclass('managed_databases') IS NOT NULL`).Scan(&managedDBs).Error; err != nil {
+		t.Fatal(err)
 	}
-	err = db.Exec(`INSERT INTO managed_databases
-		(workspace_id, name, engine, version, encrypted_password, service_port)
-		VALUES (1, 'db-oracle', 'ORACLE', '8', ?, 5432)`, encV1Fixture()).Error
-	requirePgCode(t, err, "23514", "unsupported database engine")
-	err = db.Exec(`INSERT INTO managed_databases
-		(workspace_id, name, engine, version, encrypted_password, service_port)
-		VALUES (1, 'db-main', 'REDIS', '8-alpine', ?, 6379)`, encV1Fixture()).Error
-	requirePgCode(t, err, "23505", "duplicate workspace database name")
+	if managedDBs {
+		t.Error("table managed_databases still exists, want it dropped by migration 3")
+	}
+
+	// deploy_mode and template_id are NOT NULL TEXT columns with unified-model defaults.
+	columns := []struct {
+		column      string
+		nullable    bool
+		wantDefault string
+	}{
+		{"deploy_mode", false, "'SOURCE'::text"},
+		{"template_id", false, "''::text"},
+	}
+	for _, c := range columns {
+		var nullable, columnDefault string
+		if err := db.Raw(`SELECT is_nullable, COALESCE(column_default, '') FROM information_schema.columns
+			WHERE table_schema = current_schema() AND table_name = 'applications' AND column_name = ?`,
+			c.column).Row().Scan(&nullable, &columnDefault); err != nil {
+			t.Fatal(err)
+		}
+		if (nullable == "YES") != c.nullable {
+			t.Errorf("column applications.%s is_nullable = %s, want nullable = %v", c.column, nullable, c.nullable)
+		}
+		if columnDefault != c.wantDefault {
+			t.Errorf("column applications.%s default = %s, want %s", c.column, columnDefault, c.wantDefault)
+		}
+	}
+
+	// Migration 3 CHECK constraints: deploy-mode allowlist, the template_id
+	// pairing rule and the widened TCP runtime type.
+	constraints := []struct {
+		table    string
+		name     string
+		contains string
+	}{
+		{"applications", "applications_deploy_mode_check", "'TEMPLATE'::text"},
+		{"applications", "applications_template_id_check", "template_id"},
+		{"application_placements", "application_placements_runtime_type_check", "'TCP'::text"},
+	}
+	for _, c := range constraints {
+		var definition string
+		if err := db.Raw(`SELECT pg_get_constraintdef(oid) FROM pg_constraint
+			WHERE conname = ? AND conrelid = to_regclass(?)`, c.name, c.table).Scan(&definition).Error; err != nil {
+			t.Fatal(err)
+		}
+		if definition == "" {
+			t.Errorf("constraint %s is missing on %s", c.name, c.table)
+			continue
+		}
+		if !strings.Contains(definition, c.contains) {
+			t.Errorf("constraint %s definition = %s, want it to reference %q", c.name, definition, c.contains)
+		}
+	}
+
+	// Rows without explicit values default to a SOURCE application with an empty template_id.
+	var deployMode, templateID string
+	if err := db.Raw(`INSERT INTO applications (workspace_id, name, address_suffix)
+		VALUES (1, 'mode-default', 'abc123') RETURNING deploy_mode, template_id`).Row().Scan(&deployMode, &templateID); err != nil {
+		t.Fatal(err)
+	}
+	if deployMode != "SOURCE" || templateID != "" {
+		t.Errorf("default deploy_mode/template_id = %q/%q, want SOURCE/empty", deployMode, templateID)
+	}
+
+	// IMAGE keeps an empty template_id; TEMPLATE requires a catalog template id.
+	if err := db.Exec(`INSERT INTO applications (workspace_id, name, address_suffix, deploy_mode, template_id)
+		VALUES (1, 'mode-image', 'abc124', 'IMAGE', '')`).Error; err != nil {
+		t.Errorf("IMAGE application with empty template_id must be accepted: %v", err)
+	}
+	if err := db.Exec(`INSERT INTO applications (workspace_id, name, address_suffix, deploy_mode, template_id)
+		VALUES (1, 'mode-template', 'abc125', 'TEMPLATE', 'postgres')`).Error; err != nil {
+		t.Errorf("TEMPLATE application with a template id must be accepted: %v", err)
+	}
+	err := db.Exec(`INSERT INTO applications (workspace_id, name, address_suffix, deploy_mode, template_id)
+		VALUES (1, 'mode-template-empty', 'abc126', 'TEMPLATE', '')`).Error
+	requirePgCode(t, err, "23514", "TEMPLATE application without a template id")
+	err = db.Exec(`INSERT INTO applications (workspace_id, name, address_suffix, deploy_mode, template_id)
+		VALUES (1, 'mode-source-template', 'abc127', 'SOURCE', 'postgres')`).Error
+	requirePgCode(t, err, "23514", "SOURCE application with a template id")
+	err = db.Exec(`INSERT INTO applications (workspace_id, name, address_suffix, deploy_mode, template_id)
+		VALUES (1, 'mode-image-template', 'abc128', 'IMAGE', 'postgres')`).Error
+	requirePgCode(t, err, "23514", "IMAGE application with a template id")
+
+	// TCP placements are accepted with no public default domain and rejected with one
+	// (application_placements_check forces default_domain = '' for non-HTTP types).
+	if err := db.Exec(`INSERT INTO application_placements
+		(application_id, workspace_id, instance_id, node_id, worker_id, cluster_node_uid, policy_revision, runtime_type, default_domain)
+		VALUES (1, 1, 1, 1, 'worker-tcp', 'node-uid-tcp', 1, 'TCP', '')`).Error; err != nil {
+		t.Errorf("TCP placement without a default domain must be accepted: %v", err)
+	}
+	err = db.Exec(`INSERT INTO application_placements
+		(application_id, workspace_id, instance_id, node_id, worker_id, cluster_node_uid, policy_revision, runtime_type, default_domain)
+		VALUES (2, 1, 1, 1, 'worker-tcp-domain', 'node-uid-tcp-domain', 1, 'TCP', 'tcp.example.com')`).Error
+	requirePgCode(t, err, "23514", "TCP placement with a non-empty default domain")
 }
 
 // encV1Fixture returns a placeholder ciphertext that satisfies the ENC(v1.…)

@@ -17,7 +17,6 @@ import (
 	"github.com/spf13/cobra"
 	platformv1 "github.com/sunshanpeng/yumme/gen/go/platform/v1"
 	"github.com/sunshanpeng/yumme/internal/infra/kube"
-	"github.com/sunshanpeng/yumme/internal/infra/kubedb"
 	"github.com/sunshanpeng/yumme/internal/infra/kubeexec"
 	"github.com/sunshanpeng/yumme/internal/infra/workerexec"
 	"github.com/sunshanpeng/yumme/internal/lib/buildinfo"
@@ -213,15 +212,10 @@ func newRoot(settings map[string]any) *cobra.Command {
 		}
 		guard := &generationClientHolder{}
 		runOptions := workerexec.Options{Adapter: adapter, Client: client, Node: node, BuildNamespace: buildNamespace, RuntimeNamespace: runtimeNamespace, Generation: workerexec.GenerationGuard(guard), ObserveInterval: observeInterval, Installed: capabilities, BuildKitAddr: buildKitAddr, HostBuildCtl: hostBuildCtl, RailpackPath: railpackPath}
-		// Managed databases and container web terminal both operate inside prod-<slug>
-		// namespaces; fail closed when runtime capability is not qualified.
+		// The container web terminal operates inside prod-<slug> namespaces;
+		// fail closed when runtime capability is not qualified.
 		var execManager *kubeexec.Manager
 		if capabilities.Runtime {
-			provisioner, err := kubedb.NewProvisioner(client, kubedb.Config{StorageClass: storageClass, ClusterMode: clusterMode})
-			if err != nil {
-				return err
-			}
-			runOptions.Databases = provisioner
 			execManager, err = kubeexec.NewManager(kubeexec.Options{Client: client, RESTConfig: restConfig})
 			if err != nil {
 				return err
@@ -316,7 +310,7 @@ func newRoot(settings map[string]any) *cobra.Command {
 		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "worker %s/%s 连接 %s（节点UID %s）\n", identity.NodeID, identity.WorkerID, runServer, facts.UID)
 		// ctx由进程信号控制；流断开由WorkerClient自动重连，Kubernetes长执行独立于流连接。
 		err = workerClient.Run(cmd.Context())
-		// 进程退出/断开时终止全部终端会话；托管数据库 reconciliation 由控制面重投收敛。
+		// 进程退出/断开时终止全部终端会话。
 		if execManager != nil {
 			execManager.CloseAll()
 		}

@@ -184,6 +184,9 @@ func (*fakeInventory) ResolveBuild(context.Context, authorization.Principal, str
 func (*fakeInventory) ResolveRuntime(context.Context, authorization.Principal, string, string, int64) (inventory.ExecutionSummary, error) {
 	return inventory.ExecutionSummary{PolicyRevision: 5, Platform: inventory.Platform, Ready: true}, nil
 }
+func (*fakeInventory) CurrentBaseDomain(context.Context) (string, error) {
+	return "apps.example.com", nil
+}
 func (*fakeInventory) GetInstanceSettings(context.Context, authorization.Principal) (bool, error) {
 	return true, nil
 }

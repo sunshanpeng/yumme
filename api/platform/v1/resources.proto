@@ -2,6 +2,8 @@ syntax = "proto3";
 package platform.v1;
 option go_package = "github.com/sunshanpeng/yumme/gen/go/platform/v1;platformv1";
 
+import "platform/v1/runtime_config.proto";
+
 service WorkspaceService {
   rpc ListWorkspaces(ListWorkspacesRequest) returns (ListWorkspacesResponse);
   rpc GetWorkspace(GetWorkspaceRequest) returns (GetWorkspaceResponse);
@@ -41,6 +43,9 @@ message ApplicationRuntimeSummary {
   int64 generation = 9;
   int64 observed_generation = 10;
   string last_observed_at = 11;
+  string internal_host = 12;
+  int32 service_port = 13;
+  repeated RuntimePort extra_ports = 14;
 }
 message Application {
   string id = 1; string workspace_id = 2; string name = 3; string description = 4;
@@ -51,6 +56,8 @@ message Application {
   string deletion_error = 12;
   bool deleting_volumes = 13;
   ApplicationRuntimeSummary summary = 14;
+  string deploy_mode = 15;
+  string template_id = 16;
 }
 message ApplicationGrant { string application_id = 1; string application_name = 2; string role = 3; }
 message WorkspaceMember {
@@ -89,7 +96,7 @@ message ListApplicationsResponse { repeated Application applications = 1; string
 message GetApplicationRequest { string workspace_id = 1; string application_id = 2; string application_name = 3; }
 message GetApplicationResponse { Application application = 1; }
 // 创建只接收名称和幂等键；工作空间是上下文身份，不接收节点、镜像地址或平台覆盖。
-message CreateApplicationRequest { string workspace_id = 1; string name = 2; string idempotency_key = 3; }
+message CreateApplicationRequest { string workspace_id = 1; string name = 2; string idempotency_key = 3; string deploy_mode = 4; string template_id = 5; }
 message CreateApplicationResponse { Application application = 1; string configuration_path = 2; }
 message UpdateApplicationRequest { string workspace_id = 1; string application_id = 2; string name = 3; string description = 4; int64 expected_revision = 5; }
 message UpdateApplicationResponse { Application application = 1; }

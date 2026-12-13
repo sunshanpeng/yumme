@@ -7,6 +7,7 @@ import (
 	"sort"
 
 	"github.com/sunshanpeng/yumme/internal/domains/authorization"
+	"github.com/sunshanpeng/yumme/internal/lib/runtimeconfig"
 	"gorm.io/gorm"
 )
 
@@ -45,6 +46,26 @@ func (s *Service) Compare(ctx context.Context, p authorization.Principal, ws, ap
 			if field.changed {
 				changes = append(changes, Change{Field: field.name, Operation: "UPDATED"})
 			}
+		}
+		// ExtraPorts are compared by port name: added, updated and removed
+		// entries surface with the shared extra_port field name.
+		left := make(map[string]runtimeconfig.ExtraPort, len(a.ExtraPorts))
+		for _, port := range a.ExtraPorts {
+			left[port.Name] = port
+		}
+		for _, port := range b.ExtraPorts {
+			old, exists := left[port.Name]
+			if !exists {
+				changes = append(changes, Change{"extra_port", port.Name, "ADDED"})
+				continue
+			}
+			delete(left, port.Name)
+			if old != port {
+				changes = append(changes, Change{"extra_port", port.Name, "UPDATED"})
+			}
+		}
+		for _, port := range left {
+			changes = append(changes, Change{"extra_port", port.Name, "REMOVED"})
 		}
 		for _, fields := range []struct {
 			kind string

@@ -11,6 +11,7 @@ import (
 	"github.com/sunshanpeng/yumme/internal/domains/application"
 	"github.com/sunshanpeng/yumme/internal/domains/deployment"
 	"github.com/sunshanpeng/yumme/internal/domains/runtimeconfig"
+	"github.com/sunshanpeng/yumme/internal/lib/catalog"
 )
 
 type ConfigSummaryReader interface {
@@ -25,15 +26,24 @@ type DomainBaseReader interface {
 	CurrentBaseDomain(ctx context.Context) (string, error)
 }
 
+// WorkspaceSlugReader resolves the immutable workspace slug needed to derive
+// the in-cluster DNS name (<app>-default.prod-<slug>.svc.cluster.local); the
+// assembly layer backs it with the workspace domain store.
+type WorkspaceSlugReader interface {
+	WorkspaceSlug(ctx context.Context, workspaceID string) (string, error)
+}
+
 // AppSummaryProvider 批量聚合应用列表与详情页所需的运行配置及运行观察摘要。
 type AppSummaryProvider struct {
 	Configs     ConfigSummaryReader
 	Deployments DeploymentSummaryReader
 	Inventory   DomainBaseReader
+	// Slugs 为可选依赖；未注入时不推导应用内网域名。
+	Slugs WorkspaceSlugReader
 }
 
-func NewAppSummaryProvider(configs ConfigSummaryReader, deployments DeploymentSummaryReader, inv DomainBaseReader) *AppSummaryProvider {
-	return &AppSummaryProvider{Configs: configs, Deployments: deployments, Inventory: inv}
+func NewAppSummaryProvider(configs ConfigSummaryReader, deployments DeploymentSummaryReader, inv DomainBaseReader, slugs WorkspaceSlugReader) *AppSummaryProvider {
+	return &AppSummaryProvider{Configs: configs, Deployments: deployments, Inventory: inv, Slugs: slugs}
 }
 
 // EnrichApplications 按每项应用的 capabilities 批量聚合只读摘要，严守授权边界不泄露无权查看字段。
@@ -56,6 +66,7 @@ func (p *AppSummaryProvider) EnrichApplications(ctx context.Context, workspaceID
 		configs    map[string]runtimeconfig.Summary
 		runtimes   map[string]deployment.RuntimeSummary
 		baseDomain string
+		spaceSlug  string
 		err        error
 	)
 	if len(configIDs) > 0 && p.Configs != nil {
@@ -66,6 +77,12 @@ func (p *AppSummaryProvider) EnrichApplications(ctx context.Context, workspaceID
 	}
 	if len(configIDs) > 0 && p.Inventory != nil {
 		baseDomain, err = p.Inventory.CurrentBaseDomain(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if len(configIDs) > 0 && p.Slugs != nil {
+		spaceSlug, err = p.Slugs.WorkspaceSlug(ctx, workspaceID)
 		if err != nil {
 			return nil, err
 		}
@@ -88,9 +105,20 @@ func (p *AppSummaryProvider) EnrichApplications(ctx context.Context, workspaceID
 				summary.RuntimeType = cfg.Type
 				summary.LatestConfigRevision = cfg.Revision
 				summary.LatestConfigConfirmed = cfg.Confirmed
+				// HTTP 与 TCP 应用补充内网服务端口与附加内部端口。
+				if cfg.Type == "HTTP" || cfg.Type == "TCP" {
+					if spaceSlug != "" {
+						summary.InternalHost = catalog.InternalHost(app.Name, spaceSlug)
+					}
+					summary.ServicePort = cfg.Port
+					for _, extra := range cfg.ExtraPorts {
+						summary.ExtraPorts = append(summary.ExtraPorts, &platformv1.RuntimePort{Name: extra.Name, Port: extra.Port})
+					}
+				}
 			}
-			// 仅 HTTP 或尚未确定形态（默认 HTTP）的应用拼接平台默认地址，后台进程不暴露业务 HTTP 入口。
-			if baseDomain != "" && app.AddressSuffix != "" && summary.RuntimeType != "WORKER" {
+			// 仅 HTTP 或尚未确定形态（默认 HTTP）的应用拼接平台默认地址；
+			// TCP 与 WORKER 应用没有业务 HTTP 入口，不得出现默认域名。
+			if baseDomain != "" && app.AddressSuffix != "" && summary.RuntimeType != "WORKER" && summary.RuntimeType != "TCP" {
 				summary.DefaultDomain = app.Name + "-" + app.AddressSuffix + "." + baseDomain
 			}
 		}

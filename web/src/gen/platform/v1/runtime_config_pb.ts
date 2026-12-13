@@ -10,7 +10,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file platform/v1/runtime_config.proto.
  */
 export const file_platform_v1_runtime_config: GenFile = /*@__PURE__*/
-  fileDesc("CiBwbGF0Zm9ybS92MS9ydW50aW1lX2NvbmZpZy5wcm90bxILcGxhdGZvcm0udjEifAoQUnVudGltZVJlc291cmNlcxIZChFjcHVfcmVxdWVzdF9taWxsaRgBIAEoAxIXCg9jcHVfbGltaXRfbWlsbGkYAiABKAMSGgoSbWVtb3J5X3JlcXVlc3RfbWliGAMgASgDEhgKEG1lbW9yeV9saW1pdF9taWIYBCABKAMihwEKDFJ1bnRpbWVQcm9iZRIMCgRwYXRoGAEgASgJEh0KFWluaXRpYWxfZGVsYXlfc2Vjb25kcxgCIAEoBRIWCg5wZXJpb2Rfc2Vjb25kcxgDIAEoBRIXCg90aW1lb3V0X3NlY29uZHMYBCABKAUSGQoRZmFpbHVyZV90aHJlc2hvbGQYBSABKAUiVQoPUnVudGltZVZhcmlhYmxlEgwKBG5hbWUYASABKAkSDQoFdmFsdWUYAiABKAkSEQoJc2Vuc2l0aXZlGAMgASgIEhIKCmNvbmZpZ3VyZWQYBCABKAgiXQoUUnVudGltZVZhcmlhYmxlSW5wdXQSDAoEbmFtZRgBIAEoCRINCgV2YWx1ZRgCIAEoCRIRCglzZW5zaXRpdmUYAyABKAgSFQoNa2VlcF9leGlzdGluZxgEIAEoCCJTCgtSdW50aW1lRmlsZRIMCgRwYXRoGAEgASgJEg8KB2NvbnRlbnQYAiABKAkSEQoJc2Vuc2l0aXZlGAMgASgIEhIKCmNvbmZpZ3VyZWQYBCABKAgiWwoQUnVudGltZUZpbGVJbnB1dBIMCgRwYXRoGAEgASgJEg8KB2NvbnRlbnQYAiABKAkSEQoJc2Vuc2l0aXZlGAMgASgIEhUKDWtlZXBfZXhpc3RpbmcYBCABKAgiQwoNUnVudGltZVZvbHVtZRIMCgRuYW1lGAEgASgJEhIKCm1vdW50X3BhdGgYAiABKAkSEAoIc2l6ZV9naWIYAyABKAMipQMKDVJ1bnRpbWVDb25maWcSFAoMd29ya3NwYWNlX2lkGAEgASgJEhYKDmFwcGxpY2F0aW9uX2lkGAIgASgJEhAKCHJldmlzaW9uGAMgASgDEhEKCWNvbmZpcm1lZBgEIAEoCBIMCgR0eXBlGAUgASgJEgwKBHBvcnQYBiABKAUSKAoFcHJvYmUYByABKAsyGS5wbGF0Zm9ybS52MS5SdW50aW1lUHJvYmUSDwoHY29tbWFuZBgIIAMoCRIMCgRhcmdzGAkgAygJEi8KCXZhcmlhYmxlcxgKIAMoCzIcLnBsYXRmb3JtLnYxLlJ1bnRpbWVWYXJpYWJsZRInCgVmaWxlcxgLIAMoCzIYLnBsYXRmb3JtLnYxLlJ1bnRpbWVGaWxlEisKB3ZvbHVtZXMYDCADKAsyGi5wbGF0Zm9ybS52MS5SdW50aW1lVm9sdW1lEg8KB2RvbWFpbnMYDSADKAkSMAoJcmVzb3VyY2VzGA4gASgLMh0ucGxhdGZvcm0udjEuUnVudGltZVJlc291cmNlcxISCgpjcmVhdGVkX2F0GA8gASgJIlkKF0dldFJ1bnRpbWVDb25maWdSZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCRIWCg5hcHBsaWNhdGlvbl9pZBgCIAEoCRIQCghyZXZpc2lvbhgDIAEoAyJGChhHZXRSdW50aW1lQ29uZmlnUmVzcG9uc2USKgoGY29uZmlnGAEgASgLMhoucGxhdGZvcm0udjEuUnVudGltZUNvbmZpZyLIAwoYU2F2ZVJ1bnRpbWVDb25maWdSZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCRIWCg5hcHBsaWNhdGlvbl9pZBgCIAEoCRIZChFleHBlY3RlZF9yZXZpc2lvbhgDIAEoAxIRCgljb25maXJtZWQYBCABKAgSDAoEdHlwZRgFIAEoCRIMCgRwb3J0GAYgASgFEigKBXByb2JlGAcgASgLMhkucGxhdGZvcm0udjEuUnVudGltZVByb2JlEg8KB2NvbW1hbmQYCCADKAkSDAoEYXJncxgJIAMoCRI0Cgl2YXJpYWJsZXMYCiADKAsyIS5wbGF0Zm9ybS52MS5SdW50aW1lVmFyaWFibGVJbnB1dBIsCgVmaWxlcxgLIAMoCzIdLnBsYXRmb3JtLnYxLlJ1bnRpbWVGaWxlSW5wdXQSKwoHdm9sdW1lcxgMIAMoCzIaLnBsYXRmb3JtLnYxLlJ1bnRpbWVWb2x1bWUSDwoHZG9tYWlucxgNIAMoCRIwCglyZXNvdXJjZXMYDiABKAsyHS5wbGF0Zm9ybS52MS5SdW50aW1lUmVzb3VyY2VzEhcKD2lkZW1wb3RlbmN5X2tleRgPIAEoCSJHChlTYXZlUnVudGltZUNvbmZpZ1Jlc3BvbnNlEioKBmNvbmZpZxgBIAEoCzIaLnBsYXRmb3JtLnYxLlJ1bnRpbWVDb25maWcimAEKG1Jlc3RvcmVSdW50aW1lQ29uZmlnUmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkSFgoOYXBwbGljYXRpb25faWQYAiABKAkSFwoPc291cmNlX3JldmlzaW9uGAMgASgDEhkKEWV4cGVjdGVkX3JldmlzaW9uGAQgASgDEhcKD2lkZW1wb3RlbmN5X2tleRgFIAEoCSJKChxSZXN0b3JlUnVudGltZUNvbmZpZ1Jlc3BvbnNlEioKBmNvbmZpZxgBIAEoCzIaLnBsYXRmb3JtLnYxLlJ1bnRpbWVDb25maWcifAocQ29tcGFyZVJ1bnRpbWVDb25maWdzUmVxdWVzdBIUCgx3b3Jrc3BhY2VfaWQYASABKAkSFgoOYXBwbGljYXRpb25faWQYAiABKAkSFQoNYmFzZV9yZXZpc2lvbhgDIAEoAxIXCg90YXJnZXRfcmV2aXNpb24YBCABKAMiRQoTUnVudGltZUNvbmZpZ0NoYW5nZRINCgVmaWVsZBgBIAEoCRIMCgRuYW1lGAIgASgJEhEKCW9wZXJhdGlvbhgDIAEoCSJSCh1Db21wYXJlUnVudGltZUNvbmZpZ3NSZXNwb25zZRIxCgdjaGFuZ2VzGAEgAygLMiAucGxhdGZvcm0udjEuUnVudGltZUNvbmZpZ0NoYW5nZTK4AwoUUnVudGltZUNvbmZpZ1NlcnZpY2USXwoQR2V0UnVudGltZUNvbmZpZxIkLnBsYXRmb3JtLnYxLkdldFJ1bnRpbWVDb25maWdSZXF1ZXN0GiUucGxhdGZvcm0udjEuR2V0UnVudGltZUNvbmZpZ1Jlc3BvbnNlEmIKEVNhdmVSdW50aW1lQ29uZmlnEiUucGxhdGZvcm0udjEuU2F2ZVJ1bnRpbWVDb25maWdSZXF1ZXN0GiYucGxhdGZvcm0udjEuU2F2ZVJ1bnRpbWVDb25maWdSZXNwb25zZRJuChVDb21wYXJlUnVudGltZUNvbmZpZ3MSKS5wbGF0Zm9ybS52MS5Db21wYXJlUnVudGltZUNvbmZpZ3NSZXF1ZXN0GioucGxhdGZvcm0udjEuQ29tcGFyZVJ1bnRpbWVDb25maWdzUmVzcG9uc2USawoUUmVzdG9yZVJ1bnRpbWVDb25maWcSKC5wbGF0Zm9ybS52MS5SZXN0b3JlUnVudGltZUNvbmZpZ1JlcXVlc3QaKS5wbGF0Zm9ybS52MS5SZXN0b3JlUnVudGltZUNvbmZpZ1Jlc3BvbnNlQjxaOmdpdGh1Yi5jb20vc3Vuc2hhbnBlbmcveXVtbWUvZ2VuL2dvL3BsYXRmb3JtL3YxO3BsYXRmb3JtdjFiBnByb3RvMw");
+  fileDesc("CiBwbGF0Zm9ybS92MS9ydW50aW1lX2NvbmZpZy5wcm90bxILcGxhdGZvcm0udjEifAoQUnVudGltZVJlc291cmNlcxIZChFjcHVfcmVxdWVzdF9taWxsaRgBIAEoAxIXCg9jcHVfbGltaXRfbWlsbGkYAiABKAMSGgoSbWVtb3J5X3JlcXVlc3RfbWliGAMgASgDEhgKEG1lbW9yeV9saW1pdF9taWIYBCABKAMihwEKDFJ1bnRpbWVQcm9iZRIMCgRwYXRoGAEgASgJEh0KFWluaXRpYWxfZGVsYXlfc2Vjb25kcxgCIAEoBRIWCg5wZXJpb2Rfc2Vjb25kcxgDIAEoBRIXCg90aW1lb3V0X3NlY29uZHMYBCABKAUSGQoRZmFpbHVyZV90aHJlc2hvbGQYBSABKAUiVQoPUnVudGltZVZhcmlhYmxlEgwKBG5hbWUYASABKAkSDQoFdmFsdWUYAiABKAkSEQoJc2Vuc2l0aXZlGAMgASgIEhIKCmNvbmZpZ3VyZWQYBCABKAgiXQoUUnVudGltZVZhcmlhYmxlSW5wdXQSDAoEbmFtZRgBIAEoCRINCgV2YWx1ZRgCIAEoCRIRCglzZW5zaXRpdmUYAyABKAgSFQoNa2VlcF9leGlzdGluZxgEIAEoCCJTCgtSdW50aW1lRmlsZRIMCgRwYXRoGAEgASgJEg8KB2NvbnRlbnQYAiABKAkSEQoJc2Vuc2l0aXZlGAMgASgIEhIKCmNvbmZpZ3VyZWQYBCABKAgiWwoQUnVudGltZUZpbGVJbnB1dBIMCgRwYXRoGAEgASgJEg8KB2NvbnRlbnQYAiABKAkSEQoJc2Vuc2l0aXZlGAMgASgIEhUKDWtlZXBfZXhpc3RpbmcYBCABKAgiQwoNUnVudGltZVZvbHVtZRIMCgRuYW1lGAEgASgJEhIKCm1vdW50X3BhdGgYAiABKAkSEAoIc2l6ZV9naWIYAyABKAMiKQoLUnVudGltZVBvcnQSDAoEbmFtZRgBIAEoCRIMCgRwb3J0GAIgASgFItQDCg1SdW50aW1lQ29uZmlnEhQKDHdvcmtzcGFjZV9pZBgBIAEoCRIWCg5hcHBsaWNhdGlvbl9pZBgCIAEoCRIQCghyZXZpc2lvbhgDIAEoAxIRCgljb25maXJtZWQYBCABKAgSDAoEdHlwZRgFIAEoCRIMCgRwb3J0GAYgASgFEigKBXByb2JlGAcgASgLMhkucGxhdGZvcm0udjEuUnVudGltZVByb2JlEg8KB2NvbW1hbmQYCCADKAkSDAoEYXJncxgJIAMoCRIvCgl2YXJpYWJsZXMYCiADKAsyHC5wbGF0Zm9ybS52MS5SdW50aW1lVmFyaWFibGUSJwoFZmlsZXMYCyADKAsyGC5wbGF0Zm9ybS52MS5SdW50aW1lRmlsZRIrCgd2b2x1bWVzGAwgAygLMhoucGxhdGZvcm0udjEuUnVudGltZVZvbHVtZRIPCgdkb21haW5zGA0gAygJEjAKCXJlc291cmNlcxgOIAEoCzIdLnBsYXRmb3JtLnYxLlJ1bnRpbWVSZXNvdXJjZXMSEgoKY3JlYXRlZF9hdBgPIAEoCRItCgtleHRyYV9wb3J0cxgQIAMoCzIYLnBsYXRmb3JtLnYxLlJ1bnRpbWVQb3J0IlkKF0dldFJ1bnRpbWVDb25maWdSZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCRIWCg5hcHBsaWNhdGlvbl9pZBgCIAEoCRIQCghyZXZpc2lvbhgDIAEoAyJGChhHZXRSdW50aW1lQ29uZmlnUmVzcG9uc2USKgoGY29uZmlnGAEgASgLMhoucGxhdGZvcm0udjEuUnVudGltZUNvbmZpZyL3AwoYU2F2ZVJ1bnRpbWVDb25maWdSZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCRIWCg5hcHBsaWNhdGlvbl9pZBgCIAEoCRIZChFleHBlY3RlZF9yZXZpc2lvbhgDIAEoAxIRCgljb25maXJtZWQYBCABKAgSDAoEdHlwZRgFIAEoCRIMCgRwb3J0GAYgASgFEigKBXByb2JlGAcgASgLMhkucGxhdGZvcm0udjEuUnVudGltZVByb2JlEg8KB2NvbW1hbmQYCCADKAkSDAoEYXJncxgJIAMoCRI0Cgl2YXJpYWJsZXMYCiADKAsyIS5wbGF0Zm9ybS52MS5SdW50aW1lVmFyaWFibGVJbnB1dBIsCgVmaWxlcxgLIAMoCzIdLnBsYXRmb3JtLnYxLlJ1bnRpbWVGaWxlSW5wdXQSKwoHdm9sdW1lcxgMIAMoCzIaLnBsYXRmb3JtLnYxLlJ1bnRpbWVWb2x1bWUSDwoHZG9tYWlucxgNIAMoCRIwCglyZXNvdXJjZXMYDiABKAsyHS5wbGF0Zm9ybS52MS5SdW50aW1lUmVzb3VyY2VzEhcKD2lkZW1wb3RlbmN5X2tleRgPIAEoCRItCgtleHRyYV9wb3J0cxgQIAMoCzIYLnBsYXRmb3JtLnYxLlJ1bnRpbWVQb3J0IkcKGVNhdmVSdW50aW1lQ29uZmlnUmVzcG9uc2USKgoGY29uZmlnGAEgASgLMhoucGxhdGZvcm0udjEuUnVudGltZUNvbmZpZyKYAQobUmVzdG9yZVJ1bnRpbWVDb25maWdSZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCRIWCg5hcHBsaWNhdGlvbl9pZBgCIAEoCRIXCg9zb3VyY2VfcmV2aXNpb24YAyABKAMSGQoRZXhwZWN0ZWRfcmV2aXNpb24YBCABKAMSFwoPaWRlbXBvdGVuY3lfa2V5GAUgASgJIkoKHFJlc3RvcmVSdW50aW1lQ29uZmlnUmVzcG9uc2USKgoGY29uZmlnGAEgASgLMhoucGxhdGZvcm0udjEuUnVudGltZUNvbmZpZyJ8ChxDb21wYXJlUnVudGltZUNvbmZpZ3NSZXF1ZXN0EhQKDHdvcmtzcGFjZV9pZBgBIAEoCRIWCg5hcHBsaWNhdGlvbl9pZBgCIAEoCRIVCg1iYXNlX3JldmlzaW9uGAMgASgDEhcKD3RhcmdldF9yZXZpc2lvbhgEIAEoAyJFChNSdW50aW1lQ29uZmlnQ2hhbmdlEg0KBWZpZWxkGAEgASgJEgwKBG5hbWUYAiABKAkSEQoJb3BlcmF0aW9uGAMgASgJIlIKHUNvbXBhcmVSdW50aW1lQ29uZmlnc1Jlc3BvbnNlEjEKB2NoYW5nZXMYASADKAsyIC5wbGF0Zm9ybS52MS5SdW50aW1lQ29uZmlnQ2hhbmdlMrgDChRSdW50aW1lQ29uZmlnU2VydmljZRJfChBHZXRSdW50aW1lQ29uZmlnEiQucGxhdGZvcm0udjEuR2V0UnVudGltZUNvbmZpZ1JlcXVlc3QaJS5wbGF0Zm9ybS52MS5HZXRSdW50aW1lQ29uZmlnUmVzcG9uc2USYgoRU2F2ZVJ1bnRpbWVDb25maWcSJS5wbGF0Zm9ybS52MS5TYXZlUnVudGltZUNvbmZpZ1JlcXVlc3QaJi5wbGF0Zm9ybS52MS5TYXZlUnVudGltZUNvbmZpZ1Jlc3BvbnNlEm4KFUNvbXBhcmVSdW50aW1lQ29uZmlncxIpLnBsYXRmb3JtLnYxLkNvbXBhcmVSdW50aW1lQ29uZmlnc1JlcXVlc3QaKi5wbGF0Zm9ybS52MS5Db21wYXJlUnVudGltZUNvbmZpZ3NSZXNwb25zZRJrChRSZXN0b3JlUnVudGltZUNvbmZpZxIoLnBsYXRmb3JtLnYxLlJlc3RvcmVSdW50aW1lQ29uZmlnUmVxdWVzdBopLnBsYXRmb3JtLnYxLlJlc3RvcmVSdW50aW1lQ29uZmlnUmVzcG9uc2VCPFo6Z2l0aHViLmNvbS9zdW5zaGFucGVuZy95dW1tZS9nZW4vZ28vcGxhdGZvcm0vdjE7cGxhdGZvcm12MWIGcHJvdG8z");
 
 /**
  * @generated from message platform.v1.RuntimeResources
@@ -237,6 +237,30 @@ export const RuntimeVolumeSchema: GenMessage<RuntimeVolume> = /*@__PURE__*/
   messageDesc(file_platform_v1_runtime_config, 6);
 
 /**
+ * Additional internal TCP port exposed on the application's ClusterIP Service.
+ *
+ * @generated from message platform.v1.RuntimePort
+ */
+export type RuntimePort = Message<"platform.v1.RuntimePort"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * @generated from field: int32 port = 2;
+   */
+  port: number;
+};
+
+/**
+ * Describes the message platform.v1.RuntimePort.
+ * Use `create(RuntimePortSchema)` to create a new message.
+ */
+export const RuntimePortSchema: GenMessage<RuntimePort> = /*@__PURE__*/
+  messageDesc(file_platform_v1_runtime_config, 7);
+
+/**
  * @generated from message platform.v1.RuntimeConfig
  */
 export type RuntimeConfig = Message<"platform.v1.RuntimeConfig"> & {
@@ -314,6 +338,11 @@ export type RuntimeConfig = Message<"platform.v1.RuntimeConfig"> & {
    * @generated from field: string created_at = 15;
    */
   createdAt: string;
+
+  /**
+   * @generated from field: repeated platform.v1.RuntimePort extra_ports = 16;
+   */
+  extraPorts: RuntimePort[];
 };
 
 /**
@@ -321,7 +350,7 @@ export type RuntimeConfig = Message<"platform.v1.RuntimeConfig"> & {
  * Use `create(RuntimeConfigSchema)` to create a new message.
  */
 export const RuntimeConfigSchema: GenMessage<RuntimeConfig> = /*@__PURE__*/
-  messageDesc(file_platform_v1_runtime_config, 7);
+  messageDesc(file_platform_v1_runtime_config, 8);
 
 /**
  * @generated from message platform.v1.GetRuntimeConfigRequest
@@ -348,7 +377,7 @@ export type GetRuntimeConfigRequest = Message<"platform.v1.GetRuntimeConfigReque
  * Use `create(GetRuntimeConfigRequestSchema)` to create a new message.
  */
 export const GetRuntimeConfigRequestSchema: GenMessage<GetRuntimeConfigRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_runtime_config, 8);
+  messageDesc(file_platform_v1_runtime_config, 9);
 
 /**
  * @generated from message platform.v1.GetRuntimeConfigResponse
@@ -365,7 +394,7 @@ export type GetRuntimeConfigResponse = Message<"platform.v1.GetRuntimeConfigResp
  * Use `create(GetRuntimeConfigResponseSchema)` to create a new message.
  */
 export const GetRuntimeConfigResponseSchema: GenMessage<GetRuntimeConfigResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_runtime_config, 9);
+  messageDesc(file_platform_v1_runtime_config, 10);
 
 /**
  * 保存配置不会部署；revision=0表示尚未保存的系统建议。敏感旧值用keep_existing明确保留，不回传掩码。
@@ -447,6 +476,11 @@ export type SaveRuntimeConfigRequest = Message<"platform.v1.SaveRuntimeConfigReq
    * @generated from field: string idempotency_key = 15;
    */
   idempotencyKey: string;
+
+  /**
+   * @generated from field: repeated platform.v1.RuntimePort extra_ports = 16;
+   */
+  extraPorts: RuntimePort[];
 };
 
 /**
@@ -454,7 +488,7 @@ export type SaveRuntimeConfigRequest = Message<"platform.v1.SaveRuntimeConfigReq
  * Use `create(SaveRuntimeConfigRequestSchema)` to create a new message.
  */
 export const SaveRuntimeConfigRequestSchema: GenMessage<SaveRuntimeConfigRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_runtime_config, 10);
+  messageDesc(file_platform_v1_runtime_config, 11);
 
 /**
  * @generated from message platform.v1.SaveRuntimeConfigResponse
@@ -471,7 +505,7 @@ export type SaveRuntimeConfigResponse = Message<"platform.v1.SaveRuntimeConfigRe
  * Use `create(SaveRuntimeConfigResponseSchema)` to create a new message.
  */
 export const SaveRuntimeConfigResponseSchema: GenMessage<SaveRuntimeConfigResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_runtime_config, 11);
+  messageDesc(file_platform_v1_runtime_config, 12);
 
 /**
  * 复制指定历史版本为新草稿，已发布版本与历史配置仍保留。
@@ -510,7 +544,7 @@ export type RestoreRuntimeConfigRequest = Message<"platform.v1.RestoreRuntimeCon
  * Use `create(RestoreRuntimeConfigRequestSchema)` to create a new message.
  */
 export const RestoreRuntimeConfigRequestSchema: GenMessage<RestoreRuntimeConfigRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_runtime_config, 12);
+  messageDesc(file_platform_v1_runtime_config, 13);
 
 /**
  * @generated from message platform.v1.RestoreRuntimeConfigResponse
@@ -527,7 +561,7 @@ export type RestoreRuntimeConfigResponse = Message<"platform.v1.RestoreRuntimeCo
  * Use `create(RestoreRuntimeConfigResponseSchema)` to create a new message.
  */
 export const RestoreRuntimeConfigResponseSchema: GenMessage<RestoreRuntimeConfigResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_runtime_config, 13);
+  messageDesc(file_platform_v1_runtime_config, 14);
 
 /**
  * @generated from message platform.v1.CompareRuntimeConfigsRequest
@@ -559,7 +593,7 @@ export type CompareRuntimeConfigsRequest = Message<"platform.v1.CompareRuntimeCo
  * Use `create(CompareRuntimeConfigsRequestSchema)` to create a new message.
  */
 export const CompareRuntimeConfigsRequestSchema: GenMessage<CompareRuntimeConfigsRequest> = /*@__PURE__*/
-  messageDesc(file_platform_v1_runtime_config, 14);
+  messageDesc(file_platform_v1_runtime_config, 15);
 
 /**
  * 只返回字段和键名，不返回变量值、文件内容或密文。
@@ -588,7 +622,7 @@ export type RuntimeConfigChange = Message<"platform.v1.RuntimeConfigChange"> & {
  * Use `create(RuntimeConfigChangeSchema)` to create a new message.
  */
 export const RuntimeConfigChangeSchema: GenMessage<RuntimeConfigChange> = /*@__PURE__*/
-  messageDesc(file_platform_v1_runtime_config, 15);
+  messageDesc(file_platform_v1_runtime_config, 16);
 
 /**
  * @generated from message platform.v1.CompareRuntimeConfigsResponse
@@ -605,7 +639,7 @@ export type CompareRuntimeConfigsResponse = Message<"platform.v1.CompareRuntimeC
  * Use `create(CompareRuntimeConfigsResponseSchema)` to create a new message.
  */
 export const CompareRuntimeConfigsResponseSchema: GenMessage<CompareRuntimeConfigsResponse> = /*@__PURE__*/
-  messageDesc(file_platform_v1_runtime_config, 16);
+  messageDesc(file_platform_v1_runtime_config, 17);
 
 /**
  * @generated from service platform.v1.RuntimeConfigService

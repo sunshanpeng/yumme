@@ -8,7 +8,6 @@ import (
 
 	platformv1 "github.com/sunshanpeng/yumme/gen/go/platform/v1"
 	"github.com/sunshanpeng/yumme/internal/domains/build"
-	"github.com/sunshanpeng/yumme/internal/domains/database"
 	"github.com/sunshanpeng/yumme/internal/domains/deployment"
 	"github.com/sunshanpeng/yumme/internal/domains/enrollment"
 	"github.com/sunshanpeng/yumme/internal/lib/workerprotocol"
@@ -30,19 +29,6 @@ func (g *Gateway) receive(ctx context.Context, s *session, message *platformv1.W
 		return g.heartbeat(ctx, s, payload.Heartbeat)
 	case *platformv1.WorkerEnvelope_Qualification:
 		return g.qualification(ctx, s, payload.Qualification)
-	case *platformv1.WorkerEnvelope_DatabaseObservation:
-		if g.config.Databases == nil {
-			return workerprotocol.ErrProtocol
-		}
-		value := payload.DatabaseObservation
-		if value == nil || value.Generation < 1 {
-			return workerprotocol.ErrProtocol
-		}
-		// Observation failures are reported and swallowed: the schedule loop
-		// re-dispatches non-converged commands, so dropping one must never
-		// tear down the authenticated stream.
-		g.report(g.config.Databases.ApplyObservation(ctx, s.identity.NodeID, database.Observation{WorkspaceID: value.WorkspaceId, DatabaseID: value.DatabaseId, Generation: value.Generation, State: value.State, ServiceHost: value.ServiceHost, ServicePort: value.ServicePort, ErrorCode: value.ErrorCode, Deleted: value.Deleted, CollectedUnixMilli: value.CollectedUnixMilli}))
-		return nil
 	case *platformv1.WorkerEnvelope_ExecOutput:
 		if g.config.OnExecOutput == nil {
 			return workerprotocol.ErrProtocol
@@ -123,29 +109,23 @@ func (g *Gateway) receive(ctx context.Context, s *session, message *platformv1.W
 	}
 }
 
-// sendDatabase dispatches one managed database desired-state command. The
-// schedule loop re-emits non-converged commands, so delivery is at-least-once
-// and the worker must apply idempotently; no journal ack channel exists for
-// this traffic.
-func (g *Gateway) sendDatabase(ctx context.Context, s *session, value database.Command) error {
-	if err := g.check(ctx, s); err != nil {
-		return err
-	}
-	message := &platformv1.WorkerDatabaseCommand{WorkspaceId: value.WorkspaceID, DatabaseId: value.DatabaseID, SpaceSlug: value.SpaceSlug, Name: value.Name, Engine: value.Engine, Version: value.Version, Action: value.Action, Generation: value.Generation, StorageSizeGib: value.StorageSizeGib, CpuMillis: value.CpuMillis, MemoryMib: value.MemoryMib, Username: value.Username, DatabaseName: value.DatabaseName, Password: value.Password, DeleteVolume: value.DeleteVolume, ClusterNodeUid: value.ClusterNodeUID, RestartMarker: value.RestartMarker}
-	if err := g.check(ctx, s); err != nil {
-		return err
-	}
-	return g.enqueue(s, &platformv1.ControlEnvelope{Payload: &platformv1.ControlEnvelope_DatabaseCommand{DatabaseCommand: message}})
-}
 func (g *Gateway) ack(s *session, channel, id string, seq int64, duplicate bool, state string) error {
 	return g.enqueue(s, &platformv1.ControlEnvelope{Payload: &platformv1.ControlEnvelope_Ack{Ack: &platformv1.WorkerAck{Channel: channel, ExecutionId: id, Seq: seq, Duplicate: duplicate, State: state}}})
 }
 func (g *Gateway) reject(s *session, channel, id string, seq int64, err error) error {
 	code := "REJECTED"
+	expectedNext := int64(0)
 	if errors.Is(err, build.ErrSequence) || errors.Is(err, deployment.ErrSequence) {
 		code = "SEQUENCE_CONFLICT"
+		// Stateless workers resync their journal from expected_next_seq instead
+		// of guessing after a restart; the deployment domain reports it through
+		// SequenceConflictError.
+		var seqErr *deployment.SequenceConflictError
+		if errors.As(err, &seqErr) {
+			expectedNext = seqErr.ExpectedNextSeq
+		}
 	}
-	return g.enqueue(s, &platformv1.ControlEnvelope{Payload: &platformv1.ControlEnvelope_Rejection{Rejection: &platformv1.WorkerRejection{Channel: channel, ExecutionId: id, Seq: seq, Code: code}}})
+	return g.enqueue(s, &platformv1.ControlEnvelope{Payload: &platformv1.ControlEnvelope_Rejection{Rejection: &platformv1.WorkerRejection{Channel: channel, ExecutionId: id, Seq: seq, Code: code, ExpectedNextSeq: expectedNext}}})
 }
 func (g *Gateway) schedule(ctx context.Context, s *session) error {
 	if g.config.Builds != nil {
@@ -178,17 +158,6 @@ func (g *Gateway) schedule(ctx context.Context, s *session) error {
 			}
 		} else if !errors.Is(err, deployment.ErrNoPending) {
 			return err
-		}
-	}
-	if g.config.Databases != nil {
-		commands, err := g.config.Databases.PendingCommands(ctx, s.identity.NodeID, 16)
-		if err != nil {
-			return err
-		}
-		for _, command := range commands {
-			if err := g.sendDatabase(ctx, s, command); err != nil {
-				return err
-			}
 		}
 	}
 	return nil
@@ -274,7 +243,12 @@ func deploymentCommand(value deployment.Dispatch) *platformv1.WorkerDeploymentCo
 	for _, file := range view.Files {
 		config.Files = append(config.Files, &platformv1.RuntimeFile{Path: file.Path, Sensitive: file.Sensitive, Configured: file.Configured})
 	}
-	message := &platformv1.WorkerDeploymentCommand{WorkspaceId: value.WorkspaceID, ApplicationId: value.ApplicationID, OperationId: value.OperationID, ReleaseId: value.ReleaseID, Action: value.Action, Generation: value.Generation, NodeId: value.Placement.NodeID, WorkerId: value.Placement.WorkerID, ClusterNodeUid: value.Placement.ClusterNodeUID, Repository: value.Artifact.Repository, Digest: value.Artifact.Digest, Platform: value.Artifact.Platform, ImageRef: value.Artifact.ImageRef, RestartMarker: value.RestartMarker, Config: config, MaterializedVariables: value.Config.Variables, MaterializedFiles: value.Config.Files, SpaceSlug: value.SpaceSlug, AppName: value.AppName}
+	// ExtraPorts are additional internal ClusterIP TCP ports on the same
+	// Service (dual-port middleware); they never create public Ingress.
+	for _, extra := range view.ExtraPorts {
+		config.ExtraPorts = append(config.ExtraPorts, &platformv1.RuntimePort{Name: extra.Name, Port: extra.Port})
+	}
+	message := &platformv1.WorkerDeploymentCommand{WorkspaceId: value.WorkspaceID, ApplicationId: value.ApplicationID, OperationId: value.OperationID, ReleaseId: value.ReleaseID, Action: value.Action, Generation: value.Generation, NodeId: value.Placement.NodeID, WorkerId: value.Placement.WorkerID, ClusterNodeUid: value.Placement.ClusterNodeUID, Repository: value.Artifact.Repository, Digest: value.Artifact.Digest, Platform: value.Artifact.Platform, ImageRef: value.Artifact.ImageRef, RestartMarker: value.RestartMarker, Config: config, MaterializedVariables: value.Config.Variables, MaterializedFiles: value.Config.Files, SpaceSlug: value.SpaceSlug, AppName: value.AppName, NextEventSeq: value.NextEventSeq}
 	// 入口 TLS 是控制面领取时汇聚的当下绑定；未一致绑定时如实下发 https=false，worker 不猜证书。
 	if value.TLS != nil {
 		message.Https = value.TLS.HTTPS

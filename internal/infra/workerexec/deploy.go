@@ -80,7 +80,7 @@ func (e *Executor) Deploy(ctx context.Context, command *platformv1.WorkerDeploym
 	default:
 		return fmt.Errorf("workerexec: 未知部署动作 %q", command.Action)
 	}
-	return e.observeLoop(ctx, command, change, material.View.Type == runtimeconfig.TypeHTTP, stop, emitter)
+	return e.observeLoop(ctx, command, change, material.View.Type, stop, emitter)
 }
 
 // runtimeChange 只做字段翻译；授权、钉住镜像与快照一致性校验由 kube 适配器和
@@ -154,6 +154,9 @@ func (e *Executor) runtimeChange(command *platformv1.WorkerDeploymentCommand) (k
 		Args:          slices.Clone(config.GetArgs()),
 		Domains:       slices.Clone(config.GetDomains()),
 	}
+	for _, port := range config.GetExtraPorts() {
+		view.ExtraPorts = append(view.ExtraPorts, runtimeconfig.ExtraPort{Name: port.GetName(), Port: port.GetPort()})
+	}
 	if probe := config.GetProbe(); probe != nil {
 		view.Probe = runtimeconfig.Probe{Path: probe.GetPath(), InitialDelaySeconds: probe.GetInitialDelaySeconds(), PeriodSeconds: probe.GetPeriodSeconds(), TimeoutSeconds: probe.GetTimeoutSeconds(), FailureThreshold: probe.GetFailureThreshold()}
 	}
@@ -178,13 +181,13 @@ func (e *Executor) runtimeChange(command *platformv1.WorkerDeploymentCommand) (k
 // NotFound 时如实上报 LOST。其余错误原样返回保留 journal 待重投。运行日志跟随
 // 与指标采样挂在同生命周期的尽力而为旁路上（见 runtimecollect.go）：每轮证据
 // 推给旁路，Deploy 返回或 ctx 取消时旁路统一停止并等待退出，失败绝不影响状态机。
-func (e *Executor) observeLoop(ctx context.Context, command *platformv1.WorkerDeploymentCommand, change kube.RuntimeChange, http, stop bool, emitter Emitter) error {
+func (e *Executor) observeLoop(ctx context.Context, command *platformv1.WorkerDeploymentCommand, change kube.RuntimeChange, runtimeType string, stop bool, emitter Emitter) error {
 	// 运行日志/指标采集生命周期改挂部署本体（见 startRuntimeCollector）：Apply 成功
 	// 即启动持久采集器，部署消失（LOST）或 STOP 时停止；不再随操作跟踪窗口结束。
 	if stop {
 		e.stopRuntimeCollector(change.Release.WorkspaceID, change.Release.ApplicationID)
 	} else {
-		if err := e.startRuntimeCollector(command, change, http, emitter); err != nil {
+		if err := e.startRuntimeCollector(command, change, runtimeType, emitter); err != nil {
 			return err
 		}
 	}
@@ -194,7 +197,7 @@ func (e *Executor) observeLoop(ctx context.Context, command *platformv1.WorkerDe
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		evidence, err := e.runtime.Observe(ctx, change, http)
+		evidence, err := e.runtime.Observe(ctx, change, runtimeType)
 		if err != nil {
 			if apierrors.IsNotFound(err) {
 				e.stopRuntimeCollector(change.Release.WorkspaceID, change.Release.ApplicationID)

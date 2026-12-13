@@ -347,6 +347,90 @@ func (j *Journal) ack(value *platformv1.WorkerAck) error {
 	}
 	return nil
 }
+
+// seedSequence advances a stream's next sequence to nextSeq-1 so the first
+// newly appended event is numbered nextSeq. The control plane carries
+// NextEventSeq on deployment commands because stateless k3s workers must not
+// rely on local journal history after a restart. Seeding only moves forward:
+// an already higher local sequence is never rewound, and inert arguments
+// (nextSeq <= 1, empty identity) are a no-op.
+func (j *Journal) seedSequence(channel, executionID string, nextSeq int64) error {
+	if nextSeq <= 1 || channel == "" || executionID == "" {
+		return nil
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	key := channel + ":" + executionID
+	old, exists := j.state.Sequences[key]
+	if exists && old >= nextSeq-1 {
+		return nil
+	}
+	j.state.Sequences[key] = nextSeq - 1
+	if err := j.save(); err != nil {
+		if exists {
+			j.state.Sequences[key] = old
+		} else {
+			delete(j.state.Sequences, key)
+		}
+		return err
+	}
+	return nil
+}
+
+// resyncSequence applies a control-plane SEQUENCE_CONFLICT hint for the
+// deployment and runtime-log channels. It rewrites the stream's next
+// sequence to expectedNextSeq-1 and drops every queued entry for that
+// (channel, executionID) whose sequence mismatches expectedNextSeq: those
+// entries can never be accepted, and fresh observations or log chunks are
+// appended starting at expectedNextSeq immediately after, so keeping them
+// would only cause cascading conflicts. Other channels keep the plain
+// single-entry discard because the control plane cannot reseed their
+// sequences. When no runtime-log entry survives, truncation accounting is
+// cleared like ack does, so a stale truncated flag cannot silently discard
+// all future chunks of a long-lived stream.
+func (j *Journal) resyncSequence(channel, executionID string, expectedNextSeq int64) error {
+	if channel != "deployment" && channel != "runtime-log" {
+		return nil
+	}
+	if expectedNextSeq < 1 || executionID == "" {
+		return nil
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	key := channel + ":" + executionID
+	oldSeq := j.state.Sequences[key]
+	oldEntries := j.state.Entries
+	oldBytes, oldTruncated := j.state.LogBytes[executionID], j.state.Truncated[executionID]
+	kept := make([]journalEntry, 0, len(oldEntries))
+	for _, entry := range oldEntries {
+		if entry.Channel == channel && entry.ExecutionID == executionID && entry.Seq != expectedNextSeq {
+			continue
+		}
+		kept = append(kept, entry)
+	}
+	j.state.Sequences[key] = expectedNextSeq - 1
+	j.state.Entries = kept
+	drained := channel == "runtime-log"
+	for _, entry := range kept {
+		if entry.Channel == channel && entry.ExecutionID == executionID {
+			drained = false
+			break
+		}
+	}
+	if drained {
+		delete(j.state.LogBytes, executionID)
+		delete(j.state.Truncated, executionID)
+	}
+	if err := j.save(); err != nil {
+		j.state.Sequences[key] = oldSeq
+		j.state.Entries = oldEntries
+		if drained {
+			j.state.LogBytes[executionID], j.state.Truncated[executionID] = oldBytes, oldTruncated
+		}
+		return err
+	}
+	return nil
+}
 func (j *Journal) pending() ([]*platformv1.WorkerEnvelope, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -422,6 +506,9 @@ func buildFingerprint(value *platformv1.WorkerBuildCommand) (string, error) {
 	return fingerprintMessage(frozen)
 }
 
+// deploymentFingerprint deliberately excludes next_event_seq: it advances on
+// every redelivery (including RECONCILE) and must never invalidate execution
+// identity.
 func deploymentFingerprint(value *platformv1.WorkerDeploymentCommand) (string, error) {
 	frozen := &platformv1.WorkerDeploymentCommand{WorkspaceId: value.WorkspaceId, ApplicationId: value.ApplicationId, OperationId: value.OperationId, ReleaseId: value.ReleaseId, Generation: value.Generation, NodeId: value.NodeId, WorkerId: value.WorkerId, ClusterNodeUid: value.ClusterNodeUid, Repository: value.Repository, Digest: value.Digest, Platform: value.Platform, RestartMarker: value.RestartMarker, Config: value.Config}
 	return fingerprintMessage(frozen)

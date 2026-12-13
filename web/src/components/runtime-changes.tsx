@@ -14,6 +14,9 @@ const fields: Record<string, string> = {
   confirmed: "配置确认状态",
   variable: "运行变量",
   file: "配置文件",
+  // Runtime change records use the snake_case field; keep a camelCase alias for safety.
+  extra_ports: "附加内网端口",
+  extraPorts: "附加内网端口",
 };
 
 const opMeta: Record<string, { label: string; variant: "success" | "warning" | "destructive" | "outline" }> = {

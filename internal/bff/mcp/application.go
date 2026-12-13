@@ -24,6 +24,10 @@ type appCreateInput struct {
 	workspaceTarget
 	Name           string `json:"name" jsonschema:"应用名称，创建后不可修改"`
 	IdempotencyKey string `json:"idempotencyKey" jsonschema:"幂等键，相同键只能重试相同请求"`
+	// DeployMode optionally selects IMAGE or TEMPLATE; empty keeps the SOURCE
+	// default. TemplateID is required and only valid for TEMPLATE mode.
+	DeployMode string `json:"deployMode,omitempty" jsonschema:"可选部署方式：SOURCE（默认）、IMAGE 或 TEMPLATE"`
+	TemplateID string `json:"templateId,omitempty" jsonschema:"模板 ID；仅 TEMPLATE 部署方式必填"`
 }
 
 type appUpdateInput struct {
@@ -130,7 +134,7 @@ func registerApplicationTools(server *sdk.Server, s scope) {
 			if !validID(in.WorkspaceID) || !validKey(in.IdempotencyKey) {
 				return nil, toolError("INVALID_ARGUMENT", "工作空间 ID 或幂等键无效")
 			}
-			out, err := s.services.Applications.Create(ctx, s.principal, in.WorkspaceID, application.CreateInput{Name: in.Name, IdempotencyKey: in.IdempotencyKey})
+			out, err := s.services.Applications.Create(ctx, s.principal, in.WorkspaceID, application.CreateInput{Name: in.Name, IdempotencyKey: in.IdempotencyKey, DeployMode: in.DeployMode, TemplateID: in.TemplateID})
 			if err != nil {
 				return nil, failure(err)
 			}

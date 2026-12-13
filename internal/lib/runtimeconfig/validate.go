@@ -15,14 +15,17 @@ import (
 var variableName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
 var volumeName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 var domainLabel = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
+var extraPortName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,14}$`)
 
 func DefaultInput() Input {
 	return Input{Type: TypeHTTP, Port: 8080, Probe: Probe{Path: "/health", PeriodSeconds: 10, TimeoutSeconds: 2, FailureThreshold: 3}, Resources: Resources{CPURequestMilli: 100, CPULimitMilli: 500, MemoryRequestMiB: 128, MemoryLimitMiB: 512}}
 }
 
 func Validate(input Input) (Input, error) {
-	if input.Type != TypeHTTP && input.Type != TypeWorker {
-		return input, errors.New("运行类型必须为HTTP或后台进程")
+	switch input.Type {
+	case TypeHTTP, TypeTCP, TypeWorker:
+	default:
+		return input, errors.New("运行类型必须为HTTP、TCP或后台进程")
 	}
 	if input.ExpectedRevision < 0 {
 		return input, errors.New("配置版本不能为负数")
@@ -34,11 +37,37 @@ func Validate(input Input) (Input, error) {
 		if input.Probe.Path == "" || !strings.HasPrefix(input.Probe.Path, "/") || strings.ContainsAny(input.Probe.Path, "?#\r\n\x00") || len(input.Probe.Path) > 1024 {
 			return input, errors.New("探针路径必须为不含查询或片段的绝对HTTP路径")
 		}
-		if input.Probe.InitialDelaySeconds < 0 || input.Probe.InitialDelaySeconds > 600 || input.Probe.PeriodSeconds < 1 || input.Probe.PeriodSeconds > 300 || input.Probe.TimeoutSeconds < 1 || input.Probe.TimeoutSeconds > 30 || input.Probe.FailureThreshold < 1 || input.Probe.FailureThreshold > 30 {
+		if !validProbeTiming(input.Probe) {
 			return input, errors.New("探针时间或失败阈值超出允许范围")
 		}
-	} else if input.Port != 0 || input.Probe.Path != "" || len(input.Domains) > 0 {
-		return input, errors.New("后台进程不能配置HTTP端口、探针或域名")
+		if err := validateExtraPorts(input.Port, input.ExtraPorts); err != nil {
+			return input, err
+		}
+	} else if input.Type == TypeTCP {
+		// TCP services are strictly internal: ClusterIP only, no public Ingress,
+		// therefore no domain and no HTTP probe path (readiness uses TCPSocket).
+		if input.Port < 1 || input.Port > 65535 {
+			return input, errors.New("TCP容器端口必须为1～65535")
+		}
+		if len(input.Domains) > 0 {
+			return input, errors.New("TCP服务为内部服务，不能绑定域名")
+		}
+		if input.Probe.Path != "" {
+			return input, errors.New("TCP服务使用TCP探针，不能配置HTTP路径")
+		}
+		if input.Probe.PeriodSeconds == 0 && input.Probe.TimeoutSeconds == 0 && input.Probe.FailureThreshold == 0 {
+			input.Probe.PeriodSeconds = 10
+			input.Probe.TimeoutSeconds = 2
+			input.Probe.FailureThreshold = 3
+		}
+		if !validProbeTiming(input.Probe) {
+			return input, errors.New("探针时间或失败阈值超出允许范围")
+		}
+		if err := validateExtraPorts(input.Port, input.ExtraPorts); err != nil {
+			return input, err
+		}
+	} else if input.Port != 0 || input.Probe.Path != "" || len(input.Domains) > 0 || len(input.ExtraPorts) > 0 {
+		return input, errors.New("后台进程不能配置HTTP端口、探针、域名或附加端口")
 	}
 	r := input.Resources
 	if r.CPURequestMilli < 10 || r.CPULimitMilli < r.CPURequestMilli || r.CPULimitMilli > 16000 || r.MemoryRequestMiB < 32 || r.MemoryLimitMiB < r.MemoryRequestMiB || r.MemoryLimitMiB > 32768 {
@@ -119,6 +148,38 @@ func Validate(input Input) (Input, error) {
 		input.Domains[i] = canonical
 	}
 	return input, nil
+}
+
+// validProbeTiming reports whether the probe timing fields are within the
+// allowed ranges shared by HTTP and TCP runtime types.
+func validProbeTiming(p Probe) bool {
+	return p.InitialDelaySeconds >= 0 && p.InitialDelaySeconds <= 600 &&
+		p.PeriodSeconds >= 1 && p.PeriodSeconds <= 300 &&
+		p.TimeoutSeconds >= 1 && p.TimeoutSeconds <= 30 &&
+		p.FailureThreshold >= 1 && p.FailureThreshold <= 30
+}
+
+// validateExtraPorts checks the additional ClusterIP ports allowed on HTTP
+// and TCP services: at most 8 entries with unique Kubernetes port names
+// (lowercase, max 15 chars, no reserved primary names) and unique port
+// numbers different from the primary container port.
+func validateExtraPorts(primary int32, extra []ExtraPort) error {
+	if len(extra) > 8 {
+		return errors.New("附加端口最多8个")
+	}
+	names := make(map[string]bool, len(extra))
+	ports := make(map[int32]bool, len(extra))
+	for _, p := range extra {
+		if !extraPortName.MatchString(p.Name) || strings.HasSuffix(p.Name, "-") || p.Name == "http" || p.Name == "tcp" || names[p.Name] {
+			return errors.New("附加端口名称无效、为保留名称或重复")
+		}
+		if p.Port < 1 || p.Port > 65535 || p.Port == primary || ports[p.Port] {
+			return errors.New("附加端口号无效、与主端口重复或重复")
+		}
+		names[p.Name] = true
+		ports[p.Port] = true
+	}
+	return nil
 }
 
 func validMount(value string) bool {

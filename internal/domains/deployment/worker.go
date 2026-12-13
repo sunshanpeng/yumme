@@ -308,7 +308,9 @@ func (s *Service) ApplyObservation(ctx context.Context, worker WorkerIdentity, e
 		err = tx.First(&old, "operation_id = ? AND seq = ?", op.ID, event.Seq).Error
 		if err == nil {
 			if old.PayloadHash != hash {
-				return ErrSequence
+				// Same-seq content conflict: report the next expected seq so
+				// stateless workers can resync their journal after restart.
+				return &SequenceConflictError{ExpectedNextSeq: op.EventSeq + 1}
 			}
 			ack = Ack{Seq: event.Seq, Duplicate: true, State: op.State}
 			return nil
@@ -321,7 +323,9 @@ func (s *Service) ApplyObservation(ctx context.Context, worker WorkerIdentity, e
 			return ErrStaleObservation
 		}
 		if event.Seq != op.EventSeq+1 {
-			return ErrSequence
+			// Sequence gap or replay: tell the worker exactly which seq the
+			// control plane expects next.
+			return &SequenceConflictError{ExpectedNextSeq: op.EventSeq + 1}
 		}
 		if op.LastObservedAt != nil && event.CollectedAt.Before(*op.LastObservedAt) {
 			return ErrStaleObservation
@@ -356,8 +360,17 @@ func (s *Service) ApplyObservation(ctx context.Context, worker WorkerIdentity, e
 			case !op.KubernetesReady:
 				state.ObservedState = "UNHEALTHY"
 			case placement.RuntimeType == runtimeconfig.TypeHTTP:
-				// 新 Pod 的就绪不能沿用旧 Pod 的入口成功；下一次控制面探测重新确认。
-				state.ObservedState = Unknown
+				// A new Pod must never inherit the old Pod's ingress success:
+				// drop to UNKNOWN so the control-plane probe re-verifies the
+				// entry for the new Pod. A periodic heartbeat from the same
+				// healthy Pod keeps RUNNING and only refreshes the observation
+				// timestamp, so 90s staleness never flips a healthy app to
+				// UNKNOWN while heartbeats keep arriving.
+				if state.ObservedState == "RUNNING" && state.PodUID != "" && state.PodUID == event.PodUID {
+					serve(&state, &op)
+				} else {
+					state.ObservedState = Unknown
+				}
 			default:
 				serve(&state, &op)
 			}
@@ -436,9 +449,13 @@ func (s *Service) ApplyObservation(ctx context.Context, worker WorkerIdentity, e
 	})
 	return ack, err
 }
+
+// observationReady requires Kubernetes evidence plus ServiceEndpoints for
+// HTTP and TCP deployments: both back a Kubernetes Service whose endpoints
+// must exist. Only WORKER (no Service) skips the endpoint check.
 func observationReady(event Observation, release releaseRecord) bool {
 	ready := event.Kind == "OBSERVED" && event.CorrectGeneration && event.DeploymentUID != "" && event.PodUID != "" && imageDigestObserved(event, release) && event.Replicas == 1 && event.ReadyReplicas == 1 && event.OldPodsGone
-	if release.PlacementSnapshot.RuntimeType == runtimeconfig.TypeHTTP {
+	if release.PlacementSnapshot.RuntimeType != runtimeconfig.TypeWorker {
 		ready = ready && event.ServiceEndpoints
 	}
 	return ready
@@ -559,6 +576,13 @@ func (s *Service) ProbeTargets(ctx context.Context, limit int) ([]ProbeTarget, e
 			release, err := readRelease(tx, op.WorkspaceID, op.ApplicationID, op.ReleaseID)
 			if err != nil {
 				return err
+			}
+			// Only HTTP deployments are ingress-probed: TCP/WORKER releases
+			// carry no entry domains and converge directly on Kubernetes
+			// evidence. The explicit skip guarantees TCP is never targeted even
+			// if domain data drifted.
+			if release.PlacementSnapshot.RuntimeType != runtimeconfig.TypeHTTP {
+				continue
 			}
 			material, err := s.materialize(tx, op.WorkspaceID, op.ApplicationID, release.RuntimeConfigRevision)
 			if err != nil {

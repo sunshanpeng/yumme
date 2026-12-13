@@ -19,6 +19,7 @@ import (
 
 	platformv1 "github.com/sunshanpeng/yumme/gen/go/platform/v1"
 	"github.com/sunshanpeng/yumme/internal/infra/kube"
+	"github.com/sunshanpeng/yumme/internal/lib/runtimeconfig"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
@@ -394,7 +395,7 @@ func TestRuntimeCollectorReplacedOnGenerationChange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := executor.startRuntimeCollector(deployCommand("DEPLOY", "operation-1", 1, false), change1, false, emitter); err != nil {
+	if err := executor.startRuntimeCollector(deployCommand("DEPLOY", "operation-1", 1, false), change1, runtimeconfig.TypeWorker, emitter); err != nil {
 		t.Fatal(err)
 	}
 	h1 := executor.collectorHandle(testWorkspace, testApplication)
@@ -406,7 +407,7 @@ func TestRuntimeCollectorReplacedOnGenerationChange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := executor.startRuntimeCollector(deployCommand("DEPLOY", "operation-2", 2, false), change2, false, emitter); err != nil {
+	if err := executor.startRuntimeCollector(deployCommand("DEPLOY", "operation-2", 2, false), change2, runtimeconfig.TypeWorker, emitter); err != nil {
 		t.Fatal(err)
 	}
 	h2 := executor.collectorHandle(testWorkspace, testApplication)
@@ -414,7 +415,7 @@ func TestRuntimeCollectorReplacedOnGenerationChange(t *testing.T) {
 		t.Fatalf("代际升级应替换并取消旧采集器: h1=%+v h2=%+v", h1, h2)
 	}
 	// 同 release+generation 重复下发（RECONCILE 重放）幂等，不叠加循环。
-	if err := executor.startRuntimeCollector(deployCommand("DEPLOY", "operation-2", 2, false), change2, false, emitter); err != nil {
+	if err := executor.startRuntimeCollector(deployCommand("DEPLOY", "operation-2", 2, false), change2, runtimeconfig.TypeWorker, emitter); err != nil {
 		t.Fatal(err)
 	}
 	if got := executor.collectorHandle(testWorkspace, testApplication); got != h2 {

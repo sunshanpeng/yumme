@@ -127,11 +127,6 @@ const globalAudit = createRoute({
 
 const workspace = createRoute({ getParentRoute: () => authenticated, path: "/w/$workspaceSlug", component: WorkspaceLayout });
 const apps = createRoute({ getParentRoute: () => workspace, path: "apps", validateSearch: search, component: ApplicationsPage });
-const workspaceDatabases = createRoute({
-  getParentRoute: () => workspace,
-  path: "databases",
-  component: lazyRouteComponent(() => import("./pages/databases"), "DatabasesRoute"),
-});
 const app = createRoute({ getParentRoute: () => workspace, path: "apps/$applicationSlug", component: ApplicationLayout });
 const overview = createRoute({
   getParentRoute: () => app,
@@ -250,7 +245,6 @@ const routeTree = root.addChildren([
     globalAudit,
     workspace.addChildren([
       apps,
-      workspaceDatabases,
       app.addChildren([
         overview,
         basic,

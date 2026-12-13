@@ -270,3 +270,169 @@ func TestRestoreRevisionKeepsDraftHistoryAndRestoresSensitiveValues(t *testing.T
 		}
 	}
 }
+
+// TestTCPConfigLifecycleAndNormalizedProbe 验证 TCP 运行类型端到端语义：探针
+// 时间缺省时按 Validate 归一化（10/2/3）持久化，Get/Materialize/View 原样回读，
+// 附加端口随 spec 落库并出现在公开视图中。
+func TestTCPConfigLifecycleAndNormalizedProbe(t *testing.T) {
+	s, db, p := setup(t)
+	ctx := context.Background()
+	input := runtimeconfig.DefaultInput()
+	input.Type = runtimeconfig.TypeTCP
+	input.Port = 6379
+	input.Probe = runtimeconfig.Probe{}
+	input.Domains = nil
+	input.ExtraPorts = []runtimeconfig.ExtraPort{{Name: "cluster", Port: 16379}}
+	input.Confirmed = true
+	saved, err := s.Save(ctx, p, "201", "301", input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Type != runtimeconfig.TypeTCP || saved.Port != 6379 || saved.Probe.Path != "" {
+		t.Fatalf("TCP 视图错误:%#v", saved)
+	}
+	if saved.Probe.PeriodSeconds != 10 || saved.Probe.TimeoutSeconds != 2 || saved.Probe.FailureThreshold != 3 {
+		t.Fatalf("TCP 探针缺省未归一化:%#v", saved.Probe)
+	}
+	if len(saved.ExtraPorts) != 1 || saved.ExtraPorts[0].Name != "cluster" || saved.ExtraPorts[0].Port != 16379 {
+		t.Fatalf("附加端口未回读:%#v", saved.ExtraPorts)
+	}
+	var raw record
+	if err := db.First(&raw, "application_id = ? AND revision = ?", "301", 1).Error; err != nil {
+		t.Fatal(err)
+	}
+	var stored storedSpec
+	if err := json.Unmarshal(raw.Spec, &stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored.Type != runtimeconfig.TypeTCP || stored.Port != 6379 || stored.Probe.PeriodSeconds != 10 || stored.Probe.TimeoutSeconds != 2 || stored.Probe.FailureThreshold != 3 {
+		t.Fatalf("TCP 归一化探针未持久化:%#v", stored.Probe)
+	}
+	if len(stored.ExtraPorts) != 1 || stored.ExtraPorts[0].Port != 16379 {
+		t.Fatalf("附加端口未持久化:%#v", stored.ExtraPorts)
+	}
+	got, err := s.Get(ctx, p, "201", "301")
+	if err != nil || got.Type != runtimeconfig.TypeTCP || got.Port != 6379 || len(got.ExtraPorts) != 1 {
+		t.Fatalf("TCP Get:%#v,%v", got, err)
+	}
+	var material runtimeconfig.Materialized
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		var err error
+		material, err = s.MaterializeForDeployment(tx, "201", "301", 1)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if material.View.Type != runtimeconfig.TypeTCP || material.View.Port != 6379 || len(material.View.ExtraPorts) != 1 || material.View.ExtraPorts[0].Name != "cluster" {
+		t.Fatalf("TCP Materialize:%#v", material.View)
+	}
+}
+
+// TestExtraPortsSaveCompareSummary 验证附加端口的保存、按端口名对比与 BFF 摘要：
+// 新增/修改/移除分别产出 ADDED/UPDATED/REMOVED，摘要包含主端口与附加端口。
+func TestExtraPortsSaveCompareSummary(t *testing.T) {
+	s, _, p := setup(t)
+	ctx := context.Background()
+	base := runtimeconfig.DefaultInput()
+	base.Confirmed = true
+	base.ExtraPorts = []runtimeconfig.ExtraPort{{Name: "console", Port: 9001}}
+	if _, err := s.Save(ctx, p, "201", "301", base); err != nil {
+		t.Fatal(err)
+	}
+	updated := base
+	updated.ExpectedRevision = 1
+	updated.ExtraPorts = []runtimeconfig.ExtraPort{{Name: "console", Port: 9002}, {Name: "metrics", Port: 9090}}
+	if _, err := s.Save(ctx, p, "201", "301", updated); err != nil {
+		t.Fatal(err)
+	}
+	changes, err := s.Compare(ctx, p, "201", "301", 1, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Change{
+		{Field: "extra_port", Name: "console", Operation: "UPDATED"},
+		{Field: "extra_port", Name: "metrics", Operation: "ADDED"},
+	}
+	if len(changes) != len(want) {
+		t.Fatalf("附加端口差异=%#v", changes)
+	}
+	for i, expected := range want {
+		if changes[i] != expected {
+			t.Fatalf("差异[%d]=%#v 期望 %#v", i, changes[i], expected)
+		}
+	}
+	removed := updated
+	removed.ExpectedRevision = 2
+	removed.ExtraPorts = []runtimeconfig.ExtraPort{{Name: "metrics", Port: 9090}}
+	if _, err := s.Save(ctx, p, "201", "301", removed); err != nil {
+		t.Fatal(err)
+	}
+	changes, err = s.Compare(ctx, p, "201", "301", 2, 3)
+	if err != nil || len(changes) != 1 || changes[0] != (Change{Field: "extra_port", Name: "console", Operation: "REMOVED"}) {
+		t.Fatalf("附加端口移除差异=%#v,%v", changes, err)
+	}
+	summaries, err := s.LatestSummaries(ctx, "201", []string{"301"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	summary := summaries["301"]
+	if summary.Revision != 3 || summary.Type != runtimeconfig.TypeHTTP || summary.Port != 8080 || len(summary.ExtraPorts) != 1 || summary.ExtraPorts[0].Name != "metrics" {
+		t.Fatalf("运行配置摘要=%#v", summary)
+	}
+	missing, err := s.LatestSummaries(ctx, "201", nil)
+	if err != nil || len(missing) != 0 {
+		t.Fatalf("空应用清单摘要=%#v,%v", missing, err)
+	}
+}
+
+// TestRevealLatestVariablesAuditsAndControlsAccess 验证连接信息揭示：查看者
+// 被拒绝且不留审计，配置写入者获得解密变量并记录 application.connection.reveal
+// 审计；未配置的应用无秘密可揭示，返回 ErrNotFound。
+func TestRevealLatestVariablesAuditsAndControlsAccess(t *testing.T) {
+	s, db, p := setup(t)
+	ctx := context.Background()
+	if _, _, err := s.RevealLatestVariables(ctx, p, "201", "301"); !errors.Is(err, authorization.ErrNotFound) {
+		t.Fatalf("未配置应用应无秘密可揭示:%v", err)
+	}
+	input := runtimeconfig.DefaultInput()
+	input.Confirmed = true
+	input.Variables = []runtimeconfig.VariableInput{{Name: "PUBLIC", Value: "hello"}, {Name: "PASSWORD", Value: "redis-secret-value", Sensitive: true}}
+	if _, err := s.Save(ctx, p, "201", "301", input); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []any{&model.User{ID: "102", Username: "viewer", PasswordHash: "hash", AuthVersion: 1}, &model.WorkspaceMember{WorkspaceID: "201", UserID: "102", Role: model.WorkspaceMemberRole}, &model.ApplicationMember{WorkspaceID: "201", ApplicationID: "301", UserID: "102", Role: model.ApplicationViewer}} {
+		if err := db.Create(v).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	viewer := authorization.Principal{UserID: "102", AuthVersion: 1}
+	if _, _, err := s.RevealLatestVariables(ctx, viewer, "201", "301"); !errors.Is(err, authorization.ErrNotFound) {
+		t.Fatalf("查看者可揭示连接秘密:%v", err)
+	}
+	var reveals int64
+	db.Model(&model.AuditEvent{}).Where("action = ?", "application.connection.reveal").Count(&reveals)
+	if reveals != 0 {
+		t.Fatalf("被拒绝的揭示不应记录审计:%d", reveals)
+	}
+	view, vars, err := s.RevealLatestVariables(ctx, p, "201", "301")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.Revision != 1 || view.Type != runtimeconfig.TypeHTTP {
+		t.Fatalf("揭示视图错误:%#v", view)
+	}
+	if vars["PUBLIC"] != "hello" || vars["PASSWORD"] != "redis-secret-value" {
+		t.Fatalf("敏感变量未解密:%#v", vars)
+	}
+	db.Model(&model.AuditEvent{}).Where("action = ?", "application.connection.reveal").Count(&reveals)
+	if reveals != 1 {
+		t.Fatalf("揭示审计数=%d", reveals)
+	}
+	var event model.AuditEvent
+	if err := db.First(&event, "action = ?", "application.connection.reveal").Error; err != nil {
+		t.Fatal(err)
+	}
+	if event.ActorID != p.UserID || event.ObjectType != "application" || event.ObjectID != "301" || event.WorkspaceID == nil || *event.WorkspaceID != "201" {
+		t.Fatalf("揭示审计字段错误:%#v", event)
+	}
+}

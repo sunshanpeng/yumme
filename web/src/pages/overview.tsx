@@ -1,9 +1,12 @@
+import { useState } from "react";
 import { Link, useParams } from "@tanstack/react-router";
-import { Activity, ArrowRight, Hammer, Rocket, SlidersHorizontal, Terminal, UploadCloud } from "lucide-react";
+import { Activity, ArrowRight, Eye, Hammer, LoaderCircle, Rocket, SlidersHorizontal, Terminal, UploadCloud } from "lucide-react";
+import type { Application } from "../gen/platform/v1/resources_pb";
+import { CatalogService, type ApplicationConnection } from "../gen/platform/v1/catalog_pb";
 import { BuildService } from "../gen/platform/v1/build_pb";
 import { DeploymentService } from "../gen/platform/v1/deployment_pb";
 import { useRPC } from "../lib/queries";
-import { can } from "../lib/platform";
+import { can, errorMessage, platform } from "../lib/platform";
 import {
   activeStatusMeta,
   buildStateMeta,
@@ -20,15 +23,19 @@ import { RelativeTime } from "../components/relative-time";
 import { HelpTip, StatusFromMeta } from "../components/status-badge";
 import { Button } from "../components/ui/button";
 import { Badge } from "../components/ui/badge";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "../components/ui/dialog";
 
 export function ApplicationOverview() {
   const app = useApplication();
   const { workspaceSlug } = useParams({ strict: false }) as { workspaceSlug: string };
   const params = { workspaceSlug, applicationSlug: app.name };
+  const showBuildCard = app.deployMode !== "IMAGE" && app.deployMode !== "TEMPLATE";
+  const showConnection =
+    app.deployMode === "TEMPLATE" || app.summary?.runtimeType === "TCP" || (app.summary?.extraPorts?.length ?? 0) > 0;
   const builds = useRPC(
     BuildService.method.listBuilds,
     { workspaceId: app.workspaceId, applicationId: app.id, limit: 1 },
-    { enabled: can(app, "build:read"), refetchInterval: 5000 },
+    { enabled: showBuildCard && can(app, "build:read"), refetchInterval: 5000 },
   );
   const releases = useRPC(
     DeploymentService.method.listDeployments,
@@ -83,8 +90,9 @@ export function ApplicationOverview() {
         </Notice>
       )}
 
-      {/* 三栏等高独立实证卡片：保留“构建成功 / 发布结果 / 运行健康彼此独立”的产品原则，用 ? Tooltip 替代文字墙 */}
-      <div className="grid items-stretch gap-4 lg:grid-cols-3">
+      {/* Independent evidence cards: the build card only applies to source apps, so image/template apps use two columns. */}
+      <div className={`grid items-stretch gap-4 ${showBuildCard ? "lg:grid-cols-3" : "lg:grid-cols-2"}`}>
+        {showBuildCard && (
         <section className="section flex flex-col justify-between gap-4">
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-2">
@@ -130,6 +138,7 @@ export function ApplicationOverview() {
             </div>
           )}
         </section>
+        )}
 
         <section className="section flex flex-col justify-between gap-4">
           <div className="space-y-3">
@@ -223,6 +232,8 @@ export function ApplicationOverview() {
           )}
         </section>
       </div>
+
+      {showConnection && <ConnectionCard app={app} />}
 
       {/* 底部双栏：左 2/3 快速交付/观测引导，右 1/3 应用元信息 */}
       <div className="grid items-start gap-4 lg:grid-cols-3">
@@ -344,5 +355,193 @@ export function ApplicationOverview() {
         </section>
       </div>
     </div>
+  );
+}
+
+// Audited credential reveal dialog: fetches plaintext on open and clears secrets from state on close.
+function RevealCredentialsDialog({ app }: { app: Application }) {
+  const [open, setOpen] = useState(false);
+  const [revealed, setRevealed] = useState<ApplicationConnection>();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+
+  async function reveal() {
+    setPending(true);
+    setError("");
+    try {
+      const response = await platform.catalog.revealApplicationConnection({
+        workspaceId: app.workspaceId,
+        applicationId: app.id,
+      });
+      setRevealed(response.connection);
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (next) void reveal();
+        // Clear revealed secrets from state as soon as the dialog closes.
+        else {
+          setRevealed(undefined);
+          setError("");
+          setPending(false);
+        }
+      }}
+    >
+      <DialogTrigger asChild>
+        <Button variant="outline" size="sm">
+          <Eye />
+          查看连接凭据
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>「{app.name}」的连接凭据</DialogTitle>
+          <DialogDescription>以下为明文凭据，请勿外泄；本次查看已记录到空间审计日志。</DialogDescription>
+        </DialogHeader>
+        <div className="space-y-3">
+          {error && <Notice tone="error">{error}</Notice>}
+          {revealed ? (
+            <>
+              {revealed.connectionUrl && (
+                <div className="space-y-1">
+                  <p className="text-xs text-muted-foreground">完整连接串</p>
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-surface-subtle/60 px-3 py-2">
+                    <code className="min-w-0 break-all text-xs">{revealed.connectionUrl}</code>
+                    <CopyButton value={revealed.connectionUrl} label="完整连接串" />
+                  </div>
+                </div>
+              )}
+              <dl className="space-y-2">
+                {revealed.fields
+                  .filter((field) => field.sensitive)
+                  .map((field) => (
+                    <div
+                      key={field.name}
+                      className="flex items-center justify-between gap-2 rounded-md border bg-surface-subtle/60 px-3 py-2"
+                    >
+                      <div className="min-w-0">
+                        <dt className="text-xs text-muted-foreground">{field.label || field.name}</dt>
+                        <dd className="mt-0.5 min-w-0 break-all font-mono text-xs">{field.value}</dd>
+                      </div>
+                      {field.value && <CopyButton value={field.value} label={field.label || field.name} />}
+                    </div>
+                  ))}
+              </dl>
+            </>
+          ) : (
+            <div className="flex items-center gap-2 text-sm text-muted-foreground">
+              {pending && <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />}
+              {pending ? "正在获取明文凭据…" : "正在加载…"}
+            </div>
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+// Connection & access info for template/TCP apps; sensitive credentials stay masked until explicitly revealed.
+function ConnectionCard({ app }: { app: Application }) {
+  const connection = useRPC(
+    CatalogService.method.getApplicationConnection,
+    { workspaceId: app.workspaceId, applicationId: app.id },
+    { enabled: can(app, "runtime:read") },
+  );
+  const conn = connection.data?.connection;
+  if (!can(app, "runtime:read") || !conn) return null;
+
+  const canReveal = can(app, "config:write") && conn.fields.some((field) => field.sensitive);
+  const internal = conn.internalHost && (conn.servicePort ?? 0) > 0 ? `${conn.internalHost}:${conn.servicePort}` : "";
+  const short = conn.shortHost && (conn.servicePort ?? 0) > 0 ? `${conn.shortHost}:${conn.servicePort}` : "";
+
+  return (
+    <section className="section space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="section-title">连接与访问信息</h2>
+        <HelpTip content="集群内地址仅本空间内应用可访问；凭据默认脱敏展示，查看明文会记录到审计日志。" />
+      </div>
+      <dl className="grid gap-3 text-sm sm:grid-cols-2">
+        {internal && (
+          <div className="space-y-1">
+            <dt className="text-xs text-muted-foreground">集群内网地址</dt>
+            <dd className="flex items-center gap-1">
+              <code className="inline-code">{internal}</code>
+              <CopyButton value={internal} label="集群内网地址" />
+            </dd>
+          </div>
+        )}
+        {short && (
+          <div className="space-y-1">
+            <dt className="text-xs text-muted-foreground">同空间短域名</dt>
+            <dd className="flex items-center gap-1">
+              <code className="inline-code">{short}</code>
+              <CopyButton value={short} label="同空间短域名" />
+            </dd>
+          </div>
+        )}
+        {conn.defaultDomain && (
+          <div className="space-y-1">
+            <dt className="text-xs text-muted-foreground">默认访问地址</dt>
+            <dd className="flex items-center gap-1">
+              <code className="inline-code">{conn.defaultDomain}</code>
+              <CopyButton value={`https://${conn.defaultDomain}`} label="默认访问地址" />
+            </dd>
+          </div>
+        )}
+        {conn.extraPorts.length > 0 && (
+          <div className="space-y-1">
+            <dt className="text-xs text-muted-foreground">附加内网端口</dt>
+            <dd className="flex flex-wrap gap-1.5">
+              {conn.extraPorts.map((port) => (
+                <Badge key={port.name} variant="outline" className="font-mono">
+                  {port.name}: {port.port}
+                </Badge>
+              ))}
+            </dd>
+          </div>
+        )}
+      </dl>
+      {conn.connectionUrl && (
+        <div className="space-y-1">
+          <p className="text-xs text-muted-foreground">连接串（凭据已脱敏）</p>
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-surface-subtle/60 px-3 py-2">
+            <code className="min-w-0 break-all text-xs">{conn.connectionUrl}</code>
+            <CopyButton value={conn.connectionUrl} label="脱敏连接串" />
+          </div>
+        </div>
+      )}
+      {conn.fields.filter((field) => !field.sensitive).length > 0 && (
+        <dl className="grid gap-2 sm:grid-cols-2">
+          {conn.fields
+            .filter((field) => !field.sensitive)
+            .map((field) => (
+              <div
+                key={field.name}
+                className="flex items-center justify-between gap-2 rounded-md border bg-surface-subtle/60 px-3 py-2"
+              >
+                <div className="min-w-0">
+                  <dt className="text-xs text-muted-foreground">{field.label || field.name}</dt>
+                  <dd className="mt-0.5 min-w-0 break-all font-mono text-xs">{field.value}</dd>
+                </div>
+                {field.value && <CopyButton value={field.value} label={field.label || field.name} />}
+              </div>
+            ))}
+        </dl>
+      )}
+      {canReveal && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
+          <p className="text-xs text-muted-foreground">密码等敏感凭据已脱敏；查看明文将记录到空间审计日志。</p>
+          <RevealCredentialsDialog app={app} />
+        </div>
+      )}
+    </section>
   );
 }

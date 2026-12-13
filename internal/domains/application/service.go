@@ -18,6 +18,7 @@ import (
 	"github.com/sunshanpeng/yumme/internal/domains/authorization"
 	"github.com/sunshanpeng/yumme/internal/infra/store"
 	"github.com/sunshanpeng/yumme/internal/infra/store/model"
+	"github.com/sunshanpeng/yumme/internal/lib/catalog"
 	"github.com/sunshanpeng/yumme/internal/lib/naming"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -55,8 +56,36 @@ func normalizeName(name string) (string, error) {
 	}
 	return name, nil
 }
+
+// normalizeDeployMode validates the requested deployment mode and template
+// pairing: empty mode defaults to SOURCE; only TEMPLATE applications may
+// reference a catalog template, and that template must exist.
+func normalizeDeployMode(mode, templateID string) (string, error) {
+	switch mode = strings.TrimSpace(mode); mode {
+	case "", model.DeployModeSource:
+		if templateID != "" {
+			return "", fmt.Errorf("%w: 仅模板部署可以指定模板", authorization.ErrInvalid)
+		}
+		return model.DeployModeSource, nil
+	case model.DeployModeImage:
+		if templateID != "" {
+			return "", fmt.Errorf("%w: 仅模板部署可以指定模板", authorization.ErrInvalid)
+		}
+		return model.DeployModeImage, nil
+	case model.DeployModeTemplate:
+		if templateID == "" {
+			return "", fmt.Errorf("%w: 模板部署必须指定模板", authorization.ErrInvalid)
+		}
+		if _, ok := catalog.Get(templateID); !ok {
+			return "", fmt.Errorf("%w: 模板不存在", authorization.ErrInvalid)
+		}
+		return model.DeployModeTemplate, nil
+	default:
+		return "", fmt.Errorf("%w: 部署方式必须为SOURCE、IMAGE或TEMPLATE", authorization.ErrInvalid)
+	}
+}
 func (s *Service) view(value model.Application, role string, p authorization.Principal) View {
-	return View{ID: value.ID, WorkspaceID: value.WorkspaceID, Name: value.Name, AddressSuffix: value.AddressSuffix, Description: value.Description, Status: value.Status, Revision: value.Revision, Capabilities: s.Access.Policy.Capabilities(role, p, value.ID), CreatedAt: value.CreatedAt, UpdatedAt: value.UpdatedAt}
+	return View{ID: value.ID, WorkspaceID: value.WorkspaceID, Name: value.Name, AddressSuffix: value.AddressSuffix, Description: value.Description, Status: value.Status, DeployMode: value.DeployMode, TemplateID: value.TemplateID, Revision: value.Revision, Capabilities: s.Access.Policy.Capabilities(role, p, value.ID), CreatedAt: value.CreatedAt, UpdatedAt: value.UpdatedAt}
 }
 func conflict(err error) error {
 	var pgError *pgconn.PgError
@@ -136,12 +165,19 @@ func (s *Service) Create(ctx context.Context, p authorization.Principal, workspa
 	if err != nil {
 		return View{}, err
 	}
+	deployMode, err := normalizeDeployMode(input.DeployMode, strings.TrimSpace(input.TemplateID))
+	if err != nil {
+		return View{}, err
+	}
+	templateID := strings.TrimSpace(input.TemplateID)
 	if input.IdempotencyKey == "" || input.IdempotencyKey != strings.TrimSpace(input.IdempotencyKey) || len(input.IdempotencyKey) > 128 || !utf8.ValidString(input.IdempotencyKey) {
 		return View{}, fmt.Errorf("%w: 必须提供1～128字节的幂等键", authorization.ErrInvalid)
 	}
 	payload, _ := json.Marshal(struct {
-		Name string `json:"name"`
-	}{name})
+		Name       string `json:"name"`
+		DeployMode string `json:"deployMode"`
+		TemplateID string `json:"templateId,omitempty"`
+	}{name, deployMode, templateID})
 	hash := sha256.Sum256(payload)
 	fingerprint := hex.EncodeToString(hash[:])
 	var result View
@@ -185,7 +221,7 @@ func (s *Service) Create(ctx context.Context, p authorization.Principal, workspa
 		for _, b := range suffixBytes[1:] {
 			suffix += string(alphabet[int(b)%len(alphabet)])
 		}
-		value := model.Application{WorkspaceID: workspaceID, Name: name, AddressSuffix: suffix, Status: model.ResourceActive, Revision: 1}
+		value := model.Application{WorkspaceID: workspaceID, Name: name, AddressSuffix: suffix, Status: model.ResourceActive, DeployMode: deployMode, TemplateID: templateID, Revision: 1}
 		if err := tx.Create(&value).Error; err != nil {
 			return conflict(err)
 		}

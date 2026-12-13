@@ -497,6 +497,59 @@ func (x *RuntimeVolume) GetSizeGib() int64 {
 	return 0
 }
 
+// Additional internal TCP port exposed on the application's ClusterIP Service.
+type RuntimePort struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Port          int32                  `protobuf:"varint,2,opt,name=port,proto3" json:"port,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RuntimePort) Reset() {
+	*x = RuntimePort{}
+	mi := &file_platform_v1_runtime_config_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RuntimePort) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RuntimePort) ProtoMessage() {}
+
+func (x *RuntimePort) ProtoReflect() protoreflect.Message {
+	mi := &file_platform_v1_runtime_config_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RuntimePort.ProtoReflect.Descriptor instead.
+func (*RuntimePort) Descriptor() ([]byte, []int) {
+	return file_platform_v1_runtime_config_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *RuntimePort) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *RuntimePort) GetPort() int32 {
+	if x != nil {
+		return x.Port
+	}
+	return 0
+}
+
 type RuntimeConfig struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	WorkspaceId   string                 `protobuf:"bytes,1,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
@@ -514,13 +567,14 @@ type RuntimeConfig struct {
 	Domains       []string               `protobuf:"bytes,13,rep,name=domains,proto3" json:"domains,omitempty"`
 	Resources     *RuntimeResources      `protobuf:"bytes,14,opt,name=resources,proto3" json:"resources,omitempty"`
 	CreatedAt     string                 `protobuf:"bytes,15,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	ExtraPorts    []*RuntimePort         `protobuf:"bytes,16,rep,name=extra_ports,json=extraPorts,proto3" json:"extra_ports,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *RuntimeConfig) Reset() {
 	*x = RuntimeConfig{}
-	mi := &file_platform_v1_runtime_config_proto_msgTypes[7]
+	mi := &file_platform_v1_runtime_config_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -532,7 +586,7 @@ func (x *RuntimeConfig) String() string {
 func (*RuntimeConfig) ProtoMessage() {}
 
 func (x *RuntimeConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_runtime_config_proto_msgTypes[7]
+	mi := &file_platform_v1_runtime_config_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -545,7 +599,7 @@ func (x *RuntimeConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RuntimeConfig.ProtoReflect.Descriptor instead.
 func (*RuntimeConfig) Descriptor() ([]byte, []int) {
-	return file_platform_v1_runtime_config_proto_rawDescGZIP(), []int{7}
+	return file_platform_v1_runtime_config_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *RuntimeConfig) GetWorkspaceId() string {
@@ -653,6 +707,13 @@ func (x *RuntimeConfig) GetCreatedAt() string {
 	return ""
 }
 
+func (x *RuntimeConfig) GetExtraPorts() []*RuntimePort {
+	if x != nil {
+		return x.ExtraPorts
+	}
+	return nil
+}
+
 type GetRuntimeConfigRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	WorkspaceId   string                 `protobuf:"bytes,1,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
@@ -664,7 +725,7 @@ type GetRuntimeConfigRequest struct {
 
 func (x *GetRuntimeConfigRequest) Reset() {
 	*x = GetRuntimeConfigRequest{}
-	mi := &file_platform_v1_runtime_config_proto_msgTypes[8]
+	mi := &file_platform_v1_runtime_config_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -676,7 +737,7 @@ func (x *GetRuntimeConfigRequest) String() string {
 func (*GetRuntimeConfigRequest) ProtoMessage() {}
 
 func (x *GetRuntimeConfigRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_runtime_config_proto_msgTypes[8]
+	mi := &file_platform_v1_runtime_config_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -689,7 +750,7 @@ func (x *GetRuntimeConfigRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetRuntimeConfigRequest.ProtoReflect.Descriptor instead.
 func (*GetRuntimeConfigRequest) Descriptor() ([]byte, []int) {
-	return file_platform_v1_runtime_config_proto_rawDescGZIP(), []int{8}
+	return file_platform_v1_runtime_config_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *GetRuntimeConfigRequest) GetWorkspaceId() string {
@@ -722,7 +783,7 @@ type GetRuntimeConfigResponse struct {
 
 func (x *GetRuntimeConfigResponse) Reset() {
 	*x = GetRuntimeConfigResponse{}
-	mi := &file_platform_v1_runtime_config_proto_msgTypes[9]
+	mi := &file_platform_v1_runtime_config_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -734,7 +795,7 @@ func (x *GetRuntimeConfigResponse) String() string {
 func (*GetRuntimeConfigResponse) ProtoMessage() {}
 
 func (x *GetRuntimeConfigResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_runtime_config_proto_msgTypes[9]
+	mi := &file_platform_v1_runtime_config_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -747,7 +808,7 @@ func (x *GetRuntimeConfigResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetRuntimeConfigResponse.ProtoReflect.Descriptor instead.
 func (*GetRuntimeConfigResponse) Descriptor() ([]byte, []int) {
-	return file_platform_v1_runtime_config_proto_rawDescGZIP(), []int{9}
+	return file_platform_v1_runtime_config_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *GetRuntimeConfigResponse) GetConfig() *RuntimeConfig {
@@ -775,13 +836,14 @@ type SaveRuntimeConfigRequest struct {
 	Domains          []string                `protobuf:"bytes,13,rep,name=domains,proto3" json:"domains,omitempty"`
 	Resources        *RuntimeResources       `protobuf:"bytes,14,opt,name=resources,proto3" json:"resources,omitempty"`
 	IdempotencyKey   string                  `protobuf:"bytes,15,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
+	ExtraPorts       []*RuntimePort          `protobuf:"bytes,16,rep,name=extra_ports,json=extraPorts,proto3" json:"extra_ports,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
 
 func (x *SaveRuntimeConfigRequest) Reset() {
 	*x = SaveRuntimeConfigRequest{}
-	mi := &file_platform_v1_runtime_config_proto_msgTypes[10]
+	mi := &file_platform_v1_runtime_config_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -793,7 +855,7 @@ func (x *SaveRuntimeConfigRequest) String() string {
 func (*SaveRuntimeConfigRequest) ProtoMessage() {}
 
 func (x *SaveRuntimeConfigRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_runtime_config_proto_msgTypes[10]
+	mi := &file_platform_v1_runtime_config_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -806,7 +868,7 @@ func (x *SaveRuntimeConfigRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SaveRuntimeConfigRequest.ProtoReflect.Descriptor instead.
 func (*SaveRuntimeConfigRequest) Descriptor() ([]byte, []int) {
-	return file_platform_v1_runtime_config_proto_rawDescGZIP(), []int{10}
+	return file_platform_v1_runtime_config_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *SaveRuntimeConfigRequest) GetWorkspaceId() string {
@@ -914,6 +976,13 @@ func (x *SaveRuntimeConfigRequest) GetIdempotencyKey() string {
 	return ""
 }
 
+func (x *SaveRuntimeConfigRequest) GetExtraPorts() []*RuntimePort {
+	if x != nil {
+		return x.ExtraPorts
+	}
+	return nil
+}
+
 type SaveRuntimeConfigResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Config        *RuntimeConfig         `protobuf:"bytes,1,opt,name=config,proto3" json:"config,omitempty"`
@@ -923,7 +992,7 @@ type SaveRuntimeConfigResponse struct {
 
 func (x *SaveRuntimeConfigResponse) Reset() {
 	*x = SaveRuntimeConfigResponse{}
-	mi := &file_platform_v1_runtime_config_proto_msgTypes[11]
+	mi := &file_platform_v1_runtime_config_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -935,7 +1004,7 @@ func (x *SaveRuntimeConfigResponse) String() string {
 func (*SaveRuntimeConfigResponse) ProtoMessage() {}
 
 func (x *SaveRuntimeConfigResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_runtime_config_proto_msgTypes[11]
+	mi := &file_platform_v1_runtime_config_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -948,7 +1017,7 @@ func (x *SaveRuntimeConfigResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SaveRuntimeConfigResponse.ProtoReflect.Descriptor instead.
 func (*SaveRuntimeConfigResponse) Descriptor() ([]byte, []int) {
-	return file_platform_v1_runtime_config_proto_rawDescGZIP(), []int{11}
+	return file_platform_v1_runtime_config_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *SaveRuntimeConfigResponse) GetConfig() *RuntimeConfig {
@@ -972,7 +1041,7 @@ type RestoreRuntimeConfigRequest struct {
 
 func (x *RestoreRuntimeConfigRequest) Reset() {
 	*x = RestoreRuntimeConfigRequest{}
-	mi := &file_platform_v1_runtime_config_proto_msgTypes[12]
+	mi := &file_platform_v1_runtime_config_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -984,7 +1053,7 @@ func (x *RestoreRuntimeConfigRequest) String() string {
 func (*RestoreRuntimeConfigRequest) ProtoMessage() {}
 
 func (x *RestoreRuntimeConfigRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_runtime_config_proto_msgTypes[12]
+	mi := &file_platform_v1_runtime_config_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -997,7 +1066,7 @@ func (x *RestoreRuntimeConfigRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RestoreRuntimeConfigRequest.ProtoReflect.Descriptor instead.
 func (*RestoreRuntimeConfigRequest) Descriptor() ([]byte, []int) {
-	return file_platform_v1_runtime_config_proto_rawDescGZIP(), []int{12}
+	return file_platform_v1_runtime_config_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *RestoreRuntimeConfigRequest) GetWorkspaceId() string {
@@ -1044,7 +1113,7 @@ type RestoreRuntimeConfigResponse struct {
 
 func (x *RestoreRuntimeConfigResponse) Reset() {
 	*x = RestoreRuntimeConfigResponse{}
-	mi := &file_platform_v1_runtime_config_proto_msgTypes[13]
+	mi := &file_platform_v1_runtime_config_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1056,7 +1125,7 @@ func (x *RestoreRuntimeConfigResponse) String() string {
 func (*RestoreRuntimeConfigResponse) ProtoMessage() {}
 
 func (x *RestoreRuntimeConfigResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_runtime_config_proto_msgTypes[13]
+	mi := &file_platform_v1_runtime_config_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1069,7 +1138,7 @@ func (x *RestoreRuntimeConfigResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RestoreRuntimeConfigResponse.ProtoReflect.Descriptor instead.
 func (*RestoreRuntimeConfigResponse) Descriptor() ([]byte, []int) {
-	return file_platform_v1_runtime_config_proto_rawDescGZIP(), []int{13}
+	return file_platform_v1_runtime_config_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *RestoreRuntimeConfigResponse) GetConfig() *RuntimeConfig {
@@ -1091,7 +1160,7 @@ type CompareRuntimeConfigsRequest struct {
 
 func (x *CompareRuntimeConfigsRequest) Reset() {
 	*x = CompareRuntimeConfigsRequest{}
-	mi := &file_platform_v1_runtime_config_proto_msgTypes[14]
+	mi := &file_platform_v1_runtime_config_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1103,7 +1172,7 @@ func (x *CompareRuntimeConfigsRequest) String() string {
 func (*CompareRuntimeConfigsRequest) ProtoMessage() {}
 
 func (x *CompareRuntimeConfigsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_runtime_config_proto_msgTypes[14]
+	mi := &file_platform_v1_runtime_config_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1116,7 +1185,7 @@ func (x *CompareRuntimeConfigsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompareRuntimeConfigsRequest.ProtoReflect.Descriptor instead.
 func (*CompareRuntimeConfigsRequest) Descriptor() ([]byte, []int) {
-	return file_platform_v1_runtime_config_proto_rawDescGZIP(), []int{14}
+	return file_platform_v1_runtime_config_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *CompareRuntimeConfigsRequest) GetWorkspaceId() string {
@@ -1159,7 +1228,7 @@ type RuntimeConfigChange struct {
 
 func (x *RuntimeConfigChange) Reset() {
 	*x = RuntimeConfigChange{}
-	mi := &file_platform_v1_runtime_config_proto_msgTypes[15]
+	mi := &file_platform_v1_runtime_config_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1171,7 +1240,7 @@ func (x *RuntimeConfigChange) String() string {
 func (*RuntimeConfigChange) ProtoMessage() {}
 
 func (x *RuntimeConfigChange) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_runtime_config_proto_msgTypes[15]
+	mi := &file_platform_v1_runtime_config_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1184,7 +1253,7 @@ func (x *RuntimeConfigChange) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RuntimeConfigChange.ProtoReflect.Descriptor instead.
 func (*RuntimeConfigChange) Descriptor() ([]byte, []int) {
-	return file_platform_v1_runtime_config_proto_rawDescGZIP(), []int{15}
+	return file_platform_v1_runtime_config_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *RuntimeConfigChange) GetField() string {
@@ -1217,7 +1286,7 @@ type CompareRuntimeConfigsResponse struct {
 
 func (x *CompareRuntimeConfigsResponse) Reset() {
 	*x = CompareRuntimeConfigsResponse{}
-	mi := &file_platform_v1_runtime_config_proto_msgTypes[16]
+	mi := &file_platform_v1_runtime_config_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1229,7 +1298,7 @@ func (x *CompareRuntimeConfigsResponse) String() string {
 func (*CompareRuntimeConfigsResponse) ProtoMessage() {}
 
 func (x *CompareRuntimeConfigsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_platform_v1_runtime_config_proto_msgTypes[16]
+	mi := &file_platform_v1_runtime_config_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1242,7 +1311,7 @@ func (x *CompareRuntimeConfigsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompareRuntimeConfigsResponse.ProtoReflect.Descriptor instead.
 func (*CompareRuntimeConfigsResponse) Descriptor() ([]byte, []int) {
-	return file_platform_v1_runtime_config_proto_rawDescGZIP(), []int{16}
+	return file_platform_v1_runtime_config_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *CompareRuntimeConfigsResponse) GetChanges() []*RuntimeConfigChange {
@@ -1296,7 +1365,10 @@ const file_platform_v1_runtime_config_proto_rawDesc = "" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1d\n" +
 	"\n" +
 	"mount_path\x18\x02 \x01(\tR\tmountPath\x12\x19\n" +
-	"\bsize_gib\x18\x03 \x01(\x03R\asizeGib\"\xb2\x04\n" +
+	"\bsize_gib\x18\x03 \x01(\x03R\asizeGib\"5\n" +
+	"\vRuntimePort\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
+	"\x04port\x18\x02 \x01(\x05R\x04port\"\xed\x04\n" +
 	"\rRuntimeConfig\x12!\n" +
 	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12%\n" +
 	"\x0eapplication_id\x18\x02 \x01(\tR\rapplicationId\x12\x1a\n" +
@@ -1314,13 +1386,15 @@ const file_platform_v1_runtime_config_proto_rawDesc = "" +
 	"\adomains\x18\r \x03(\tR\adomains\x12;\n" +
 	"\tresources\x18\x0e \x01(\v2\x1d.platform.v1.RuntimeResourcesR\tresources\x12\x1d\n" +
 	"\n" +
-	"created_at\x18\x0f \x01(\tR\tcreatedAt\"\x7f\n" +
+	"created_at\x18\x0f \x01(\tR\tcreatedAt\x129\n" +
+	"\vextra_ports\x18\x10 \x03(\v2\x18.platform.v1.RuntimePortR\n" +
+	"extraPorts\"\x7f\n" +
 	"\x17GetRuntimeConfigRequest\x12!\n" +
 	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12%\n" +
 	"\x0eapplication_id\x18\x02 \x01(\tR\rapplicationId\x12\x1a\n" +
 	"\brevision\x18\x03 \x01(\x03R\brevision\"N\n" +
 	"\x18GetRuntimeConfigResponse\x122\n" +
-	"\x06config\x18\x01 \x01(\v2\x1a.platform.v1.RuntimeConfigR\x06config\"\xe2\x04\n" +
+	"\x06config\x18\x01 \x01(\v2\x1a.platform.v1.RuntimeConfigR\x06config\"\x9d\x05\n" +
 	"\x18SaveRuntimeConfigRequest\x12!\n" +
 	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12%\n" +
 	"\x0eapplication_id\x18\x02 \x01(\tR\rapplicationId\x12+\n" +
@@ -1337,7 +1411,9 @@ const file_platform_v1_runtime_config_proto_rawDesc = "" +
 	"\avolumes\x18\f \x03(\v2\x1a.platform.v1.RuntimeVolumeR\avolumes\x12\x18\n" +
 	"\adomains\x18\r \x03(\tR\adomains\x12;\n" +
 	"\tresources\x18\x0e \x01(\v2\x1d.platform.v1.RuntimeResourcesR\tresources\x12'\n" +
-	"\x0fidempotency_key\x18\x0f \x01(\tR\x0eidempotencyKey\"O\n" +
+	"\x0fidempotency_key\x18\x0f \x01(\tR\x0eidempotencyKey\x129\n" +
+	"\vextra_ports\x18\x10 \x03(\v2\x18.platform.v1.RuntimePortR\n" +
+	"extraPorts\"O\n" +
 	"\x19SaveRuntimeConfigResponse\x122\n" +
 	"\x06config\x18\x01 \x01(\v2\x1a.platform.v1.RuntimeConfigR\x06config\"\xe6\x01\n" +
 	"\x1bRestoreRuntimeConfigRequest\x12!\n" +
@@ -1377,7 +1453,7 @@ func file_platform_v1_runtime_config_proto_rawDescGZIP() []byte {
 	return file_platform_v1_runtime_config_proto_rawDescData
 }
 
-var file_platform_v1_runtime_config_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
+var file_platform_v1_runtime_config_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
 var file_platform_v1_runtime_config_proto_goTypes = []any{
 	(*RuntimeResources)(nil),              // 0: platform.v1.RuntimeResources
 	(*RuntimeProbe)(nil),                  // 1: platform.v1.RuntimeProbe
@@ -1386,16 +1462,17 @@ var file_platform_v1_runtime_config_proto_goTypes = []any{
 	(*RuntimeFile)(nil),                   // 4: platform.v1.RuntimeFile
 	(*RuntimeFileInput)(nil),              // 5: platform.v1.RuntimeFileInput
 	(*RuntimeVolume)(nil),                 // 6: platform.v1.RuntimeVolume
-	(*RuntimeConfig)(nil),                 // 7: platform.v1.RuntimeConfig
-	(*GetRuntimeConfigRequest)(nil),       // 8: platform.v1.GetRuntimeConfigRequest
-	(*GetRuntimeConfigResponse)(nil),      // 9: platform.v1.GetRuntimeConfigResponse
-	(*SaveRuntimeConfigRequest)(nil),      // 10: platform.v1.SaveRuntimeConfigRequest
-	(*SaveRuntimeConfigResponse)(nil),     // 11: platform.v1.SaveRuntimeConfigResponse
-	(*RestoreRuntimeConfigRequest)(nil),   // 12: platform.v1.RestoreRuntimeConfigRequest
-	(*RestoreRuntimeConfigResponse)(nil),  // 13: platform.v1.RestoreRuntimeConfigResponse
-	(*CompareRuntimeConfigsRequest)(nil),  // 14: platform.v1.CompareRuntimeConfigsRequest
-	(*RuntimeConfigChange)(nil),           // 15: platform.v1.RuntimeConfigChange
-	(*CompareRuntimeConfigsResponse)(nil), // 16: platform.v1.CompareRuntimeConfigsResponse
+	(*RuntimePort)(nil),                   // 7: platform.v1.RuntimePort
+	(*RuntimeConfig)(nil),                 // 8: platform.v1.RuntimeConfig
+	(*GetRuntimeConfigRequest)(nil),       // 9: platform.v1.GetRuntimeConfigRequest
+	(*GetRuntimeConfigResponse)(nil),      // 10: platform.v1.GetRuntimeConfigResponse
+	(*SaveRuntimeConfigRequest)(nil),      // 11: platform.v1.SaveRuntimeConfigRequest
+	(*SaveRuntimeConfigResponse)(nil),     // 12: platform.v1.SaveRuntimeConfigResponse
+	(*RestoreRuntimeConfigRequest)(nil),   // 13: platform.v1.RestoreRuntimeConfigRequest
+	(*RestoreRuntimeConfigResponse)(nil),  // 14: platform.v1.RestoreRuntimeConfigResponse
+	(*CompareRuntimeConfigsRequest)(nil),  // 15: platform.v1.CompareRuntimeConfigsRequest
+	(*RuntimeConfigChange)(nil),           // 16: platform.v1.RuntimeConfigChange
+	(*CompareRuntimeConfigsResponse)(nil), // 17: platform.v1.CompareRuntimeConfigsResponse
 }
 var file_platform_v1_runtime_config_proto_depIdxs = []int32{
 	1,  // 0: platform.v1.RuntimeConfig.probe:type_name -> platform.v1.RuntimeProbe
@@ -1403,28 +1480,30 @@ var file_platform_v1_runtime_config_proto_depIdxs = []int32{
 	4,  // 2: platform.v1.RuntimeConfig.files:type_name -> platform.v1.RuntimeFile
 	6,  // 3: platform.v1.RuntimeConfig.volumes:type_name -> platform.v1.RuntimeVolume
 	0,  // 4: platform.v1.RuntimeConfig.resources:type_name -> platform.v1.RuntimeResources
-	7,  // 5: platform.v1.GetRuntimeConfigResponse.config:type_name -> platform.v1.RuntimeConfig
-	1,  // 6: platform.v1.SaveRuntimeConfigRequest.probe:type_name -> platform.v1.RuntimeProbe
-	3,  // 7: platform.v1.SaveRuntimeConfigRequest.variables:type_name -> platform.v1.RuntimeVariableInput
-	5,  // 8: platform.v1.SaveRuntimeConfigRequest.files:type_name -> platform.v1.RuntimeFileInput
-	6,  // 9: platform.v1.SaveRuntimeConfigRequest.volumes:type_name -> platform.v1.RuntimeVolume
-	0,  // 10: platform.v1.SaveRuntimeConfigRequest.resources:type_name -> platform.v1.RuntimeResources
-	7,  // 11: platform.v1.SaveRuntimeConfigResponse.config:type_name -> platform.v1.RuntimeConfig
-	7,  // 12: platform.v1.RestoreRuntimeConfigResponse.config:type_name -> platform.v1.RuntimeConfig
-	15, // 13: platform.v1.CompareRuntimeConfigsResponse.changes:type_name -> platform.v1.RuntimeConfigChange
-	8,  // 14: platform.v1.RuntimeConfigService.GetRuntimeConfig:input_type -> platform.v1.GetRuntimeConfigRequest
-	10, // 15: platform.v1.RuntimeConfigService.SaveRuntimeConfig:input_type -> platform.v1.SaveRuntimeConfigRequest
-	14, // 16: platform.v1.RuntimeConfigService.CompareRuntimeConfigs:input_type -> platform.v1.CompareRuntimeConfigsRequest
-	12, // 17: platform.v1.RuntimeConfigService.RestoreRuntimeConfig:input_type -> platform.v1.RestoreRuntimeConfigRequest
-	9,  // 18: platform.v1.RuntimeConfigService.GetRuntimeConfig:output_type -> platform.v1.GetRuntimeConfigResponse
-	11, // 19: platform.v1.RuntimeConfigService.SaveRuntimeConfig:output_type -> platform.v1.SaveRuntimeConfigResponse
-	16, // 20: platform.v1.RuntimeConfigService.CompareRuntimeConfigs:output_type -> platform.v1.CompareRuntimeConfigsResponse
-	13, // 21: platform.v1.RuntimeConfigService.RestoreRuntimeConfig:output_type -> platform.v1.RestoreRuntimeConfigResponse
-	18, // [18:22] is the sub-list for method output_type
-	14, // [14:18] is the sub-list for method input_type
-	14, // [14:14] is the sub-list for extension type_name
-	14, // [14:14] is the sub-list for extension extendee
-	0,  // [0:14] is the sub-list for field type_name
+	7,  // 5: platform.v1.RuntimeConfig.extra_ports:type_name -> platform.v1.RuntimePort
+	8,  // 6: platform.v1.GetRuntimeConfigResponse.config:type_name -> platform.v1.RuntimeConfig
+	1,  // 7: platform.v1.SaveRuntimeConfigRequest.probe:type_name -> platform.v1.RuntimeProbe
+	3,  // 8: platform.v1.SaveRuntimeConfigRequest.variables:type_name -> platform.v1.RuntimeVariableInput
+	5,  // 9: platform.v1.SaveRuntimeConfigRequest.files:type_name -> platform.v1.RuntimeFileInput
+	6,  // 10: platform.v1.SaveRuntimeConfigRequest.volumes:type_name -> platform.v1.RuntimeVolume
+	0,  // 11: platform.v1.SaveRuntimeConfigRequest.resources:type_name -> platform.v1.RuntimeResources
+	7,  // 12: platform.v1.SaveRuntimeConfigRequest.extra_ports:type_name -> platform.v1.RuntimePort
+	8,  // 13: platform.v1.SaveRuntimeConfigResponse.config:type_name -> platform.v1.RuntimeConfig
+	8,  // 14: platform.v1.RestoreRuntimeConfigResponse.config:type_name -> platform.v1.RuntimeConfig
+	16, // 15: platform.v1.CompareRuntimeConfigsResponse.changes:type_name -> platform.v1.RuntimeConfigChange
+	9,  // 16: platform.v1.RuntimeConfigService.GetRuntimeConfig:input_type -> platform.v1.GetRuntimeConfigRequest
+	11, // 17: platform.v1.RuntimeConfigService.SaveRuntimeConfig:input_type -> platform.v1.SaveRuntimeConfigRequest
+	15, // 18: platform.v1.RuntimeConfigService.CompareRuntimeConfigs:input_type -> platform.v1.CompareRuntimeConfigsRequest
+	13, // 19: platform.v1.RuntimeConfigService.RestoreRuntimeConfig:input_type -> platform.v1.RestoreRuntimeConfigRequest
+	10, // 20: platform.v1.RuntimeConfigService.GetRuntimeConfig:output_type -> platform.v1.GetRuntimeConfigResponse
+	12, // 21: platform.v1.RuntimeConfigService.SaveRuntimeConfig:output_type -> platform.v1.SaveRuntimeConfigResponse
+	17, // 22: platform.v1.RuntimeConfigService.CompareRuntimeConfigs:output_type -> platform.v1.CompareRuntimeConfigsResponse
+	14, // 23: platform.v1.RuntimeConfigService.RestoreRuntimeConfig:output_type -> platform.v1.RestoreRuntimeConfigResponse
+	20, // [20:24] is the sub-list for method output_type
+	16, // [16:20] is the sub-list for method input_type
+	16, // [16:16] is the sub-list for extension type_name
+	16, // [16:16] is the sub-list for extension extendee
+	0,  // [0:16] is the sub-list for field type_name
 }
 
 func init() { file_platform_v1_runtime_config_proto_init() }
@@ -1438,7 +1517,7 @@ func file_platform_v1_runtime_config_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_platform_v1_runtime_config_proto_rawDesc), len(file_platform_v1_runtime_config_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   17,
+			NumMessages:   18,
 			NumExtensions: 0,
 			NumServices:   1,
 		},
