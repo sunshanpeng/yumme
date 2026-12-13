@@ -1213,7 +1213,7 @@ k3s kubectl -n yumme-system rollout status deployment/yumme-buildkit --timeout=6
 STAGE_CONTROLPLANE_S=$(( $(date +%s) - _t_cp_start ))
 log "控制面、内置仓库与 BuildKit 已就绪（耗时 ${STAGE_CONTROLPLANE_S}s）"
 
-# 全自动闭环引导：创建集群执行节点、登记资格、签发注册码、登记并校验内置仓库、保存平台策略与默认工作空间配额
+# 全自动闭环引导：创建集群执行节点、签发注册码、登记并校验内置仓库、保存平台策略与默认工作空间
 CURRENT_STAGE="bootstrap-cluster"
 _t_boot_start="$(date +%s)"
 CLUSTER_UID="$(k3s kubectl get namespace kube-system -o jsonpath='{.metadata.uid}')"
@@ -1224,13 +1224,11 @@ BOOTSTRAP_ARGS=(
   --cluster-uid "${CLUSTER_UID}"
   --worker-id cluster-default
   --node-name "默认集群"
-  --qualification-id "${QUAL_ID}"
   --worker-ca-cert /etc/yumme/tls/worker-ca.crt
   --worker-ca-key /etc/yumme/tls/worker-ca.key
   --app-domain "${APP_DOMAIN}"
   --workspace-slug main
   --workspace-name "默认工作空间"
-  --build-concurrency "${WORKER_DEFAULT_BUILD_CONCURRENCY}"
 )
 if [[ "${ENABLE_INTERNAL_REGISTRY}" == "true" ]]; then
   BOOTSTRAP_ARGS+=(
