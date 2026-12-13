@@ -148,6 +148,8 @@ export const PlatformSystemRoute = () => <PlatformPage tab="system" />;
 export const PlatformPolicyRoute = () => <PlatformPage tab="policy" />;
 export const PlatformOAuthClientsRoute = () => <PlatformPage tab="oauth-clients" />;
 export const PlatformAuditRoute = () => <PlatformPage tab="audit" />;
+export const PlatformSettingsRoute = () => <PlatformPage tab="settings" />;
+export const PlatformOIDCRoute = () => <PlatformPage tab="oidc" />;
 
 function GlobalAudit() {
   const pagination = useCursor();
@@ -737,13 +739,15 @@ const scopesField = z
   .refine((value) => splitTokens(value).every((scope) => oauthScopes.includes(scope)), "仅支持 access 与 offline_access");
 const resourcesField = z.string().trim().min(1, "请至少填写一个资源标识");
 const sourceLabel = (source: string) =>
-  source === "pre-registered"
+  source === "MANUAL" || source === "pre-registered"
     ? "预登记"
     : source === "first-party"
       ? "内置官方"
-      : source === "cimd-unverified-publisher"
-        ? "CIMD 自动登记（未验证）"
-        : source;
+      : source === "CIMD"
+        ? "CIMD 自动登记"
+        : source === "cimd-unverified-publisher"
+          ? "CIMD 自动登记（未验证）"
+          : source;
 
 function OAuthClientsPage() {
   const { cursor, onPage } = useCursor();

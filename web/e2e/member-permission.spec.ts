@@ -134,6 +134,10 @@ test("建户激活、直接添加成员、登录与权限门控真实流", async
   await login(memberPage, memberUsername, memberPassword);
 
   // 管理员在工作空间管理「成员与授权」按用户名直接添加成员。
+  // The previous step leaves the page on /platform/users, whose top bar has no
+  // workspace switcher; go back to the workspace route first.
+  await page.goto(`/w/${slug}/apps`);
+  await expect(page.getByRole("button", { name: "切换工作空间" })).toBeVisible({ timeout: 10000 });
   await page.getByRole("button", { name: "切换工作空间" }).click();
   await page.getByRole("menuitem", { name: "空间管理" }).click();
   await expect(page.getByRole("heading", { name: "工作空间管理" })).toBeVisible();
@@ -149,6 +153,9 @@ test("建户激活、直接添加成员、登录与权限门控真实流", async
   await expect(await findRow(page, new RegExp(memberUsername), "新成员行")).toBeVisible({ timeout: 10000 });
 
   // 权限门控：成员可见被加入的空间，但看不到任何未授权应用（查询阶段过滤的空态）。
+  // The member logged in before the admin granted access; reload so the
+  // workspace list refetches and the newly granted workspace appears.
+  await memberPage.reload();
   await memberPage.getByRole("link").filter({ hasText: slug }).click();
   await expect(memberPage.getByRole("heading", { name: "从你的第一个应用开始" })).toBeVisible();
   await expect(memberPage.getByText("当前没有已授权的应用，请联系空间管理员授予应用访问权限。")).toBeVisible();

@@ -31,6 +31,10 @@ func (s *Service) ListSnapshots(ctx context.Context, principal authorization.Pri
 		q := tx.Omit("entries").Where("workspace_id = ? AND application_id = ?", workspaceID, applicationID)
 		if readyOnly {
 			q = q.Where("state = ? AND expires_at > ?", StateReady, now)
+		} else {
+			// Upload sessions share the snapshot table; PENDING/UPLOADED rows are
+			// unverified attempts (including rejected archives), never snapshots.
+			q = q.Where("state IN ?", []string{StateReady, StateExpired})
 		}
 		if afterID != "" {
 			var after snapshotRecord
@@ -67,7 +71,9 @@ func (s *Service) GetSnapshot(ctx context.Context, principal authorization.Princ
 			return authorization.ErrNotFound
 		}
 		var snapshot snapshotRecord
-		if err := tx.First(&snapshot, "id = ? AND workspace_id = ? AND application_id = ?", snapshotID, workspaceID, applicationID).Error; err != nil {
+		// Filter to verified states: upload sessions share the snapshot table, so
+		// PENDING/UPLOADED rows must surface as ErrNotFound like unknown IDs.
+		if err := tx.First(&snapshot, "id = ? AND workspace_id = ? AND application_id = ? AND state IN ?", snapshotID, workspaceID, applicationID, []string{StateReady, StateExpired}).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return authorization.ErrNotFound
 			}

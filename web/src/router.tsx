@@ -109,12 +109,12 @@ const globalPolicy = createRoute({
 const globalSettings = createRoute({
   getParentRoute: () => authenticated,
   path: "/platform/settings",
-  component: lazyRouteComponent(() => import("./pages/inventory"), "RuntimeSettingsPage"),
+  component: lazyRouteComponent(() => import("./pages/platform"), "PlatformSettingsRoute"),
 });
 const globalOIDC = createRoute({
   getParentRoute: () => authenticated,
   path: "/platform/oidc",
-  component: lazyRouteComponent(() => import("./pages/inventory"), "OIDCProvidersPage"),
+  component: lazyRouteComponent(() => import("./pages/platform"), "PlatformOIDCRoute"),
 });
 const globalOAuthClients = createRoute({
   getParentRoute: () => authenticated,
