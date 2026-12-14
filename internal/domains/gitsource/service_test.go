@@ -10,7 +10,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/sunshanpeng/yumme/internal/domains/authorization"
 	"github.com/sunshanpeng/yumme/internal/infra/store/model"
@@ -84,6 +86,45 @@ func hmacSignature(secret string, body []byte) string {
 	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
 }
 
+// assertSameView compares two GitSource views field by field. Timestamps are
+// compared with time.Time.Equal instead of ==: Go's == on time.Time also
+// compares the location pointer and the monotonic clock reading, which
+// legitimately differ between the Go clock that populated a written row and
+// the value scanned back from PostgreSQL (the exact mismatch that broke
+// Linux CI).
+func assertSameView(t *testing.T, got, want *GitSource) {
+	t.Helper()
+	if got == nil || want == nil {
+		t.Fatalf("nil view: got=%+v want=%+v", got, want)
+	}
+	sameTime := func(name string, a, b time.Time) {
+		if !a.Equal(b) {
+			t.Fatalf("%s mismatch: %v (%v) != %v (%v)", name, a, a.Location(), b, b.Location())
+		}
+	}
+	if got.WorkspaceID != want.WorkspaceID ||
+		got.ApplicationID != want.ApplicationID ||
+		got.RepoURL != want.RepoURL ||
+		got.Branch != want.Branch ||
+		got.AuthType != want.AuthType ||
+		got.Username != want.Username ||
+		got.HasToken != want.HasToken ||
+		got.AutoDeploy != want.AutoDeploy ||
+		got.WebhookEnabled != want.WebhookEnabled ||
+		got.WebhookURL != want.WebhookURL ||
+		got.LastCommitSHA != want.LastCommitSHA {
+		t.Fatalf("field mismatch: got=%+v want=%+v", got, want)
+	}
+	sameTime("updatedAt", got.UpdatedAt, want.UpdatedAt)
+	switch {
+	case got.LastTriggeredAt == nil && want.LastTriggeredAt == nil:
+	case got.LastTriggeredAt != nil && want.LastTriggeredAt != nil:
+		sameTime("lastTriggeredAt", *got.LastTriggeredAt, *want.LastTriggeredAt)
+	default:
+		t.Fatalf("lastTriggeredAt mismatch: got=%v want=%v", got.LastTriggeredAt, want.LastTriggeredAt)
+	}
+}
+
 func TestSaveGetRoundtripAndSecretOnce(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
@@ -101,8 +142,12 @@ func TestSaveGetRoundtripAndSecretOnce(t *testing.T) {
 	if err != nil || got == nil {
 		t.Fatal(got, err)
 	}
-	if *got != source {
-		t.Fatal(got)
+	// Timestamps must be compared with Equal (see assertSameView): raw ==
+	// fails on Linux where the saved row carried nanosecond precision and a
+	// monotonic clock reading while Get reads the microsecond TIMESTAMPTZ.
+	assertSameView(t, got, &source)
+	if !got.UpdatedAt.Equal(source.UpdatedAt) {
+		t.Fatalf("Save -> Get roundtrip lost updated_at: %v vs %v", got.UpdatedAt, source.UpdatedAt)
 	}
 	// Unconfigured application yields (nil, nil).
 	missing, err := e.service.Get(ctx, e.admin, "201", "302")
@@ -149,6 +194,66 @@ func extractToken(webhookURL string) string {
 		return ""
 	}
 	return webhookURL[len(prefix):]
+}
+
+// TestSaveUpdatedAtMatchesPersistedRow pins the Linux CI regression: Go's
+// time.Now() carries nanosecond precision and a monotonic clock reading on
+// Linux, while PostgreSQL TIMESTAMPTZ keeps only microseconds in UTC. Save
+// and RotateWebhookSecret must return exactly the persisted value (reloaded
+// from the database and normalized in view), so a Save -> Get roundtrip
+// compares equal on every OS instead of failing on raw struct ==.
+func TestSaveUpdatedAtMatchesPersistedRow(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	// Pin the write clock to a value with a sub-microsecond nanosecond
+	// remainder, making the Linux time.Now() precision deterministic on any
+	// OS (PostgreSQL keeps only 123456 microseconds of the 123456789).
+	pinned := time.Date(2025, 3, 4, 5, 6, 7, 123456789, time.UTC)
+	e.db.NowFunc = func() time.Time { return pinned }
+	source, _ := mustSave(t, e, "301", tokenInput())
+	// The returned timestamp must be the DB-truncated value, not the raw
+	// clock nanoseconds the Go code wrote.
+	if source.UpdatedAt.Nanosecond()%1000 != 0 {
+		t.Fatalf("Save returned raw clock nanoseconds instead of the persisted TIMESTAMPTZ value: %v", source.UpdatedAt)
+	}
+	if source.UpdatedAt.Location() != time.UTC {
+		t.Fatalf("Save returned a non-UTC timestamp: %v (%v)", source.UpdatedAt, source.UpdatedAt.Location())
+	}
+	// time.Time.String renders the m=+… suffix only when a monotonic clock
+	// reading is attached; none may leak into views (Linux time.Now() has one).
+	if strings.Contains(source.UpdatedAt.String(), " m=") {
+		t.Fatalf("Save returned a timestamp with a monotonic clock reading: %v", source.UpdatedAt)
+	}
+	var row record
+	if err := e.db.Where("workspace_id = ? AND application_id = ?", "201", "301").Take(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !source.UpdatedAt.Equal(row.UpdatedAt) {
+		t.Fatalf("Save returned %v but the row stores %v", source.UpdatedAt, row.UpdatedAt)
+	}
+	got, err := e.service.Get(ctx, e.admin, "201", "301")
+	if err != nil || got == nil {
+		t.Fatal(got, err)
+	}
+	assertSameView(t, got, &source)
+	// RotateWebhookSecret also rewrites updated_at; its view must stay
+	// DB-persisted and normalized as well.
+	pinned = pinned.Add(time.Second)
+	rotated, _, err := e.service.RotateWebhookSecret(ctx, e.admin, "201", "301")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rotated.UpdatedAt.Nanosecond()%1000 != 0 || rotated.UpdatedAt.Location() != time.UTC || strings.Contains(rotated.UpdatedAt.String(), " m=") {
+		t.Fatalf("RotateWebhookSecret returned a non-normalized timestamp: %v", rotated.UpdatedAt)
+	}
+	if !rotated.UpdatedAt.After(source.UpdatedAt) {
+		t.Fatalf("rotation must bump updated_at: %v <= %v", rotated.UpdatedAt, source.UpdatedAt)
+	}
+	got, err = e.service.Get(ctx, e.admin, "201", "301")
+	if err != nil || got == nil {
+		t.Fatal(got, err)
+	}
+	assertSameView(t, got, &rotated)
 }
 
 func TestSaveValidatesInput(t *testing.T) {

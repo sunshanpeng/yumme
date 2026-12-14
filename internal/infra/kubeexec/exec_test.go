@@ -202,7 +202,7 @@ func openCommand(sessionID string, mutate func(*platformv1.WorkerExecCommand)) *
 
 func TestResolveTargetPodDeniesSystemAndReservedSlugs(t *testing.T) {
 	manager, _ := newTestManager(t, fixtureClientset(), nil, nil)
-	for _, slug := range []string{"yumme-system", "kube-system", "kube-public", "kube-node-lease", "default", "kube", "prod", "yumme", "UPPER", "a--b", "a_b"} {
+	for _, slug := range []string{"yumme-system", "kube-system", "kube-public", "kube-node-lease", "kube", "prod", "yumme", "UPPER", "a--b", "a_b"} {
 		_, _, _, err := manager.resolveTargetPod(context.Background(), openCommand("t", func(cmd *platformv1.WorkerExecCommand) {
 			cmd.SpaceSlug = slug
 		}))

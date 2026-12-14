@@ -31,7 +31,7 @@ usage() {
   cat >&2 <<'EOF'
 用法：
   # Remote execution without git clone (China example):
-  curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/sunshanpeng/yumme/main/scripts/join.sh | sudo bash -s -- \
+  curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/yumme-dev/yumme/main/scripts/join.sh | sudo bash -s -- \
     --server-url https://<主节点IP>:6443 --token <k3s-node-token> --region cn [选项]
 
   # Or run from a repo checkout:

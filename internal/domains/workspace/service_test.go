@@ -291,7 +291,7 @@ func TestWorkspaceCreateRestrictedToInstanceAdminsAndReservedNames(t *testing.T)
 	if created.Role != "instance_admin" {
 		t.Fatalf("创建者应保留全局管理员角色: %s", created.Role)
 	}
-	for _, slug := range []string{"kube-system", "default", "yumme-system"} {
+	for _, slug := range []string{"kube-system", "yumme-system"} {
 		if _, err := service.Create(ctx, root, workspace.CreateInput{Name: "保留测试", Slug: slug}); !errors.Is(err, authorization.ErrInvalid) {
 			t.Fatalf("保留名 %s 应被拒绝: %v", slug, err)
 		}

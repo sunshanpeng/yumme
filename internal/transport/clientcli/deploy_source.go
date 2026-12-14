@@ -13,6 +13,7 @@ import (
 type deploySourceOptions struct {
 	dryRun, buildOnly, noWait bool
 	timeout                   time.Duration
+	imageRef, registryID      string
 }
 
 type deploySourcePreview struct {
@@ -29,6 +30,22 @@ func (a *clientApp) deploySourceCommand() *cobra.Command {
 			if options.timeout <= 0 {
 				return fail("INVALID_ARGUMENT", 2, false, "等待时限必须大于零")
 			}
+			if options.imageRef != "" {
+				if len(args) > 0 {
+					return fail("INVALID_ARGUMENT", 2, false, "使用 --image 直接部署镜像时不要传入本地源码目录")
+				}
+				if options.buildOnly {
+					return fail("INVALID_ARGUMENT", 2, false, "--image 与 --build-only 不能同时使用")
+				}
+				ctx, cancel := context.WithTimeout(cmd.Context(), options.timeout)
+				defer cancel()
+				cmd.SetContext(ctx)
+				a.ctx = ctx
+				return a.deployImage(cmd, options)
+			}
+			if options.registryID != "" {
+				return fail("INVALID_ARGUMENT", 2, false, "--registry 仅在与 --image 一起使用时有效")
+			}
 			directory := "."
 			if len(args) != 0 {
 				directory = args[0]
@@ -44,11 +61,86 @@ func (a *clientApp) deploySourceCommand() *cobra.Command {
 			return a.deploySource(cmd, root, options)
 		},
 	}
+	cmd.Flags().StringVar(&options.imageRef, "image", "", "直接部署的 OCI 镜像引用（如 ghcr.io/owner/app:sha-abc1234），跳过源码上传与构建")
+	cmd.Flags().StringVar(&options.registryID, "registry", "", "托管镜像仓库 ID，为私有镜像提供拉取凭据；仅与 --image 搭配")
 	cmd.Flags().BoolVar(&options.dryRun, "dry-run", false, "预览上传文件、构建方式和目标，不上传")
 	cmd.Flags().BoolVar(&options.buildOnly, "build-only", false, "构建并验证镜像，不发布")
 	cmd.Flags().BoolVar(&options.noWait, "no-wait", false, "构建受理后返回，由控制面继续处理")
 	cmd.Flags().DurationVar(&options.timeout, "timeout", 75*time.Minute, "客户端等待时限；到期不取消服务端任务")
 	return cmd
+}
+
+// deployImage directly deploys an external OCI image without uploading or
+// building source. Target resolution prefers --workspace/--application flags or
+// YUMME_WORKSPACE/YUMME_APPLICATION env vars so CI runners do not need a local
+// directory binding.
+func (a *clientApp) deployImage(cmd *cobra.Command, options deploySourceOptions) error {
+	ctx := cmd.Context()
+	c, profile, err := a.client()
+	if err != nil {
+		return err
+	}
+	var ws, app string
+	if a.v.GetString("workspace") != "" || a.v.GetString("application") != "" {
+		ws, app, err = a.projectTarget(profile, "")
+	} else if root, dirErr := projectDirectory("."); dirErr == nil {
+		ws, app, err = a.projectTarget(profile, root)
+	} else {
+		ws, app, err = requireTarget(profile)
+	}
+	if err != nil {
+		return err
+	}
+	resolved, err := c.inventory.ResolveExecution(ctx, auth(c.token, &platformv1.ResolveExecutionRequest{WorkspaceId: ws, ApplicationId: app, Runtime: true}))
+	if err != nil {
+		return rpcError(err)
+	}
+	execution := resolved.Msg.GetSummary()
+	if execution == nil {
+		return fail("INVALID_RESPONSE", 1, false, "未返回执行策略")
+	}
+	if !execution.GetReady() || execution.GetPolicyRevision() < 1 {
+		return fail("DEPLOYMENT_NOT_READY", 6, false, "运行条件未就绪。"+execution.GetReason())
+	}
+	expected, err := c.deploymentExpected(ctx, ws, app)
+	if err != nil {
+		return err
+	}
+	preview, err := c.deployment.PreviewDeployment(ctx, auth(c.token, &platformv1.PreviewDeploymentRequest{
+		WorkspaceId: ws, ApplicationId: app, ImageRef: options.imageRef, RegistryId: options.registryID,
+		RuntimeConfigRevision: expected.GetConfigRevision(), ExpectedPolicyRevision: execution.GetPolicyRevision(), Expected: expected,
+	}))
+	if err != nil {
+		return rpcError(err)
+	}
+	if options.dryRun {
+		return output(cmd, preview.Msg)
+	}
+	key, err := newKey()
+	if err != nil {
+		return err
+	}
+	created, err := c.deployment.CreateDeployment(ctx, auth(c.token, &platformv1.CreateDeploymentRequest{
+		WorkspaceId: ws, ApplicationId: app, ImageRef: options.imageRef, RegistryId: options.registryID,
+		RuntimeConfigRevision: expected.GetConfigRevision(), ExpectedPolicyRevision: execution.GetPolicyRevision(),
+		Expected: expected, IdempotencyKey: key,
+	}))
+	if err != nil {
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "镜像 %s，发布请求幂等键 %s。请先核对发布列表。\n", options.imageRef, key)
+		return rpcError(err)
+	}
+	deployment := created.Msg.GetDeployment()
+	if deployment.GetOperation().GetId() == "" {
+		return fail("INVALID_RESPONSE", 1, false, "未返回发布操作 ID")
+	}
+	if options.noWait {
+		return output(cmd, created.Msg)
+	}
+	deployment, err = a.waitDeployment(cmd, c.base, ws, app, deployment)
+	if err != nil {
+		return err
+	}
+	return output(cmd, &platformv1.GetDeploymentResponse{Deployment: deployment})
 }
 
 func (a *clientApp) deploySource(cmd *cobra.Command, root string, options deploySourceOptions) error {
@@ -216,32 +308,43 @@ func (a *clientApp) releaseSource(cmd *cobra.Command, base, ws, app string, buil
 		return rpcError(err)
 	}
 	deployment := created.Msg.GetDeployment()
-	id := deployment.GetOperation().GetId()
-	if id == "" {
+	if deployment.GetOperation().GetId() == "" {
 		return fail("INVALID_RESPONSE", 1, false, "未返回发布操作 ID")
 	}
+	deployment, err = a.waitDeployment(cmd, base, ws, app, deployment)
+	if err != nil {
+		return err
+	}
+	return output(cmd, &platformv1.GetDeploymentResponse{Deployment: deployment})
+}
+
+// waitDeployment polls the deployment operation until it reaches a terminal
+// state; the acceptance hint goes to stderr.
+func (a *clientApp) waitDeployment(cmd *cobra.Command, base, ws, app string, deployment *platformv1.Deployment) (*platformv1.Deployment, error) {
+	id := deployment.GetOperation().GetId()
 	_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "发布已受理。可用 yumme deploy get %s --workspace %s --application %s 查看进度。\n", id, ws, app)
+	ctx := cmd.Context()
 	for {
 		switch operation := deployment.GetOperation(); operation.GetState() {
 		case "SUCCEEDED":
-			return output(cmd, &platformv1.GetDeploymentResponse{Deployment: deployment})
+			return deployment, nil
 		case "FAILED", "SUPERSEDED":
-			return fail("DEPLOYMENT_FAILED", 1, false, fmt.Sprintf("发布 %s 结束于 %s（%s）", id, operation.GetState(), operation.GetErrorCode()))
+			return nil, fail("DEPLOYMENT_FAILED", 1, false, fmt.Sprintf("发布 %s 结束于 %s（%s）", id, operation.GetState(), operation.GetErrorCode()))
 		}
 		if err := waitContext(cmd, 2*time.Second); err != nil {
-			return err
+			return nil, err
 		}
 		c, err := a.clientForServer(base)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		result, err := c.deployment.GetDeployment(ctx, auth(c.token, &platformv1.GetDeploymentRequest{WorkspaceId: ws, ApplicationId: app, OperationId: id}))
 		if err != nil {
-			return rpcError(err)
+			return nil, rpcError(err)
 		}
 		deployment = result.Msg.GetDeployment()
 		if deployment.GetOperation().GetId() != id {
-			return fail("INVALID_RESPONSE", 1, false, "未返回当前发布操作")
+			return nil, fail("INVALID_RESPONSE", 1, false, "未返回当前发布操作")
 		}
 	}
 }

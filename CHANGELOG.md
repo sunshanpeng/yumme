@@ -8,7 +8,7 @@
 - **统一应用模型与三种交付模式（`SOURCE` / `IMAGE` / `TEMPLATE`）**：应用是唯一的一等交付载体，创建应用时在「源码部署（本地上传 / Git Webhook 自动构建）」「镜像直部署（直接指定 OCI/Docker 镜像）」「模板一键部署（内置目录的托管服务与开源应用）」三种模式中选择；工作空间列表提供交付模式筛选，镜像与模板应用隐藏无关的「构建」子视图，应用概览新增「连接与访问信息」卡片（内网地址、端口与连接串汇总，凭据按需解密并记入 `application.connection.reveal` 审计）。
 - **内置应用模板目录（9 个模板、4 类）**：数据库（PostgreSQL `18-alpine`、Redis `8-alpine`、MySQL `8.4`）、消息队列（Apache Kafka `3.9.0` KRaft 单节点、Apache Pulsar `4.0.4` Standalone，基于 JVM 建议节点预留至少 1 GiB 可用内存）、对象存储（RustFS，S3 API 9000 + 内网控制台 9001）、开源与可观测应用（Grafana `11.6.0`、VictoriaMetrics `v1.115.0`、VictoriaLogs `v1.20.0`）。模板部署自动生成持久卷、资源默认值、探针与预设变量；敏感变量（数据库密码、管理密码等）部署时以加密随机值生成并密文保存，仅在「连接与访问信息」按需解密。原独立的「一键托管基础数据库」入口由模板一键部署取代。
 - **`TCP` 运行类型与 `extra_ports` 附加端口**：`TCP` 应用仅创建集群内网 ClusterIP Service 与 TCP 端口探针，绝不绑定公网域名或 Ingress；`HTTP` 与 `TCP` 应用可声明最多 8 个附加内网端口（同一 Service 上追加 ClusterIP TCP 端口），服务双端口中间件（如 Pulsar 6650+8080、RustFS 9000+9001）。
-- **镜像直接部署**：预览与部署可跳过源码上传与构建，直接指定公网或私有 OCI/Docker 镜像引用（如 `nginx:alpine`、`ghcr.io/org/app:v1.2.3`），可选绑定受管仓库凭据拉取私有镜像；发布、回滚、启停与恢复同样适用，控制面无需访问镜像仓库网络。
+- **镜像直接部署**：预览与部署可跳过源码上传与构建，直接指定公网或私有 OCI/Docker 镜像引用（如 `nginx:alpine`、`ghcr.io/org/app:v1.2.3`），可选绑定受管仓库凭据拉取私有镜像；发布、回滚、启停与恢复同样适用，控制面无需访问镜像仓库网络。CLI 新增 `yumme deploy --image <ref> [--registry <id>]` 与低阶 `deploy preview/create --image` 支持（CI 环境变量直驱，无需目录绑定），并配套 [GitHub CI/CD 接入指南](docs/github-ci-cd.md) 及仓库 `main` 分支自动推送 GHCR 镜像的 CI 任务。
 - **Git 仓库拉取与 Webhook 自动部署**：应用可配置 HTTPS Git 仓库地址、分支与可选加密令牌（`ENC(v1.…)` 密文存储），提供唯一 Webhook URL（`/webhooks/git/:token`）与加密签名密钥，支持 GitHub/Gitea/Forgejo `X-Hub-Signature-256`、通用 `X-Yumme-Signature-256` 与 GitLab `X-Gitlab-Token` 验签；Push 自动构建与手动「从 Git 构建」复用现有 Dockerfile/Railpack + BuildKit 流水线，构建记录保留仓库地址、分支与提交 SHA。
 - **容器 Web 终端**：应用维护者与管理员可在应用「运行观测」打开浏览器交互式容器终端（`/bin/sh` 或 `/bin/bash`），经同源校验、RBAC（`runtime:write`）与审计后，由无状态控制面经 worker mTLS 流桥接至目标应用容器；明确拒绝访问 `yumme-system` 与 `kube-system`。
 
@@ -16,11 +16,14 @@
 - **许可证由 `FSL-1.1-ALv2` 变更为 Apache License 2.0**；代码注释与 git 提交信息规范切换为英文（产品与技术文档仍为中文）。
 - **数据库增量迁移 `migrations/02_v0_2_0_core_features.sql`（Goose 版本 `2`）**：新增 `application_git_sources` 表，`builds` 新增 `source_type`（`SNAPSHOT`/`GIT`）与 `git_repo_url`/`git_branch`/`git_commit_sha`，`application_releases` 支持纯镜像发布（新增 `image_ref`，产物列放宽为可空）。
 - **数据库增量迁移 `migrations/03_v0_2_0_unified_apps.sql`（Goose 版本 `3`）**：落地统一应用模型——删除开发期临时引入的 `managed_databases` 表（托管数据库改以 `deploy_mode = 'TEMPLATE'` 的普通应用交付），`applications` 新增 `deploy_mode`（默认 `SOURCE`）与 `template_id`（仅模板应用非空），`application_placements.runtime_type` 放宽为 `HTTP` / `TCP` / `WORKER`。原地前向迁移，不清理、不重建任何既有应用、发布、日志与卷数据。
+- **默认工作空间标识调整为 `default` 与默认仓库迁至 `yumme-dev/yumme`**：一键安装（`scripts/install.sh`）与 `bootstrap-cluster` 的默认工作空间由 `main` 调整为 `default`（对应运行时命名空间 `prod-default`，并从保留空间名名单移除 `default`）；`scripts/install.sh`、`scripts/join.sh` 默认 GitHub 仓库与 GHCR 前缀同步更新为 `yumme-dev/yumme` 与 `ghcr.io/yumme-dev`。
 - **控制台视觉与官网（`yumme-website`）统一**：默认深色 Cool Slate / Deep Graphite 画布 + Signal Emerald（`#10b981`）主强调色，提供深色 / 浅色 / 跟随系统三态主题切换（偏好存储于 `localStorage["yumme:theme"]`，顶栏与登录页均可切换）；品牌标识复用官网 Y 形节点拓扑图 SVG `BrandLogo` 与 `favicon.svg`；主题经符合严格 CSP 的静态脚本 `/theme-init.js` 零闪烁初始化（`script-src 'self'` 不变）；字体改为本地打包的 `@fontsource/ibm-plex-sans` 与 `@fontsource/jetbrains-mono` latin 子集，不再外链 Google Fonts。
 
 ### 修复
 - **运行观察心跳**：worker 持久运行采集器按固定间隔（默认 30 秒）周期重发运行观察，控制面对同一 Pod 的监控心跳保持 `RUNNING` 并只刷新观察时间，修复健康应用在 90 秒无新观察后被误判为「状态未知」的问题。
 - **无状态 worker 事件序号自愈**：部署命令携带下一事件序号（`next_event_seq`）、序号冲突回执携带期望序号（`expected_next_seq`），worker journal 在 Pod 重启后按控制面回执播种并重同步 `deployment` / `runtime-log` 通道序号，消除重启后的 `SEQUENCE_CONFLICT` 日志噪音。
+- **Linux CI `gitsource` 时间精度比对修复**：`gitsource.Service` 写后在同事务回读持久化 `TIMESTAMPTZ`（微秒 UTC、无单调时钟）并规范化测试断言，修复 Linux 环境下 `TestSaveGetRoundtripAndSecretOnce` 因纳秒/单调时钟差异导致的 CI 失败。
+- **闲置标签页 CSRF 失效自愈**：`yumme_csrf` Cookie 有效期与会话 7 天绝对期限对齐（原为 gorilla/csrf 固定 12 小时默认值，长时间挂机的标签页会话仍有效但 CSRF Cookie 已过期）；CSRF 拒绝统一返回 `403` 并携带 `X-Yumme-Error: csrf_invalid` 响应头，Web 控制台据此单飞静默 `GET /auth/csrf` 刷新令牌并对原请求至多重试一次，不再要求手动刷新页面；业务 `403` 不重试，CSRF 安全属性与来源校验全部保持不变。
 
 ## [v0.1.0] - 2026-12-13
 

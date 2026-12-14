@@ -104,7 +104,7 @@ Yumme 采用**先装 k3s、全组件容器化部署**，且**一个 k3s 集群�
 
 ```bash
 # 国内主机单行一键安装（免 git clone；传入 --acme-email 开启 Let's Encrypt 自动 HTTPS）
-curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/sunshanpeng/yumme/main/scripts/install.sh | sudo bash -s -- \
+curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/yumme-dev/yumme/main/scripts/install.sh | sudo bash -s -- \
   --console-domain control.example.com \
   --app-domain apps.example.com \
   --acme-email ops@example.com \
@@ -112,7 +112,7 @@ curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/sunshanpeng/yu
   --non-interactive --json
 
 # 国外主机单行一键安装（直连 GitHub；可追加 --version v0.1.0 固定版本）
-curl -fsSL https://raw.githubusercontent.com/sunshanpeng/yumme/main/scripts/install.sh | sudo bash -s -- \
+curl -fsSL https://raw.githubusercontent.com/yumme-dev/yumme/main/scripts/install.sh | sudo bash -s -- \
   --console-domain control.example.com \
   --app-domain apps.example.com \
   --acme-email ops@example.com \
@@ -120,7 +120,7 @@ curl -fsSL https://raw.githubusercontent.com/sunshanpeng/yumme/main/scripts/inst
   --non-interactive --json
 
 # 后续节点加入同一集群（第一台安装完成后会直接输出免 git clone 的完整单行命令）
-curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/sunshanpeng/yumme/main/scripts/join.sh | sudo bash -s -- \
+curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/yumme-dev/yumme/main/scripts/join.sh | sudo bash -s -- \
   --server-url https://<主节点内网IP>:6443 \
   --token <k3s-node-token> \
   --region cn --non-interactive --json
@@ -160,7 +160,7 @@ worker 主动建立长连接，部署在客户网络时通常只需允许它访�
 ```
 
 `auth login` 使用浏览器 OAuth。使用个人访问令牌时，通过 `yumme auth token --server https://control.example.com --token-stdin` 从标准输入保存 PAT。
-`yumme use` 绑定当前目录。确认应用运行配置后，`yumme deploy` 上传源码、构建并等待发布结果。Agent 也可通过控制面的远程 Streamable HTTP MCP 接入。认证和代理配置见[运维手册](docs/operations.md#身份接入)。
+`yumme use` 绑定当前目录。确认应用运行配置后，`yumme deploy` 上传源码、构建并等待发布结果；CI 场景下亦可执行 `yumme deploy --image <镜像引用> [--registry <id>]` 直接部署外部镜像（如 GHCR），详见 [GitHub CI/CD 接入指南](docs/github-ci-cd.md)。Agent 也可通过控制面的远程 Streamable HTTP MCP 接入。认证和代理配置见[运维手册](docs/operations.md#身份接入)。
 
 ## 常用配置
 
@@ -213,6 +213,7 @@ docker compose exec redis redis-cli --scan --pattern 'session:*'
 
 - [产品文档](docs/product.md)涵盖交付方式、权限、源码构建、发布和运行维护。
 - [技术文档](docs/technical.md)涵盖进程、接口、数据、执行和验收，链接至架构图与运维手册。
+- [GitHub CI/CD 接入指南](docs/github-ci-cd.md)涵盖 GitHub Actions → GHCR → `yumme deploy --image` 与 GitHub Webhook 两种自动部署路径及 AI Agent 接入清单。
 - 项目约定：[AGENTS.md](AGENTS.md)
 
 ## 许可证

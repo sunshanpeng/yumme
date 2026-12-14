@@ -329,7 +329,7 @@ func newBootstrapClusterCommand(config *viper.Viper) *cobra.Command {
 	cmd.Flags().StringVar(&in.RegistryUsername, "registry-username", "", "输出镜像仓库用户名")
 	cmd.Flags().StringVar(&in.RegistryPassword, "registry-password", "", "输出镜像仓库密码（推荐通过环境变量传入或仅在本机引导使用）")
 	cmd.Flags().BoolVar(&in.VerifyRegistry, "verify-registry", true, "是否真实网络探测并验证输出镜像仓库")
-	cmd.Flags().StringVar(&in.WorkspaceSlug, "workspace-slug", "main", "默认工作空间标识（留空跳过创建）")
+	cmd.Flags().StringVar(&in.WorkspaceSlug, "workspace-slug", "default", "默认工作空间标识（留空跳过创建）")
 	cmd.Flags().StringVar(&in.WorkspaceName, "workspace-name", "默认工作空间", "默认工作空间显示名称")
 	return cmd
 }

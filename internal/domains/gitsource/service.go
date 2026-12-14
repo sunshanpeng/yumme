@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/sunshanpeng/yumme/internal/domains/audit"
@@ -124,8 +125,16 @@ func (s *Service) webhookURL(token string) string {
 	return s.publicBaseURL + WebhookURLPath + token
 }
 
-// view converts the stored row into the public GitSource view.
+// view converts the stored row into the public GitSource view. Timestamps
+// are normalized to UTC so views are deterministic across drivers and OSes;
+// callers comparing views must use time.Time.Equal, because == on time.Time
+// also compares the location pointer and the monotonic clock reading.
 func (s *Service) view(value record) GitSource {
+	var lastTriggeredAt *time.Time
+	if value.LastTriggeredAt != nil {
+		utc := value.LastTriggeredAt.UTC()
+		lastTriggeredAt = &utc
+	}
 	return GitSource{
 		WorkspaceID:     value.WorkspaceID,
 		ApplicationID:   value.ApplicationID,
@@ -138,9 +147,19 @@ func (s *Service) view(value record) GitSource {
 		WebhookEnabled:  value.WebhookEnabled,
 		WebhookURL:      s.webhookURL(value.WebhookToken),
 		LastCommitSHA:   value.LastCommitSHA,
-		LastTriggeredAt: value.LastTriggeredAt,
-		UpdatedAt:       value.UpdatedAt,
+		LastTriggeredAt: lastTriggeredAt,
+		UpdatedAt:       value.UpdatedAt.UTC(),
 	}
+}
+
+// reloadRecord re-reads the just-written row inside the same transaction so
+// returned views carry exactly the persisted TIMESTAMPTZ values: microsecond
+// precision in UTC with no monotonic clock reading. The in-memory value after
+// a GORM write holds Go's time.Now() — nanosecond precision with a monotonic
+// reading on Linux — which fails raw struct equality against values scanned
+// back from PostgreSQL by Get.
+func reloadRecord(tx *gorm.DB, workspaceID, appID string, value *record) error {
+	return tx.Where("workspace_id = ? AND application_id = ?", workspaceID, appID).Take(value).Error
 }
 
 func generateWebhookToken() (string, error) {
@@ -278,6 +297,10 @@ func (s *Service) Save(ctx context.Context, p authorization.Principal, workspace
 			if err := tx.Create(&value).Error; err != nil {
 				return err
 			}
+			// Adopt the persisted updated_at so Save's view matches what Get reads.
+			if err := reloadRecord(tx, workspaceID, appID, &value); err != nil {
+				return err
+			}
 			secret = webhookSecret
 		} else {
 			// Updates keep the webhook token and secret; only the credential
@@ -302,6 +325,10 @@ func (s *Service) Save(ctx context.Context, p authorization.Principal, workspace
 				return invalid("TOKEN 认证需要提供访问令牌")
 			}
 			if err := tx.Save(&value).Error; err != nil {
+				return err
+			}
+			// Adopt the persisted updated_at so Save's view matches what Get reads.
+			if err := reloadRecord(tx, workspaceID, appID, &value); err != nil {
 				return err
 			}
 			secret = ""
@@ -392,6 +419,10 @@ func (s *Service) RotateWebhookSecret(ctx context.Context, p authorization.Princ
 		}
 		value.EncryptedWebhookSecret = encrypted
 		if err := tx.Save(&value).Error; err != nil {
+			return err
+		}
+		// Adopt the persisted updated_at so the view matches what Get reads.
+		if err := reloadRecord(tx, workspaceID, appID, &value); err != nil {
 			return err
 		}
 		if err := audit.Record(tx, current.UserID, "git_source.rotate_secret", "git_source", appID, &workspaceID, &appID); err != nil {

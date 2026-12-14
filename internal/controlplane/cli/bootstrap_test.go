@@ -90,7 +90,7 @@ func TestRunBootstrapClusterIdempotent(t *testing.T) {
 		RegistryUsername: "yumme",
 		RegistryPassword: "secret-password",
 		VerifyRegistry:   false,
-		WorkspaceSlug:    "main",
+		WorkspaceSlug:    "default",
 		WorkspaceName:    "默认工作空间",
 	}
 
@@ -98,7 +98,7 @@ func TestRunBootstrapClusterIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("首次 bootstrap-cluster 失败: %v", err)
 	}
-	if first.NodeID == "" || first.RegistrationToken == "" || first.RegistryID == "" || first.PolicyRevision != 1 || first.WorkspaceID == "" || first.WorkspaceSlug != "main" {
+	if first.NodeID == "" || first.RegistrationToken == "" || first.RegistryID == "" || first.PolicyRevision != 1 || first.WorkspaceID == "" || first.WorkspaceSlug != "default" {
 		t.Fatalf("首次 bootstrap-cluster 返回不完整: %+v", first)
 	}
 

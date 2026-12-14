@@ -14,13 +14,47 @@ import { DeploymentService } from "../gen/platform/v1/deployment_pb";
 
 export type OAuthConnection = { id: string; clientId: string; resource: string; scopes: string[]; createdAt: string; expiresAt: string; revoked: boolean };
 
-// CSRF 只放在内存；会话由 HttpOnly Cookie 保存，不向浏览器存储写入秘密。
-export function createPlatformConnection(fetcher: typeof fetch = (...args) => fetch(...args)) {
+// CSRF token is kept in memory only; the session lives in an HttpOnly cookie
+// and no secret is ever written to browser storage.
+const CSRF_MAX_AGE_MS = 30 * 60 * 1000;
+const TAB_IDLE_REFRESH_MS = 5 * 60 * 1000;
+const CSRF_INVALID_HEADER = "x-yumme-error";
+const CSRF_INVALID_MARKER = "csrf_invalid";
+const CSRF_REJECTED_MESSAGE = "安全校验失败";
+
+// Explicit CSRF rejection signature from the session middleware: HTTP 403 with
+// the X-Yumme-Error marker header (Connect surfaces response headers on
+// ConnectError.metadata as lowercase keys), or for backends deployed before
+// that header existed, the legacy "安全校验失败" message. Business RBAC denials
+// carry neither signal, so they are never mistaken for CSRF failures.
+function isCsrfConnectError(error: unknown): boolean {
+  if (!(error instanceof ConnectError)) return false;
+  if (error.metadata.get(CSRF_INVALID_HEADER) === CSRF_INVALID_MARKER) return true;
+  return error.code === Code.PermissionDenied && error.rawMessage.includes(CSRF_REJECTED_MESSAGE);
+}
+
+// Same detection for raw fetch responses; only 403 responses are inspected (via
+// clone) so success bodies are never consumed a second time.
+async function isCsrfResponse(response: Response): Promise<boolean> {
+  if (response.status !== 403) return false;
+  if (response.headers.get("X-Yumme-Error") === CSRF_INVALID_MARKER) return true;
+  try {
+    return (await response.clone().text()).includes(CSRF_REJECTED_MESSAGE);
+  } catch {
+    return false;
+  }
+}
+
+export function createPlatformConnection(fetcher?: typeof fetch) {
+  const doFetch: typeof fetch = fetcher ?? ((...args) => fetch(...args));
   let csrfToken = "";
+  let csrfFetchedAt = 0;
   let pending: Promise<string> | undefined;
-  async function csrf(): Promise<string> {
-    if (csrfToken) return csrfToken;
-    pending ??= fetcher("/auth/csrf", { credentials: "same-origin", cache: "no-store" })
+  // Serve the cached token while it is fresh; otherwise (or when forced) join
+  // the in-flight refresh so concurrent callers share one /auth/csrf request.
+  async function csrf(forceRefresh = false): Promise<string> {
+    if (!forceRefresh && csrfToken && Date.now() - csrfFetchedAt < CSRF_MAX_AGE_MS) return csrfToken;
+    pending ??= doFetch("/auth/csrf", { credentials: "same-origin", cache: "no-store" })
       .then(async (response) => {
         if (!response.ok) throw new Error("无法初始化安全会话，请重试");
         const data: unknown = await response.json();
@@ -28,24 +62,93 @@ export function createPlatformConnection(fetcher: typeof fetch = (...args) => fe
           throw new Error("服务端未返回 CSRF 令牌");
         }
         csrfToken = data.csrfToken;
+        csrfFetchedAt = Date.now();
         return csrfToken;
       }).finally(() => { pending = undefined; });
     return pending;
   }
+  // Single-flight refresh after an explicit CSRF rejection: if another caller
+  // already obtained a different token, reuse it instead of hitting /auth/csrf
+  // again; otherwise clear the cache and force one deduplicated refresh.
+  async function refreshCsrf(staleToken: string): Promise<string> {
+    if (csrfToken && csrfToken !== staleToken) return csrfToken;
+    csrfToken = "";
+    csrfFetchedAt = 0;
+    return csrf(true);
+  }
+  function setCsrfToken(value: string) {
+    if (value) {
+      csrfToken = value;
+      csrfFetchedAt = Date.now();
+    }
+  }
+  function resetCsrf() {
+    csrfToken = "";
+    csrfFetchedAt = 0;
+  }
+  // Send once with the cached token; on an explicit CSRF rejection refresh the
+  // token silently and retry at most once. The server rejects CSRF failures
+  // before any handler runs, so the replay is side-effect-free; a token that is
+  // still rejected is dropped so the next manual action fetches a fresh one.
+  async function fetchWithCsrf(url: string, buildInit: (token: string) => RequestInit): Promise<Response> {
+    const token = await csrf();
+    let response = await doFetch(url, buildInit(token));
+    if (await isCsrfResponse(response)) {
+      const fresh = await refreshCsrf(token);
+      response = await doFetch(url, buildInit(fresh));
+      if (await isCsrfResponse(response)) resetCsrf();
+    }
+    return response;
+  }
+  // After a long idle period in a hidden tab, drop the cached token so the next
+  // request fetches a fresh one (the server may have rotated the cookie in the
+  // meantime). Attached only for the default-fetch connection so tests creating
+  // many connections with custom fetchers do not accumulate listeners.
+  if (!fetcher && typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    let hiddenAt = 0;
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") {
+        hiddenAt = Date.now();
+      } else if (document.visibilityState === "visible") {
+        if (hiddenAt && Date.now() - hiddenAt >= TAB_IDLE_REFRESH_MS) resetCsrf();
+        hiddenAt = 0;
+      }
+    });
+  }
   const security: Interceptor = (next) => async (request) => {
-    request.header.set("X-CSRF-Token", await csrf());
-    // 写请求不自动重放，避免令牌过期或网络错误触发重复操作。
-    try { return await next(request); }
-    catch (error) {
+    const token = await csrf();
+    request.header.set("X-CSRF-Token", token);
+    try {
+      return await next(request);
+    } catch (error) {
+      if (isCsrfConnectError(error)) {
+        // Explicit CSRF rejection: the server rejected the request before any
+        // handler ran, so replaying once with a fresh token is side-effect-free.
+        const fresh = await refreshCsrf(token);
+        request.header.set("X-CSRF-Token", fresh);
+        try {
+          return await next(request);
+        } catch (retryError) {
+          if (isCsrfConnectError(retryError)) {
+            // Still rejected: drop the cache so a later manual retry fetches fresh.
+            resetCsrf();
+          } else if (retryError instanceof ConnectError && retryError.code === Code.Unauthenticated && typeof window !== "undefined") {
+            window.dispatchEvent(new Event("yumme:session-expired"));
+          }
+          throw retryError;
+        }
+      }
       if (error instanceof ConnectError && error.code === Code.Unauthenticated && typeof window !== "undefined") {
+        resetCsrf();
         window.dispatchEvent(new Event("yumme:session-expired"));
       }
+      // Non-CSRF failures, including business RBAC 403s, are never replayed.
       throw error;
     }
   };
   const transport = createConnectTransport({
     baseUrl: "/api", useHttpGet: false, interceptors: [security],
-    fetch: (input, init) => fetcher(input, { ...init, credentials: "same-origin" }),
+    fetch: (input, init) => doFetch(input, { ...init, credentials: "same-origin" }),
   });
   return {
     transport,
@@ -62,17 +165,17 @@ export function createPlatformConnection(fetcher: typeof fetch = (...args) => fe
     deployments: createClient(DeploymentService, transport),
     catalog: createClient(CatalogService, transport),
     async externalLoginEnabled(signal?: AbortSignal) {
-      const response = await fetcher("/auth/oidc/status", { credentials: "same-origin", cache: "no-store", signal });
+      const response = await doFetch("/auth/oidc/status", { credentials: "same-origin", cache: "no-store", signal });
       if (!response.ok) return false;
       const data = await response.json() as { enabled?: boolean };
       return data.enabled === true;
     },
     async startExternalLogin(input: { returnRequest?: string; redirect?: string; provider?: string }) {
       const search = input.provider ? `?provider=${encodeURIComponent(input.provider)}` : "";
-      const response = await fetcher(`/auth/oidc/start${search}`, {
+      const response = await fetchWithCsrf(`/auth/oidc/start${search}`, (token) => ({
         method: "POST", credentials: "same-origin",
-        headers: { "Content-Type": "application/json", "X-CSRF-Token": await csrf() }, body: JSON.stringify(input),
-      });
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": token }, body: JSON.stringify(input),
+      }));
       if (response.status === 429) throw new Error("登录尝试过于频繁，请稍后重试。");
       if (!response.ok) throw new Error("外部登录暂不可用，请重试或使用本地账户。");
       const data = await response.json() as { url: string };
@@ -81,21 +184,21 @@ export function createPlatformConnection(fetcher: typeof fetch = (...args) => fe
       window.location.assign(target.href);
     },
     async listConnections(signal?: AbortSignal): Promise<{ connections: OAuthConnection[] }> {
-      const response = await fetcher("/oauth/connections", { credentials: "same-origin", cache: "no-store", signal });
+      const response = await doFetch("/oauth/connections", { credentials: "same-origin", cache: "no-store", signal });
       if (!response.ok) throw new Error(response.status === 404 ? "实例未启用 OAuth 接入。" : "无法读取个人 Agent 连接。");
       return response.json() as Promise<{ connections: OAuthConnection[] }>;
     },
     async revokeConnection(id: string) {
-      const response = await fetcher("/oauth/connections/revoke", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-CSRF-Token": await csrf() }, body: JSON.stringify({ id }) });
+      const response = await fetchWithCsrf("/oauth/connections/revoke", (token) => ({ method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-CSRF-Token": token }, body: JSON.stringify({ id }) }));
       if (!response.ok) throw new Error("无法撤销连接，请刷新后重试。");
     },
     async uploadSource(path: string, body: File, signal?: AbortSignal) {
       if (!path.startsWith("/transfer/") || path.startsWith("//")) throw new Error("服务端返回的文件传输地址无效");
-      const response = await fetcher(path, { method: "PUT", credentials: "same-origin", headers: { "X-CSRF-Token": await csrf(), "Content-Type": "application/gzip" }, body, signal });
+      const response = await fetchWithCsrf(path, (token) => ({ method: "PUT", credentials: "same-origin", headers: { "X-CSRF-Token": token, "Content-Type": "application/gzip" }, body, signal }));
       if (!response.ok) throw new Error(`源码传输未完成（HTTP ${response.status}），请确认会话和网络后重试。`);
     },
-    setCsrfToken(value: string) { if (value) csrfToken = value; },
-    resetCsrf() { csrfToken = ""; },
+    setCsrfToken,
+    resetCsrf,
   };
 }
 
@@ -103,6 +206,7 @@ export const platform = createPlatformConnection();
 export function errorMessage(error: unknown): string {
   if (error instanceof ConnectError) {
     const detail = error.rawMessage;
+    if (isCsrfConnectError(error)) return "安全校验已失效，请重试或刷新页面（如持续出现请检查浏览器 Cookie 设置）。";
     if (error.code === Code.Unauthenticated) return "会话已过期，请重新登录。";
     if (error.code === Code.PermissionDenied) return `没有执行此操作的权限。${detail}`;
     if (error.code === Code.NotFound) return "资源不存在、已归档，或当前账户无权访问。";

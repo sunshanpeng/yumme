@@ -75,7 +75,17 @@ func (a *clientApp) deploymentCommand() *cobra.Command {
 	list.Flags().StringVar(&cursor, "cursor", "", "分页游标")
 	var f expectedFlags
 	var runtimeRevision int64
-	create := &cobra.Command{Use: "create ARTIFACT_ID", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	var createImage, createRegistry string
+	create := &cobra.Command{Use: "create [ARTIFACT_ID]", Args: cobra.MaximumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+		if createImage != "" && len(args) > 0 {
+			return fail("INVALID_ARGUMENT", 2, false, "--image 与位置参数 ARTIFACT_ID 只能提供一个")
+		}
+		if createImage == "" && len(args) == 0 {
+			return fail("INVALID_ARGUMENT", 2, false, "必须提供 ARTIFACT_ID 或 --image 镜像引用")
+		}
+		if createRegistry != "" && createImage == "" {
+			return fail("INVALID_ARGUMENT", 2, false, "--registry 仅在与 --image 一起使用时有效")
+		}
 		c, p, e := a.client()
 		if e != nil {
 			return e
@@ -88,7 +98,11 @@ func (a *clientApp) deploymentCommand() *cobra.Command {
 		if e != nil {
 			return e
 		}
-		r, e := c.deployment.CreateDeployment(cmd.Context(), auth(c.token, &platformv1.CreateDeploymentRequest{WorkspaceId: w, ApplicationId: id, ArtifactId: args[0], RuntimeConfigRevision: runtimeRevision, ExpectedPolicyRevision: f.policy, Expected: f.expected(), IdempotencyKey: key}))
+		var artifactID string
+		if len(args) > 0 {
+			artifactID = args[0]
+		}
+		r, e := c.deployment.CreateDeployment(cmd.Context(), auth(c.token, &platformv1.CreateDeploymentRequest{WorkspaceId: w, ApplicationId: id, ArtifactId: artifactID, ImageRef: createImage, RegistryId: createRegistry, RuntimeConfigRevision: runtimeRevision, ExpectedPolicyRevision: f.policy, Expected: f.expected(), IdempotencyKey: key}))
 		if e != nil {
 			return rpcError(e)
 		}
@@ -97,6 +111,8 @@ func (a *clientApp) deploymentCommand() *cobra.Command {
 	f.bind(create, true)
 	create.Flags().Int64Var(&runtimeRevision, "runtime-revision", 0, "要发布的运行配置版本")
 	_ = create.MarkFlagRequired("runtime-revision")
+	create.Flags().StringVar(&createImage, "image", "", "直接发布的 OCI 镜像引用，替代 ARTIFACT_ID")
+	create.Flags().StringVar(&createRegistry, "registry", "", "托管镜像仓库 ID，为私有镜像提供拉取凭据；仅与 --image 搭配")
 	var rb expectedFlags
 	rollback := &cobra.Command{Use: "rollback RELEASE_ID", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		c, p, e := a.client()
@@ -120,6 +136,7 @@ func (a *clientApp) deploymentCommand() *cobra.Command {
 	rb.bind(rollback, true)
 	var pv expectedFlags
 	var previewArtifact, previewTargetRelease string
+	var previewImage, previewRegistry string
 	var previewRuntimeRev int64
 	preview := &cobra.Command{Use: "preview", Short: "预检发布或回滚，不创建发布", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		c, p, e := a.client()
@@ -132,7 +149,8 @@ func (a *clientApp) deploymentCommand() *cobra.Command {
 		}
 		r, e := c.deployment.PreviewDeployment(cmd.Context(), auth(c.token, &platformv1.PreviewDeploymentRequest{
 			WorkspaceId: w, ApplicationId: id, ArtifactId: previewArtifact, RuntimeConfigRevision: previewRuntimeRev,
-			TargetReleaseId: previewTargetRelease, ExpectedPolicyRevision: pv.policy, Expected: pv.expected(),
+			TargetReleaseId: previewTargetRelease, ImageRef: previewImage, RegistryId: previewRegistry,
+			ExpectedPolicyRevision: pv.policy, Expected: pv.expected(),
 		}))
 		if e != nil {
 			return rpcError(e)
@@ -143,6 +161,8 @@ func (a *clientApp) deploymentCommand() *cobra.Command {
 	preview.Flags().StringVar(&previewArtifact, "artifact", "", "新发布预检的产物 ID")
 	preview.Flags().Int64Var(&previewRuntimeRev, "runtime-revision", 0, "新发布预检的运行配置版本")
 	preview.Flags().StringVar(&previewTargetRelease, "target-release", "", "回滚预检的目标 release ID")
+	preview.Flags().StringVar(&previewImage, "image", "", "直接发布预检的 OCI 镜像引用，替代 --artifact")
+	preview.Flags().StringVar(&previewRegistry, "registry", "", "托管镜像仓库 ID，为私有镜像提供拉取凭据；仅与 --image 搭配")
 	root.AddCommand(status, get, list, preview, create, rollback)
 	for _, action := range []string{"start", "stop", "restart"} {
 		action := action

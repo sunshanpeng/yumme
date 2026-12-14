@@ -498,6 +498,62 @@ func TestHostAndCSRFSecurityBoundaries(t *testing.T) {
 	}
 }
 
+// The CSRF cookie must cover the whole absolute session lifetime instead of
+// gorilla/csrf's fixed 12h default, and pre-handler CSRF rejections must carry
+// the explicit X-Yumme-Error marker so same-origin SPA clients can distinguish
+// them from business RBAC 403s and silently refresh their token.
+func TestCSRFCookieLifetimeAndRejectionHeader(t *testing.T) {
+	f := newSessionFixture(t)
+	bootstrap := f.request(t, http.MethodGet, "/auth/csrf", nil)
+	var csrfCookie *http.Cookie
+	for _, cookie := range bootstrap.Cookies() {
+		if cookie.Name == "yumme_csrf" {
+			csrfCookie = cookie
+			break
+		}
+	}
+	_ = bootstrap.Body.Close()
+	if csrfCookie == nil {
+		t.Fatal("GET /auth/csrf 未签发 yumme_csrf Cookie")
+	}
+	if csrfCookie.MaxAge != int(absoluteTimeout.Seconds()) {
+		t.Fatalf("CSRF Cookie MaxAge = %d, 期望与绝对会话期限一致的 %d", csrfCookie.MaxAge, int(absoluteTimeout.Seconds()))
+	}
+	if !csrfCookie.HttpOnly || csrfCookie.Path != "/" {
+		t.Fatalf("CSRF Cookie 安全属性改变: %#v", csrfCookie)
+	}
+	post := func(token string) (int, http.Header, string) {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodPost, f.server.URL+"/me", nil)
+		for _, cookie := range f.cookies {
+			req.AddCookie(cookie)
+		}
+		if token != "" {
+			req.Header.Set("X-CSRF-Token", token)
+		}
+		response, err := f.client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		body, err := io.ReadAll(response.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return response.StatusCode, response.Header, string(body)
+	}
+	for name, token := range map[string]string{"缺少令牌": "", "伪造令牌": f.csrf + "tampered"} {
+		status, header, body := post(token)
+		if status != http.StatusForbidden || header.Get("X-Yumme-Error") != "csrf_invalid" || !strings.Contains(body, "permission_denied") {
+			t.Fatalf("%s 的 CSRF 拒绝缺少显式标识: %d %q %q", name, status, header.Get("X-Yumme-Error"), body)
+		}
+	}
+	status, header, _ := post(f.csrf)
+	if status != http.StatusOK || header.Get("X-Yumme-Error") != "" {
+		t.Fatalf("合法请求不应携带 CSRF 错误标识: %d %q", status, header.Get("X-Yumme-Error"))
+	}
+}
+
 // newTLSProxyFixture 构造 https 公开地址 + 明文 httptest 后端的会话管理器，
 // 复现 docs/operations.md §4 可信反向代理终止 TLS 的部署形态。
 func newTLSProxyFixture(t *testing.T, behindTLSProxy bool) (*Manager, *httptest.Server, authorization.Principal, string, []*http.Cookie) {

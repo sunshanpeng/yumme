@@ -213,3 +213,219 @@ func TestDirectoryDeployDryRunAndBuildOnly(t *testing.T) {
 		t.Fatalf("运行日志没有按游标续读：%s, %v", out, err)
 	}
 }
+
+// rpcFixture decodes a raw proto RPC request received by a test fake server
+// and returns the method base name, the decoded request fields and a respond
+// function that writes a protojson payload back on the wire.
+func rpcFixture(t *testing.T, w http.ResponseWriter, r *http.Request) (string, map[string]any, func(string)) {
+	t.Helper()
+	methodName := strings.Replace(strings.TrimPrefix(r.URL.Path, "/api/"), "/", ".", 1)
+	desc, err := protoregistry.GlobalFiles.FindDescriptorByName(protoreflect.FullName(methodName))
+	if err != nil {
+		t.Errorf("未知 RPC %s", methodName)
+		http.NotFound(w, r)
+		return "", nil, nil
+	}
+	method := desc.(protoreflect.MethodDescriptor)
+	req := dynamicpb.NewMessage(method.Input())
+	payload, _ := io.ReadAll(r.Body)
+	if err := proto.Unmarshal(payload, req); err != nil {
+		t.Errorf("解码 RPC %s: %v", methodName, err)
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return "", nil, nil
+	}
+	js, _ := protojson.Marshal(req)
+	body := map[string]any{}
+	_ = json.Unmarshal(js, &body)
+	respond := func(reply string) {
+		msg := dynamicpb.NewMessage(method.Output())
+		if err := protojson.Unmarshal([]byte(reply), msg); err != nil {
+			t.Errorf("编码 RPC %s: %v", method.Name(), err)
+			http.Error(w, "bad response", http.StatusInternalServerError)
+			return
+		}
+		payload, _ := proto.Marshal(msg)
+		w.Header().Set("Content-Type", "application/proto")
+		_, _ = w.Write(payload)
+	}
+	return filepath.Base(r.URL.Path), body, respond
+}
+
+// TestDeployImageDryRunNoWaitAndWait runs the direct-image deployment flow in
+// a simulated GitHub Actions environment: only YUMME_TOKEN, YUMME_WORKSPACE
+// and YUMME_APPLICATION are set, with no yumme use directory binding.
+func TestDeployImageDryRunNoWaitAndWait(t *testing.T) {
+	t.Setenv("YUMME_TOKEN", "test-deploy-image")
+	t.Setenv("YUMME_WORKSPACE", "w1")
+	t.Setenv("YUMME_APPLICATION", "a1")
+	var mode, resolves, configs, statuses, previews, creates, gets atomic.Int32
+	const imageRef = "ghcr.io/acme/demo:sha-1234567"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer test-deploy-image" {
+			http.Error(w, "unauthenticated", http.StatusUnauthorized)
+			return
+		}
+		name, body, respond := rpcFixture(t, w, r)
+		if respond == nil {
+			return
+		}
+		switch name {
+		case "ResolveExecution":
+			resolves.Add(1)
+			if body["runtime"] != true || body["workspaceId"] != "w1" || body["applicationId"] != "a1" {
+				t.Errorf("镜像部署必须按环境变量目标请求运行就绪状态：%v", body)
+			}
+			respond(`{"summary":{"policyRevision":"8","platform":"linux/amd64","ready":true}}`)
+		case "GetRuntimeConfig":
+			configs.Add(1)
+			respond(`{"config":{"revision":"9","confirmed":true}}`)
+		case "GetRuntimeStatus":
+			statuses.Add(1)
+			respond(`{"status":{"generation":"6","servingReleaseId":"previous-release"}}`)
+		case "PreviewDeployment":
+			previews.Add(1)
+			expected, _ := body["expected"].(map[string]any)
+			ok := body["imageRef"] == imageRef && body["runtimeConfigRevision"] == "9" && body["expectedPolicyRevision"] == "8" && expected["configRevision"] == "9" && expected["servingReleaseId"] == "previous-release" && expected["generation"] == "6"
+			if mode.Load() != 2 && body["registryId"] != "reg-1" {
+				ok = false
+			}
+			if !ok {
+				t.Errorf("镜像预检未绑定镜像与运行事实：%v", body)
+			}
+			respond(`{"imageRef":"ghcr.io/acme/demo:sha-1234567","platform":"linux/amd64"}`)
+		case "CreateDeployment":
+			creates.Add(1)
+			expected, _ := body["expected"].(map[string]any)
+			_, hasArtifact := body["artifactId"]
+			ok := !hasArtifact && body["imageRef"] == imageRef && body["idempotencyKey"] != "" && body["runtimeConfigRevision"] == "9" && expected["generation"] == "6"
+			if mode.Load() != 2 && body["registryId"] != "reg-1" {
+				ok = false
+			}
+			if !ok {
+				t.Errorf("镜像发布未绑定镜像目标与幂等键：%v", body)
+			}
+			respond(`{"deployment":{"operation":{"id":"op1","state":"QUEUED"}}}`)
+		case "GetDeployment":
+			if mode.Load() != 2 {
+				t.Error("非等待模式不应轮询发布状态")
+			}
+			gets.Add(1)
+			respond(`{"deployment":{"release":{"id":"rel1","domains":["app.example.com"]},"operation":{"id":"op1","state":"SUCCEEDED"}}}`)
+		default:
+			t.Errorf("请求了不相关接口 %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	dir := configDir(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	mode.Store(0)
+	out, _, err := runCLI(ctx, dir, server.URL, "deploy", "--image", imageRef, "--registry", "reg-1", "--dry-run")
+	if err != nil || !strings.Contains(out, imageRef) || resolves.Load() != 1 || configs.Load() != 1 || statuses.Load() != 1 || previews.Load() != 1 || creates.Load() != 0 || gets.Load() != 0 {
+		t.Fatalf("镜像 dry-run 错误：%s, %v；调用 resolve %d config %d status %d preview %d create %d get %d", out, err, resolves.Load(), configs.Load(), statuses.Load(), previews.Load(), creates.Load(), gets.Load())
+	}
+
+	mode.Store(1)
+	out, _, err = runCLI(ctx, dir, server.URL, "deploy", "--image", imageRef, "--registry", "reg-1", "--no-wait")
+	if err != nil || !strings.Contains(out, "QUEUED") || creates.Load() != 1 || gets.Load() != 0 {
+		t.Fatalf("镜像 --no-wait 应受理后即返回：%s, %v；发布 %d 轮询 %d", out, err, creates.Load(), gets.Load())
+	}
+
+	mode.Store(2)
+	out, _, err = runCLI(ctx, dir, server.URL, "deploy", "--image", imageRef)
+	if err != nil || !strings.Contains(out, "SUCCEEDED") || !strings.Contains(out, "app.example.com") || creates.Load() != 2 || gets.Load() != 1 {
+		t.Fatalf("镜像等待发布结果错误：%s, %v；发布 %d 轮询 %d", out, err, creates.Load(), gets.Load())
+	}
+}
+
+// TestDeployImageFlagValidation rejects incompatible flag combinations
+// before any RPC is sent.
+func TestDeployImageFlagValidation(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("参数校验失败时不应发起 RPC %s", r.URL.Path)
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+	dir := configDir(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, _, err := runCLI(ctx, dir, server.URL, "deploy", "--image", "foo:v1", ".")
+	if err == nil || ExitCode(err) != 2 {
+		t.Fatalf("--image 与本地源码目录应互斥：%v", err)
+	}
+	_, _, err = runCLI(ctx, dir, server.URL, "deploy", "--image", "foo:v1", "--build-only")
+	if err == nil || ExitCode(err) != 2 {
+		t.Fatalf("--image 与 --build-only 应互斥：%v", err)
+	}
+	_, _, err = runCLI(ctx, dir, server.URL, "deploy", "--registry", "reg-1")
+	if err == nil || ExitCode(err) != 2 {
+		t.Fatalf("--registry 必须与 --image 搭配：%v", err)
+	}
+}
+
+// TestDeploySubcommandsImageFlags passes --image/--registry through the
+// low-level deploy preview and deploy create subcommands and checks the
+// artifact-or-image mutual exclusion.
+func TestDeploySubcommandsImageFlags(t *testing.T) {
+	t.Setenv("YUMME_TOKEN", "test-deploy-sub")
+	t.Setenv("YUMME_WORKSPACE", "w1")
+	t.Setenv("YUMME_APPLICATION", "a1")
+	var creates atomic.Int32
+	const imageRef = "ghcr.io/acme/demo:sha-1234567"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer test-deploy-sub" {
+			http.Error(w, "unauthenticated", http.StatusUnauthorized)
+			return
+		}
+		name, body, respond := rpcFixture(t, w, r)
+		if respond == nil {
+			return
+		}
+		switch name {
+		case "PreviewDeployment":
+			if body["imageRef"] != imageRef || body["registryId"] != "reg-1" || body["expectedPolicyRevision"] != "8" {
+				t.Errorf("预检未透传镜像与仓库凭据：%v", body)
+			}
+			respond(`{"imageRef":"ghcr.io/acme/demo:sha-1234567"}`)
+		case "CreateDeployment":
+			creates.Add(1)
+			_, hasArtifact := body["artifactId"]
+			if hasArtifact || body["imageRef"] != imageRef || body["registryId"] != "reg-1" || body["idempotencyKey"] == "" {
+				t.Errorf("子命令发布未透传镜像目标与幂等键：%v", body)
+			}
+			respond(`{"deployment":{"operation":{"id":"op2","state":"QUEUED"}}}`)
+		default:
+			t.Errorf("请求了不相关接口 %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	dir := configDir(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 14*time.Second)
+	defer cancel()
+	expectedFlags := []string{"--expected-generation", "6", "--expected-config-revision", "9", "--expected-serving-release", "previous-release", "--policy-revision", "8"}
+	out, _, err := runCLI(ctx, dir, server.URL, append([]string{"deploy", "preview", "--image", imageRef, "--registry", "reg-1"}, expectedFlags...)...)
+	if err != nil || !strings.Contains(out, imageRef) {
+		t.Fatalf("deploy preview --image 错误：%s, %v", out, err)
+	}
+	out, _, err = runCLI(ctx, dir, server.URL, append([]string{"deploy", "create", "--image", imageRef, "--registry", "reg-1", "--runtime-revision", "9"}, expectedFlags...)...)
+	if err != nil || creates.Load() != 1 || !strings.Contains(out, "QUEUED") {
+		t.Fatalf("deploy create --image 错误：%s, %v；发布 %d", out, err, creates.Load())
+	}
+	_, _, err = runCLI(ctx, dir, server.URL, append([]string{"deploy", "create", "--image", imageRef, "img1", "--runtime-revision", "9"}, expectedFlags...)...)
+	if err == nil || ExitCode(err) != 2 {
+		t.Fatalf("--image 与 ARTIFACT_ID 应互斥：%v", err)
+	}
+	_, _, err = runCLI(ctx, dir, server.URL, append([]string{"deploy", "create", "--runtime-revision", "9"}, expectedFlags...)...)
+	if err == nil || ExitCode(err) != 2 {
+		t.Fatalf("发布目标必须提供 ARTIFACT_ID 或 --image：%v", err)
+	}
+	_, _, err = runCLI(ctx, dir, server.URL, append([]string{"deploy", "create", "--registry", "reg-1", "--runtime-revision", "9"}, expectedFlags...)...)
+	if err == nil || ExitCode(err) != 2 {
+		t.Fatalf("--registry 必须与 --image 搭配：%v", err)
+	}
+}

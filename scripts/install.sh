@@ -43,7 +43,7 @@ ACME_STAGING="${YUMME_ACME_STAGING:-false}"
 IMAGE_REGISTRY="${YUMME_IMAGE_REGISTRY:-}"
 REGISTRY_MIRROR="${YUMME_REGISTRY_MIRROR:-}"
 YUMME_VERSION="${YUMME_VERSION:-latest}"
-GITHUB_REPO="${YUMME_GITHUB_REPO:-sunshanpeng/yumme}"
+GITHUB_REPO="${YUMME_GITHUB_REPO:-yumme-dev/yumme}"
 BUNDLE_URL="${YUMME_BUNDLE_URL:-}"
 RAILPACK_FRONTEND_IMAGE="${YUMME_RAILPACK_FRONTEND_IMAGE:-ghcr.io/railwayapp/railpack-frontend:v0.43.0@sha256:39cd5231c0a33c8809eb0ec0b72d60de890125e5016531701f2eb8866722ee94}"
 NON_INTERACTIVE=false
@@ -65,7 +65,7 @@ usage() {
   cat >&2 <<'EOF'
 用法：
   # Method 1 (single-line remote install without git clone; China example):
-  curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/sunshanpeng/yumme/main/scripts/install.sh | sudo bash -s -- \
+  curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/yumme-dev/yumme/main/scripts/install.sh | sudo bash -s -- \
     --console-domain <控制台域名> --app-domain <应用根域名> --region cn [选项]
 
   # Method 2 (global network, or running from a local repo):
@@ -90,7 +90,7 @@ usage() {
   --tls-cert-file <path>        可选控制台公网 TLS 证书 PEM 路径（与 --acme-email 互斥；均不传则生成自签证书）
   --tls-key-file <path>         可选控制台公网 TLS 私钥 PEM 路径
   --version <tag>               Yumme 容器镜像标签（默认 latest）
-  --repo <owner/repo>           远程拉取部署清单时的 GitHub 仓库（默认 sunshanpeng/yumme）
+  --repo <owner/repo>           远程拉取部署清单时的 GitHub 仓库（默认 yumme-dev/yumme）
   --bundle-url <url>            显式指定远程部署清单压缩包（yumme-deploy-*.tar.gz）下载地址
   --image-registry <prefix>     覆盖 Yumme 镜像前缀（如 registry.cn-hangzhou.aliyuncs.com/your-ns）
   --registry-mirror <url>       覆盖国内 Docker Hub 镜像加速地址（逗号分隔可填多个）
@@ -552,7 +552,7 @@ configure_images_for_region() {
     DEFAULT_DOCKER_MIRRORS="${REGISTRY_MIRROR:-}"
     DEFAULT_GHCR_MIRRORS=""
   fi
-  DEFAULT_YUMME_PREFIX="${IMAGE_REGISTRY:-ghcr.io/sunshanpeng}"
+  DEFAULT_YUMME_PREFIX="${IMAGE_REGISTRY:-ghcr.io/yumme-dev}"
   IMAGE_POSTGRES="docker.io/library/postgres:18-alpine"
   IMAGE_REDIS="docker.io/library/redis:8-alpine"
   IMAGE_RUSTFS="docker.io/rustfs/rustfs:1.0.0"
@@ -1228,7 +1228,7 @@ BOOTSTRAP_ARGS=(
   --worker-ca-cert /etc/yumme/tls/worker-ca.crt
   --worker-ca-key /etc/yumme/tls/worker-ca.key
   --app-domain "${APP_DOMAIN}"
-  --workspace-slug main
+  --workspace-slug default
   --workspace-name "默认工作空间"
 )
 if [[ "${ENABLE_INTERNAL_REGISTRY}" == "true" ]]; then

@@ -175,10 +175,24 @@ func (m *Manager) middleware(next http.Handler, allowMCPUpload bool) http.Handle
 	// 没有 TLS，gorilla/csrf 的 sameOrigin 会因 scheme 不一致误判为跨站（实机发现
 	// ⑪）。Middleware 自身已严格校验 Origin 必须等于 PUBLIC_BASE_URL，这里把控制台
 	// 主机加入 gorilla 可信来源即只放行"自己的控制台"这一个来源，跨站仍被拒。
+	// The CSRF cookie previously used gorilla/csrf's fixed 12h default MaxAge
+	// and was never refreshed alongside the 7-day sliding session cookie, so an
+	// idle tab's yumme_csrf expired while yumme_session was still valid and
+	// every write request failed CSRF until a full page reload. Aligning MaxAge
+	// with absoluteTimeout (7 days) lets the CSRF cookie cover the whole
+	// absolute session lifetime; it never outlives a legitimate session and
+	// does not extend one (sliding renewal stays bounded by absoluteTimeout).
 	protected := csrf.Protect(m.csrfKey, csrf.Secure(m.secure), csrf.HttpOnly(true), csrf.Path("/"), csrf.CookieName("yumme_csrf"),
+		csrf.MaxAge(int(absoluteTimeout.Seconds())),
 		csrf.TrustedOrigins([]string{m.baseURL.Host}),
 		csrf.ErrorHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
+			// gorilla/csrf rejects before any business handler runs, so the
+			// status alone cannot separate these from RBAC 403s. The explicit
+			// X-Yumme-Error marker lets same-origin SPA clients identify a
+			// pre-handler CSRF rejection and silently refresh the token via
+			// GET /auth/csrf, while business permission denials stay final.
+			w.Header().Set("X-Yumme-Error", "csrf_invalid")
 			w.WriteHeader(http.StatusForbidden)
 			_, _ = w.Write([]byte(`{"code":"permission_denied","message":"安全校验失败，请刷新页面重试"}`))
 		})),

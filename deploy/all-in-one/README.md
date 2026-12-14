@@ -52,11 +52,11 @@ AI Agent 替用户执行 `scripts/install.sh`（尤其 `--non-interactive`）前
 
 ### 1. 第一台主机免 `git clone` 单行一键安装（含自动 HTTPS 与零手工闭环初始化）
 
-无需克隆仓库：`scripts/install.sh` 检测到本机无 `deploy/all-in-one/` 时会自动按版本拉取对应部署清单包（Release 优先下载 `yumme-deploy-<version>.tar.gz` 并校对 `SHA256SUMS.txt`，`latest`/`main` 回退拉取轻量清单文件，国内自动走多源加速代理）。传入 `--acme-email` 时自动为 k3s 内置 Traefik 启用 Let's Encrypt（HTTP-01）自动签发公网可信 HTTPS 证书，同时覆盖控制台域名与全部应用域名（未传时交互终端经 `/dev/tty` 询问确认，或支持 `--tls-cert-file`/`--tls-key-file` 与自动自签证书）。安装脚本会自动完成集群节点创建、资格登记、worker 首次 mTLS 注册、内置私有仓库校验、平台策略保存与默认工作空间 `main` 额度分配，安装结束打开浏览器即可直接新建应用部署。主机挂载了独立数据盘时，可追加可选 `--data-dir /data/yumme`（默认 `/var/lib/rancher/k3s`，见上方「AI Agent 执行安装前确认清单」）：
+无需克隆仓库：`scripts/install.sh` 检测到本机无 `deploy/all-in-one/` 时会自动按版本拉取对应部署清单包（Release 优先下载 `yumme-deploy-<version>.tar.gz` 并校对 `SHA256SUMS.txt`，`latest`/`main` 回退拉取轻量清单文件，国内自动走多源加速代理）。传入 `--acme-email` 时自动为 k3s 内置 Traefik 启用 Let's Encrypt（HTTP-01）自动签发公网可信 HTTPS 证书，同时覆盖控制台域名与全部应用域名（未传时交互终端经 `/dev/tty` 询问确认，或支持 `--tls-cert-file`/`--tls-key-file` 与自动自签证书）。安装脚本会自动完成集群节点创建、资格登记、worker 首次 mTLS 注册、内置私有仓库校验、平台策略保存与默认工作空间 `default` 额度分配，安装结束打开浏览器即可直接新建应用部署。主机挂载了独立数据盘时，可追加可选 `--data-dir /data/yumme`（默认 `/var/lib/rancher/k3s`，见上方「AI Agent 执行安装前确认清单」）：
 
 ```bash
 # 国内主机单行一键安装（自动走国内镜像源与 GitHub 代理）
-curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/sunshanpeng/yumme/main/scripts/install.sh | sudo bash -s -- \
+curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/yumme-dev/yumme/main/scripts/install.sh | sudo bash -s -- \
   --console-domain control.example.com \
   --app-domain apps.example.com \
   --data-dir /data/yumme \
@@ -71,7 +71,7 @@ curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/sunshanpeng/yu
 国外主机直连 GitHub，或关闭内置私有仓库、改用外部镜像仓库（2C4G 下更省内存和磁盘）：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/sunshanpeng/yumme/main/scripts/install.sh | sudo bash -s -- \
+curl -fsSL https://raw.githubusercontent.com/yumme-dev/yumme/main/scripts/install.sh | sudo bash -s -- \
   --console-domain control.example.com \
   --app-domain apps.example.com \
   --external-registry \
@@ -87,7 +87,7 @@ curl -fsSL https://raw.githubusercontent.com/sunshanpeng/yumme/main/scripts/inst
 第一台主机安装完成后会在 JSON 结果（`join_command`）中直接输出可粘贴的免 `git clone` 单行加入命令，也可手动传入参数执行。`join.sh` 同样支持可选 `--data-dir <path>`（环境变量 `YUMME_DATA_DIR`），把扩容节点的容器镜像与运行数据落盘到指定数据盘：
 
 ```bash
-curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/sunshanpeng/yumme/main/scripts/join.sh | sudo bash -s -- \
+curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/yumme-dev/yumme/main/scripts/join.sh | sudo bash -s -- \
   --server-url https://<主节点内网IP>:6443 \
   --token <k3s-node-token> \
   --data-dir /data/yumme \

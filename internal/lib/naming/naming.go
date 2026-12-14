@@ -15,11 +15,13 @@ func ValidName(name string) bool {
 	return len(name) >= 1 && len(name) <= NameMaxLen && NamePattern.MatchString(name)
 }
 
-// ReservedWorkspaceNames 工作空间空间名的保留名单：K8s 系统命名空间、产品自身
-// 命名空间与设计 §5 的保留标识。创建工作空间时命中即拒绝，避免与集群基础设施
-// 或平台组件命名空间冲突（2026-10-26 设计 §5 归属核对）。
+// ReservedWorkspaceNames lists workspace slugs that workspace creation must
+// reject because they collide with K8s system namespaces or platform component
+// namespaces. "default" is deliberately allowed: a workspace slug derives the
+// namespaces build-<slug>/prod-<slug>, so prod-default never conflicts with
+// the K8s built-in "default" namespace, and bootstrap uses "default" as the
+// default workspace slug.
 var ReservedWorkspaceNames = map[string]bool{
-	"default":         true,
 	"kube-system":     true,
 	"kube-public":     true,
 	"kube-node-lease": true,

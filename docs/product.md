@@ -57,7 +57,7 @@ Yumme 面向需要把应用部署到自有集群的开发者和可信团队，�
 除本地源码上传外，Git 拉取、直接镜像与模板一键部署是同级的三条交付路径：
 
 - **Git 仓库拉取与 Webhook 自动部署**：应用可配置 HTTPS Git 仓库地址、分支与可选的加密访问令牌（`ENC(v1.…)` 密文存储，明文不回显），并分别控制自动部署与 Webhook 开关。每个应用生成唯一的 Webhook URL（`/webhooks/git/:token`）与配套加密签名密钥，支持 GitHub/Gitea/Forgejo 的 `X-Hub-Signature-256`、通用 `X-Yumme-Signature-256` 与 GitLab 的 `X-Gitlab-Token` 验签；推送事件验签通过后自动创建 Git 构建，也可在网页、API、CLI 与远程 MCP 手动触发「从 Git 构建」。Git 构建复用现有 Dockerfile/Railpack + BuildKit 流水线，构建记录保留仓库地址、分支与提交 SHA。
-- **直接镜像部署**：预览与部署支持跳过源码上传和构建，直接指定公网或私有 OCI/Docker 镜像引用（如 `nginx:alpine`、`ghcr.io/org/app:v1.2.3`），可选绑定平台托管的镜像仓库凭据拉取私有镜像。镜像引用与构建产物在提交时互斥；发布、回滚、启动、重启与恢复对镜像发布同样适用，控制面全程无需访问镜像仓库网络。
+- **直接镜像部署**：预览与部署支持跳过源码上传和构建，直接指定公网或私有 OCI/Docker 镜像引用（如 `nginx:alpine`、`ghcr.io/org/app:v1.2.3`），可选绑定平台托管的镜像仓库凭据拉取私有镜像。镜像引用与构建产物在提交时互斥；发布、回滚、启动、重启与恢复对镜像发布同样适用，控制面全程无需访问镜像仓库网络。CLI 同时提供 `yumme deploy --image <镜像引用> [--registry <id>]`（支持环境变量指定目标，适合 GitHub Actions 等外部 CI 推送 GHCR 后自动部署，见 [GitHub CI/CD 接入指南](github-ci-cd.md)）。
 - **模板一键部署**：从内置模板目录选择模板（PostgreSQL、Redis、MySQL、Apache Kafka、Apache Pulsar、RustFS、Grafana、VictoriaMetrics、VictoriaLogs，共 9 个模板、4 类，见 [配置](#5-配置发布与恢复)），可选版本、存储容量与资源配额后一键生成完整运行配置并部署。模板应用的启停、回滚、日志、监控、终端与删除等生命周期与普通应用完全一致。
 
 三种交付模式统一收口在工作空间的「+ 创建应用」入口：弹窗中选择源码部署、镜像直部署或模板一键部署并填写对应信息后创建。工作空间应用列表按交付模式筛选（全部 / 源码 / 镜像 / 模板），镜像与模板应用不经过源码构建，应用详情隐藏「构建」子视图。应用概览页提供「连接与访问信息」卡片，汇总内网服务地址、端口、附加端口与连接串；连接凭据加密保存，普通查询不返回明文，查看凭据按需解密并记入 `application.connection.reveal` 审计。
