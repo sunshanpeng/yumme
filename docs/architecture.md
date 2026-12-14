@@ -8,11 +8,11 @@
 flowchart TB
     subgraph clients["客户端"]
         browser["浏览器：React 控制台<br/>（二进制内嵌，无需单独前端部署）"]
-        agent["CLI / Agent<br/>（CLI 使用 PAT 或 OAuth；远程 MCP 使用 OAuth）"]
+        agent["CLI / Agent<br/>（CLI 与远程 MCP 均支持 PAT 或 OAuth）"]
     end
 
     subgraph control["控制面进程 bin/yumme-server serve（模块化单体）"]
-        public_listener["公共监听 :8080<br/>页面 + /api Connect RPC + /oauth<br/>+ 远端 MCP（启用 OAuth 时）<br/>+ /transfer 源码与产物传输"]
+        public_listener["公共监听 :8080<br/>页面 + /api Connect RPC + /oauth<br/>+ /mcp 远程 MCP（PAT 直接可用，OAuth 授权后可用）<br/>+ /webhooks/git/ Git Webhook + /ws/ 容器 Web 终端<br/>+ /transfer 源码与产物传输"]
         admin_listener["管理监听 :8082（只绑回环）<br/>/healthz + /metrics（--metrics-pull）<br/>公网不可达"]
         worker_listener["worker 网关 :8443<br/>mTLS 双向流长连接"]
         services["业务域服务<br/>账号 / 空间 / 应用 / 构建 / 部署 / 审计<br/>zap JSON 日志 + OTel SDK"]
@@ -24,17 +24,19 @@ flowchart TB
         pg[("PostgreSQL<br/>业务事实源")]
         redis[("Redis<br/>会话 + 在线 TTL")]
         objectstore[("RustFS（S3 兼容）<br/>源码归档")]
+        victoria[("VictoriaLogs / VictoriaMetrics<br/>日志与指标外迁（可选）")]
     end
 
     subgraph worker_node["worker 节点（可多台，可在客户网络）"]
-        workerproc["bin/yumme-worker run<br/>journal 保证事件不丢、重投幂等"]
+        workerproc["bin/yumme-worker run<br/>集群级默认：每 k3s 集群 1 个无状态容器<br/>mTLS 证书与状态存 K8s Secret（0 PVC）<br/>journal 保证事件不丢、重投幂等<br/>保留 --node-name 单节点兼容模式"]
         subgraph k3s["k3s 集群（第一版每实例一个）"]
-            buildpod["构建 Pod（按任务拉起）<br/>yumme-runner + rootless BuildKit<br/>命名空间 build-空间名"]
+            buildkit["无状态 rootless BuildKit 服务<br/>tcp://yumme-buildkit:1234"]
+            buildpod["构建 Pod（按任务拉起）<br/>yumme-runner + buildctl<br/>命名空间 build-空间名"]
             apprt["应用运行时 Deployment<br/>命名空间 prod-空间名"]
+            registry[("输出镜像仓库 registry:2<br/>All-in-One 默认内置（S3 后端，可关闭）<br/>全局管理员统一管理，可改用外部仓库")]
         end
     end
 
-    registry[("输出镜像仓库<br/>（全局管理员统一管理）")]
     traefik["Traefik Ingress（集群内置）"]
     collector["OTel Collector（可选）"]
     prometheus["Prometheus（可选）"]
@@ -45,12 +47,14 @@ flowchart TB
     services --> redis
     services --> objectstore
     workerproc -->|"mTLS 注册（一次性注册码）+ 双向流"| worker_listener
+    workerproc -->|"buildctl 直连"| buildkit
     workerproc -->|"驱动"| buildpod
     workerproc -->|"驱动与观察"| apprt
     buildpod -->|"push 镜像"| registry
     apprt -->|"pull 镜像"| registry
     visitors["终端用户"] -->|"应用名-后缀.应用根域名"| traefik
     traefik --> apprt
+    services -.->|"日志与指标查询（外迁可选，victoria-*-url）"| victoria
     prometheus -->|"pull /metrics"| admin_listener
     services -.->|"OTLP push（--otel-endpoint）"| collector
     workerproc -.->|"OTLP push"| collector
@@ -60,7 +64,7 @@ flowchart TB
 
 | 项 | 说明 |
 |---|---|
-| 常驻进程 | 控制面 ×1 + worker ×N；构建 Pod 按任务拉起、结束即退，不算常驻 |
+| 常驻进程 | 控制面 ×1 + 集群级 worker ×1（每 k3s 集群一个，保留单节点兼容模式）；构建 Pod 按任务拉起、结束即退，不算常驻 |
 | 按需客户端 | CLI（`yumme`）——不新增任何常驻服务 |
 | 控制面监听 | :8080 页面/API/传输（传输自带 10 分钟截止，业务 30s 超时预算）、:8082 管理面 /healthz 与 /metrics 只绑回环、:8443 worker mTLS |
 | 数据与备份 | PostgreSQL（事实源）+ master-key 必须成套备份；对象存储里的源码归档是可再生的缓冲，建议同点备份但非恢复前提。控制面无状态，不依赖本地磁盘 |
@@ -88,25 +92,27 @@ flowchart TB
         wg["transport/workergateway<br/>控制面 mTLS 网关"]
         wc["transport/workerclient · transport/workercli<br/>长连接、命令装配与 journal"]
         ccli["transport/clientcli<br/>CLI 客户端"]
-        mcp["bff/mcp<br/>远程 MCP（OAuth，单应用绑定）"]
+        term["transport/terminal<br/>WebSocket 容器终端桥接"]
+        mcp["bff/console · bff/mcp<br/>控制台只读聚合 · 实例级远程 MCP（PAT / OAuth）"]
     end
 
     subgraph domains["③ 业务领域 internal/domains"]
         d1["账号与权限<br/>identity · session · oauth · authorization · audit"]
         d2["平台资源<br/>workspace · application · buildsecret · runtimeconfig"]
-        d3["构建与执行<br/>build · deployment · source · inventory · enrollment · qualification"]
+        d3["构建与执行<br/>build · deployment · source · gitsource<br/>inventory · enrollment"]
     end
 
     subgraph infra["④ 基础设施 internal/infra"]
         i1["store：GORM + gen DAO + goose 迁移"]
-        i2["kube（k3s 适配） · workerexec（执行内核）<br/>buildrunner（构建 Pod 逻辑）"]
-        i3["registryclient · sourcearchive · objectstore（S3） · testkit"]
+        i2["kube（k3s 适配） · kubeexec（容器 exec） · workerexec（执行内核）<br/>buildrunner（构建 Pod 逻辑）"]
+        i3["registryclient · sourcearchive · objectstore（S3） · testkit<br/>gitclone（Git 浅克隆） · victoria（日志 / 指标）"]
     end
 
     subgraph common["⑤ 公共库 internal/lib（域无关）"]
-        cm1["naming：命名规范校验"]
+        cm1["naming：命名规范校验 · catalog：内置应用模板目录<br/>runtimeconfig：运行配置与端口校验 · buildinfo：版本注入"]
         cm2["observability：trace · metric · log"]
-        cm3["security：密钥盒 / ID / 摘要"]
+        cm3["security：密钥盒 / ID / 摘要 · clientip：来源解析"]
+        cm4["startupconfig：启动配置 · workerprotocol：worker 命令协议"]
     end
 
     contract["契约：api/platform/v1 → gen/go（Go）+ web/src/gen（TS）"]
@@ -120,10 +126,12 @@ flowchart TB
     wc --> i2
     cpcli --> cpsrv
     cpsrv --> mcp
+    cpsrv --> term
     cpsrv --> tr
     cpsrv --> wg
     tr --> domains
     mcp --> domains
+    term --> wg
     wg --> domains
     domains --> infra
     tr -.-> contract
@@ -141,6 +149,6 @@ flowchart TB
 
 1. **依赖严格单向**：①→②→③→④；公共库⑤不依赖任何业务域，领域不 import 传输与装配细节。
 2. **域内高内聚**：模型、数据访问、服务同域组织；域间只通过对方显式导出的接口依赖，禁止跨域直查对方数据表或引用内部 struct。
-3. **数据访问收口**：常规 CRUD 走 GORM（gen DAO 按域渗透中），复杂 SQL（CTE、锁、RETURNING）集中在各域的数据访问文件；PG 特有能力一律带【数据库专有】注释并写明 MySQL 替代方案——业务代码不出现 SQL 字符串。
+3. **数据访问收口**：常规 CRUD 走 GORM（gen DAO 按域渗透中），复杂 SQL（CTE、锁、RETURNING）集中在各域的数据访问文件；PG 特有能力一律以英文注释标注数据库专有（PostgreSQL-specific）并写明 MySQL 替代方案（新增与修改的代码注释一律使用英文）——业务代码不出现 SQL 字符串。
 4. **可观测性统一**：三信号 SDK 初始化只在 `internal/lib/observability`；业务侧只取 logger（`LoggerFrom(ctx)` 注入 trace_id）与 meter。
 5. **分发边界**：`yumme-server` 嵌入 Web 并提供网关服务端；`yumme-worker` 消费 proto 命令并依赖纯运行配置类型与校验。`make check-binary-deps` 检查三个入口各自的依赖。

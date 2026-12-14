@@ -111,7 +111,7 @@ curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/yumme-dev/yumm
   --region cn --profile auto --setup-swap \
   --non-interactive --json
 
-# 国外主机单行一键安装（直连 GitHub；可追加 --version v0.1.0 固定版本）
+# 国外主机单行一键安装（直连 GitHub；可追加 --version <版本标签> 固定版本，如 v0.2.0-rc.5）
 curl -fsSL https://raw.githubusercontent.com/yumme-dev/yumme/main/scripts/install.sh | sudo bash -s -- \
   --console-domain control.example.com \
   --app-domain apps.example.com \
@@ -142,9 +142,14 @@ worker 所在节点先登记身份再运行执行内核。使用自建 CA 时，
 ```bash
 ./bin/yumme-worker register --server https://control.example.com:8443 --token '一次性注册码' \
   --state-dir /var/lib/yumme-worker --server-ca-file /etc/yumme/control-server-ca.crt
+# 集群级模式（推荐）：一个 k3s 集群只运行 1 个 worker，不传 --node-name，
+# 自动以 kube-system 命名空间 UID 为集群身份并读取 In-Cluster 凭据
+./bin/yumme-worker run --state-dir /var/lib/yumme-worker
+
+# 单节点兼容模式（显式绑定单台节点时才需全部显式传入）
 ./bin/yumme-worker run --state-dir /var/lib/yumme-worker \
   --kube-apiserver https://10.0.0.5:6443 --kube-ca-file ca.crt --kube-token-file token \
-  --node-name node-1 --build-namespace build-demo --runtime-namespace prod-demo
+  --node-name node-1
 ```
 
 worker 主动建立长连接，部署在客户网络时通常只需允许它访问控制面的 worker HTTPS 端口。
@@ -179,13 +184,20 @@ worker 主动建立长连接，部署在客户网络时通常只需允许它访�
 | `--object-store-access-key` / `--object-store-secret-key` | 无（必填） | 对象存储凭据，推荐用环境变量 `OBJECT_STORE_ACCESS_KEY` / `OBJECT_STORE_SECRET_KEY` |
 | `--object-store-region` / `OBJECT_STORE_REGION` | `us-east-1` | 签名区域，RustFS 不校验 |
 | `--public-base-url` | 无 | 明确的公开站点根 URL，不从请求头推断 |
+| `--behind-tls-proxy` / `BEHIND_TLS_PROXY` | `false` | 公网入口由可信反向代理终止 HTTPS 时必须开启（豁免 CSRF 的 TLS 检查；Cookie Secure、Host 与 Origin 校验不变） |
+| `--trusted-proxy-cidrs` / `TRUSTED_PROXY_CIDRS` | 空 | 可信反向代理网段，命中时频控按 `X-Forwarded-For` 右起第一个不可信地址计数 |
 | `--otel-endpoint` / `OTEL_EXPORTER_OTLP_ENDPOINT` | 空 | OTLP push 端点（trace/metric/log），留空关闭；serve 另有 `--metrics-pull`（管理端口） 暴露 `/metrics` |
+| `--victoria-logs-url` / `--victoria-metrics-url` | 空 | 可选观测外迁：构建/运行日志写 VictoriaLogs、指标采样写 VictoriaMetrics（环境变量 `VICTORIA_LOGS_URL` / `VICTORIA_METRICS_URL`）；留空用进程内内存存储（重启即失） |
+| `--disable-system-status` / `DISABLE_SYSTEM_STATUS` | `false` | 关闭「全局管理 → 系统状态」入口与接口（托管控制面形态使用） |
 | `--log-level` / `LOG_LEVEL` | `info` | 日志级别 debug/info/warn/error |
 | `--worker-ca-cert` / `--worker-ca-key` | 空 | worker 签发 CA，留空禁用登记 |
 | `--worker-cert` / `--worker-key` / `--worker-addr` | `127.0.0.1:8443` | worker HTTPS 监听器 |
 
-`yumme-worker run` 的 `--state-dir`、`--kube-apiserver`、`--kube-ca-file`、`--kube-token-file`、
-`--node-name`、`--build-namespace` 和 `--runtime-namespace` 需要在命令行显式传入。
+`yumme-worker run` 推荐集群级模式（每个 k3s 集群 1 个 worker）：省略 `--node-name`，自动以
+`kube-system` 命名空间 UID 为集群身份并读取 In-Cluster 凭据；`--build-namespace` 与
+`--runtime-namespace` 有默认值（`yumme-build` / `yumme-runtime`），仅作单节点兼容回退。
+单节点兼容模式下需显式传入 `--state-dir`、`--kube-apiserver`、`--kube-ca-file`、
+`--kube-token-file`、`--node-name`（可选传 `--build-namespace` / `--runtime-namespace` 覆盖默认值）。
 
 ## 开发命令
 

@@ -70,8 +70,11 @@ worker-addr: "127.0.0.1:8443"        # worker mTLS 网关
 # victoria-token: ""                        # 两者可选共享 Bearer 令牌；
 #                                           # 推荐用环境变量 VICTORIA_TOKEN
 
-# ---- 开发开关（生产禁止开启） ----
-# allow-local-http: false
+# ---- 部署与运行开关 ----
+# 公网入口由可信反向代理（Traefik/Nginx 等）终止 HTTPS 时必须设为 true：
 # behind-tls-proxy: false
 # 托管控制面版（控制面与客户集群分离）可设为 true 关闭「全局管理 → 系统状态」入口：
 # disable-system-status: false
+
+# ---- 仅开发开关（生产禁止开启） ----
+# allow-local-http: false

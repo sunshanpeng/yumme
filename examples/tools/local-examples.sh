@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 本地预览实例（127.0.0.1:8080）建立示例应用：<name> <port> <probe> <tar>
-# 本地无执行节点：构建/部署止步于资格前置（如实展示），应用/配置/源码全量可用。
+# 本地无执行节点：构建/部署止步于执行节点就绪检查（如实展示），应用/配置/源码全量可用。
 set -euo pipefail
 BASE=http://127.0.0.1:8080
 JAR=/tmp/local-session.jar
@@ -23,7 +23,7 @@ rpc() {
 WSID=$(rpc WorkspaceService/ListWorkspaces '{"limit":20}' | python3 -c '
 import json,sys
 for w in json.load(sys.stdin)["workspaces"]:
-    if w["slug"]=="shop111222": print(w["id"]); break')
+    if w["slug"]=="default": print(w["id"]); break')
 [ -z "$WSID" ] && WSID=$(rpc WorkspaceService/ListWorkspaces '{"limit":20}' | python3 -c 'import json,sys;print(json.load(sys.stdin)["workspaces"][0]["id"])')
 echo "workspace=$WSID"
 APP=$(rpc ApplicationService/CreateApplication "{\"workspaceId\":\"$WSID\",\"name\":\"$NAME\",\"idempotencyKey\":\"ex-local-$NAME-1\"}" | python3 -c 'import json,sys;d=json.load(sys.stdin);print(d["application"]["id"])' 2>/dev/null || true)
@@ -40,11 +40,7 @@ UP=$(rpc SourceService/CreateSourceUpload "{\"workspaceId\":\"$WSID\",\"applicat
 UPID=$(echo "$UP" | python3 -c 'import json,sys;print(json.load(sys.stdin)["upload"]["id"])')
 TPATH=$(echo "$UP" | python3 -c 'import json,sys;print(json.load(sys.stdin)["transferPath"])')
 CSRF=$(_csrf)
-PUT_CODE=$(curl -s -b "$JAR" -o /dev/null -w "%{http_code}" -X PUT --data-binary "@$TAR" "http://127.0.0.1:8081$TPATH" -H "Host: 127.0.0.1:8080" -H "X-CSRF-Token: $CSRF" -H "Content-Type: application/octet-stream")
+PUT_CODE=$(curl -s -b "$JAR" -o /dev/null -w "%{http_code}" -X PUT --data-binary "@$TAR" "$BASE$TPATH" -H "X-CSRF-Token: $CSRF" -H "Content-Type: application/gzip")
 echo "PUT=$PUT_CODE"
-if [ "$PUT_CODE" != "204" ]; then
-  PUT_CODE=$(curl -s -b "$JAR" -o /dev/null -w "%{http_code}" -X PUT --data-binary "@$TAR" "$BASE$TPATH" -H "X-CSRF-Token: $CSRF" -H "Content-Type: application/octet-stream")
-  echo "PUT(8080)=$PUT_CODE"
-fi
 rpc SourceService/CompleteSourceUpload "{\"workspaceId\":\"$WSID\",\"applicationId\":\"$APP\",\"uploadId\":\"$UPID\"}" | python3 -c 'import json,sys;s=json.load(sys.stdin)["snapshot"];print("snapshot:",s["id"],s["state"])'
-echo "== $NAME 完成（构建/部署需执行节点，本地实例止步于资格前置） =="
+echo "== $NAME 完成（构建/部署需执行节点，本地实例止步于执行节点就绪检查） =="

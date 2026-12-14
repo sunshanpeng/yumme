@@ -79,26 +79,25 @@ Playwright 配置（[playwright.config.ts](../../../web/playwright.config.ts)）
 2. **交互展开态与窄屏切换走查**：在真实无头浏览器（或本机预览）中不仅看默认静态首屏，还要展开表单弹窗、下拉框（`Select`）、开关（`Switch`）、校验错误态与跨断点（`375 / 768 / 1024 / 1440`）移动/桌面导航切换，确认无裸原生控件、无文案重叠、无末尾导航项静默截断，且无控制台报错与 React DOM 嵌套警告。
 3. **CI 对等复核**：确认所有新改动的静态门禁、单测、真实存储集成测试与 E2E 都在**最后一次编辑之后**全量执行并通过。
 
-## L5 · 实机（`tencent-sh`）增量部署与全链路联调
+## L5 · 实机（`tencent-sh`）容器化部署与全链路联调
 
-仅在本地 L1–L4 通过后执行。**严禁在任何终端输出、日志、代码或文档中回显密码、主密钥、Session/CSRF 密钥或 PAT 明文。**
+仅在本地 L1–L4 通过后执行。目标环境为 `tencent-sh` 单节点 k3s All-in-One 容器化部署（控制台 `https://yumme.apeng.tech`，应用域名 `*.apps.apeng.tech`）。**严禁在任何终端输出、日志、代码或文档中回显密码、主密钥、Session/CSRF 密钥或 PAT 明文。**
 
-1. **静态交叉编译 `linux/amd64` 三二进制**（通过 `internal/lib/buildinfo` `-ldflags` 注入 `Version`/`Commit`/`BuildTime`）：
-   - `CGO_ENABLED=0 GOOS=linux GOARCH=amd64` 构建 `yumme-server`（须先 `make web-build`）、`yumme-worker`、`yumme`。
-2. **远程更新与服务健康检查**：
-   - 上传前先备份 `/opt/yumme/bin/*`；若涉及开发期破坏式 schema 清理，须先 SQL 核实目标旧表/旧列无有效数据，再停服清理并换新二进制，随后重启 `yumme-control.service` 与 `yumme-worker.service`；
-   - 核验三二进制 `version` 输出、`systemctl is-active`、`http://127.0.0.1:8082/healthz` 返回 `{"status":"ok"}`、`execution_nodes` 在线心跳及 `build_ready`/`runtime_ready`/`ingress_ready`/`metrics_ready` 就绪状态，以及已有应用 Pod `Running`。
-3. **严格 TLS 全链路联调（必须指定 CA 证书或可信公网证书，严禁使用 `-k`）**：
-   - **入口与 CSP**：`GET /` 返回 `200`，HTML 包含 `/assets/` 引用，响应头含严格 CSP（`script-src 'self'`、`frame-ancestors 'none'`）。
-   - **Cookie + CSRF 会话 RPC**：登录后调用并校验 `IdentityService/GetSession`、`WorkspaceService/ListWorkspaces`、`ApplicationService/ListApplications`（含 `summary` BFF 运行摘要）、`DeploymentService/GetRuntimeStatus` / `GetRuntimeLogs` / `GetRuntimeMetrics` / `ListDeployments` / `PreviewDeployment`（回滚预检需携带当前 `latestConfigRevision` 与 `expected`，**只读预检不提交回滚**）、`RuntimeConfigService/CompareRuntimeConfigs`、`BuildService/ListBuilds` / `ReadBuildLogs`、`SourceService/ListSourceSnapshots`、`InventoryService/ListNodes` 与 `AuditService/ListAuditEvents`。
-   - **CLI（`yumme`）**：通过 `CreateAccessToken` 签发 1 小时临时 PAT（仅保存在内存变量并用后撤销），在隔离 `--config-dir` 与 `SSL_CERT_FILE` 下验证 `version`、`auth token --token-stdin`、`workspace list`、`app list`、`status`、`logs`、`metrics`。
-   - **远程 `/mcp` 与 OAuth 元数据**：
-     - `GET /.well-known/oauth-protected-resource/mcp`（`200`，`scopes_supported` 含 `access` 与 `offline_access`）与 `GET /.well-known/oauth-authorization-server`（`200`）；
-     - 未携带凭证 `POST /mcp` 返回 `401` 且响应头含 `WWW-Authenticate`（指向 `resource_metadata`）；
-     - 携带 Bearer PAT 的 `POST /mcp` 验证 `initialize`、`notifications/initialized`、`tools/list`（全量工具注册，应用列表工具名为 `app_list`），以及 `tools/call` 调用 `workspace_list`、`app_list`、`runtime_status`、`runtime_metrics`（参数均使用 camelCase，如 `workspaceId`、`applicationId`）。
-4. **撤销与收尾检查**：
-   - 在 `finally` / `trap` 中调用 `IdentityService/RevokeAccessToken` 撤销临时 PAT，核验已撤销 PAT 访问 `/mcp` 立即返回 `401`，删除 `/tmp` 临时目录与 cookie jar；
-   - 检查 `journalctl -u yumme-control.service -n 20` 与 `yumme-worker.service` 日志确认无异常错误循环。
+1. **发版与镜像准备**：按 [项目约定](../../../AGENTS.md) 先打 `vX.Y.Z-rc.N` 预发布标签，触发 `.github/workflows/release.yml` 构建并推送多架构镜像 `ghcr.io/yumme-dev/yumme-server:vX.Y.Z-rc.N`、`ghcr.io/yumme-dev/yumme-worker:vX.Y.Z-rc.N` 与部署归档包；确认对应 GHCR 包为 Public（匿名可拉取）。**严禁未经负责人确认打正式版 tag。**
+2. **部署或干净重建 `tencent-sh`**：
+   - **原地升级**：`k3s kubectl -n yumme-system set image` 更新 `deployment/yumme-server` 与 `deployment/yumme-worker` 镜像，随后 `k3s kubectl -n yumme-system rollout status` 确认滚动完成；
+   - **干净重建**（涉及数据库基线变更或需清理残留时）：执行 `/usr/local/bin/k3s-uninstall.sh` 并清理 `/etc/yumme`、`/var/lib/rancher`（**严禁触碰宿主机 `docker.service` 与 `derper` 容器**），随后执行免 `git clone` 的单行安装 `scripts/install.sh --region cn --profile auto --version vX.Y.Z-rc.N --console-domain yumme.apeng.tech --app-domain apps.apeng.tech --acme-email <email> --non-interactive --json`；
+   - 核验：`k3s kubectl -n yumme-system get pods` 全部 `1/1 Running`，集群内仅 2 个 PVC（`yumme-postgres-data`、`yumme-rustfs-data`），无历史孤儿命名空间，默认工作空间 `default` 存在，宿主机 `derper` 容器完好。
+3. **严格 TLS 全链路联调（严禁使用 `-k` 或 `ignoreHTTPSErrors: true`）**：
+   - **入口与安全基线**：`GET /` 返回 `200`，Let's Encrypt 证书链可信，响应头含严格 CSP（`script-src 'self'`）；会话 Cookie `yumme_csrf` 有效期 7 天（`Max-Age=604800`），CSRF 校验失败返回 `X-Yumme-Error: csrf_invalid`。
+   - **无头 Playwright UI 走查**：默认深色主题、亮暗切换、本地字体零外链、四档响应式（`375 / 768 / 1024 / 1440`）无横向裁切，清除 `yumme_csrf` 后原位静默自愈。
+   - **Cookie/CSRF RPC 与 CLI**：登录态会话 RPC 冒烟；通过 `CreateAccessToken` 签发临时 PAT（仅保存在内存变量并用后撤销），在隔离 `--config-dir` 下验证 `yumme` CLI，含 `yumme deploy --image` 部署非 root 镜像至 `prod-default` 并验证公网 Let's Encrypt HTTPS 返回 `200`。
+   - **远程 `/mcp`**：`GET /.well-known/oauth-protected-resource/mcp`（`200`）；未携带凭证 `POST /mcp` 返回 `401`；携带 Bearer PAT 验证 `initialize`、`tools/list`、`tools/call`。
+4. **撤销与收尾清理**：
+   - 停止、归档并删除全部临时测试应用，核实 `prod-default` 无残留资源；
+   - 在 `finally` / `trap` 中调用 `IdentityService/RevokeAccessToken` 撤销临时 PAT，核验已撤销 PAT 访问立即返回 `401`；
+   - 清理本机临时文件（`/tmp` 临时目录与 cookie jar）；
+   - 检查 `k3s kubectl logs -n yumme-system deploy/yumme-server` 与 `deploy/yumme-worker` 日志确认无异常错误循环。
 
 ## 常见坑与汇报口径
 

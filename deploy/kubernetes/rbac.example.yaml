@@ -22,6 +22,11 @@ rules:
   - apiGroups: [""]
     resources: [pods]
     verbs: [get, list, delete]
+  # 仅容器 Web 终端需要 pods/exec：由 workerexec 强制限制在自有 prod-<空间名> 应用
+  # Pod 内（拒绝 yumme-system 与 kube-system）；禁用 Web 终端的部署可省略本条。
+  - apiGroups: [""]
+    resources: [pods/exec]
+    verbs: [create, get]
   - apiGroups: [""]
     resources: [events]
     verbs: [list]
@@ -142,7 +147,10 @@ roleRef:
   name: yumme-runtime-worker
 ---
 # 集群级节点只读与 Kubelet 指标权限（一个集群仅需一个 worker）：
-# 允许读取全部集群节点清单与各节点 /metrics/resource，严禁 nodes/proxy、pods/exec、pods/attach、delete namespaces 与 cluster-admin。
+# 允许读取全部集群节点清单与各节点 /metrics/resource，
+# 严禁 nodes/proxy、pods/attach、delete namespaces 与 cluster-admin
+# （pods/exec 仅在启用容器 Web 终端时授予上方 ClusterRole，
+# 且由 workerexec 严格限制在自有 prod-<空间名> 应用 Pod 内）。
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
